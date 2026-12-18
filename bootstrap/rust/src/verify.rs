@@ -395,6 +395,65 @@ mod tests {
     }
 
     #[test]
+    fn rejects_bytecode_that_duplicates_or_leaks_file_owners() {
+        let mut sources = Sources::default();
+        let source = sources
+            .add(
+                Path::new("owners.dm"),
+                "function main(): i32 { return 1; }".into(),
+            )
+            .unwrap();
+        let checked = check(source).unwrap();
+        let open = || Op::OpenFile {
+            dest: 1,
+            path: "input".into(),
+            write: false,
+        };
+        for (code, expected) in [
+            (vec![open(), Op::Copy(2, 1)], "invalid operand type"),
+            (
+                vec![open(), Op::MoveFile(2, 1), Op::ReadFile(0, 1)],
+                "uninitialized",
+            ),
+            (
+                vec![open(), Op::Load(0, Value::I32(1)), Op::Return(Some(0))],
+                "leaves an owned file open",
+            ),
+            (
+                vec![
+                    Op::Load(3, Value::Bool(true)),
+                    Op::Branch {
+                        test: 3,
+                        when: false,
+                        target: 3,
+                    },
+                    open(),
+                    Op::Load(0, Value::I32(1)),
+                    Op::Return(Some(0)),
+                ],
+                "inconsistent file ownership",
+            ),
+            (
+                vec![Op::Load(3, Value::Bool(true)), open(), Op::Jump(0)],
+                "backward edge",
+            ),
+        ] {
+            let mut program = lower(&checked);
+            let function = &mut program.functions[0];
+            let span = function.code[0].span;
+            function
+                .registers
+                .extend([Type::File, Type::File, Type::Bool]);
+            function.code = code
+                .into_iter()
+                .map(|op| crate::ir::Instruction { span, op })
+                .collect();
+            let error = verify(&program).unwrap_err();
+            assert!(error.contains(expected), "{error}");
+        }
+    }
+
+    #[test]
     fn rejects_invalid_control_flow_and_registers() {
         let mut sources = Sources::default();
         let source = sources
