@@ -36,7 +36,7 @@ fn c_type(ty: Type) -> &'static str {
         Type::I32 => "int32_t",
         Type::I64 => "int64_t",
         Type::Void => "void",
-        Type::Bool => unreachable!("checked scalar C signature"),
+        _ => unreachable!("checked scalar C signature"),
     }
 }
 

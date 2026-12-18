@@ -112,7 +112,11 @@ pub fn lower(checked: &Checked) -> Program {
                     name: function.name.clone(),
                     abi: function.abi,
                     registers: function.locals.clone(),
-                    params: function.params.len(),
+                    params: function
+                        .params
+                        .iter()
+                        .map(|&ty| width(checked, ty) as usize)
+                        .sum(),
                     result: function.result,
                     code: Vec::new(),
                 },
@@ -131,6 +135,14 @@ pub fn lower(checked: &Checked) -> Program {
     }
 }
 
+fn width(checked: &Checked, ty: Type) -> u32 {
+    match ty {
+        Type::Struct(index) => checked.structs[index as usize].fields.len() as u32,
+        Type::Void => 0,
+        _ => 1,
+    }
+}
+
 struct Lower<'a> {
     checked: &'a Checked,
     function: Function,
@@ -141,6 +153,29 @@ impl Lower<'_> {
         let register = self.function.registers.len() as Register;
         self.function.registers.push(ty);
         register
+    }
+
+    fn slots(&mut self, ty: Type) -> Option<Register> {
+        match ty {
+            Type::Void => None,
+            Type::Struct(index) => {
+                let start = self.function.registers.len() as Register;
+                self.function.registers.extend(
+                    self.checked.structs[index as usize]
+                        .fields
+                        .iter()
+                        .map(|(_, ty)| *ty),
+                );
+                Some(start)
+            }
+            _ => Some(self.register(ty)),
+        }
+    }
+
+    fn copy(&mut self, id: NodeId, ty: Type, dest: Register, src: Register) {
+        for offset in 0..width(self.checked, ty) {
+            self.emit(id, Op::Copy(dest + offset, src + offset));
+        }
     }
 
     fn emit(&mut self, id: NodeId, op: Op) -> usize {
@@ -175,7 +210,7 @@ impl Lower<'_> {
                 let Resolution::Local(slot) = self.checked.info[id.0 as usize].resolution else {
                     unreachable!()
                 };
-                self.emit(id, Op::Copy(slot, value));
+                self.copy(id, self.checked.info[id.0 as usize].ty, slot, value);
             }
             NodeKind::If { condition, yes, no } => {
                 let test = self.value(*condition);
@@ -245,14 +280,35 @@ impl Lower<'_> {
             return Some(dest);
         }
         let tree = &self.checked.tree;
-        let dest = (info.ty != Type::Void).then(|| self.register(info.ty));
+        let dest = self.slots(info.ty);
         let op = match &tree.node(id).kind {
             NodeKind::Boolean(value) => Op::Load(dest.unwrap(), Value::Bool(*value)),
             NodeKind::Name => {
                 let Resolution::Local(slot) = info.resolution else {
                     unreachable!()
                 };
-                Op::Copy(dest.unwrap(), slot)
+                self.copy(id, info.ty, dest.unwrap(), slot);
+                return dest;
+            }
+            NodeKind::Construct(_, fields) => {
+                for &field in tree.children(fields) {
+                    let NodeKind::FieldInit { value, .. } = tree.node(field).kind else {
+                        unreachable!()
+                    };
+                    let Resolution::Field(offset) = self.checked.info[field.0 as usize].resolution
+                    else {
+                        unreachable!()
+                    };
+                    let value = self.value(value);
+                    self.emit(field, Op::Copy(dest.unwrap() + offset, value));
+                }
+                return dest;
+            }
+            NodeKind::Member(base, _) => {
+                let Resolution::Field(offset) = info.resolution else {
+                    unreachable!()
+                };
+                Op::Copy(dest.unwrap(), self.value(*base) + offset)
             }
             NodeKind::Unary(operator, child) => {
                 Op::Unary(dest.unwrap(), *operator, self.value(*child))
@@ -262,8 +318,9 @@ impl Lower<'_> {
                     unreachable!()
                 };
                 let source = self.value(*rhs);
-                self.emit(id, Op::Copy(slot, source));
-                Op::Copy(dest.unwrap(), source)
+                self.copy(id, info.ty, slot, source);
+                self.copy(id, info.ty, dest.unwrap(), source);
+                return dest;
             }
             NodeKind::Binary(operator @ (AndAnd | OrOr), lhs, rhs) => {
                 let dest = dest.unwrap();
@@ -293,7 +350,10 @@ impl Lower<'_> {
                 let args = tree
                     .children(args)
                     .iter()
-                    .map(|&arg| self.value(arg))
+                    .flat_map(|&arg| {
+                        let start = self.value(arg);
+                        start..start + width(self.checked, self.checked.info[arg.0 as usize].ty)
+                    })
                     .collect();
                 Op::Call(dest, function, args)
             }

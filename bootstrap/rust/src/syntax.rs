@@ -29,6 +29,16 @@ pub enum NodeKind {
         is_unsafe: bool,
         exported: bool,
     },
+    Struct {
+        name: Span,
+        fields: Range<u32>,
+    },
+    FieldInit {
+        name: Span,
+        value: NodeId,
+    },
+    Construct(Span, Range<u32>),
+    Member(NodeId, Span),
     Parameter {
         name: Span,
         ty: Span,
@@ -71,6 +81,7 @@ pub struct Tree {
     pub(crate) nodes: Vec<Node>,
     pub(crate) children: Vec<NodeId>,
     pub(crate) functions: Vec<NodeId>,
+    pub(crate) structs: Vec<NodeId>,
     pub(crate) imports: Vec<ImportDecl>,
 }
 

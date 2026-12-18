@@ -34,6 +34,7 @@ fn type_tag(ty: Type) -> u8 {
         Type::Bool => 1,
         Type::I32 => 2,
         Type::I64 => 3,
+        Type::Struct(_) => unreachable!("aggregate lowered to scalar registers"),
     }
 }
 
@@ -267,7 +268,7 @@ impl<'a> Reader<'a> {
                     Type::Bool => Value::Bool(self.boolean()?),
                     Type::I32 => Value::I32(i32::from_le_bytes(self.array()?)),
                     Type::I64 => Value::I64(i64::from_le_bytes(self.array()?)),
-                    Type::Void => return Err("void bytecode constant"),
+                    _ => return Err("invalid bytecode constant type"),
                 };
                 Op::Load(dest, value)
             }

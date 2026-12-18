@@ -19,6 +19,8 @@ pub enum Kind {
     If,
     Else,
     While,
+    Struct,
+    Dot,
     As,
     True,
     False,
@@ -104,8 +106,9 @@ pub fn lex(source: &Source) -> Result<Vec<Token>, Diagnostic> {
                     "unsafe" => Unsafe,
                     "import" => Import,
                     "from" => From,
-                    "struct" | "enum" | "interface" | "implements" | "extends" | "for" | "of"
-                    | "break" | "continue" | "match" | "null" | "comptime" => Reserved,
+                    "struct" => Struct,
+                    "enum" | "interface" | "implements" | "extends" | "for" | "of" | "break"
+                    | "continue" | "match" | "null" | "comptime" => Reserved,
                     _ => Ident,
                 }
             }
@@ -194,7 +197,8 @@ pub fn lex(source: &Source) -> Result<Vec<Token>, Diagnostic> {
                 cursor += 1;
                 StringLiteral
             }
-            (b'[' | b']' | b'?' | b'.' | b'&' | b'|' | b'^' | b'@', _) => {
+            (b'.', _) => Dot,
+            (b'[' | b']' | b'?' | b'&' | b'|' | b'^' | b'@', _) => {
                 return Err(Diagnostic::new(
                     source.span(start, cursor),
                     "unsupported syntax in the bootstrap subset",

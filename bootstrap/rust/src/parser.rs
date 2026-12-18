@@ -35,7 +35,7 @@ pub(crate) fn parse_into(source: &Source, tree: &mut Tree) -> Result<(), Vec<Dia
                 }
                 while !matches!(
                     parser.current().kind,
-                    Import | Export | Extern | Unsafe | Function | Eof
+                    Import | Export | Extern | Unsafe | Function | Struct | Eof
                 ) {
                     parser.bump();
                 }
@@ -100,6 +100,9 @@ impl Parser<'_> {
         if self.take(Import).is_some() {
             return self.import();
         }
+        if let Some(start) = self.take(Struct) {
+            return self.structure(start);
+        }
         let start = self.current().span;
         let exported = self.take(Export).is_some();
         let extern_c = self.take(Extern).is_some();
@@ -123,6 +126,56 @@ impl Parser<'_> {
         let function = self.function(start, abi, is_unsafe, exported)?;
         self.tree.functions.push(function);
         Ok(())
+    }
+
+    fn structure(&mut self, start: Span) -> Result<(), Diagnostic> {
+        let name = self.expect(Ident, "struct name")?;
+        self.expect(OpenBrace, "'{'")?;
+        let mut fields = Vec::new();
+        while self.current().kind != CloseBrace {
+            let name = self.expect(Ident, "field name")?;
+            self.expect(Colon, "':'")?;
+            let ty = self.expect(Ident, "field type")?;
+            let end = self.expect(Semicolon, "';'")?;
+            fields.push(
+                self.tree
+                    .push(name.through(end), NodeKind::Parameter { name, ty }),
+            );
+        }
+        let end = self.bump().span;
+        let fields = self.tree.list(fields);
+        let id = self
+            .tree
+            .push(start.through(end), NodeKind::Struct { name, fields });
+        self.tree.structs.push(id);
+        Ok(())
+    }
+
+    fn construct(&mut self, start: Span, depth: u16) -> Result<(NodeId, u16), Diagnostic> {
+        self.expect(OpenBrace, "'{'")?;
+        let mut fields = Vec::new();
+        let mut height = 1;
+        while self.current().kind != CloseBrace {
+            let name = self.expect(Ident, "field name")?;
+            self.expect(Colon, "':'")?;
+            let (value, value_height) = self.expression(0, depth + 1)?;
+            height = height.max(value_height + 1);
+            let end = self.tree.node(value).span;
+            fields.push(
+                self.tree
+                    .push(name.through(end), NodeKind::FieldInit { name, value }),
+            );
+            if self.take(Comma).is_none() {
+                break;
+            }
+        }
+        let end = self.expect(CloseBrace, "'}'")?;
+        let fields = self.tree.list(fields);
+        Ok((
+            self.tree
+                .push(start.through(end), NodeKind::Construct(start, fields)),
+            height,
+        ))
     }
 
     fn import(&mut self) -> Result<(), Diagnostic> {
@@ -269,6 +322,15 @@ impl Parser<'_> {
         self.depth(depth)?;
         let start = self.current();
         let (mut lhs, mut height) = match start.kind {
+            Ident
+                if self
+                    .tokens
+                    .get(self.cursor + 1)
+                    .is_some_and(|token| token.kind == OpenBrace) =>
+            {
+                self.bump();
+                self.construct(start.span, depth)?
+            }
             Int | True | False | Ident => {
                 self.bump();
                 let kind = match start.kind {
@@ -311,7 +373,7 @@ impl Parser<'_> {
                 Plus | Minus => (6, 7),
                 Star | Slash | Percent => (7, 8),
                 As => (8, 9),
-                OpenParen => (11, 12),
+                OpenParen | Dot => (11, 12),
                 _ => break,
             };
             if left < min {
@@ -319,6 +381,10 @@ impl Parser<'_> {
             }
             self.bump();
             let (end, kind) = match op {
+                Dot => {
+                    let field = self.expect(Ident, "field name")?;
+                    (field, NodeKind::Member(lhs, field))
+                }
                 As => {
                     let ty = self.expect(Ident, "cast type")?;
                     (ty, NodeKind::Cast(lhs, ty))

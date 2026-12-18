@@ -235,3 +235,32 @@ fn cli_help_and_version_use_the_invoked_tool_name() {
         assert!(!command(&["help", "missing"]).status.success());
     }
 }
+
+#[test]
+fn scalar_structs_copy_and_enforce_field_types() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/structs.dm");
+    assert_eq!(doom("run", &path).status.code(), Some(42));
+    for (text, message) in [
+        (
+            "struct Pair { x: i32; } function main(): i32 { return Pair {}.x; }",
+            "missing initializer",
+        ),
+        (
+            "struct Pair { x: i32; } function main(): i32 { return Pair { x: true }.x; }",
+            "expected i32",
+        ),
+        (
+            "struct Pair { x: i32; } function main(): i32 { const p = Pair { x: 1 }; p.x = 2; return p.x; }",
+            "immutable binding",
+        ),
+        (
+            "struct Pair { x: i32; } function main(): i32 { return Pair { x: 1, x: 2 }.x; }",
+            "duplicate field",
+        ),
+    ] {
+        let mut sources = doom_bootstrap::source::Sources::default();
+        let source = sources.add(Path::new("structs.dm"), text.into()).unwrap();
+        let diagnostics = doom_bootstrap::semantic::check(source).unwrap_err();
+        assert!(diagnostics[0].message.contains(message), "{diagnostics:?}");
+    }
+}

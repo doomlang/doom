@@ -171,7 +171,7 @@ fn cl_type(ty: Type) -> cranelift_codegen::ir::Type {
         Type::Bool => types::I8,
         Type::I32 => types::I32,
         Type::I64 => types::I64,
-        Type::Void => unreachable!(),
+        _ => unreachable!(),
     }
 }
 

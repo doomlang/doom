@@ -30,7 +30,13 @@ pub fn verify(program: &Program) -> Result<(), String> {
         return Err("invalid program entry point".into());
     }
     for function in &program.functions {
-        if function.params > function.registers.len() || function.registers.contains(&Type::Void) {
+        if function.params > function.registers.len()
+            || function
+                .registers
+                .iter()
+                .any(|ty| matches!(ty, Type::Void | Type::Struct(_)))
+            || matches!(function.result, Type::Struct(_))
+        {
             return Err(format!(
                 "invalid register layout or empty code in {}",
                 function.name

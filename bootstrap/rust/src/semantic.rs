@@ -13,6 +13,7 @@ pub enum Type {
     I64,
     Bool,
     Void,
+    Struct(u32),
 }
 
 impl std::fmt::Display for Type {
@@ -22,6 +23,7 @@ impl std::fmt::Display for Type {
             Self::I64 => "i64",
             Self::Bool => "bool",
             Self::Void => "void",
+            Self::Struct(_) => "struct",
         })
     }
 }
@@ -38,6 +40,7 @@ pub(crate) enum Resolution {
     Local(u32),
     Function(u32),
     Integer(i64),
+    Field(u32),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -58,11 +61,45 @@ pub struct Function {
 }
 
 #[derive(Debug)]
+pub(crate) struct StructDef {
+    name: String,
+    pub fields: Vec<(String, Type)>,
+}
+
+struct TypeTable<'a> {
+    names: HashMap<(FileId, &'a str), u32>,
+    structs: Vec<StructDef>,
+}
+
+impl TypeTable<'_> {
+    fn read(&self, source: &Source, span: Span) -> Result<Type, Diagnostic> {
+        let spelling = source.slice(span).unwrap();
+        self.names
+            .get(&(span.file, spelling))
+            .copied()
+            .map(Type::Struct)
+            .map_or_else(|| read_type(source, span), Ok)
+    }
+
+    fn value(&self, source: &Source, span: Span) -> Result<Type, Diagnostic> {
+        let ty = self.read(source, span)?;
+        if ty == Type::Void {
+            return Err(Diagnostic::new(
+                span,
+                "void is only allowed as a return type",
+            ));
+        }
+        Ok(ty)
+    }
+}
+
+#[derive(Debug)]
 pub struct Checked {
     pub(crate) tree: Tree,
     pub(crate) info: Vec<Info>,
     pub functions: Vec<Function>,
     pub(crate) entry: Option<u32>,
+    pub(crate) structs: Vec<StructDef>,
 }
 
 pub fn check(source: &Source) -> Result<Checked, Vec<Diagnostic>> {
@@ -88,6 +125,55 @@ pub(crate) fn analyze<'s>(
     tree: Tree,
     imports: &[LinkedImport],
 ) -> Result<Checked, Diagnostic> {
+    let mut types = TypeTable {
+        names: HashMap::new(),
+        structs: Vec::new(),
+    };
+    for &id in &tree.structs {
+        let NodeKind::Struct { name, fields } = &tree.node(id).kind else {
+            unreachable!()
+        };
+        let source = source_for(name.file);
+        let spelling = source.slice(*name).unwrap();
+        if read_type(source, *name).is_ok()
+            || types
+                .names
+                .insert((name.file, spelling), types.structs.len() as u32)
+                .is_some()
+        {
+            return Err(Diagnostic::new(
+                *name,
+                format!("duplicate type name '{spelling}'"),
+            ));
+        }
+        if !(1..=64).contains(&fields.len()) {
+            return Err(Diagnostic::new(
+                *name,
+                "struct requires one to 64 scalar fields",
+            ));
+        }
+        let mut layout = Vec::<(String, Type)>::new();
+        for &field in tree.children(fields) {
+            let NodeKind::Parameter { name, ty } = tree.node(field).kind else {
+                unreachable!()
+            };
+            let field_name = source.slice(name).unwrap();
+            if layout.iter().any(|(name, _)| name == field_name) {
+                return Err(Diagnostic::new(
+                    name,
+                    format!("duplicate struct field '{field_name}'"),
+                ));
+            }
+            let field_type = value_type(source, ty)
+                .map_err(|_| Diagnostic::new(ty, "struct field must be i32, i64, or bool"))?;
+            layout.push((field_name.into(), field_type));
+        }
+        types.structs.push(StructDef {
+            name: spelling.into(),
+            fields: layout,
+        });
+    }
+
     let mut names = HashMap::<FileId, HashMap<&str, u32>>::new();
     let mut exports = HashMap::new();
     let mut c_symbols = HashMap::<&str, (usize, bool)>::new();
@@ -126,10 +212,17 @@ pub(crate) fn analyze<'s>(
                 let NodeKind::Parameter { ty, .. } = tree.node(id).kind else {
                     unreachable!()
                 };
-                check_abi_type(*abi, value_type(source, ty)?, ty)
+                check_abi_type(*abi, types.value(source, ty)?, ty)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let result = check_abi_type(*abi, read_type(source, *result)?, *result)?;
+        let result_span = *result;
+        let result = check_abi_type(*abi, types.read(source, result_span)?, result_span)?;
+        if matches!(result, Type::Struct(_)) {
+            return Err(Diagnostic::new(
+                result_span,
+                "returning structs is not supported yet",
+            ));
+        }
         if *abi != Abi::Doom {
             if crate::c_abi::reserved_name(spelling) {
                 return Err(Diagnostic::new(
@@ -213,6 +306,7 @@ pub(crate) fn analyze<'s>(
         let function = &functions[index];
         let mut checker = Checker {
             source,
+            types: &types,
             tree: &tree,
             info: &mut info,
             names: &names[&file],
@@ -244,11 +338,12 @@ pub(crate) fn analyze<'s>(
         info,
         functions,
         entry,
+        structs: types.structs,
     })
 }
 
 fn check_abi_type(abi: Abi, ty: Type, span: Span) -> Result<Type, Diagnostic> {
-    if abi != Abi::Doom && ty == Type::Bool {
+    if abi != Abi::Doom && !matches!(ty, Type::I32 | Type::I64 | Type::Void) {
         return Err(Diagnostic::new(
             span,
             "C ABI supports i32, c_int, i64 and void returns",
@@ -290,6 +385,7 @@ struct Local {
 
 struct Checker<'a> {
     source: &'a Source,
+    types: &'a TypeTable<'a>,
     tree: &'a Tree,
     info: &'a mut [Info],
     names: &'a HashMap<&'a str, u32>,
@@ -312,7 +408,16 @@ impl Checker<'_> {
             ty,
             mutable,
         };
-        self.locals.push(ty);
+        if let Type::Struct(index) = ty {
+            self.locals.extend(
+                self.types.structs[index as usize]
+                    .fields
+                    .iter()
+                    .map(|(_, ty)| *ty),
+            );
+        } else {
+            self.locals.push(ty);
+        }
         scope.insert(name, local);
         Ok(local)
     }
@@ -367,7 +472,9 @@ impl Checker<'_> {
                 init,
                 mutable,
             } => {
-                let expected = ty.map(|span| value_type(self.source, span)).transpose()?;
+                let expected = ty
+                    .map(|span| self.types.value(self.source, span))
+                    .transpose()?;
                 let ty = self.expression(*init, expected)?;
                 if ty == Type::Void {
                     return Err(self.error(*init, "binding requires a value"));
@@ -417,7 +524,12 @@ impl Checker<'_> {
                 .map(|local| local.ty),
             NodeKind::Boolean(_) | NodeKind::Unary(Bang, _) => Some(Type::Bool),
             NodeKind::Unary(Minus, child) => self.hint(child),
-            NodeKind::Cast(_, span) => read_type(self.source, span).ok(),
+            NodeKind::Cast(_, span) | NodeKind::Construct(span, _) => {
+                self.types.read(self.source, span).ok()
+            }
+            NodeKind::Member(base, name) => {
+                self.field(self.hint(base)?, name).ok().map(|(_, ty)| ty)
+            }
             NodeKind::Binary(op, lhs, rhs) if arithmetic(op) => {
                 self.hint(lhs).or_else(|| self.hint(rhs))
             }
@@ -429,6 +541,26 @@ impl Checker<'_> {
                 .map(|id| self.functions[id as usize].result),
             _ => None,
         }
+    }
+
+    fn field(&self, base: Type, name: Span) -> Result<(u32, Type), Diagnostic> {
+        let Type::Struct(index) = base else {
+            return Err(Diagnostic::new(name, "field access requires a struct"));
+        };
+        let definition = &self.types.structs[index as usize];
+        let field = self.source.slice(name).unwrap();
+        definition
+            .fields
+            .iter()
+            .enumerate()
+            .find(|(_, (spelling, _))| spelling == field)
+            .map(|(index, (_, ty))| (index as u32, *ty))
+            .ok_or_else(|| {
+                Diagnostic::new(
+                    name,
+                    format!("struct '{}' has no field '{field}'", definition.name),
+                )
+            })
     }
 
     fn function_id(&self, id: NodeId) -> Result<u32, Diagnostic> {
@@ -494,7 +626,15 @@ impl Checker<'_> {
                 (Type::Bool, Resolution::Unused)
             }
             NodeKind::Binary(Equal, lhs, rhs) => {
-                let local = self.local(*lhs)?;
+                let local = if let NodeKind::Member(base, name) = self.tree.node(*lhs).kind {
+                    let mut local = self.local(base)?;
+                    let (offset, ty) = self.field(local.ty, name)?;
+                    local.slot += offset;
+                    local.ty = ty;
+                    local
+                } else {
+                    self.local(*lhs)?
+                };
                 if !local.mutable {
                     return Err(self.error(*lhs, "cannot assign to an immutable binding"));
                 }
@@ -505,8 +645,43 @@ impl Checker<'_> {
                 self.binary(id, *op, *lhs, *rhs, expected)?,
                 Resolution::Unused,
             ),
+            NodeKind::Construct(name, fields) => {
+                let ty = self.types.read(self.source, *name)?;
+                let Type::Struct(index) = ty else {
+                    return Err(self.error(id, "expected a struct type"));
+                };
+                let definition = &self.types.structs[index as usize];
+                let mut seen = 0u64;
+                for &field in self.tree.children(fields) {
+                    let NodeKind::FieldInit { name, value } = self.tree.node(field).kind else {
+                        unreachable!()
+                    };
+                    let (offset, field_ty) = self.field(ty, name)?;
+                    let mask = 1u64 << offset;
+                    if seen & mask != 0 {
+                        return Err(self.error(field, "duplicate field initializer"));
+                    }
+                    seen |= mask;
+                    self.expression(value, Some(field_ty))?;
+                    self.record(field, field_ty, Resolution::Field(offset));
+                }
+                if let Some((_, (field, _))) = definition
+                    .fields
+                    .iter()
+                    .enumerate()
+                    .find(|(offset, _)| seen & (1u64 << offset) == 0)
+                {
+                    return Err(self.error(id, format!("missing initializer for field '{field}'")));
+                }
+                (ty, Resolution::Unused)
+            }
+            NodeKind::Member(base, name) => {
+                let ty = self.expression(*base, None)?;
+                let (offset, field_ty) = self.field(ty, *name)?;
+                (field_ty, Resolution::Field(offset))
+            }
             NodeKind::Cast(child, target) => {
-                let ty = read_type(self.source, *target)?;
+                let ty = self.types.read(self.source, *target)?;
                 let from = self.expression(*child, None)?;
                 if !from.integer() || !ty.integer() {
                     return Err(self.error(id, "only signed integer casts are supported"));
