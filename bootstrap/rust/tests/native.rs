@@ -251,3 +251,44 @@ fn native_slice_access_checks_negative_and_upper_bounds() {
         assert!(status.signal().is_some(), "{status:?}");
     }
 }
+
+#[test]
+fn native_file_io_agrees_with_vm_and_preserves_existing_files() {
+    use std::os::unix::process::ExitStatusExt;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let source = root.join("../../examples/file_io.dm");
+    let working = tempfile::tempdir().unwrap();
+    let output = working.path().join("example");
+    std::fs::write(working.path().join("input.bin"), [255]).unwrap();
+    let vm = Command::new(env!("CARGO_BIN_EXE_doom"))
+        .current_dir(working.path())
+        .arg("run")
+        .arg(&source)
+        .status()
+        .unwrap();
+    assert!(vm.success());
+    let bytes = std::fs::read(working.path().join("output.bin")).unwrap();
+    std::fs::remove_file(working.path().join("output.bin")).unwrap();
+    build(&source, &output, &["--release"]);
+    assert!(
+        Command::new(&output)
+            .current_dir(working.path())
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(
+        std::fs::read(working.path().join("output.bin")).unwrap(),
+        bytes
+    );
+    let collision = Command::new(&output)
+        .current_dir(working.path())
+        .status()
+        .unwrap();
+    assert!(collision.signal().is_some(), "{collision:?}");
+    assert_eq!(
+        std::fs::read(working.path().join("output.bin")).unwrap(),
+        bytes
+    );
+}

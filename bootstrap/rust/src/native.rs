@@ -15,7 +15,7 @@ use cranelift_codegen::{
     settings::{self, Configurable},
 };
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
-use cranelift_module::{FuncId, Linkage, Module, default_libcall_names};
+use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 
 use crate::{
@@ -84,13 +84,6 @@ pub fn object_bytes(
     optimized: bool,
 ) -> Result<Vec<u8>, String> {
     verify(program)?;
-    if program
-        .functions
-        .iter()
-        .any(|f| f.registers.contains(&Type::File))
-    {
-        return Err("std/fs requires bytecode execution in this bootstrap".into());
-    }
     if !cfg!(any(
         all(target_os = "macos", target_arch = "aarch64"),
         all(target_os = "linux", target_arch = "x86_64"),
@@ -122,6 +115,26 @@ pub fn object_bytes(
         ObjectBuilder::new(isa, "doom", default_libcall_names())
             .map_err(|error| error.to_string())?,
     );
+
+    let filesystem = if program
+        .functions
+        .iter()
+        .any(|f| f.registers.contains(&Type::File))
+    {
+        for function in &program.functions {
+            if function.abi == Abi::CExport
+                && ["fopen", "fgetc", "fputc", "ferror", "fclose"].contains(&function.name.as_str())
+            {
+                return Err(format!(
+                    "C export '{}' conflicts with std/fs",
+                    function.name
+                ));
+            }
+        }
+        Some(FileRuntime::declare(&mut module)?)
+    } else {
+        None
+    };
 
     let mut ids = Vec::new();
     for (index, function) in program.functions.iter().enumerate() {
@@ -159,12 +172,20 @@ pub fn object_bytes(
             .signature
             .clone();
         context.func.name = UserFuncName::user(0, id.as_u32());
+        let mut paths = HashMap::new();
+        for (pc, instruction) in function.code.iter().enumerate() {
+            if let Op::OpenFile { path, .. } = &instruction.op {
+                paths.insert(pc, c_string(&mut module, path)?);
+            }
+        }
         let builder = FunctionBuilder::new(&mut context.func, &mut frontend);
         let lower = Lower {
             function,
             module: &mut module,
             builder,
             ids: &ids,
+            filesystem: filesystem.as_ref(),
+            paths,
             vars: Vec::new(),
             blocks: vec![None; function.code.len()],
             arrays: HashMap::new(),
@@ -183,9 +204,66 @@ fn cl_type(ty: Type) -> cranelift_codegen::ir::Type {
     match ty {
         Type::Bool => types::I8,
         Type::I32 => types::I32,
-        Type::I64 => types::I64,
+        Type::I64 | Type::File => types::I64,
         _ => unreachable!(),
     }
+}
+
+const IO_TRAP: TrapCode = TrapCode::unwrap_user(1);
+
+struct FileRuntime {
+    open: FuncId,
+    read: FuncId,
+    write: FuncId,
+    error: FuncId,
+    close: FuncId,
+    read_mode: DataId,
+    write_mode: DataId,
+}
+
+impl FileRuntime {
+    fn declare(module: &mut ObjectModule) -> Result<Self, String> {
+        let mut symbol = |name, params: &[cranelift_codegen::ir::Type], result| {
+            let mut signature = module.make_signature();
+            signature
+                .params
+                .extend(params.iter().copied().map(AbiParam::new));
+            signature.returns.push(AbiParam::new(result));
+            module
+                .declare_function(name, Linkage::Import, &signature)
+                .map_err(|error| error.to_string())
+        };
+        let open = symbol("fopen", &[types::I64, types::I64], types::I64)?;
+        let read = symbol("fgetc", &[types::I64], types::I32)?;
+        let write = symbol("fputc", &[types::I32, types::I64], types::I32)?;
+        let error = symbol("ferror", &[types::I64], types::I32)?;
+        let close = symbol("fclose", &[types::I64], types::I32)?;
+        let read_mode = c_string(module, "rb")?;
+        let write_mode = c_string(module, "wbx")?;
+        Ok(Self {
+            open,
+            read,
+            write,
+            error,
+            close,
+            read_mode,
+            write_mode,
+        })
+    }
+}
+
+fn c_string(module: &mut ObjectModule, text: &str) -> Result<DataId, String> {
+    let id = module
+        .declare_anonymous_data(false, false)
+        .map_err(|error| error.to_string())?;
+    let mut data = DataDescription::new();
+    let mut bytes = text.as_bytes().to_vec();
+    bytes.push(0);
+    data.define(bytes.into());
+    module
+        .define_data(id, &data)
+        .map_err(|error| error.to_string())?;
+    Ok(id)
 }
 
 struct Lower<'a, 'b> {
@@ -193,6 +271,8 @@ struct Lower<'a, 'b> {
     module: &'a mut ObjectModule,
     builder: FunctionBuilder<'b>,
     ids: &'a [FuncId],
+    filesystem: Option<&'a FileRuntime>,
+    paths: HashMap<usize, DataId>,
     vars: Vec<Variable>,
     blocks: Vec<Option<Block>>,
     arrays: HashMap<crate::ir::Register, StackSlot>,
@@ -341,11 +421,47 @@ impl Lower<'_, '_> {
                     .load(types::I32, MemFlags::new(), address, 0);
                 (dest, value)
             }
-            Op::OpenFile { .. }
-            | Op::MoveFile(..)
-            | Op::ReadFile(..)
-            | Op::WriteFile(..)
-            | Op::CloseFile(..) => unreachable!("filesystem bytecode only"),
+            Op::OpenFile { dest, write, .. } => {
+                let fs = self.filesystem.unwrap();
+                let path = self.data_address(self.paths[&pc]);
+                let mode = self.data_address(if write { fs.write_mode } else { fs.read_mode });
+                let file = self.runtime_call(fs.open, &[path, mode]);
+                self.builder.ins().trapz(file, IO_TRAP);
+                (dest, file)
+            }
+            Op::MoveFile(dest, source) => (dest, self.builder.use_var(var(source))),
+            Op::ReadFile(dest, source) => {
+                let fs = self.filesystem.unwrap();
+                let source = self.builder.use_var(var(source));
+                let byte = self.runtime_call(fs.read, &[source]);
+                let error = self.runtime_call(fs.error, &[source]);
+                self.builder.ins().trapnz(error, IO_TRAP);
+                (dest, byte)
+            }
+            Op::WriteFile(file, source) => {
+                let fs = self.filesystem.unwrap();
+                let file = self.builder.use_var(var(file));
+                let source = self.builder.use_var(var(source));
+                let out = self
+                    .builder
+                    .ins()
+                    .icmp_imm(IntCC::UnsignedGreaterThan, source, 255);
+                self.builder.ins().trapnz(out, IO_TRAP);
+                let result = self.runtime_call(fs.write, &[source, file]);
+                let error = self
+                    .builder
+                    .ins()
+                    .icmp_imm(IntCC::SignedLessThan, result, 0);
+                self.builder.ins().trapnz(error, IO_TRAP);
+                return false;
+            }
+            Op::CloseFile(file) => {
+                let close = self.filesystem.unwrap().close;
+                let file = self.builder.use_var(var(file));
+                let result = self.runtime_call(close, &[file]);
+                self.builder.ins().trapnz(result, IO_TRAP);
+                return false;
+            }
             Op::Call(dest, index, ref args) => {
                 let function = self
                     .module
@@ -389,6 +505,19 @@ impl Lower<'_, '_> {
             self.builder.ins().stack_store(value, slot, offset);
         }
         false
+    }
+
+    fn data_address(&mut self, data: DataId) -> Value {
+        let address = self.module.declare_data_in_func(data, self.builder.func);
+        self.builder.ins().global_value(types::I64, address)
+    }
+
+    fn runtime_call(&mut self, function: FuncId, args: &[Value]) -> Value {
+        let function = self
+            .module
+            .declare_func_in_func(function, self.builder.func);
+        let call = self.builder.ins().call(function, args);
+        self.builder.inst_results(call)[0]
     }
 
     fn checked_arithmetic(&mut self, op: Kind, a: Value, b: Value) -> Value {
