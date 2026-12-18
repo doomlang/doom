@@ -277,7 +277,7 @@ fn doom_written_compiler_emits_executable_bytecode_for_scalar_programs() {
             "function main(): i32 { let x = 1; const x = 2; return x; }",
             3,
         ),
-        ("function main(): i32 { let x: i64 = 1; return 0; }", 3),
+        ("function main(): i32 { let x: i64 = true; return 0; }", 3),
         ("function main(): i32 { return 1 }", 2),
     ] {
         let artifact = directory.join("invalid.dvm");
@@ -296,6 +296,11 @@ fn doom_written_compiler_emits_executable_bytecode_for_scalar_programs() {
     for (index, (text, status)) in [
         ("function main(): i32 { return combine(4, 2); } function combine(a: i32, b: i32): i32 { return a * 10 + b; }", 0),
         ("function helper(x: i32): i32 { return x; } function main(): i32 { return helper(42); }", 0),
+        ("function noop(): void {} function wide(x: i64): i64 { return x + 1; } function main(): i32 { noop(); return (wide(4294967337) - 4294967296) as i32; }", 0),
+        ("function flag(x: i64): bool { return x > 1; } function main(): i32 { const ok: bool = !flag(0); flag(9) == ok; return 42; }", 0),
+        ("function min(): i64 { return -9223372036854775808; } function main(): i32 { return (min() - -9223372036854775808) as i32 + 42; }", 0),
+        ("function test(x: i64): i64 { return x; } function main(): i32 { const narrow = 0; return test(narrow) as i32; }", 3),
+        ("function main(): i32 { const wrong: bool = 1; return 42; }", 3),
         ("function main(): i32 { return helper(); } function helper(x: i32): i32 { return x; }", 3),
         ("function main(): i32 { const helper = 0; return helper(); } function helper(): i32 { return 42; }", 3),
         ("function main(): i32 { return 42; } function main(): i32 { return 0; }", 3),
