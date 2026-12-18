@@ -201,6 +201,17 @@ impl Parser<'_> {
         let kind = match start.kind {
             OpenBrace => return self.block(depth + 1),
             If => return self.conditional(depth + 1),
+            While => {
+                self.bump();
+                self.expect(OpenParen, "'('")?;
+                let condition = self.expression(0, 0)?.0;
+                self.expect(CloseParen, "')'")?;
+                let body = self.block(depth + 1)?;
+                return Ok(self.tree.push(
+                    start.span.through(self.tree.node(body).span),
+                    NodeKind::While { condition, body },
+                ));
+            }
             Let | Const => {
                 self.bump();
                 let name = self.expect(Ident, "binding name")?;

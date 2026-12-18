@@ -1,4 +1,4 @@
-//! Typed register IR with explicit forward branches and source spans.
+//! Typed register IR with explicit branches and source spans.
 
 use crate::{
     lexer::Kind::{self, *},
@@ -196,6 +196,22 @@ impl Lower<'_> {
                         self.patch(end);
                     }
                     return yes_returns && no_returns;
+                }
+                self.patch(branch);
+            }
+            NodeKind::While { condition, body } => {
+                let header = self.function.code.len() as u32;
+                let test = self.value(*condition);
+                let branch = self.emit(
+                    id,
+                    Op::Branch {
+                        test,
+                        when: false,
+                        target: 0,
+                    },
+                );
+                if !self.statement(*body) {
+                    self.emit(id, Op::Jump(header));
                 }
                 self.patch(branch);
             }

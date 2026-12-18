@@ -206,18 +206,17 @@ impl Lower<'_, '_> {
         for &ty in &self.function.registers {
             self.vars.push(self.builder.declare_var(cl_type(ty)));
         }
-        let entry = self.blocks[0].unwrap();
+        let entry = self.builder.create_block();
         self.builder.append_block_params_for_function_params(entry);
         self.builder.switch_to_block(entry);
         for index in 0..self.function.params {
             let value = self.builder.block_params(entry)[index];
             self.builder.def_var(self.vars[index], value);
         }
-        let mut terminated = false;
+        self.builder.ins().jump(self.blocks[0].unwrap(), &[]);
+        let mut terminated = true;
         for (pc, instruction) in self.function.code.iter().enumerate() {
-            if pc != 0
-                && let Some(block) = self.blocks[pc]
-            {
+            if let Some(block) = self.blocks[pc] {
                 if !terminated {
                     self.builder.ins().jump(block, &[]);
                 }

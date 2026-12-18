@@ -397,6 +397,10 @@ impl Checker<'_> {
                     .unwrap_or(false);
                 return Ok(yes && no);
             }
+            NodeKind::While { condition, body } => {
+                self.expression(*condition, Some(Type::Bool))?;
+                self.statement(*body)?;
+            }
             NodeKind::Expression(expr) => {
                 self.expression(*expr, None)?;
             }

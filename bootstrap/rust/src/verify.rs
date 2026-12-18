@@ -46,6 +46,15 @@ pub fn verify(program: &Program) -> Result<(), String> {
             return Err(format!("invalid function body for {}", function.name));
         }
         let mut incoming = BTreeMap::new();
+        let mut loop_headers: BTreeMap<usize, Vec<bool>> = function
+            .code
+            .iter()
+            .enumerate()
+            .filter_map(|(pc, instruction)| match instruction.op {
+                Op::Jump(target) if (target as usize) < pc => Some((target as usize, Vec::new())),
+                _ => None,
+            })
+            .collect();
         let mut current = Some(vec![false; function.registers.len()]);
         current.as_mut().unwrap()[..function.params].fill(true);
         let mut branch_work = 0usize;
@@ -64,6 +73,10 @@ pub fn verify(program: &Program) -> Result<(), String> {
             let mut state = current
                 .take()
                 .ok_or_else(|| error("unreachable instruction"))?;
+            if let Some(header) = loop_headers.get_mut(&pc) {
+                branch_work = charge_branch(branch_work, state.len()).map_err(error)?;
+                header.clone_from(&state);
+            }
             let ty = |reg: Register| {
                 function
                     .registers
@@ -170,14 +183,25 @@ pub fn verify(program: &Program) -> Result<(), String> {
             }
             if let Some(target) = jump {
                 let target = target as usize;
-                if target <= pc || target >= function.code.len() {
-                    return Err(error("invalid forward jump target"));
+                if target >= function.code.len() || target == pc {
+                    return Err(error("invalid jump target"));
                 }
-                branch_work = branch_work.saturating_add(state.len());
-                if branch_work > 16 * 1024 * 1024 {
-                    return Err(error("branch verification budget exceeded"));
+                branch_work = charge_branch(branch_work, state.len()).map_err(error)?;
+                if target < pc {
+                    let header = loop_headers
+                        .get(&target)
+                        .filter(|_| matches!(instruction.op, Op::Jump(_)))
+                        .ok_or_else(|| error("backward edges require an unconditional jump"))?;
+                    if header
+                        .iter()
+                        .zip(&state)
+                        .any(|(&required, &initialized)| required && !initialized)
+                    {
+                        return Err(error("backward edge can leave a register uninitialized"));
+                    }
+                } else {
+                    merge(incoming.entry(target).or_insert(None), Some(state.clone()));
                 }
-                merge(incoming.entry(target).or_insert(None), Some(state.clone()));
             }
             if fallthrough {
                 if pc + 1 == function.code.len() {
@@ -188,6 +212,14 @@ pub fn verify(program: &Program) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn charge_branch(work: usize, registers: usize) -> Result<usize, &'static str> {
+    let work = work.saturating_add(registers);
+    if work > 16 * 1024 * 1024 {
+        return Err("branch verification budget exceeded");
+    }
+    Ok(work)
 }
 
 fn merge(current: &mut Option<Vec<bool>>, incoming: Option<Vec<bool>>) {
@@ -252,7 +284,7 @@ mod tests {
             .unwrap();
         let checked = check(source).unwrap();
         for (op, expected) in [
-            (Op::Jump(0), "invalid forward jump"),
+            (Op::Jump(0), "invalid jump"),
             (Op::Return(Some(0)), "uninitialized"),
             (Op::Load(42, Value::I32(1)), "register out of bounds"),
             (Op::Load(0, Value::Bool(false)), "invalid operand type"),
