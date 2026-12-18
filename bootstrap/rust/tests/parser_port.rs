@@ -325,3 +325,63 @@ fn doom_written_compiler_emits_executable_bytecode_for_scalar_programs() {
     }
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn doom_compiler_resolves_named_exports_and_deduplicates_modules() {
+    use doom_bootstrap::{bytecode, vm};
+    let compiler = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../compiler/emit.dm");
+    let directory = std::env::temp_dir().join(format!("doom-module-port-{}", std::process::id()));
+    std::fs::create_dir(&directory).unwrap();
+    let source = directory.join("main.dm");
+    let artifact = directory.join("module.dvm");
+    std::fs::write(directory.join("shared.dm"), "export function one(): i32 { return 1; } export function two(): i32 { return 2; } function hidden(): i32 { return 0; }").unwrap();
+    std::fs::write(
+        directory.join("other.dm"),
+        r#"import { one } from "./shared"; export function base(): i32 { return 39 + one(); }"#,
+    )
+    .unwrap();
+    let cli = env!("CARGO_BIN_EXE_doom");
+    let emit = |text| {
+        std::fs::write(&source, text).unwrap();
+        Command::new(cli)
+            .arg("run")
+            .arg(&compiler)
+            .arg("--")
+            .arg(&source)
+            .arg(&artifact)
+            .output()
+            .unwrap()
+    };
+    let result = emit(
+        r#"import { two } from "././shared.dm"; import { base } from "./other.dm"; function main(): i32 { return base() + two(); }"#,
+    );
+    assert!(result.status.success(), "{result:?}");
+    let program = bytecode::decode(&std::fs::read(&artifact).unwrap()).unwrap();
+    assert_eq!(
+        program
+            .dump()
+            .lines()
+            .filter(|line| line.starts_with("function "))
+            .count(),
+        5
+    );
+    assert_eq!(vm::run(&program).unwrap(), 42);
+    std::fs::remove_file(&artifact).unwrap();
+    std::fs::write(
+        directory.join("cycle.dm"),
+        r#"import { main } from "./main.dm"; export function looped(): i32 { return 0; }"#,
+    )
+    .unwrap();
+
+    for text in [
+        r#"import { hidden } from "./shared.dm"; function main(): i32 { return hidden(); }"#,
+        r#"import { one } from "./shared.dm"; import { one } from "././shared"; function main(): i32 { return one(); }"#,
+        r#"import { looped } from "./cycle"; export function main(): i32 { return looped(); }"#,
+        r#"import { base } from "./other.dm"; function main(): i32 { return one(); }"#,
+    ] {
+        let result = emit(text);
+        assert_eq!(result.status.code(), Some(3), "{text}: {result:?}");
+        assert!(!artifact.exists());
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}

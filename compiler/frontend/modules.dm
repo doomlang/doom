@@ -1,0 +1,140 @@
+import { byteAt, byteLength, newBuffer, pushByte, pushI32LE, setI32LE } from "std/bytes";
+import { canonicalPath } from "std/fs";
+import { readNode, appendNode, readWord } from "./arena.dm";
+import { parseModule } from "./parser.dm";
+import { readSource } from "./source.dm";
+
+export struct Module {
+    path: i32;
+    length: i32;
+    root: i32;
+    source: i32;
+}
+
+export function moduleCount(modules: &ByteBuffer): i32 {
+    return byteLength(modules) / 16;
+}
+
+export function moduleAt(modules: &ByteBuffer, index: i32): Module {
+    const offset = index * 16;
+    return Module { path: readWord(&modules, offset), length: readWord(&modules, offset + 4),
+        root: readWord(&modules, offset + 8) - 1, source: readWord(&modules, offset + 12) };
+}
+
+function appendRange(source: &ByteBuffer, begin: i32, end: i32, target: &mut ByteBuffer): void {
+    let index = begin;
+    while (index < end) {
+        pushByte(target, byteAt(source, index));
+        index = index + 1;
+    }
+}
+
+function samePath(paths: &ByteBuffer, module: Module, path: &ByteBuffer): bool {
+    if (module.length != byteLength(path)) { return false; }
+    let i = 0;
+    while (i < module.length) {
+        if (byteAt(paths, module.path + i) != byteAt(path, i)) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+function relativePath(parent: &ByteBuffer, source: &ByteBuffer, start: i32,
+                      end: i32, output: &mut ByteBuffer): bool {
+    const size = end - start;
+    if (size < 3 || byteAt(source, start) != 46) { return false; }
+    if (byteAt(source, start + 1) != 47
+        && !(size >= 4 && byteAt(source, start + 1) == 46 && byteAt(source, start + 2) == 47)) {
+        return false;
+    }
+    if (byteAt(source, end - 1) == 47) { return false; }
+    let directory = byteLength(parent);
+    while (directory > 0 && byteAt(parent, directory - 1) != 47) { directory = directory - 1; }
+    appendRange(&parent, 0, directory, &mut output);
+    appendRange(&source, start, end, &mut output);
+    let dot = end - 1;
+    while (dot >= start && byteAt(source, dot) != 47 && byteAt(source, dot) != 46) { dot = dot - 1; }
+    if (dot >= start && byteAt(source, dot) == 46) {
+        return end - dot == 3 && byteAt(source, dot + 1) == 100 && byteAt(source, dot + 2) == 109;
+    }
+    pushByte(output, 46);
+    pushByte(output, 100);
+    pushByte(output, 109);
+    return true;
+}
+
+function visit(path: &ByteBuffer, paths: &mut ByteBuffer, sources: &mut ByteBuffer, arena: &mut ByteBuffer,
+               modules: &mut ByteBuffer, edges: &mut ByteBuffer, depth: i32): i32 {
+    const canonical = canonicalPath(path);
+    let id = 0;
+    const existing = moduleCount(&modules);
+    while (id < existing) {
+        const module = moduleAt(&modules, id);
+        if (samePath(&paths, module, &canonical)) {
+            if (module.root < 0) { return -3; }
+            return id;
+        }
+        id = id + 1;
+    }
+    if (depth >= 48 || existing >= 256) { return -3; }
+
+    const input = newBuffer();
+    readSource(&canonical, &mut input);
+    const parsed = newBuffer();
+    if (parseModule(&input, &mut parsed) < 0) { return -2; }
+    const sourceStart = byteLength(sources);
+    const nodeStart = byteLength(arena) / 16;
+    pushI32LE(modules, byteLength(paths));
+    pushI32LE(modules, byteLength(canonical));
+    pushI32LE(modules, 0);
+    pushI32LE(modules, sourceStart);
+    appendRange(&canonical, 0, byteLength(canonical), &mut paths);
+    appendRange(&input, 0, byteLength(input), &mut sources);
+    pushByte(sources, 10); // Separate trailing tokens of adjacent modules.
+
+    const nodeCount = byteLength(parsed) / 16;
+    let index = 0;
+    while (index < nodeCount) {
+        const node = readNode(&parsed, index);
+        appendNode(&mut arena, node.kind, node.start + sourceStart, node.end + sourceStart, node.children);
+        index = index + 1;
+    }
+
+    // Imports are declaration roots, so visit them in declaration order.
+    const declarationIndices = newBuffer();
+    let remaining = readNode(&parsed, nodeCount - 1).children;
+    index = nodeCount - 2;
+    while (remaining > 0) {
+        pushI32LE(declarationIndices, index);
+        let pending = 1;
+        while (pending > 0) {
+            pending = pending - 1 + readNode(&parsed, index).children;
+            index = index - 1;
+        }
+        remaining = remaining - 1;
+    }
+    remaining = byteLength(declarationIndices) / 4;
+    while (remaining > 0) {
+        remaining = remaining - 1;
+        index = readWord(&declarationIndices, remaining * 4);
+        const node = readNode(&parsed, index);
+        if (node.kind == 211) {
+            const literal = readNode(&parsed, index - 1);
+            const childPath = newBuffer();
+            if (!relativePath(&canonical, &input, literal.start + 1, literal.end - 1, &mut childPath)) { return -3; }
+            const target = visit(&childPath, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, depth + 1);
+            if (target < 0) { return target; }
+            pushI32LE(edges, id);
+            pushI32LE(edges, target);
+            pushI32LE(edges, nodeStart + index);
+        }
+    }
+    setI32LE(modules, id * 16 + 8, nodeStart + nodeCount);
+    return id;
+}
+
+export function loadProject(input: &ByteBuffer, sources: &mut ByteBuffer, arena: &mut ByteBuffer,
+                            modules: &mut ByteBuffer, edges: &mut ByteBuffer): i32 {
+    const paths = newBuffer();
+    return visit(&input, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, 0);
+}
