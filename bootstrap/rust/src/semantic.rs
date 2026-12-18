@@ -77,6 +77,8 @@ pub(crate) enum Resolution {
     RuntimePath { buffer: u32, write: bool },
     PushByte(u32),
     PushWord(u32),
+    SetWord(u32),
+    Truncate(u32),
     ByteOrEof(u32),
     BufferByte(u32),
     BufferLen(u32),
@@ -177,6 +179,8 @@ enum Builtin {
     Argument,
     PushByte,
     PushWord,
+    SetWord,
+    Truncate,
     ByteOrEof,
     BufferByte,
     BufferLen,
@@ -191,6 +195,8 @@ impl Builtin {
             (ImportTarget::Filesystem, "writeByte") => Some(Self::WriteByte),
             (ImportTarget::Bytes, "argBytes") => Some(Self::Argument),
             (ImportTarget::Bytes, "newBuffer") => Some(Self::NewBuffer),
+            (ImportTarget::Bytes, "setI32LE") => Some(Self::SetWord),
+            (ImportTarget::Bytes, "truncateBytes") => Some(Self::Truncate),
             (ImportTarget::Bytes, "pushI32LE") => Some(Self::PushWord),
             (ImportTarget::Bytes, "byteOrEof") => Some(Self::ByteOrEof),
             (ImportTarget::Bytes, "pushByte") => Some(Self::PushByte),
@@ -927,11 +933,30 @@ impl Checker<'_> {
                     ))
                 }
             }
+            (Builtin::SetWord, [owner, offset, value]) => {
+                let slot = self.writable_buffer(*owner)?;
+                self.expression(*offset, Some(Type::I32))?;
+                self.expression(*value, Some(Type::I32))?;
+                Ok((Type::Void, Resolution::SetWord(slot)))
+            }
+            (Builtin::Truncate, [owner, length]) => {
+                let slot = self.writable_buffer(*owner)?;
+                self.expression(*length, Some(Type::I32))?;
+                Ok((Type::Void, Resolution::Truncate(slot)))
+            }
             (Builtin::BufferLen, [owner]) => {
                 Ok((Type::I32, Resolution::BufferLen(self.buffer(*owner)?)))
             }
             _ => Err(self.error(id, "wrong argument count for standard library function")),
         }
+    }
+
+    fn writable_buffer(&self, id: NodeId) -> Result<u32, Diagnostic> {
+        let local = self.local(id)?;
+        if !local.ty.writable_buffer() {
+            return Err(self.error(id, "expected a writable byte buffer"));
+        }
+        Ok(local.slot)
     }
 
     fn buffer(&self, id: NodeId) -> Result<u32, Diagnostic> {

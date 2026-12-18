@@ -57,6 +57,8 @@ pub(crate) enum Op {
     },
     PushByte(Register, Register),
     PushWord(Register, Register),
+    SetWord(Register, Register, Register),
+    Truncate(Register, Register),
     ByteOrEof(Register, Register, Register),
     BufferByte(Register, Register, Register),
     BufferLen(Register, Register),
@@ -436,6 +438,18 @@ impl Lower<'_> {
             NodeKind::Cast(child, _) => Op::Cast(dest.unwrap(), self.value(*child)),
             NodeKind::Call(_, args) => {
                 match info.resolution {
+                    Resolution::SetWord(slot) => {
+                        let args = tree.children(args);
+                        let offset = self.value(args[1]);
+                        let value = self.value(args[2]);
+                        self.emit(id, Op::SetWord(slot, offset, value));
+                        return None;
+                    }
+                    Resolution::Truncate(slot) => {
+                        let length = self.value(tree.children(args)[1]);
+                        self.emit(id, Op::Truncate(slot, length));
+                        return None;
+                    }
                     Resolution::PushByte(slot) | Resolution::PushWord(slot) => {
                         let value = self.value(tree.children(args)[1]);
                         let op = if matches!(info.resolution, Resolution::PushWord(_)) {

@@ -12,7 +12,7 @@ export function mainHeader(output: &mut ByteBuffer, registers: i32, instructions
     pushByte(output, 86);
     pushByte(output, 77);
     pushByte(output, 0);
-    pushI32LE(output, 10); // Bytecode version
+    pushI32LE(output, 11); // Bytecode version
     pushI32LE(output, 0); // Entry function index
     pushI32LE(output, 1); // Function count
 

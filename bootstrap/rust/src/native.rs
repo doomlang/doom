@@ -266,6 +266,8 @@ struct BufferRuntime {
     drop: FuncId,
     push: FuncId,
     word: FuncId,
+    set_word: FuncId,
+    truncate: FuncId,
     at: FuncId,
     len: FuncId,
     path: FuncId,
@@ -294,6 +296,8 @@ impl BufferRuntime {
             drop: symbol("doom_m5_drop", &[ptr], None)?,
             push: symbol("doom_m5_push", &[ptr, int], Some(int))?,
             word: symbol("doom_m5_word", &[ptr, int], Some(int))?,
+            set_word: symbol("doom_m5_set_word", &[ptr, int, int], Some(int))?,
+            truncate: symbol("doom_m5_truncate", &[ptr, int], Some(int))?,
             at: symbol("doom_m5_at", &[ptr, int], Some(int))?,
             len: symbol("doom_m5_len", &[ptr], Some(int))?,
             path: symbol("doom_m5_path", &[ptr], Some(ptr))?,
@@ -557,6 +561,22 @@ impl Lower<'_, '_> {
                 let buffer = self.runtime_call(self.buffers.unwrap().argument, &[index]);
                 self.builder.ins().trapz(buffer, IO_TRAP);
                 (dest, buffer)
+            }
+            Op::SetWord(buffer, offset, src) => {
+                let buffer = self.builder.use_var(var(buffer));
+                let offset = self.builder.use_var(var(offset));
+                let value = self.builder.use_var(var(src));
+                let status =
+                    self.runtime_call(self.buffers.unwrap().set_word, &[buffer, offset, value]);
+                self.builder.ins().trapnz(status, IO_TRAP);
+                return false;
+            }
+            Op::Truncate(buffer, length) => {
+                let buffer = self.builder.use_var(var(buffer));
+                let length = self.builder.use_var(var(length));
+                let status = self.runtime_call(self.buffers.unwrap().truncate, &[buffer, length]);
+                self.builder.ins().trapnz(status, IO_TRAP);
+                return false;
             }
             Op::PushByte(buffer, src) | Op::PushWord(buffer, src) => {
                 let buffer = self.builder.use_var(var(buffer));

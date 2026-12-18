@@ -224,6 +224,34 @@ pub fn run_with_args(program: &Program, args: &[OsString]) -> Result<i32, RunErr
             Op::NewBuffer(dest) => {
                 frame.buffers.insert(*dest, Rc::new(Vec::new()));
             }
+            Op::SetWord(buffer, offset, source) => {
+                let Value::I32(offset) = frame.read(*offset) else {
+                    unreachable!()
+                };
+                let Value::I32(value) = frame.read(*source) else {
+                    unreachable!()
+                };
+                let start =
+                    usize::try_from(offset).map_err(|_| trap("buffer word out of bounds"))?;
+                let buffer = Rc::get_mut(frame.buffers.get_mut(buffer).unwrap())
+                    .expect("verified unique owner");
+                buffer
+                    .get_mut(start..start + 4)
+                    .ok_or_else(|| trap("buffer word out of bounds"))?
+                    .copy_from_slice(&value.to_le_bytes());
+            }
+            Op::Truncate(buffer, length) => {
+                let Value::I32(length) = frame.read(*length) else {
+                    unreachable!()
+                };
+                let buffer = Rc::get_mut(frame.buffers.get_mut(buffer).unwrap())
+                    .expect("verified unique owner");
+                let length = usize::try_from(length)
+                    .ok()
+                    .filter(|&length| length <= buffer.len())
+                    .ok_or_else(|| trap("invalid buffer truncation length"))?;
+                buffer.truncate(length);
+            }
             Op::PushByte(buffer, src) | Op::PushWord(buffer, src) => {
                 let Value::I32(value) = frame.read(*src) else {
                     unreachable!()

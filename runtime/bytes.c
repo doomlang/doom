@@ -127,3 +127,21 @@ int32_t doom_m5_word(struct doom_buffer *buffer, int32_t value) {
     buffer->data[buffer->length] = 0;
     return 0;
 }
+
+int32_t doom_m5_set_word(struct doom_buffer *buffer, int32_t offset, int32_t value) {
+    if (offset < 0 || (size_t)offset > buffer->length ||
+        buffer->length - (size_t)offset < 4) return -1;
+    uint32_t bits = (uint32_t)value;
+    for (unsigned i = 0; i < 4; ++i) {
+        buffer->data[(size_t)offset + i] = (unsigned char)(bits & 255);
+        bits >>= 8;
+    }
+    return 0;
+}
+
+int32_t doom_m5_truncate(struct doom_buffer *buffer, int32_t length) {
+    if (length < 0 || (size_t)length > buffer->length) return -1;
+    buffer->length = (size_t)length;
+    if (buffer->data) buffer->data[buffer->length] = 0;
+    return 0;
+}
