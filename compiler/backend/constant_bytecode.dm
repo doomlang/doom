@@ -1,13 +1,13 @@
 import { ConstantProgram } from "../semantic/constant.dm";
 import { pushByte, pushI32LE } from "std/bytes";
 
-function span(output: &mut ByteBuffer, start: i32, end: i32): void {
+export function span(output: &mut ByteBuffer, start: i32, end: i32): void {
     pushI32LE(output, 0);
     pushI32LE(output, start);
     pushI32LE(output, end);
 }
 
-export function encodeConstant(program: ConstantProgram, output: &mut ByteBuffer): void {
+export function mainHeader(output: &mut ByteBuffer, registers: i32, instructions: i32): void {
     pushByte(output, 68);
     pushByte(output, 86);
     pushByte(output, 77);
@@ -24,10 +24,17 @@ export function encodeConstant(program: ConstantProgram, output: &mut ByteBuffer
     pushI32LE(output, 0); // Parameter count
     pushI32LE(output, 1); // One i32 result
     pushByte(output, 2);
-    pushI32LE(output, 1); // One i32 register
-    pushByte(output, 2);
-    pushI32LE(output, 2); // Load constant, then return it
+    pushI32LE(output, registers);
+    let count = 0;
+    while (count < registers) {
+        pushByte(output, 2); // i32 register
+        count = count + 1;
+    }
+    pushI32LE(output, instructions);
+}
 
+export function encodeConstant(program: ConstantProgram, output: &mut ByteBuffer): void {
+    mainHeader(&mut output, 1, 2);
     span(&mut output, program.expressionStart, program.expressionEnd);
     pushByte(output, 0);
     pushI32LE(output, 0);

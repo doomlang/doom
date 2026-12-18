@@ -14,7 +14,7 @@ export struct SyntaxNode {
     children: i32;
 }
 
-function readWord(arena: &ByteBuffer, offset: i32): i32 {
+export function readWord(arena: &ByteBuffer, offset: i32): i32 {
     // All four fields in an in-memory syntax record are nonnegative i32s.
     return byteAt(arena, offset) + byteAt(arena, offset + 1) * 256
         + byteAt(arena, offset + 2) * 65536 + byteAt(arena, offset + 3) * 16777216;

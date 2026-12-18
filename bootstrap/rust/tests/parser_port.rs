@@ -175,7 +175,7 @@ fn doom_parser_emits_a_flat_tree_in_pratt_order() {
 }
 
 #[test]
-fn doom_written_compiler_emits_executable_bytecode_for_constant_programs() {
+fn doom_written_compiler_emits_executable_bytecode_for_scalar_programs() {
     use doom_bootstrap::{bytecode, ir, semantic, vm};
 
     let compiler = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../compiler/emit.dm");
@@ -214,22 +214,23 @@ fn doom_written_compiler_emits_executable_bytecode_for_constant_programs() {
         None
     };
 
-    for (index, expression) in [
-        "55",
-        "2 + 3 * (4 + 5)",
-        "36 / 4 - 20 % 3",
-        "-(2147483648)",
-        "(-7 as i32) * 3",
+    for (index, body) in [
+        "return 55;",
+        "return 2 + 3 * (4 + 5);",
+        "return 36 / 4 - 20 % 3;",
+        "return -(2147483648);",
+        "return (-7 as i32) * 3;",
+        "let x: i32 = 1; const left = x + (x = 2); return 10 * left + x;",
+        "let x = 33; let y = 9; x = y = x + y; return x;",
+        "const x = -2147483648; return x;",
+        "let x = 0; return 1 / x;",
+        "let x = 2147483647; return x + 1;",
     ]
     .into_iter()
     .enumerate()
     {
         let artifact = directory.join(format!("compiled-{index}.dvm"));
-        std::fs::write(
-            &source,
-            format!("function main(): i32 {{ return {expression}; }}"),
-        )
-        .unwrap();
+        std::fs::write(&source, format!("function main(): i32 {{ {body} }}")).unwrap();
         let emit = Command::new(cli)
             .arg("run")
             .arg(&compiler_artifact)
@@ -238,7 +239,7 @@ fn doom_written_compiler_emits_executable_bytecode_for_constant_programs() {
             .arg(&artifact)
             .output()
             .unwrap();
-        assert!(emit.status.success(), "{expression}: {emit:?}");
+        assert!(emit.status.success(), "{body}: {emit:?}");
         let mut sources = Sources::default();
         let source = sources.load(&source).unwrap();
         let reference = ir::lower(&semantic::check(source).unwrap());
@@ -250,11 +251,17 @@ fn doom_written_compiler_emits_executable_bytecode_for_constant_programs() {
                 .arg(&native_artifact)
                 .output()
                 .unwrap();
-            assert!(emit.status.success(), "{expression}: {emit:?}");
+            assert!(emit.status.success(), "{body}: {emit:?}");
             assert_eq!(std::fs::read(native_artifact).unwrap(), bytes);
         }
         let compiled = bytecode::decode(&bytes).unwrap();
-        assert_eq!(vm::run(&compiled).unwrap(), vm::run(&reference).unwrap());
+        match (vm::run(&compiled), vm::run(&reference)) {
+            (Ok(actual), Ok(expected)) => assert_eq!(actual, expected, "{body}"),
+            (Err(vm::RunError::Trap(actual)), Err(vm::RunError::Trap(expected))) => {
+                assert_eq!(actual.message, expected.message, "{body}");
+            }
+            (actual, expected) => panic!("{body}: {actual:?} vs {expected:?}"),
+        }
     }
 
     for (text, status) in [
@@ -263,6 +270,13 @@ fn doom_written_compiler_emits_executable_bytecode_for_constant_programs() {
         ("function main(): i32 { return 1 / 0; }", 3),
         ("function main(): i32 { return call(); }", 3),
         ("export function main(): i32 { return 1; }", 3),
+        ("function main(): i32 { const x = 1; x = 2; return x; }", 3),
+        ("function main(): i32 { let x = 1; return noSuchLocal; }", 3),
+        (
+            "function main(): i32 { let x = 1; const x = 2; return x; }",
+            3,
+        ),
+        ("function main(): i32 { let x: i64 = 1; return 0; }", 3),
         ("function main(): i32 { return 1 }", 2),
     ] {
         let artifact = directory.join("invalid.dvm");

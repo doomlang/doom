@@ -3,6 +3,7 @@ import { openWrite, writeByte } from "std/fs";
 import { parseModule } from "./frontend/parser.dm";
 import { readSource } from "./frontend/source.dm";
 import { analyzeConstant } from "./semantic/constant.dm";
+import { encodeLocals } from "./backend/locals.dm";
 import { encodeConstant } from "./backend/constant_bytecode.dm";
 
 function main(): i32 {
@@ -13,9 +14,12 @@ function main(): i32 {
     const arena = newBuffer();
     if (parseModule(&source, &mut arena) < 0) { return 2; }
     const program = analyzeConstant(&source, &arena);
-    if (!program.valid) { return 3; }
     const artifact = newBuffer();
-    encodeConstant(program, &mut artifact);
+    if (program.valid) {
+        encodeConstant(program, &mut artifact);
+    } else if (!encodeLocals(&source, &arena, &mut artifact)) {
+        return 3;
+    }
     const file = openWrite(output);
     let offset = 0;
     const length = byteLength(artifact);

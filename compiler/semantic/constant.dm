@@ -11,7 +11,7 @@ export struct ConstantProgram {
     returnEnd: i32;
 }
 
-struct Fold {
+export struct Fold {
     valid: bool;
     value: i64;
     previous: i32;
@@ -33,7 +33,7 @@ function folded(value: i64, previous: i32): Fold {
     return Fold { valid: true, value: value, previous: previous };
 }
 
-function i32Type(source: &ByteBuffer, start: i32, end: i32): bool {
+export function i32Type(source: &ByteBuffer, start: i32, end: i32): bool {
     return end - start == 3 && byteAt(source, start) == 105
         && byteAt(source, start + 1) == 51 && byteAt(source, start + 2) == 50;
 }
@@ -55,7 +55,7 @@ function decimal(source: &ByteBuffer, node: SyntaxNode, previous: i32, limit: i6
     return Fold { valid: true, value: value, previous: previous };
 }
 
-function fold(source: &ByteBuffer, arena: &ByteBuffer, index: i32, depth: i32, largeLiteral: bool): Fold {
+export function fold(source: &ByteBuffer, arena: &ByteBuffer, index: i32, depth: i32, largeLiteral: bool): Fold {
     if (index < 0 || depth >= 64) { return badFold(); }
     const node = readNode(&arena, index);
     if (node.kind == 2) {
@@ -91,25 +91,32 @@ function fold(source: &ByteBuffer, arena: &ByteBuffer, index: i32, depth: i32, l
     return folded(left.value % right.value, left.previous);
 }
 
-export function analyzeConstant(source: &ByteBuffer, arena: &ByteBuffer): ConstantProgram {
+export function entryBlock(source: &ByteBuffer, arena: &ByteBuffer): i32 {
     const nodes = byteLength(arena) / 16;
-    if (nodes < 6) { return invalidProgram(); }
+    if (nodes < 4) { return -1; }
     const root = readNode(&arena, nodes - 1);
     const entry = readNode(&arena, nodes - 2);
     const body = readNode(&arena, nodes - 3);
-    const returned = readNode(&arena, nodes - 4);
-    if (root.kind != 300 || root.children != 1 || entry.kind != 201 || entry.children != 2
-        || body.kind != 302 || body.children != 1 || returned.kind != 202 || returned.children != 1) {
-        return invalidProgram();
+    if (root.kind != 300 || root.children != 1 || entry.kind != 201 || entry.children != 2 || body.kind != 302) {
+        return -1;
     }
     const keyword = nextToken(&source, entry.start);
-    if (keyword.kind != 201 || !mainName(&source, nextToken(&source, keyword.end))) {
+    if (keyword.kind != 201 || !mainName(&source, nextToken(&source, keyword.end))) { return -1; }
+    const result = readNode(&arena, 0);
+    if (result.kind != 301 || !i32Type(&source, result.start, result.end)) { return -1; }
+    return nodes - 3;
+}
+
+export function analyzeConstant(source: &ByteBuffer, arena: &ByteBuffer): ConstantProgram {
+    const bodyIndex = entryBlock(&source, &arena);
+    if (bodyIndex < 3) { return invalidProgram(); }
+    const body = readNode(&arena, bodyIndex);
+    const returned = readNode(&arena, bodyIndex - 1);
+    if (body.children != 1 || returned.kind != 202 || returned.children != 1) {
         return invalidProgram();
     }
-    const result = readNode(&arena, 0);
-    if (result.kind != 301 || !i32Type(&source, result.start, result.end)) { return invalidProgram(); }
-    const expression = readNode(&arena, nodes - 5);
-    const value = fold(&source, &arena, nodes - 5, 0, false);
+    const expression = readNode(&arena, bodyIndex - 2);
+    const value = fold(&source, &arena, bodyIndex - 2, 0, false);
     if (!value.valid || value.previous != 0) { return invalidProgram(); }
     return ConstantProgram {
         valid: true, value: value.value as i32, expressionStart: expression.start,
