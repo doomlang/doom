@@ -144,6 +144,7 @@ pub fn lower(checked: &Checked) -> Program {
         .map(|function| {
             let mut lower = Lower {
                 checked,
+                checked_function: function,
                 loops: Vec::new(),
                 function: Function {
                     name: function.name.clone(),
@@ -195,6 +196,7 @@ struct Loop {
 
 struct Lower<'a> {
     checked: &'a Checked,
+    checked_function: &'a crate::semantic::Function,
     function: Function,
     loops: Vec<Loop>,
 }
@@ -258,12 +260,12 @@ impl Lower<'_> {
                 self.close_files(id);
             }
             NodeKind::Binding { init, .. } => {
-                let info = self.checked.info[id.0 as usize];
+                let info = self.checked_function.info[&id];
                 let Resolution::Local(slot) = info.resolution else {
                     unreachable!()
                 };
                 if info.ty.owned() {
-                    let op = match self.checked.info[init.0 as usize].resolution {
+                    let op = match self.checked_function.info[&init].resolution {
                         Resolution::OpenFile { path, write } => Op::OpenFile {
                             dest: slot,
                             path: self.checked.literals[path as usize].clone(),
@@ -366,7 +368,7 @@ impl Lower<'_> {
     }
 
     fn close_files(&mut self, id: NodeId) {
-        if let Some(slots) = self.checked.drops.get(&id) {
+        if let Some(slots) = self.checked_function.drops.get(&id) {
             for &slot in slots {
                 self.emit(id, Op::DropOwner(slot));
             }
@@ -378,7 +380,7 @@ impl Lower<'_> {
     }
 
     fn expression(&mut self, id: NodeId) -> Option<Register> {
-        let info = self.checked.info[id.0 as usize];
+        let info = self.checked_function.info[&id];
         if let Resolution::Integer(value) = info.resolution {
             let dest = self.register(info.ty);
             let value = match info.ty {
@@ -405,7 +407,7 @@ impl Lower<'_> {
                     let NodeKind::FieldInit { value, .. } = tree.node(field).kind else {
                         unreachable!()
                     };
-                    let Resolution::Field(offset) = self.checked.info[field.0 as usize].resolution
+                    let Resolution::Field(offset) = self.checked_function.info[&field].resolution
                     else {
                         unreachable!()
                     };
@@ -531,7 +533,7 @@ impl Lower<'_> {
                     .children(args)
                     .iter()
                     .flat_map(|&arg| {
-                        let info = self.checked.info[arg.0 as usize];
+                        let info = self.checked_function.info[&arg];
                         let start = if info.ty.borrowed_buffer() {
                             let Resolution::Local(slot) = info.resolution else {
                                 unreachable!()

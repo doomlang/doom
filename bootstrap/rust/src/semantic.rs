@@ -7,7 +7,7 @@ use crate::{
     syntax::{Abi, BindingType, NodeId, NodeKind, Tree},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Type {
     I32,
     I64,
@@ -103,6 +103,8 @@ pub struct Function {
     pub params: Vec<Type>,
     pub result: Type,
     pub(crate) locals: Vec<Type>,
+    pub(crate) info: HashMap<NodeId, Info>,
+    pub(crate) drops: HashMap<NodeId, Vec<u32>>,
 }
 
 #[derive(Debug)]
@@ -141,12 +143,10 @@ impl TypeTable<'_> {
 #[derive(Debug)]
 pub struct Checked {
     pub(crate) tree: Tree,
-    pub(crate) info: Vec<Info>,
     pub functions: Vec<Function>,
     pub(crate) entry: Option<u32>,
     pub(crate) structs: Vec<StructDef>,
     pub(crate) literals: Vec<String>,
-    pub(crate) drops: HashMap<NodeId, Vec<u32>>,
 }
 
 pub fn check(source: &Source) -> Result<Checked, Vec<Diagnostic>> {
@@ -215,6 +215,45 @@ impl Builtin {
             _ => None,
         }
     }
+}
+
+enum Declaration<'s> {
+    Concrete(u32),
+    Generic(Generic<'s>),
+}
+
+struct Generic<'s> {
+    name: &'s str,
+    parameter: &'s str,
+    node: NodeId,
+    body: Option<NodeId>,
+    is_unsafe: bool,
+    params: Vec<Option<Type>>,
+    result: Option<Type>,
+}
+
+type Substitution<'s> = Option<(&'s str, Type)>;
+
+#[derive(Default)]
+struct Specializations<'s> {
+    functions: Vec<Function>,
+    plans: Vec<(NodeId, Substitution<'s>)>,
+    cache: HashMap<(u32, Type), u32>,
+}
+
+impl<'s> Specializations<'s> {
+    fn push(&mut self, function: Function, node: NodeId, substitution: Substitution<'s>) -> u32 {
+        let index = self.functions.len() as u32;
+        self.functions.push(function);
+        self.plans.push((node, substitution));
+        index
+    }
+}
+
+fn substitute(source: &Source, span: Span, value: Substitution<'_>) -> Option<Type> {
+    value
+        .filter(|(name, _)| source.slice(span) == Some(*name))
+        .map(|(_, ty)| ty)
 }
 
 pub(crate) fn analyze<'s>(
@@ -301,7 +340,8 @@ pub(crate) fn analyze<'s>(
     let mut names = HashMap::<FileId, HashMap<&str, u32>>::new();
     let mut exports = HashMap::new();
     let mut c_symbols = HashMap::<&str, (usize, bool)>::new();
-    let mut functions: Vec<Function> = Vec::new();
+    let mut declarations = Vec::new();
+    let mut specializations = Specializations::default();
     for &id in tree.functions() {
         let NodeKind::Function {
             name,
@@ -317,17 +357,71 @@ pub(crate) fn analyze<'s>(
         };
         let source = source_for(name.file);
         let spelling = source.slice(*name).unwrap();
-        let index = functions.len();
+        let declaration = declarations.len() as u32;
+        let index = specializations.functions.len();
         if names
             .entry(name.file)
             .or_default()
-            .insert(spelling, index as u32)
+            .insert(spelling, declaration)
             .is_some()
         {
             return Err(Diagnostic::new(
                 *name,
                 format!("duplicate function '{spelling}'"),
             ));
+        }
+        if *exported {
+            exports.insert((name.file, spelling), declaration);
+        }
+        if let Some(&parameter) = tree.generic_parameters.get(&id) {
+            let parameter_name = source.slice(parameter).unwrap();
+            if *abi != Abi::Doom || (name.file == root && spelling == "main") {
+                return Err(Diagnostic::new(
+                    parameter,
+                    "generic functions require the DOOM ABI and cannot be the entry point",
+                ));
+            }
+            if types.read(source, parameter).is_ok() || parameter_name == "ByteBuffer" {
+                return Err(Diagnostic::new(
+                    parameter,
+                    "type parameter shadows an existing type",
+                ));
+            }
+            let params = tree
+                .children(params)
+                .iter()
+                .map(|&param| {
+                    let NodeKind::Parameter { ty, borrowed, .. } = tree.node(param).kind else {
+                        unreachable!()
+                    };
+                    if borrowed {
+                        return Err(Diagnostic::new(
+                            ty,
+                            "generic functions require copyable parameters",
+                        ));
+                    }
+                    if source.slice(ty) == Some(parameter_name) {
+                        Ok(None)
+                    } else {
+                        types.value(source, ty).map(Some)
+                    }
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let result = if source.slice(*result) == Some(parameter_name) {
+                None
+            } else {
+                Some(types.read(source, *result)?)
+            };
+            declarations.push(Declaration::Generic(Generic {
+                name: spelling,
+                parameter: parameter_name,
+                node: id,
+                body: *body,
+                is_unsafe: *is_unsafe,
+                params,
+                result,
+            }));
+            continue;
         }
         let params = tree
             .children(params)
@@ -383,7 +477,8 @@ pub(crate) fn analyze<'s>(
             let (first, defined) = c_symbols.entry(spelling).or_insert((index, false));
             if (*defined && definition)
                 || (*first != index
-                    && (functions[*first].params != params || functions[*first].result != result))
+                    && (specializations.functions[*first].params != params
+                        || specializations.functions[*first].result != result))
             {
                 return Err(Diagnostic::new(
                     *name,
@@ -392,24 +487,31 @@ pub(crate) fn analyze<'s>(
             }
             *defined |= definition;
         }
-        if *exported {
-            exports.insert((name.file, spelling), index as u32);
-        }
-        functions.push(Function {
-            body: *body,
-            abi: *abi,
-            is_unsafe: *is_unsafe,
-            name: spelling.into(),
-            params,
-            result,
-            locals: Vec::new(),
-        });
+        let concrete = specializations.push(
+            Function {
+                body: *body,
+                abi: *abi,
+                is_unsafe: *is_unsafe,
+                name: spelling.into(),
+                params,
+                result,
+                locals: Vec::new(),
+                info: HashMap::new(),
+                drops: HashMap::new(),
+            },
+            id,
+            None,
+        );
+        declarations.push(Declaration::Concrete(concrete));
     }
 
     let entry = names
         .get(&root)
         .and_then(|scope| scope.get("main"))
-        .copied();
+        .map(|&id| match declarations[id as usize] {
+            Declaration::Concrete(index) => index,
+            Declaration::Generic(_) => unreachable!(),
+        });
     let mut filesystem = HashMap::<FileId, HashMap<&str, Builtin>>::new();
     for import in imports {
         let source = source_for(import.from);
@@ -441,21 +543,19 @@ pub(crate) fn analyze<'s>(
     }
 
     let mut literals = Vec::new();
-    let mut drops = HashMap::new();
-    let mut info = vec![
-        Info {
-            ty: Type::Void,
-            resolution: Resolution::Unused
-        };
-        tree.nodes.len()
-    ];
-    for (index, &id) in tree.functions().iter().enumerate() {
+    let mut index = 0;
+    while let Some(&(id, substitution)) = specializations.plans.get(index) {
+        let mut info = HashMap::new();
+        let mut drops = HashMap::new();
         let NodeKind::Function { params, body, .. } = &tree.node(id).kind else {
             unreachable!()
         };
         let file = tree.node(id).span.file;
         let source = source_for(file);
-        let function = &functions[index];
+        let function = &specializations.functions[index];
+        let parameter_types = function.params.clone();
+        let result = function.result;
+        let is_unsafe = function.is_unsafe;
         let mut checker = Checker {
             source,
             types: &types,
@@ -468,13 +568,15 @@ pub(crate) fn analyze<'s>(
             tree: &tree,
             info: &mut info,
             names: &names[&file],
-            functions: &functions,
+            declarations: &declarations,
+            specializations: &mut specializations,
+            substitution,
             scopes: vec![HashMap::new()],
             locals: Vec::new(),
-            result: function.result,
-            is_unsafe: function.is_unsafe,
+            result,
+            is_unsafe,
         };
-        for (&param, &ty) in tree.children(params).iter().zip(&function.params) {
+        for (&param, &ty) in tree.children(params).iter().zip(&parameter_types) {
             let NodeKind::Parameter { name, .. } = tree.node(param).kind else {
                 unreachable!()
             };
@@ -489,16 +591,19 @@ pub(crate) fn analyze<'s>(
                 "function can reach its end without returning a value",
             ));
         }
-        functions[index].locals = checker.locals;
+        let locals = checker.locals;
+        let function = &mut specializations.functions[index];
+        function.locals = locals;
+        function.info = info;
+        function.drops = drops;
+        index += 1;
     }
     Ok(Checked {
         tree,
-        info,
-        functions,
+        functions: specializations.functions,
         entry,
         structs: types.structs,
         literals,
-        drops,
     })
 }
 
@@ -543,7 +648,7 @@ struct Local {
     mutable: bool,
 }
 
-struct Checker<'a> {
+struct Checker<'a, 's> {
     source: &'a Source,
     types: &'a TypeTable<'a>,
     builtins: Option<&'a HashMap<&'a str, Builtin>>,
@@ -553,16 +658,18 @@ struct Checker<'a> {
     moved: HashSet<u32>,
     loop_scopes: Vec<usize>,
     tree: &'a Tree,
-    info: &'a mut [Info],
+    info: &'a mut HashMap<NodeId, Info>,
     names: &'a HashMap<&'a str, u32>,
-    functions: &'a [Function],
+    declarations: &'a [Declaration<'s>],
+    specializations: &'a mut Specializations<'s>,
+    substitution: Substitution<'s>,
     scopes: Vec<HashMap<&'a str, Local>>,
     locals: Vec<Type>,
     result: Type,
     is_unsafe: bool,
 }
 
-impl Checker<'_> {
+impl Checker<'_, '_> {
     fn bind(&mut self, span: Span, ty: Type, mutable: bool) -> Result<Local, Diagnostic> {
         let name = self.source.slice(span).unwrap();
         let scope = self.scopes.last_mut().unwrap();
@@ -658,7 +765,7 @@ impl Checker<'_> {
     }
 
     fn record(&mut self, id: NodeId, ty: Type, resolution: Resolution) {
-        self.info[id.0 as usize] = Info { ty, resolution };
+        self.info.insert(id, Info { ty, resolution });
     }
 
     fn block(&mut self, id: NodeId) -> Result<bool, Diagnostic> {
@@ -715,7 +822,13 @@ impl Checker<'_> {
                     return Ok(false);
                 }
                 let expected = match ty {
-                    Some(BindingType::Named(span)) => Some(self.types.value(self.source, *span)?),
+                    Some(BindingType::Named(span)) => Some(
+                        if let Some(ty) = substitute(self.source, *span, self.substitution) {
+                            ty
+                        } else {
+                            self.types.value(self.source, *span)?
+                        },
+                    ),
                     _ => None,
                 };
                 let moving = if matches!(self.tree.node(*init).kind, NodeKind::Name) {
@@ -817,9 +930,7 @@ impl Checker<'_> {
                 .map(|local| local.ty),
             NodeKind::Boolean(_) | NodeKind::Unary(Bang, _) => Some(Type::Bool),
             NodeKind::Unary(Minus, child) => self.hint(child),
-            NodeKind::Cast(_, span) | NodeKind::Construct(span, _) => {
-                self.types.read(self.source, span).ok()
-            }
+            NodeKind::Cast(_, span) | NodeKind::Construct(span, _) => self.read_type(span).ok(),
             NodeKind::Index(_, _) => Some(Type::I32),
             NodeKind::Member(base, name) => {
                 let base = self.hint(base)?;
@@ -836,10 +947,18 @@ impl Checker<'_> {
             }
             NodeKind::Binary(Equal, lhs, _) => self.hint(lhs),
             NodeKind::Binary(_, _, _) => Some(Type::Bool),
-            NodeKind::Call(callee, _) => self
-                .function_id(callee)
-                .ok()
-                .map(|id| self.functions[id as usize].result),
+            NodeKind::Call(callee, _) => {
+                let declaration = self.function_id(callee).ok()?;
+                match &self.declarations[declaration as usize] {
+                    Declaration::Concrete(index) => {
+                        Some(self.specializations.functions[*index as usize].result)
+                    }
+                    Declaration::Generic(generic) => {
+                        let argument = self.tree.type_arguments.get(&id)?;
+                        generic.result.or_else(|| self.read_type(*argument).ok())
+                    }
+                }
+            }
             _ => None,
         }
     }
@@ -1014,6 +1133,65 @@ impl Checker<'_> {
         Ok(local.slot)
     }
 
+    fn read_type(&self, span: Span) -> Result<Type, Diagnostic> {
+        substitute(self.source, span, self.substitution)
+            .map_or_else(|| self.types.read(self.source, span), Ok)
+    }
+
+    fn resolve_call(&mut self, id: NodeId, declaration: u32) -> Result<u32, Diagnostic> {
+        let argument = self.tree.type_arguments.get(&id).copied();
+        match &self.declarations[declaration as usize] {
+            Declaration::Concrete(index) if argument.is_none() => Ok(*index),
+            Declaration::Concrete(_) => {
+                Err(self.error(id, "function does not accept a type argument"))
+            }
+            Declaration::Generic(generic) => {
+                let argument = argument.ok_or_else(|| {
+                    self.error(id, "generic call requires an explicit type argument")
+                })?;
+                let ty = self.read_type(argument)?;
+                if !matches!(ty, Type::I32 | Type::I64 | Type::Bool | Type::Struct(_)) {
+                    return Err(Diagnostic::new(
+                        argument,
+                        "type argument must be a copyable scalar or struct",
+                    ));
+                }
+                if let Some(&index) = self.specializations.cache.get(&(declaration, ty)) {
+                    return Ok(index);
+                }
+                if self.specializations.cache.len() >= 1024 {
+                    return Err(self.error(id, "generic specialization limit exceeded"));
+                }
+                let suffix = match ty {
+                    Type::Struct(index) => format!("struct{index}"),
+                    _ => ty.to_string(),
+                };
+                let params = generic
+                    .params
+                    .iter()
+                    .map(|param| param.unwrap_or(ty))
+                    .collect();
+                let index = self.specializations.push(
+                    Function {
+                        body: generic.body,
+                        abi: Abi::Doom,
+                        is_unsafe: generic.is_unsafe,
+                        name: format!("{}__{}", generic.name, suffix),
+                        params,
+                        result: generic.result.unwrap_or(ty),
+                        locals: Vec::new(),
+                        info: HashMap::new(),
+                        drops: HashMap::new(),
+                    },
+                    generic.node,
+                    Some((generic.parameter, ty)),
+                );
+                self.specializations.cache.insert((declaration, ty), index);
+                Ok(index)
+            }
+        }
+    }
+
     fn function_id(&self, id: NodeId) -> Result<u32, Diagnostic> {
         let node = self.tree.node(id);
         if !matches!(node.kind, NodeKind::Name) {
@@ -1123,7 +1301,7 @@ impl Checker<'_> {
                 Resolution::Unused,
             ),
             NodeKind::Construct(name, fields) => {
-                let ty = self.types.read(self.source, *name)?;
+                let ty = self.read_type(*name)?;
                 let Type::Struct(index) = ty else {
                     return Err(self.error(id, "expected a struct type"));
                 };
@@ -1165,7 +1343,7 @@ impl Checker<'_> {
                 }
             }
             NodeKind::Cast(child, target) => {
-                let ty = self.types.read(self.source, *target)?;
+                let ty = self.read_type(*target)?;
                 let from = self.expression(*child, None)?;
                 if !from.integer() || !ty.integer() {
                     return Err(self.error(id, "only signed integer casts are supported"));
@@ -1174,11 +1352,15 @@ impl Checker<'_> {
             }
             NodeKind::Call(callee, args) if self.builtin(*callee).is_some() => {
                 let builtin = self.builtin(*callee).unwrap();
+                if self.tree.type_arguments.contains_key(&id) {
+                    return Err(self.error(id, "intrinsics do not accept explicit type arguments"));
+                }
                 self.builtin_call(id, builtin, self.tree.children(args))?
             }
             NodeKind::Call(callee, args) => {
-                let index = self.function_id(*callee)?;
-                let function = &self.functions[index as usize];
+                let declaration = self.function_id(*callee)?;
+                let index = self.resolve_call(id, declaration)?;
+                let function = &self.specializations.functions[index as usize];
                 if function.is_unsafe && !self.is_unsafe {
                     return Err(self.error(
                         id,
@@ -1199,8 +1381,10 @@ impl Checker<'_> {
                         ),
                     ));
                 }
+                let result = function.result;
+                let params = function.params.clone();
                 let mut borrows = HashMap::new();
-                for (&arg, &param) in args.iter().zip(&function.params) {
+                for (&arg, &param) in args.iter().zip(&params) {
                     if param.borrowed_buffer() {
                         let NodeKind::Borrow { target, exclusive } = self.tree.node(arg).kind
                         else {
@@ -1230,7 +1414,7 @@ impl Checker<'_> {
                         self.expression(arg, Some(param))?;
                     }
                 }
-                (function.result, Resolution::Function(index))
+                (result, Resolution::Function(index))
             }
             _ => unreachable!(),
         };

@@ -1,4 +1,4 @@
-use std::ops::Range;
+use std::{collections::HashMap, ops::Range};
 
 use crate::{lexer::Kind, source::Span};
 
@@ -100,6 +100,8 @@ pub struct Tree {
     pub(crate) children: Vec<NodeId>,
     pub(crate) functions: Vec<NodeId>,
     pub(crate) structs: Vec<NodeId>,
+    pub(crate) generic_parameters: HashMap<NodeId, Span>,
+    pub(crate) type_arguments: HashMap<NodeId, Span>,
     pub(crate) imports: Vec<ImportDecl>,
 }
 

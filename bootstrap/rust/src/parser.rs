@@ -214,6 +214,13 @@ impl Parser<'_> {
     fn function(&mut self, start: Span, abi: Abi, is_unsafe: bool, exported: bool) -> ResultNode {
         self.expect(Function, "'function'")?;
         let name = self.expect(Ident, "function name")?;
+        let generic = if self.take(Less).is_some() {
+            let parameter = self.expect(Ident, "type parameter")?;
+            self.expect(Greater, "'>' after type parameter")?;
+            Some(parameter)
+        } else {
+            None
+        };
         self.expect(OpenParen, "'('")?;
         let mut params = Vec::new();
         if self.current().kind != CloseParen {
@@ -247,7 +254,7 @@ impl Parser<'_> {
             (Some(body), self.tree.node(body).span)
         };
         let params = self.tree.list(params);
-        Ok(self.tree.push(
+        let id = self.tree.push(
             start.through(end),
             NodeKind::Function {
                 name,
@@ -258,7 +265,11 @@ impl Parser<'_> {
                 is_unsafe,
                 exported,
             },
-        ))
+        );
+        if let Some(parameter) = generic {
+            self.tree.generic_parameters.insert(id, parameter);
+        }
+        Ok(id)
     }
 
     fn block(&mut self, depth: u16) -> ResultNode {
@@ -439,7 +450,21 @@ impl Parser<'_> {
             _ => return Err(self.error("expected expression")),
         };
         loop {
-            let op = self.current().kind;
+            let generic_call = matches!(self.tree.node(lhs).kind, NodeKind::Name)
+                && self
+                    .tokens
+                    .get(self.cursor..self.cursor + 4)
+                    .is_some_and(|tokens| {
+                        tokens
+                            .iter()
+                            .map(|token| token.kind)
+                            .eq([Less, Ident, Greater, OpenParen])
+                    });
+            let op = if generic_call {
+                OpenParen
+            } else {
+                self.current().kind
+            };
             let (left, right) = match op {
                 Equal => (1, 1),
                 OrOr => (2, 3),
@@ -455,6 +480,13 @@ impl Parser<'_> {
             if left < min {
                 break;
             }
+            let type_argument = if generic_call {
+                let span = self.tokens[self.cursor + 1].span;
+                self.cursor += 3;
+                Some(span)
+            } else {
+                None
+            };
             self.bump();
             let (end, kind) = match op {
                 OpenBracket => {
@@ -495,6 +527,9 @@ impl Parser<'_> {
             height += 1;
             self.depth(height)?;
             lhs = self.tree.push(start.span.through(end), kind);
+            if let Some(argument) = type_argument {
+                self.tree.type_arguments.insert(lhs, argument);
+            }
         }
         Ok((lhs, height))
     }
