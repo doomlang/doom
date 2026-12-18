@@ -133,3 +133,28 @@ instructions](compiler/README.md) for the build and comparison commands.
 The DOOM-written compiler has its own `check`, `emit`, `--help`, and
 `--version` commands. The Rust bootstrap provides the reference frontend,
 native backends, and VM.
+
+
+## Generics and SIMD
+
+The Rust compiler specializes explicit generic calls for scalars and
+copyable structs.
+
+```typescript
+function identity<T>(value: T): T {
+    return value;
+}
+
+function main(): i32 {
+    return identity<i32>(42);
+}
+```
+
+The `std/simd` module supplies four-lane `i32x4` values with wrapping
+addition, bitwise operations, and checked lane extraction. The
+[SIMD example](examples/simd.dm) returns 42 on the VM and both native
+backends. The DOOM-written compiler can also emit its bytecode.
+
+Release builds apply [block-local SSA optimization](docs/adr/0009-block-local-ssa.md)
+before native lowering. The [generics and SIMD ADR](docs/adr/0010-generics-and-simd.md)
+records the supported subset and ABI.

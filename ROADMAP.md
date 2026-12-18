@@ -1,6 +1,6 @@
 # DOOM roadmap
 
-**31 of 54 tracked checkpoints complete (57%). M6 is 5 of 8 complete (63%).**
+**34 of 54 tracked checkpoints complete (63%). M6 is 8 of 8 complete (100%) within the initial scope.**
 
 Percentages count the checkpoints listed here equally and are rounded to the
 nearest whole percent. A checkpoint counts after implementation and validation
@@ -16,7 +16,7 @@ Milestone scope follows the
 | M3 Native and C ABI | 4/4 (100%) | Cranelift objects, host executables, bidirectional scalar C ABI, VM/native parity tests | |
 | M4 Systems and core library | 4/6 (67%) | Scalar structs, read-only local slices, scoped ownership, byte file I/O | General allocator APIs, broader core library |
 | M5 Initial self-hosting | 4/4 (100%) | Compile own sources, stage 1 builds stage 2, stage 2 reproduces stage 3, fixture parity | Further feature parity and native emission are ongoing compiler-port work |
-| M6 Optimized native | 5/8 (63%) | LLVM release backend, optimized LLVM SSA inspection, ThinLTO on macOS, backend semantic parity tests, reproducible bootstrap benchmark | DOOM-owned SSA passes, generics, language-level SIMD |
+| M6 Optimized native | 8/8 (100%) | LLVM release backend, optimized LLVM SSA inspection, ThinLTO on macOS, backend semantic parity tests, reproducible bootstrap benchmark, block-local SSA passes, explicit generic functions, portable four-lane integer SIMD | Further SSA, generics, and SIMD work is listed below |
 | M7 Parallel and incremental | 1/5 (20%) | File-level module dependency resolution | Persistent cache, correct invalidation, multicore pipeline, measured SIMD compiler stages |
 | M8 GPU compiler research | 0/4 (0%) | | GPU scanning prototype, CPU equivalence, crossover measurements, fallback scheduler |
 | M9 Ecosystem | 0/5 (0%) | | Packages and lockfiles, language server, formatter, debugger, wider libraries |
@@ -31,10 +31,11 @@ backend comparison on one workload.
 
 ## Next checkpoints
 
-- Define a DOOM-owned SSA representation and preserve checked traps,
-  evaluation order, and resource cleanup through its first optimization pass.
-- Specify generic instantiation and SIMD semantics before implementing their
-  source syntax and backend lowering.
+- Extend SSA optimization across basic blocks with explicit merge values.
+- Port generic specialization to the DOOM compiler. Extend the initial
+  generic subset with inference and interface constraints once specified.
+- Measure SIMD on vector workloads and extend the set of portable vector
+  operations as needed.
 - Extend the DOOM compiler's lowering coverage and add source-located
   semantic diagnostics.
 - Expand native execution checks and benchmarks across supported hosts.

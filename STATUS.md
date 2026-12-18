@@ -18,34 +18,40 @@ See the [roadmap](ROADMAP.md) for milestone checkpoints and progress.
 - The Rust bootstrap builds stage 1. Stage 1 emits stage 2 as bytecode, and
   stage 2 emits a byte-for-byte identical stage 3. Those generations also
   produce matching bytecode for recursion, modules, struct imports and
-  buffer-borrow and loop-control fixtures. The test starts with native stage 1
+  buffer-borrow, loop-control, and SIMD fixtures. The test starts with native stage 1
   when available and uses VM stage 1 in the VM-only configuration.
 - The DOOM-written compiler has `check`, `emit`, `--help`, and `--version`.
   Its CLI uses `std/bytes.argCount` and literal-only `std/io.println`.
 - Both compilers support `break` and `continue` with scoped resource cleanup.
-- M6 optimized native subset. Release builds use Clang/LLVM, LLVM SSA is
-  inspectable, and ThinLTO is available on supported linkers. Debug builds
-  use Cranelift by default. See the [native benchmark](benchmarks/README.md)
-  for measured stage 1 build and rebuild times.
+- M6 initial optimized native scope. Release builds run a shared block-local
+  SSA pass before native lowering. Clang/LLVM is the release default and
+  supports LLVM IR inspection and ThinLTO on supported linkers.
+- The Rust compiler specializes explicit generic calls and checks each
+  instance. Both compilers lower four-lane integer SIMD. The VM uses a
+  scalar implementation and the native backends use vector operations.
+- The [native benchmark](benchmarks/README.md) records measured stage 1 build
+  and rebuild times.
 
 ## Limits
 
 The DOOM-written compiler emits bytecode for its bootstrap subset. C
-interoperability, arrays and slices, and native compilation still rely on
-the Rust compiler. Rust also provides the VM used to execute the self-hosted
+interoperability, generic specialization, arrays and slices, and native
+compilation still rely on the Rust compiler. Rust also provides the VM used to execute the self-hosted
 bytecode. The DOOM compiler reports a status code for semantic errors, and
 its syntax checker reports the first error offset. Native object-only output
 using the bootstrap runtime still needs an external linkage contract.
-DOOM-owned SSA passes, generics, and language-level SIMD remain open in M6.
+Cross-block SSA optimization, generic inference, and interface constraints
+remain open.
 
 ## Validation
 
-- Debug and release each passed 58 tests. The VM-only configuration passed
-  48, including its own reproducible compiler bootstrap.
+- Debug and release each passed 64 tests. The VM-only configuration passed
+  53, including its own reproducible compiler bootstrap.
 - The reproducibility test compares complete stage 2 and stage 3 artifacts
   and runs both generations' output on the same fixtures. A separate local
   run rebuilt stage 4, matched it byte-for-byte against stages 2 and 3,
-  and compiled Fibonacci with stage 4. The resulting program returned 55.
+  and compiled Fibonacci and SIMD with stage 4. The resulting programs
+  returned 55 and 42.
 - Rust formatting, Clippy, C11 syntax validation, and the Rust 1.88.0
   compatibility check passed.
 - The default VM budget is 10 million instructions. The bootstrap test opts

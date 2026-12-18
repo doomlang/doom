@@ -8,7 +8,7 @@ cargo build --locked --workspace --release
 python3 benchmarks/native.py --samples 5
 ```
 
-The benchmark measures exit-to-exit wall time for building `compiler/emit.dm`
+The benchmark measures elapsed wall time for building `compiler/emit.dm`
 and then running each native executable to rebuild that source as portable
 bytecode. It records compiler executable sizes, rotates backend order across
 samples, and checks that every rebuild emits identical bytes.
@@ -18,12 +18,12 @@ per backend. Times are medians, in milliseconds.
 
 | Backend | Build stage 1 | Run stage 1 | Stage 1 bytes |
 |---|---:|---:|---:|
-| Cranelift debug | 102.3 | 201.0 | 104,080 |
-| Cranelift release | 133.7 | 87.4 | 104,048 |
-| LLVM release | 908.3 | 71.5 | 85,848 |
+| Cranelift debug | 109.4 | 265.1 | 104,128 |
+| Cranelift release | 143.3 | 86.8 | 104,096 |
+| LLVM release | 960.3 | 79.5 | 85,912 |
 
 Emitted bytecode SHA-256
-`4c5bea917132121326d0830ba059096fe533f8f1548ba16c5555dd44ccdef62f`.
+`e439b3e038b28f6b08ec42527843fd6faf7531a88e1edab905e11979758f405b`.
 
 On this compiler-rebuild workload, LLVM took longer to build stage 1 and
 produced a smaller compiler that completed stage 2 faster than either

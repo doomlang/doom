@@ -23,6 +23,11 @@ cmp "$boot_dir/stage2.dvm" "$boot_dir/stage3.dvm"
 echo "$?"  # 55
 ```
 
+Build the compiler CLI from `compiler/emit.dm`. The `compiler/main.dm` and
+`compiler/tree.dm` entry points are syntax utilities with two positional
+arguments. Build the compiler to `target/doomc` or another unused output
+path to keep the executable distinct from those utilities.
+
 The DOOM-written CLI supports `--help`, `--version`, `check INPUT`, and
 `emit [--kind bytecode] INPUT -o OUTPUT`. The `check` command validates
 through bytecode lowering without writing an output file. Use
@@ -45,15 +50,17 @@ canonical paths, rejects import cycles, and collects function signatures
 before lowering, so forward and recursive calls work. It checks `i32`,
 `i64`, `bool`, `void`, scalar-field nominal structs, and the scoped buffer
 borrows used by the bootstrap. It lowers blocks, guards, short-circuit
-operators, loops with `break` and `continue`, and returns, and emits the buffer and file operations used
-by its own source.
+operators, loops with `break` and `continue`, and returns. It emits buffer
+and file operations used by its own source, plus `std/simd` operations for
+copyable `i32x4` values.
 
 The Rust compiler remains the reference for features outside this subset,
-including C interoperability and array and slice lowering. The DOOM compiler
+including generic specialization, C interoperability, and array and slice
+lowering. The DOOM compiler
 emits portable bytecode. Its syntax checker reports the first error offset.
 The emitter returns 2 for syntax failures and 3 for unsupported imports,
 type errors, or unsupported lowering. Standard library loading currently
-covers `std/ascii` and the bootstrap intrinsics in `std/bytes`, `std/fs`, and `std/io`.
+covers `std/ascii` and the bootstrap intrinsics in `std/bytes`, `std/fs`, `std/io`, and `std/simd`.
 
 ## Inspect syntax
 
