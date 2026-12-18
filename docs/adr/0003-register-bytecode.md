@@ -86,3 +86,10 @@ Owned buffers use the same move and drop opcodes as files. All register
 operands are u32 indices. Borrowed buffer types appear in parameter registers
 only. A file path open uses the same mode byte as the literal form. The v10
 reader continues to accept v1–v9.
+
+Version 11 adds opcode 23 for in-place little-endian word replacement
+(buffer, offset, source) and opcode 24 for truncation (buffer, length).
+Version 12 adds opcode 25 for canonicalizing a runtime path into a fresh
+owned buffer (destination, source). The reader continues to accept earlier
+versions. The VM's default fuel budget is unchanged. The run command accepts
+an explicit `--fuel COUNT` for larger workloads such as compiler regeneration.

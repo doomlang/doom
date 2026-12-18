@@ -8,37 +8,36 @@
   imports and exports, generated headers, and relative named imports.
 - M4 subset. Copyable scalar structs, local read-only slices, while loops,
   owned files, byte I/O on both backends, std/ascii, and CLI inspection commands.
-- M5 foundation. Growable owned byte buffers and nonescaping shared and
-  exclusive buffer borrows. VM and native programs accept runtime arguments
-  and can open UTF-8 paths built at runtime. The native executable linker
-  bundles a small C buffer runtime where needed.
-- DOOM compiler port. The buffered lexer and parser validate source and emit
-  a postorder syntax arena. The DOOM-written emitter consumes that arena for
-  single-function straight-line i32 programs. It folds constant-only returns,
-  lowers integer local bindings and assignments, and produces bytecode that
-  executes in the bootstrap VM.
+- M5 initial self-hosting. The DOOM-written compiler parses its own source,
+  resolves relative modules and function signatures, checks primitive and
+  nominal types, and lowers typed calls, local scopes, and control flow.
+  The VM and native runtime supply growable byte buffers, scoped shared and
+  exclusive borrows, checked patches, and canonical runtime paths.
+- The Rust bootstrap builds stage 1. Stage 1 emits stage 2 as bytecode, and
+  stage 2 emits a byte-for-byte identical stage 3. Those generations also
+  produce matching bytecode for recursion, modules, struct imports and
+  buffer-borrow fixtures. The test can start with either native or VM stage 1.
 
-## Local validation
+## Limits
 
-- Formatting and Clippy passed with warnings denied, with and without the
-  native backend. The C runtime passed C11 syntax checks with warnings denied.
-- Debug and release passed 49 tests. The configuration without the native
-  backend passed 43. The DOOM and Rust parsers agreed on the shared fixtures,
-  including the parser source and malformed input. VM and native builds of
-  the DOOM emitter produced identical artifacts for the emission corpus.
-- Rust 1.88.0 and Linux x86-64 all-targets checks passed. Native execution and
-  C interoperability were tested on macOS ARM64. Linux linking and execution
-  still require a Linux host or the configured Ubuntu workflow.
+The DOOM-written compiler emits bytecode for its bootstrap subset. C
+interoperability, arrays and slices, and native compilation still rely on
+the Rust compiler. Rust also provides the VM used to execute the self-hosted
+bytecode. The DOOM compiler reports a status code for semantic errors, and
+its syntax checker reports the first error offset. Native object-only output
+using the buffer runtime still needs an external linkage contract.
 
-## Limits and next gates
+## Validation
 
-Native object-only output with growable buffers needs an external runtime
-linking contract. Borrowing applies only to buffers and is call-scoped.
-The parser has nesting and bounded arena limits, and reports the first error.
-The DOOM emitter rejects functions with parameters, imports, calls, multiple
-functions, control flow, and types outside its straight-line integer subset.
-
-The DOOM compiler cannot compile its own source yet. Next comes module and
-function resolution, general typing, and control-flow lowering in DOOM.
-The M5 exit gate remains successive DOOM compiler generations that rebuild
-the compiler and pass the shared semantic suite.
+- Debug and release each passed 52 tests. The VM-only configuration passed
+  46, including its own reproducible compiler bootstrap.
+- The reproducibility test compares complete stage 2 and stage 3 artifacts
+  and runs both generations' output on the same fixtures. A separate local
+  run rebuilt stage 4, matched it byte-for-byte against stages 2 and 3,
+  and compiled Fibonacci with stage 4. The resulting program returned 55.
+- Rust formatting, Clippy, C11 syntax validation, and the Rust 1.88.0
+  compatibility check passed.
+- The default VM budget is 10 million instructions. The bootstrap test opts
+  into a larger explicit budget for compiler regeneration.
+- Development host and native test execution are macOS ARM64. Linux x86-64
+  is covered by a cross-target compilation check.

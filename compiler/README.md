@@ -1,53 +1,66 @@
-# Compiler components written in DOOM
+# The DOOM compiler port
 
-Build the Rust bootstrap with `cargo build --locked --workspace`. Each
-component below is a DOOM program that can run in the VM or compile to a
-native executable with the bootstrap.
+The compiler in this directory builds itself as portable DOOM bytecode. The
+Rust bootstrap still supplies the reference frontend, native code generation,
+and the VM used to execute that bytecode.
 
-## Parse source and inspect syntax
+## Reproduce the bootstrap
+
+From the repository root, build the bootstrap and use a fresh output directory.
+
+```sh
+cargo build --locked --workspace
+boot_dir=$(mktemp -d)
+./target/debug/doom build compiler/emit.dm --release -o "$boot_dir/stage1"
+"$boot_dir/stage1" compiler/emit.dm "$boot_dir/stage2.dvm" std/ascii.dm
+./target/debug/doom run "$boot_dir/stage2.dvm" --fuel 250000000 -- \
+    compiler/emit.dm "$boot_dir/stage3.dvm" std/ascii.dm
+cmp "$boot_dir/stage2.dvm" "$boot_dir/stage3.dvm"
+./target/debug/doom run "$boot_dir/stage3.dvm" -- \
+    examples/fibonacci.dm "$boot_dir/fibonacci.dvm"
+./target/debug/doom run "$boot_dir/fibonacci.dvm"
+echo "$?"  # 55
+```
+
+The third program argument names the checked-in source for `std/ascii`. It
+is required when the input project imports that module. The compiler source
+imports it transitively. Use `doom emit --kind bytecode` to build stage 1
+with the Rust bootstrap and run it with `doom run … --fuel 250000000` for
+a VM-only bootstrap.
+
+The workspace self-host test checks byte-for-byte equality of stages 2 and
+3. Both generations compile fixtures for recursion, local imports,
+nominal structs, and buffer borrows and produce the same results. The
+default VM instruction budget remains 10 million. The larger budget above
+is explicit and applies only to the selected run.
+
+## Supported compiler subset
+
+The DOOM emitter resolves relative named imports and exports. It deduplicates
+canonical paths, rejects import cycles, and collects function signatures
+before lowering, so forward and recursive calls work. It checks `i32`,
+`i64`, `bool`, `void`, scalar-field nominal structs, and the scoped buffer
+borrows used by the bootstrap. It lowers blocks, guards, short-circuit
+operators, loops, and returns, and emits the buffer and file operations used
+by its own source.
+
+The Rust compiler remains the reference for features outside this subset,
+including C interoperability and array and slice lowering. The DOOM compiler
+emits portable bytecode. Its syntax checker reports the first error offset.
+The emitter returns 2 for syntax failures and 3 for unsupported imports,
+type errors, or unsupported lowering. Standard library loading currently
+covers `std/ascii` and the bootstrap intrinsics in `std/bytes` and `std/fs`.
+
+## Inspect syntax
 
 ```sh
 ./target/debug/doom run compiler/main.dm -- examples/fibonacci.dm target/parse-report
 ./target/debug/doom run compiler/tree.dm -- examples/fibonacci.dm target/fibonacci.dast
 ```
 
-The syntax checker writes a signed little-endian i32 to the report. Success
-writes the end offset and exits 0. Failure writes `-(error_offset + 1)` and
-exits 2. The tree driver writes an artifact only for a successful parse. It
-begins with the four bytes DAST followed by a little-endian u32 version number
-of 1. Each postorder record then contains four little-endian u32 words
-`kind, start, end, child_count`. The last record is the module root. A
-consumer can reconstruct the tree by reducing each record over its immediate
-child subtrees. Source spans are byte ranges. Names and literals refer to
-the original source.
-
-The buffered lexer validates UTF-8, recognizes keywords, and checks decimal
-literal magnitudes. The parser uses recursive descent and Pratt precedence.
-It returns the first error and has explicit nesting and arena limits. The
-older [streaming scanner](frontend/lexer.dm) remains an independent token
-boundary fixture. Rust tests compare syntax outcomes and error locations
-on a shared corpus, including the DOOM parser's own source.
-
-## Compile a program with the DOOM-written compiler
-
-```sh
-./target/debug/doom build compiler/emit.dm -o target/doom-from-doom
-printf 'function main(): i32 { let n = 40; return n + 2; }\n' > target/subset.dm
-./target/doom-from-doom target/subset.dm target/subset.dvm
-./target/debug/doom run target/subset.dvm
-echo "$?"  # 42
-```
-
-Use new output filenames for the report, syntax tree, compiler executable,
-and bytecode. The emitter supports a single `function main(): i32` with
-checked i32 arithmetic, local let and const bindings, assignment, and a final
-return. It folds constant-only returns and emits checked arithmetic
-instructions for programs with locals. Syntax errors exit 2. Unsupported
-programs and invalid constant-only expressions exit 3 without creating
-bytecode. Tests build the emitter as both bytecode and a native executable,
-compare their artifacts, and run those artifacts against the Rust compiler's
-reference results.
-
-Successive compiler generations remain pending. The DOOM emitter still needs
-module and function resolution, general typing, control-flow lowering, and
-more backend coverage before it can compile its own source.
+The syntax checker writes a signed little-endian i32. Success writes the end
+offset and exits 0. Failure writes `-(error_offset + 1)` and exits 2. A
+successful tree starts with DAST and a little-endian u32 version number of 1.
+Each postorder record then contains `kind, start, end, child_count` as four
+little-endian u32 words. The module root is last. Source spans are byte
+ranges, and names and literals refer to the original source.

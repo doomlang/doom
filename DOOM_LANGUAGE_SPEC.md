@@ -329,11 +329,12 @@ cmp doomc-stage2 doomc-stage3
 
 Commands are target workflow, not currently available. Pin bootstrap versions and dependencies, normalize timestamps/paths, deterministic symbol order, archive stage 0 source and documented build instructions. Consider a minimal portable bootstrap path and independent verification later. Self-hosting means compiler source is DOOM; external LLVM, linker, GPU drivers and C ABI libraries may remain. Cranelift has a Rust API: plan a narrow C ABI bridge or replace it with an DOOM native backend; do not assume DOOM can call Rust APIs directly. Similarly use LLVM C API or bridge. Ordinary development should eventually not require rebuilding Rust code; full toolchain independence is a separate long-term goal.
 
-The DOOM source port now has a buffered lexer, a recursive-descent and Pratt
-parser with a flat syntax arena, and a bytecode emitter for straight-line i32
-entry functions. The Rust bootstrap can compile those tools to native programs
-or bytecode. The current emitter cannot build a successor compiler generation.
-See [compiler port instructions](compiler/README.md).
+The DOOM source port includes parsing, module and function resolution, scalar and
+nominal typing, control-flow lowering, and bytecode generation for its own
+compiler sources. The bootstrap test builds stage 1 with Rust, then verifies
+byte-for-byte equality of the DOOM-built stages 2 and 3 and checks their output
+on shared fixtures. The full language and a DOOM-written native backend remain
+outside this initial bootstrap subset. See [compiler port instructions](compiler/README.md).
 
 Future self-hosted GPU lexer kernels written in DOOM can classify bytes, scan and compact tokens. Keep a CPU reference and prebuilt or bootstrap-generated kernels to avoid circular dependencies. Compiler must build and run without GPU.
 

@@ -110,9 +110,11 @@ indexing. The [file example](examples/file_io.dm) reads one byte from
 
 The [ownership ADR](docs/adr/0006-bootstrap-ownership.md) records the current
 rules. The [compiler port](compiler/README.md) includes a DOOM-written token
-scanner and a Rust/DOOM comparison test. The M5 port adds growable buffers, call-scoped shared and exclusive buffer
-borrows, and runtime file paths. The DOOM parser emits a flat syntax tree, and
-the DOOM emitter compiles straight-line integer entry functions to bytecode.
-See [compiler port instructions](compiler/README.md) to build the emitter and
-run its output. General references and successor compiler generations remain
-pending.
+scanner and a Rust/DOOM comparison test. The M5 port adds growable buffers,
+call-scoped shared and exclusive buffer borrows, and runtime file paths.
+The DOOM-written compiler rebuilds its own source into portable bytecode.
+Successive generations produce identical compiler artifacts and compile the
+same test programs. See the [reproducible bootstrap
+instructions](compiler/README.md) for the build and comparison commands.
+The Rust bootstrap still provides the reference frontend, native backend,
+and VM.
