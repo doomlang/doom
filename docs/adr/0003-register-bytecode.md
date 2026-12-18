@@ -71,3 +71,18 @@ Version 5 replaces the function's scalar result tag with a u32 result count
 and that many scalar type tags. Zero represents void. Call and return operands
 keep their existing encoding. Their optional register now names the start of
 a contiguous result range. The reader continues to accept versions 1 to 4.
+
+Versions 6 through 10 add these bootstrap operations:
+
+| Version | New type tags | New opcodes and operands |
+|---|---|---|
+| 6 | 5 owned byte buffer | 15 new buffer (dest), 16 append byte (buffer, source), 17 read byte (dest, buffer, index), 18 length (dest, buffer) |
+| 7 | — | 19 argument (dest, index), 20 runtime path open (mode byte, dest, buffer) |
+| 8 | 6 shared buffer parameter | Existing call opcode accepts readable buffer arguments for this parameter type |
+| 9 | 7 exclusive buffer parameter | Existing call opcode accepts writable buffer arguments and rejects aliases across an exclusive argument |
+| 10 | — | 21 append i32 little-endian (buffer, source), 22 read byte or EOF (dest, buffer, index) |
+
+Owned buffers use the same move and drop opcodes as files. All register
+operands are u32 indices. Borrowed buffer types appear in parameter registers
+only. A file path open uses the same mode byte as the literal form. The v10
+reader continues to accept v1–v9.

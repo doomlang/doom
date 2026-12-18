@@ -1,26 +1,53 @@
-# DOOM compiler port
+# Compiler components written in DOOM
 
-The first ported component is the [streaming scanner](frontend/lexer.dm).
-The Rust bootstrap can compile it to a native executable or run it on the VM.
-Run the scanner in a directory with a UTF-8 file named `source.dm` and an
-unused `tokens.bin` path. It writes one byte per token category and returns
-0 on success or 2 for supported lexical errors. A failed scan may leave its
-partial token listing.
+Build the Rust bootstrap with `cargo build --locked --workspace`. Each
+component below is a DOOM program that can run in the VM or compile to a
+native executable with the bootstrap.
 
-The scanner emits 0 for EOF, 1 for words, 2 for decimal integers, 3 for quoted
-strings, ASCII values for single-character punctuation, and 128 through 134
-for the supported pairs and recognized compound punctuation. It skips
-whitespace and comments. The Rust comparison test runs the scanner on both
-execution backends and covers example programs, the scanner's own source,
-and malformed inputs.
+## Parse source and inspect syntax
 
 ```sh
-cargo test --locked --workspace --test lexer_port
+./target/debug/doom run compiler/main.dm -- examples/fibonacci.dm target/parse-report
+./target/debug/doom run compiler/tree.dm -- examples/fibonacci.dm target/fibonacci.dast
 ```
 
-This port currently covers token boundaries and broad categories. Keyword
-classification, numeric magnitude checks, UTF-8 validation, and source spans
-still belong to the Rust lexer. The scanner uses fixed input and output names
-while the language lacks runtime paths and general byte collections. A DOOM
-parser, semantic checker, and code generator must be built and verified before
-this port can compile another compiler generation.
+The syntax checker writes a signed little-endian i32 to the report. Success
+writes the end offset and exits 0. Failure writes `-(error_offset + 1)` and
+exits 2. The tree driver writes an artifact only for a successful parse. It
+begins with the four bytes DAST followed by a little-endian u32 version number
+of 1. Each postorder record then contains four little-endian u32 words
+`kind, start, end, child_count`. The last record is the module root. A
+consumer can reconstruct the tree by reducing each record over its immediate
+child subtrees. Source spans are byte ranges. Names and literals refer to
+the original source.
+
+The buffered lexer validates UTF-8, recognizes keywords, and checks decimal
+literal magnitudes. The parser uses recursive descent and Pratt precedence.
+It returns the first error and has explicit nesting and arena limits. The
+older [streaming scanner](frontend/lexer.dm) remains an independent token
+boundary fixture. Rust tests compare syntax outcomes and error locations
+on a shared corpus, including the DOOM parser's own source.
+
+## Compile a program with the DOOM-written compiler
+
+```sh
+./target/debug/doom build compiler/emit.dm -o target/doom-from-doom
+printf 'function main(): i32 { let n = 40; return n + 2; }\n' > target/subset.dm
+./target/doom-from-doom target/subset.dm target/subset.dvm
+./target/debug/doom run target/subset.dvm
+echo "$?"  # 42
+```
+
+Use new output filenames for the report, syntax tree, compiler executable,
+and bytecode. The emitter supports a single `function main(): i32` with
+checked i32 arithmetic, local let and const bindings, assignment, and a final
+return. It folds constant-only returns and emits checked arithmetic
+instructions for programs with locals. Syntax errors exit 2. Unsupported
+programs and invalid constant-only expressions exit 3 without creating
+bytecode. Tests build the emitter as both bytecode and a native executable,
+compare their artifacts, and run those artifacts against the Rust compiler's
+reference results.
+
+Successive compiler generations remain pending. The DOOM emitter still needs
+module and function resolution, general typing, control-flow lowering, and
+more backend coverage before it can compile its own source.

@@ -19,7 +19,8 @@ cannot escape, be passed to functions, or be rebound. Mutable borrows,
 sub-slicing, dynamic buffers, and general references remain pending.
 
 The std/fs module supplies openRead, openWrite, readByte, and writeByte.
-Open calls take nonempty string-literal paths up to 4,096 bytes. Relative
+The M4 open calls took nonempty string-literal paths up to 4,096 bytes.
+The [M5 ADR](0007-bootstrap-buffers.md) adds runtime paths. Relative
 paths are resolved at runtime against the working directory. openWrite
 creates a new file and fails if the destination exists. readByte returns
 0 through 255 or -1 on EOF. writeByte requires an i32 in 0 through 255.
