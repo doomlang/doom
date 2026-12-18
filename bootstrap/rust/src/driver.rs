@@ -28,7 +28,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "emit",
-        "--kind bytecode|ir|tokens|c-header FILE.dm [-o FILE]",
+        "--kind bytecode|ir|llvm-ir|tokens|c-header FILE.dm [-o FILE]",
         "Write a compiler artifact",
     ),
 ];
@@ -151,6 +151,11 @@ fn dispatch(tool: &str, args: &[OsString]) -> Result<i32, String> {
             }
             Ok(0)
         }
+        [command, flag, kind, file, options @ ..]
+            if command == "emit" && flag == "--kind" && kind == "llvm-ir" =>
+        {
+            emit_llvm_ir(tool, Path::new(file), options)
+        }
         [command, flag, kind, file, options @ ..] if command == "emit" && flag == "--kind" => {
             let mut sources = Sources::default();
             let program = ir::lower(&check(&mut sources, Path::new(file))?);
@@ -185,6 +190,34 @@ fn dispatch(tool: &str, args: &[OsString]) -> Result<i32, String> {
         _ => Err(format!(
             "error: unsupported command or arguments. Run '{tool} help'."
         )),
+    }
+}
+
+fn emit_llvm_ir(tool: &str, file: &Path, options: &[OsString]) -> Result<i32, String> {
+    #[cfg(feature = "native")]
+    {
+        let checked = check(&mut Sources::default(), file)?;
+        let listing = crate::llvm::optimized_ir(&ir::lower(&checked))?;
+        match options {
+            [] => print_output(listing.trim_end())?,
+            [flag, out] if flag == "-o" => {
+                let path = Path::new(out);
+                require_extension(path, "ll")?;
+                write_artifact(path, listing.as_bytes())?;
+            }
+            _ => {
+                return Err(format!(
+                    "error: unsupported emit options\n{}",
+                    help(tool, Some("emit"))?
+                ));
+            }
+        }
+        Ok(0)
+    }
+    #[cfg(not(feature = "native"))]
+    {
+        let _ = (tool, file, options);
+        Err("LLVM IR emission requires the native feature".into())
     }
 }
 

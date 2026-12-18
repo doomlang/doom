@@ -72,6 +72,41 @@ pub(crate) fn build(
     std::fs::hard_link(result, output).map_err(|error| error.to_string())
 }
 
+pub(crate) fn optimized_ir(program: &Program) -> Result<String, String> {
+    use std::io::{Seek, Write as _};
+
+    let source = lower(program, program.entry.is_some())?;
+    let mut input = tempfile::tempfile().map_err(|error| error.to_string())?;
+    input
+        .write_all(source.as_bytes())
+        .map_err(|error| error.to_string())?;
+    input.rewind().map_err(|error| error.to_string())?;
+    let clang = std::env::var_os("DOOM_CLANG").unwrap_or_else(|| "clang".into());
+    let compiled = Command::new(&clang)
+        .args([
+            "-std=c11",
+            "-O3",
+            "-x",
+            "c",
+            "-S",
+            "-emit-llvm",
+            "-o",
+            "-",
+            "-",
+        ])
+        .stdin(input)
+        .output()
+        .map_err(|error| format!("could not invoke {clang:?}: {error}"))?;
+    if !compiled.status.success() {
+        return Err(format!(
+            "Clang/LLVM IR emission failed ({})\n{}",
+            compiled.status,
+            String::from_utf8_lossy(&compiled.stderr).trim_end()
+        ));
+    }
+    String::from_utf8(compiled.stdout).map_err(|error| error.to_string())
+}
+
 const PREAMBLE: &str = r#"
 #ifndef __clang__
 #error DOOM's LLVM backend requires Clang

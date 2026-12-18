@@ -326,3 +326,38 @@ fn native_loop_control_drops_resources_and_targets_the_innermost_loop() {
         assert_eq!(Command::new(output).status().unwrap().code(), Some(42));
     }
 }
+
+#[test]
+fn emits_optimized_llvm_ssa_and_retains_checked_arithmetic() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("optimize.dm");
+    let output = directory.path().join("optimize.ll");
+    std::fs::write(
+        &source,
+        "export extern \"C\" function checked(x: i32): i32 { return x + 1; }\n\
+         function main(): i32 { return 7 * 8 - 1; }",
+    )
+    .unwrap();
+    let emitted = Command::new(env!("CARGO_BIN_EXE_doom"))
+        .args(["emit", "--kind", "llvm-ir"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(emitted.status.success(), "{emitted:?}");
+    let listing = std::fs::read_to_string(output).unwrap();
+    assert!(listing.contains("ret i32 55"), "{listing}");
+    assert!(listing.contains("llvm.sadd.with.overflow.i32"), "{listing}");
+    assert!(listing.contains("llvm.trap"), "{listing}");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn llvm_thin_lto_links_compiler_and_runtime() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/loop_control.dm");
+    let output = directory.path().join("lto");
+    build(&source, &output, &["--release", "--lto"]);
+    assert_eq!(Command::new(output).status().unwrap().code(), Some(42));
+}
