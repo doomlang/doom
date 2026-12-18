@@ -26,7 +26,7 @@ use crate::{
     verify::verify,
 };
 
-fn needs_buffers(program: &Program) -> bool {
+pub(crate) fn needs_buffers(program: &Program) -> bool {
     program
         .functions
         .iter()
@@ -94,14 +94,8 @@ pub fn build(
     Ok(())
 }
 
-pub fn object_bytes(
-    program: &Program,
-    executable: bool,
-    optimized: bool,
-) -> Result<Vec<u8>, String> {
-    verify(program)?;
-    let uses_buffers = needs_buffers(program);
-    if uses_buffers && !executable {
+pub(crate) fn validate_host(program: &Program, executable: bool) -> Result<(), String> {
+    if needs_buffers(program) && !executable {
         return Err("native byte buffers require executable linking with the DOOM runtime".into());
     }
     if !cfg!(any(
@@ -120,6 +114,42 @@ pub fn object_bytes(
     {
         return Err("entry function must have signature main(): i32".into());
     }
+    if program
+        .functions
+        .iter()
+        .any(|f| f.registers.contains(&Type::File))
+    {
+        for function in &program.functions {
+            if function.abi == Abi::CExport
+                && ["fopen", "fgetc", "fputc", "ferror", "fclose"].contains(&function.name.as_str())
+            {
+                return Err(format!(
+                    "C export '{}' conflicts with std/fs",
+                    function.name
+                ));
+            }
+        }
+    }
+    if needs_buffers(program) {
+        if program
+            .functions
+            .iter()
+            .any(|function| function.abi != Abi::Doom && function.name.starts_with("doom_m5_"))
+        {
+            return Err("C symbol conflicts with the DOOM byte buffer runtime".into());
+        }
+    }
+    Ok(())
+}
+
+pub fn object_bytes(
+    program: &Program,
+    executable: bool,
+    optimized: bool,
+) -> Result<Vec<u8>, String> {
+    verify(program)?;
+    validate_host(program, executable)?;
+    let uses_buffers = needs_buffers(program);
     let mut flags = settings::builder();
     flags
         .set("enable_multi_ret_implicit_sret", "true")
@@ -144,29 +174,12 @@ pub fn object_bytes(
         .iter()
         .any(|f| f.registers.contains(&Type::File))
     {
-        for function in &program.functions {
-            if function.abi == Abi::CExport
-                && ["fopen", "fgetc", "fputc", "ferror", "fclose"].contains(&function.name.as_str())
-            {
-                return Err(format!(
-                    "C export '{}' conflicts with std/fs",
-                    function.name
-                ));
-            }
-        }
         Some(FileRuntime::declare(&mut module)?)
     } else {
         None
     };
 
     let buffers = if uses_buffers {
-        if program
-            .functions
-            .iter()
-            .any(|function| function.abi != Abi::Doom && function.name.starts_with("doom_m5_"))
-        {
-            return Err("C symbol conflicts with the DOOM byte buffer runtime".into());
-        }
         Some(BufferRuntime::declare(&mut module)?)
     } else {
         None

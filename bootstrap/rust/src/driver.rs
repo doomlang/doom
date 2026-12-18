@@ -23,7 +23,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "build",
-        "FILE.dm [-o OUTPUT] [--object] [--release] [--link FILE]...",
+        "FILE.dm [-o OUTPUT] [--object] [--release] [--backend cranelift|llvm] [--lto] [--link FILE]...",
         "Build a native executable or object",
     ),
     (
@@ -192,6 +192,8 @@ fn dispatch(tool: &str, args: &[OsString]) -> Result<i32, String> {
 fn build(tool: &str, path: &Path, mut options: &[OsString]) -> Result<i32, String> {
     let mut object = false;
     let mut optimized = false;
+    let mut backend = None;
+    let mut lto = false;
     let mut output = None;
     let mut libraries = Vec::new();
     while let Some((flag, rest)) = options.split_first() {
@@ -202,6 +204,18 @@ fn build(tool: &str, path: &Path, mut options: &[OsString]) -> Result<i32, Strin
             }
             (Some("--link"), [value, rest @ ..]) => {
                 libraries.push(std::path::PathBuf::from(value));
+                rest
+            }
+            (Some("--backend"), [value, rest @ ..]) if backend.is_none() => {
+                backend = match value.to_str() {
+                    Some("cranelift") => Some(false),
+                    Some("llvm") => Some(true),
+                    _ => return Err(format!("error: unknown native backend {value:?}")),
+                };
+                rest
+            }
+            (Some("--lto"), _) if !lto => {
+                lto = true;
                 rest
             }
             (Some("--object"), _) if !object => {
@@ -226,8 +240,16 @@ fn build(tool: &str, path: &Path, mut options: &[OsString]) -> Result<i32, Strin
     let output = output.unwrap_or_else(|| path.with_extension(if object { "o" } else { "" }));
     let mut sources = Sources::default();
     let program = ir::lower(&check(&mut sources, path)?);
-    crate::native::build(&program, &output, object, optimized, &libraries)
-        .map_err(|error| path_error(&output, error))?;
+    let llvm = backend.unwrap_or(optimized);
+    if lto && (!llvm || object) {
+        return Err("error: --lto requires LLVM executable linking".into());
+    }
+    let build = if llvm {
+        crate::llvm::build(&program, &output, object, optimized, lto, &libraries)
+    } else {
+        crate::native::build(&program, &output, object, optimized, &libraries)
+    };
+    build.map_err(|error| path_error(&output, error))?;
     Ok(0)
 }
 

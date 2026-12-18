@@ -188,23 +188,38 @@ fn links_c_imports_and_exports_with_host_c_compiler() {
         &["-std=c11", "-Wall", "-Wextra", "-Werror", "-c"],
         &c_object,
     );
-    build(
-        &doom,
-        &doom_executable,
-        &["--link", c_object.to_str().unwrap()],
-    );
-    assert_eq!(
-        Command::new(doom_executable).status().unwrap().code(),
-        Some(98)
-    );
+    for backend in ["cranelift", "llvm"] {
+        build(
+            &doom,
+            &doom_executable,
+            &[
+                "--backend",
+                backend,
+                "--release",
+                "--link",
+                c_object.to_str().unwrap(),
+            ],
+        );
+        assert_eq!(
+            Command::new(&doom_executable).status().unwrap().code(),
+            Some(98)
+        );
 
-    build(&doom, &doom_object, &["--object"]);
-    cc(
-        &[&harness, &c_object, &doom_object],
-        &["-std=c11", "-Wall", "-Wextra", "-Werror"],
-        &c_executable,
-    );
-    assert!(Command::new(c_executable).status().unwrap().success());
+        build(
+            &doom,
+            &doom_object,
+            &["--backend", backend, "--release", "--object"],
+        );
+        cc(
+            &[&harness, &c_object, &doom_object],
+            &["-std=c11", "-Wall", "-Wextra", "-Werror"],
+            &c_executable,
+        );
+        assert!(Command::new(&c_executable).status().unwrap().success());
+        for output in [&doom_executable, &doom_object, &c_executable] {
+            std::fs::remove_file(output).unwrap();
+        }
+    }
 }
 
 #[test]

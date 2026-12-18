@@ -6,6 +6,8 @@ pub mod driver;
 pub mod ir;
 pub mod lexer;
 #[cfg(feature = "native")]
+mod llvm;
+#[cfg(feature = "native")]
 pub mod native;
 pub mod parser;
 pub mod project;
