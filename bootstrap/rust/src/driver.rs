@@ -14,10 +14,41 @@ use crate::{
     vm::{self, RunError},
 };
 
-const USAGE: &str = "Usage: doom check FILE.dm\n       doom run FILE.dm|FILE.dvm\n       doom emit --kind bytecode FILE.dm [-o FILE.dvm]\n       doom emit --kind ir FILE.dm\n       doom emit --kind c-header FILE.dm [-o FILE.h]\n       doom build FILE.dm [-o OUTPUT] [--object] [--release] [--link FILE]";
+const COMMANDS: &[(&str, &str, &str)] = &[
+    ("check", "FILE.dm", "Check a source project"),
+    ("run", "FILE.dm|FILE.dvm", "Execute with the DOOM VM"),
+    (
+        "build",
+        "FILE.dm [-o OUTPUT] [--object] [--release] [--link FILE]...",
+        "Build a native executable or object",
+    ),
+    (
+        "emit",
+        "--kind bytecode|ir|c-header FILE.dm [-o FILE]",
+        "Write a compiler artifact",
+    ),
+];
 
-pub fn main() {
-    match dispatch(&std::env::args_os().skip(1).collect::<Vec<_>>()) {
+fn help(tool: &str, command: Option<&str>) -> Result<String, String> {
+    use std::fmt::Write as _;
+    if let Some(command) = command {
+        let (_, usage, description) = COMMANDS
+            .iter()
+            .find(|(name, _, _)| *name == command)
+            .ok_or_else(|| format!("{tool}: unknown command {command:?}"))?;
+        return Ok(format!("{description}\n\nUsage: {tool} {command} {usage}"));
+    }
+    let mut output =
+        format!("Data-Oriented Optimizing Machine\n\nUsage: {tool} <COMMAND>\n\nCommands:\n");
+    for (command, _, description) in COMMANDS {
+        writeln!(output, "  {command:<8}{description}").unwrap();
+    }
+    write!(output, "\nRun '{tool} help <COMMAND>' for command options.\nUse --version to show the bootstrap version.").unwrap();
+    Ok(output)
+}
+
+pub fn main(tool: &str) {
+    match dispatch(tool, &std::env::args_os().skip(1).collect::<Vec<_>>()) {
         Ok(code) => std::process::exit(code),
         Err(message) => {
             eprintln!("{message}");
@@ -26,10 +57,23 @@ pub fn main() {
     }
 }
 
-fn dispatch(args: &[OsString]) -> Result<i32, String> {
+fn dispatch(tool: &str, args: &[OsString]) -> Result<i32, String> {
     match args {
-        [flag] if flag == "--help" || flag == "-h" => {
-            print_output(USAGE)?;
+        [] => {
+            print_output(&help(tool, None)?)?;
+            Ok(0)
+        }
+        [flag] if flag == "--help" || flag == "-h" || flag == "help" => {
+            print_output(&help(tool, None)?)?;
+            Ok(0)
+        }
+        [flag] if flag == "--version" || flag == "-V" => {
+            print_output(&format!("{tool} {}", env!("CARGO_PKG_VERSION")))?;
+            Ok(0)
+        }
+        [first, second] if first == "help" || second == "--help" || second == "-h" => {
+            let command = if first == "help" { second } else { first };
+            print_output(&help(tool, Some(&command.to_string_lossy()))?)?;
             Ok(0)
         }
         [command, file] if command == "check" => {
@@ -40,7 +84,9 @@ fn dispatch(args: &[OsString]) -> Result<i32, String> {
         }
         [command, file] if command == "run" => run_path(Path::new(file)),
         #[cfg(feature = "native")]
-        [command, file, options @ ..] if command == "build" => build(Path::new(file), options),
+        [command, file, options @ ..] if command == "build" => {
+            build(tool, Path::new(file), options)
+        }
         #[cfg(not(feature = "native"))]
         [command, ..] if command == "build" => {
             Err("error: native backend was disabled at build time".into())
@@ -57,7 +103,12 @@ fn dispatch(args: &[OsString]) -> Result<i32, String> {
                     require_extension(path, "h")?;
                     write_artifact(path, header.as_bytes())?;
                 }
-                _ => return Err(format!("error: unsupported emit options\n{USAGE}")),
+                _ => {
+                    return Err(format!(
+                        "error: unsupported emit options\n{}",
+                        help(tool, Some("emit"))?
+                    ));
+                }
             }
             Ok(0)
         }
@@ -79,16 +130,27 @@ fn dispatch(args: &[OsString]) -> Result<i32, String> {
                     let bytes = bytecode::encode(&program)?;
                     write_artifact(path, &bytes)?;
                 }
-                _ => return Err(format!("error: unsupported emit mode or options\n{USAGE}")),
+                [flag, out] if flag == "-o" && kind == "ir" => {
+                    verify::verify(&program)?;
+                    write_artifact(Path::new(out), program.dump().as_bytes())?;
+                }
+                _ => {
+                    return Err(format!(
+                        "error: unsupported emit mode or options\n{}",
+                        help(tool, Some("emit"))?
+                    ));
+                }
             }
             Ok(0)
         }
-        _ => Err(format!("error: unsupported command or arguments\n{USAGE}")),
+        _ => Err(format!(
+            "error: unsupported command or arguments. Run '{tool} help'."
+        )),
     }
 }
 
 #[cfg(feature = "native")]
-fn build(path: &Path, mut options: &[OsString]) -> Result<i32, String> {
+fn build(tool: &str, path: &Path, mut options: &[OsString]) -> Result<i32, String> {
     let mut object = false;
     let mut optimized = false;
     let mut output = None;
@@ -111,7 +173,12 @@ fn build(path: &Path, mut options: &[OsString]) -> Result<i32, String> {
                 optimized = true;
                 rest
             }
-            _ => return Err(format!("error: unsupported build option {flag:?}\n{USAGE}")),
+            _ => {
+                return Err(format!(
+                    "error: unsupported build option {flag:?}\n{}",
+                    help(tool, Some("build"))?
+                ));
+            }
         };
     }
     if object && !libraries.is_empty() {

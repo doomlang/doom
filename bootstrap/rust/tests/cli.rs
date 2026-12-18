@@ -217,3 +217,21 @@ fn modules_report_loading_visibility_cycles_and_dependency_errors() {
 
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn cli_help_and_version_use_the_invoked_tool_name() {
+    for (tool, executable) in [
+        ("doom", env!("CARGO_BIN_EXE_doom")),
+        ("doomc", env!("CARGO_BIN_EXE_doomc")),
+        ("doom-bootstrap", env!("CARGO_BIN_EXE_doom-bootstrap")),
+    ] {
+        let command = |args: &[&str]| Command::new(executable).args(args).output().unwrap();
+        let help = command(&["build", "--help"]);
+        assert!(help.status.success());
+        assert!(String::from_utf8_lossy(&help.stdout).contains(&format!("Usage: {tool} build")));
+        let version = command(&["--version"]);
+        assert!(version.status.success());
+        assert!(String::from_utf8_lossy(&version.stdout).starts_with(tool));
+        assert!(!command(&["help", "missing"]).status.success());
+    }
+}
