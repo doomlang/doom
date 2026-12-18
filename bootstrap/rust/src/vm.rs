@@ -1,0 +1,245 @@
+use crate::{
+    ir::{Function, Op, Program, Register, Value},
+    lexer::Kind::{self, *},
+    semantic::Type,
+    source::Diagnostic,
+    verify::verify,
+};
+
+const MAX_FRAMES: usize = 256;
+const MAX_REGISTERS: usize = 1_000_000;
+const MAX_FUEL: usize = 10_000_000;
+
+#[derive(Debug)]
+pub enum RunError {
+    InvalidProgram(String),
+    Trap(Diagnostic),
+}
+
+struct Frame {
+    function: usize,
+    pc: usize,
+    dest: Option<Register>,
+    registers: Vec<Option<Value>>,
+}
+
+impl Frame {
+    fn new(index: usize, function: &Function, dest: Option<Register>) -> Self {
+        Self {
+            function: index,
+            pc: 0,
+            dest,
+            registers: vec![None; function.registers.len()],
+        }
+    }
+
+    fn read(&self, reg: Register) -> Value {
+        self.registers[reg as usize].expect("verified initialized register")
+    }
+
+    fn write(&mut self, reg: Register, value: Value) {
+        self.registers[reg as usize] = Some(value);
+    }
+}
+
+pub fn run(program: &Program) -> Result<i32, RunError> {
+    verify(program).map_err(RunError::InvalidProgram)?;
+    let (main, function) = program
+        .functions
+        .iter()
+        .enumerate()
+        .find(|(_, f)| f.name == "main")
+        .ok_or_else(|| RunError::InvalidProgram("missing entry function 'main'".into()))?;
+    if function.params != 0 || function.result != Type::I32 {
+        return Err(RunError::InvalidProgram(
+            "entry function must have signature main(): i32".into(),
+        ));
+    }
+    let mut registers = function.registers.len();
+    if registers > MAX_REGISTERS {
+        return Err(RunError::InvalidProgram(
+            "entry frame exceeds register limit".into(),
+        ));
+    }
+    let mut stack = vec![Frame::new(main, function, None)];
+    let mut fuel = MAX_FUEL - registers;
+    loop {
+        let depth = stack.len();
+        let frame = stack.last_mut().unwrap();
+        let function = &program.functions[frame.function];
+        let instruction = &function.code[frame.pc];
+        let trap = |message| RunError::Trap(Diagnostic::new(instruction.span, message));
+        fuel = fuel
+            .checked_sub(1)
+            .ok_or_else(|| trap("VM instruction budget exceeded"))?;
+        frame.pc += 1;
+        match &instruction.op {
+            Op::Load(dest, value) => frame.write(*dest, *value),
+            Op::Copy(dest, src) => frame.write(*dest, frame.read(*src)),
+            Op::Unary(dest, op, src) => {
+                let value = unary(*op, frame.read(*src)).map_err(trap)?;
+                frame.write(*dest, value);
+            }
+            Op::Binary(dest, op, lhs, rhs) => {
+                let value = binary(*op, frame.read(*lhs), frame.read(*rhs)).map_err(trap)?;
+                frame.write(*dest, value);
+            }
+            Op::Cast(dest, src) => {
+                let raw = match frame.read(*src) {
+                    Value::I32(value) => i64::from(value),
+                    Value::I64(value) => value,
+                    _ => unreachable!(),
+                };
+                let value = match function.registers[*dest as usize] {
+                    Type::I32 => {
+                        Value::I32(i32::try_from(raw).map_err(|_| trap("integer cast overflow"))?)
+                    }
+                    Type::I64 => Value::I64(raw),
+                    _ => unreachable!(),
+                };
+                frame.write(*dest, value);
+            }
+            Op::Call(dest, index, args) => {
+                let index = *index as usize;
+                let callee = &program.functions[index];
+                if depth == MAX_FRAMES {
+                    return Err(trap("VM call depth limit exceeded"));
+                }
+                registers += callee.registers.len();
+                if registers > MAX_REGISTERS {
+                    return Err(trap("VM register budget exceeded"));
+                }
+                fuel = fuel
+                    .checked_sub(callee.registers.len())
+                    .ok_or_else(|| trap("VM instruction budget exceeded"))?;
+                let mut next = Frame::new(index, callee, *dest);
+                for (slot, &arg) in next.registers.iter_mut().zip(args) {
+                    *slot = Some(frame.read(arg));
+                }
+                stack.push(next);
+            }
+            Op::Branch { test, when, target } => {
+                if frame.read(*test) == Value::Bool(*when) {
+                    frame.pc = *target as usize;
+                }
+            }
+            Op::Jump(target) => frame.pc = *target as usize,
+            Op::Return(value) => {
+                let result = value.map(|src| frame.read(src));
+                let dest = frame.dest;
+                registers -= frame.registers.len();
+                stack.pop();
+                if let Some(caller) = stack.last_mut() {
+                    if let Some(dest) = dest {
+                        caller.write(dest, result.unwrap());
+                    }
+                } else {
+                    let Some(Value::I32(exit)) = result else {
+                        unreachable!()
+                    };
+                    return Ok(exit);
+                }
+            }
+        }
+    }
+}
+
+fn unary(op: Kind, value: Value) -> Result<Value, &'static str> {
+    match (op, value) {
+        (Bang, Value::Bool(value)) => Ok(Value::Bool(!value)),
+        (Minus, Value::I32(value)) => value
+            .checked_neg()
+            .map(Value::I32)
+            .ok_or("integer arithmetic overflow"),
+        (Minus, Value::I64(value)) => value
+            .checked_neg()
+            .map(Value::I64)
+            .ok_or("integer arithmetic overflow"),
+        _ => unreachable!(),
+    }
+}
+
+fn binary(op: Kind, lhs: Value, rhs: Value) -> Result<Value, &'static str> {
+    macro_rules! integer {
+        ($lhs:ident, $rhs:ident, $variant:ident) => {
+            match op {
+                Less => Ok(Value::Bool($lhs < $rhs)),
+                LessEqual => Ok(Value::Bool($lhs <= $rhs)),
+                Greater => Ok(Value::Bool($lhs > $rhs)),
+                GreaterEqual => Ok(Value::Bool($lhs >= $rhs)),
+                Slash | Percent if $rhs == 0 => Err("division by zero"),
+                _ => match op {
+                    Plus => $lhs.checked_add($rhs),
+                    Minus => $lhs.checked_sub($rhs),
+                    Star => $lhs.checked_mul($rhs),
+                    Slash => $lhs.checked_div($rhs),
+                    Percent => $lhs.checked_rem($rhs),
+                    _ => unreachable!(),
+                }
+                .map(Value::$variant)
+                .ok_or("integer arithmetic overflow"),
+            }
+        };
+    }
+
+    match (op, lhs, rhs) {
+        (EqualEqual, lhs, rhs) => Ok(Value::Bool(lhs == rhs)),
+        (BangEqual, lhs, rhs) => Ok(Value::Bool(lhs != rhs)),
+        (_, Value::I32(lhs), Value::I32(rhs)) => integer!(lhs, rhs, I32),
+        (_, Value::I64(lhs), Value::I64(rhs)) => integer!(lhs, rhs, I64),
+        _ => unreachable!(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ir::lower, semantic::check, source::Sources};
+    use std::path::Path;
+
+    fn execute(text: &str) -> Result<i32, RunError> {
+        let mut sources = Sources::default();
+        let source = sources.add(Path::new("vm.dm"), text.into()).unwrap();
+        run(&lower(&check(source).unwrap()))
+    }
+
+    #[test]
+    fn runs_fibonacci() {
+        assert_eq!(
+            execute(include_str!("../../../examples/fibonacci.dm")).unwrap(),
+            55
+        );
+    }
+
+    #[test]
+    fn preserves_evaluation_order_and_short_circuits() {
+        let source = "
+            function take(a: i32, b: i32): i32 { return a * 10 + b; }
+            function main(): i32 {
+                let x = 1;
+                if (false && (1 / 0 == 0) || true && 2 != 3) {
+                    return take(x, x = 2);
+                } else { return 0; }
+            }";
+        assert_eq!(execute(source).unwrap(), 12);
+    }
+
+    #[test]
+    fn reports_arithmetic_and_call_depth_traps() {
+        for (expr, expected) in [
+            ("3 / 0", "division by zero"),
+            ("2147483647 + 1", "integer arithmetic overflow"),
+            ("-2147483648 / -1", "integer arithmetic overflow"),
+            ("big() as i32", "integer cast overflow"),
+            ("main()", "VM call depth limit exceeded"),
+        ] {
+            let text = format!(
+                "function big(): i64 {{ return 2147483648; }} function main(): i32 {{ return {expr}; }}"
+            );
+            let RunError::Trap(error) = execute(&text).unwrap_err() else {
+                panic!("expected trap");
+            };
+            assert_eq!(error.message, expected);
+        }
+    }
+}

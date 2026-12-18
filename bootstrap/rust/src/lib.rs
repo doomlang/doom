@@ -7,3 +7,4 @@ pub mod semantic;
 pub mod source;
 pub mod syntax;
 pub mod verify;
+pub mod vm;
