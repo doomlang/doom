@@ -370,3 +370,27 @@ fn std_fs_moves_file_handles_and_closes_at_scope_exit() {
     assert!(String::from_utf8_lossy(&bad.stderr).contains("use of moved file 'input'"));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn bundled_ascii_module_checks_byte_boundaries() {
+    let dir = std::env::temp_dir().join(format!("doom-ascii-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let source = dir.join("main.dm");
+    std::fs::write(
+        &source,
+        r#"
+        import { isDigit, isSpace, isIdentifierStart, isIdentifierContinue } from "std/ascii";
+        function main(): i32 {
+            if (isDigit(48) && !isDigit(58) && isSpace(10) &&
+                !isSpace(160) && isIdentifierStart(95) &&
+                isIdentifierContinue(57) && !isIdentifierContinue(-1)) {
+                return 42;
+            }
+            return 0;
+        }
+    "#,
+    )
+    .unwrap();
+    assert_eq!(doom("run", &source).status.code(), Some(42));
+    std::fs::remove_dir_all(dir).unwrap();
+}

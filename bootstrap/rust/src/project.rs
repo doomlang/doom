@@ -43,6 +43,7 @@ pub fn check_path(sources: &mut Sources, path: &Path) -> Result<Checked, Project
         tree: Tree::default(),
         imports: Vec::new(),
         bytes: 0,
+        ascii: None,
     };
     let root = loader.visit(path, None, 0)?;
     semantic::analyze(
@@ -60,6 +61,7 @@ struct Loader<'a> {
     tree: Tree,
     imports: Vec<LinkedImport>,
     bytes: usize,
+    ascii: Option<FileId>,
 }
 
 impl Loader<'_> {
@@ -81,7 +83,8 @@ impl Loader<'_> {
         if let Some(state) = self.files.get(&canonical) {
             return state.ok_or_else(|| file_error(io::Error::other("cyclic module import")));
         }
-        if depth >= MAX_DEPTH || self.files.len() >= MAX_MODULES {
+        if depth >= MAX_DEPTH || self.files.len() + usize::from(self.ascii.is_some()) >= MAX_MODULES
+        {
             return Err(file_error(io::Error::other(
                 "project module or import depth limit exceeded",
             )));
@@ -106,6 +109,15 @@ impl Loader<'_> {
             let source = self.sources.get(id).unwrap();
             let literal = source.slice(import.path).unwrap();
             let specifier = &literal[1..literal.len() - 1];
+            if specifier == "std/ascii" {
+                let target = self.load_ascii(import.path)?;
+                self.imports.push(LinkedImport {
+                    from: id,
+                    target: ImportTarget::Source(target),
+                    names: import.names,
+                });
+                continue;
+            }
             if specifier == "std/fs" {
                 self.imports.push(LinkedImport {
                     from: id,
@@ -135,6 +147,33 @@ impl Loader<'_> {
             });
         }
         self.files.insert(canonical, Some(id));
+        Ok(id)
+    }
+    fn load_ascii(&mut self, origin: Span) -> Result<FileId, ProjectError> {
+        if let Some(id) = self.ascii {
+            return Ok(id);
+        }
+        let text = include_str!("../../../std/ascii.dm");
+        self.bytes += text.len();
+        if self.files.len() + usize::from(self.ascii.is_some()) >= MAX_MODULES
+            || self.bytes > MAX_PROJECT_BYTES
+        {
+            return Err(at(
+                origin,
+                "project source or module limit exceeded while loading std/ascii",
+            ));
+        }
+        let source = self
+            .sources
+            .add(Path::new("std/ascii.dm"), text.into())
+            .map_err(|error| at(origin, format!("cannot load std/ascii: {error}")))?;
+        let id = source.id;
+        let import_count = self.tree.imports.len();
+        parse_into(source, &mut self.tree).map_err(ProjectError::Diagnostics)?;
+        if let Some(import) = self.tree.imports.get(import_count) {
+            return Err(at(import.path, "bundled std/ascii must be self-contained"));
+        }
+        self.ascii = Some(id);
         Ok(id)
     }
 }
