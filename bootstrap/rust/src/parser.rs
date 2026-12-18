@@ -280,6 +280,14 @@ impl Parser<'_> {
         let kind = match start.kind {
             OpenBrace => return self.block(depth + 1),
             If => return self.conditional(depth + 1),
+            Break | Continue => {
+                self.bump();
+                if start.kind == Break {
+                    NodeKind::Break
+                } else {
+                    NodeKind::Continue
+                }
+            }
             While => {
                 self.bump();
                 self.expect(OpenParen, "'('")?;

@@ -542,9 +542,15 @@ function dropBindings(symbols: &ByteBuffer, code: &mut ByteBuffer, node: SyntaxN
     return count;
 }
 
+struct LoopContext {
+    header: i32;
+    floor: i32;
+}
+
 function block(source: &ByteBuffer, arena: &ByteBuffer, functions: &ByteBuffer, signatures: &ByteBuffer, layouts: &ByteBuffer,
                symbols: &mut ByteBuffer, code: &mut ByteBuffer, registers: &mut ByteBuffer,
-               index: i32, count: i32, result: i32, floor: i32, depth: i32): Flow {
+               index: i32, count: i32, result: i32, floor: i32, depth: i32,
+               loop: LoopContext, exits: &mut ByteBuffer): Flow {
     const saved = byteLength(symbols);
     const statements = newBuffer();
     reverseChildren(&arena, index, &mut statements);
@@ -555,13 +561,14 @@ function block(source: &ByteBuffer, arena: &ByteBuffer, functions: &ByteBuffer, 
         const statementIndex = readWord(&statements, remaining * 4);
         if (state.fallsThrough) {
             state = statement(&source, &arena, &functions, &signatures, &layouts, &mut symbols, &mut code, &mut registers,
-                statementIndex, state.instructions, result, floor, depth);
+                statementIndex, state.instructions, result, floor, depth, loop, &mut exits);
             if (state.instructions < 0) { return state; }
         } else {
             // Validate unreachable statements without putting unreachable instructions in the artifact.
             const discarded = newBuffer();
+            const discardedExits = newBuffer();
             const checked = statement(&source, &arena, &functions, &signatures, &layouts, &mut symbols,
-                &mut discarded, &mut registers, statementIndex, 0, result, floor, depth);
+                &mut discarded, &mut registers, statementIndex, 0, result, floor, depth, loop, &mut discardedExits);
             if (checked.instructions < 0) { return checked; }
         }
     }
@@ -574,12 +581,13 @@ function block(source: &ByteBuffer, arena: &ByteBuffer, functions: &ByteBuffer, 
 
 function statement(source: &ByteBuffer, arena: &ByteBuffer, functions: &ByteBuffer, signatures: &ByteBuffer, layouts: &ByteBuffer,
                    symbols: &mut ByteBuffer, code: &mut ByteBuffer, registers: &mut ByteBuffer,
-                   index: i32, count: i32, result: i32, floor: i32, depth: i32): Flow {
+                   index: i32, count: i32, result: i32, floor: i32, depth: i32,
+               loop: LoopContext, exits: &mut ByteBuffer): Flow {
     if (depth >= 48) { return flow(-1, false); }
     const node = readNode(&arena, index);
     if (node.kind == 302) {
         return block(&source, &arena, &functions, &signatures, &layouts, &mut symbols, &mut code, &mut registers,
-            index, count, result, byteLength(symbols), depth + 1);
+            index, count, result, byteLength(symbols), depth + 1, loop, &mut exits);
     }
     if (node.kind == 203 || node.kind == 204) {
         const keyword = nextToken(&source, node.start);
@@ -646,6 +654,16 @@ function statement(source: &ByteBuffer, arena: &ByteBuffer, functions: &ByteBuff
         if (value.value == -2) { pushI32LE(code, -1); } else { pushI32LE(code, value.value); }
         return flow(value.instructions + drops + 1, false);
     }
+    if (node.kind == 217 || node.kind == 218) {
+        if (loop.floor < 0) { return flow(-1, false); }
+        const drops = dropBindings(&symbols, &mut code, node, loop.floor);
+        if (node.kind == 217) {
+            pushI32LE(exits, jump(&mut code, node, 0));
+        } else {
+            jump(&mut code, node, loop.header);
+        }
+        return flow(count + drops + 1, false);
+    }
     if (node.kind == 205 || node.kind == 207) {
         let yes = index - 1;
         if (node.children == 3) { yes = previous(&arena, yes); }
@@ -653,13 +671,26 @@ function statement(source: &ByteBuffer, arena: &ByteBuffer, functions: &ByteBuff
             previous(&arena, yes), count, 1, 0);
         if (condition.value < 0 || condition.type != 1) { return flow(-1, false); }
         const otherwise = branch(&mut code, node, condition.value, false);
+        let bodyLoop = loop;
+        const savedExits = byteLength(exits);
+        if (node.kind == 207) {
+            bodyLoop = LoopContext { header: count, floor: byteLength(symbols) };
+        }
         const passed = statement(&source, &arena, &functions, &signatures, &layouts, &mut symbols, &mut code, &mut registers,
-            yes, condition.instructions + 1, result, floor, depth + 1);
+            yes, condition.instructions + 1, result, floor, depth + 1, bodyLoop, &mut exits);
         if (passed.instructions < 0) { return passed; }
         let next = passed.instructions;
         if (node.kind == 207 && passed.fallsThrough) {
             jump(&mut code, node, count);
             next = next + 1;
+        }
+        if (node.kind == 207) {
+            let patch = savedExits;
+            while (patch < byteLength(exits)) {
+                setI32LE(code, readWord(&exits, patch), next);
+                patch = patch + 4;
+            }
+            truncateBytes(exits, savedExits);
         }
         if (node.children != 3) {
             setI32LE(code, otherwise, next);
@@ -672,7 +703,7 @@ function statement(source: &ByteBuffer, arena: &ByteBuffer, functions: &ByteBuff
         }
         setI32LE(code, otherwise, next);
         const alternate = statement(&source, &arena, &functions, &signatures, &layouts, &mut symbols, &mut code, &mut registers,
-            index - 1, next, result, floor, depth + 1);
+            index - 1, next, result, floor, depth + 1, loop, &mut exits);
         if (alternate.instructions < 0) { return alternate; }
         if (finish >= 0) { setI32LE(code, finish, alternate.instructions); }
         return flow(alternate.instructions, passed.fallsThrough || alternate.fallsThrough);
@@ -725,8 +756,10 @@ function encodeFunction(source: &ByteBuffer, arena: &ByteBuffer, functions: &Byt
     }
     const paramRegisters = byteLength(registers);
     const code = newBuffer();
+    const exits = newBuffer();
+    const noLoop = LoopContext { header: 0, floor: -1 };
     const lowered = block(&source, &arena, &functions, &signatures, &layouts, &mut symbols, &mut code, &mut registers,
-        definition.node - 1, 0, definition.result, floor, 0);
+        definition.node - 1, 0, definition.result, floor, 0, noLoop, &mut exits);
     if (lowered.instructions < 0) { return false; }
     let instructions = lowered.instructions;
     if (lowered.fallsThrough) {

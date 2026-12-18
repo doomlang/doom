@@ -198,6 +198,11 @@ function statement(source: &ByteBuffer, output: &mut ByteBuffer, start: i32, dep
     if (depth >= 48) { return fail(first); }
     if (first.kind == 123) { return block(&source, &mut output, start, depth + 1); }
     if (first.kind == 203 || first.kind == 204) { return variable(&source, &mut output, first); }
+    if (first.kind == 217 || first.kind == 218) {
+        const end = expect(&source, first.end, 59);
+        if (end >= 0) { appendNode(&mut output, first.kind, first.start, end, 0); }
+        return end;
+    }
     if (first.kind == 202) {
         const next = nextToken(&source, first.end);
         if (next.kind == 59) {

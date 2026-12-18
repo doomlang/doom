@@ -144,6 +144,7 @@ pub fn lower(checked: &Checked) -> Program {
         .map(|function| {
             let mut lower = Lower {
                 checked,
+                loops: Vec::new(),
                 function: Function {
                     name: function.name.clone(),
                     abi: function.abi,
@@ -187,9 +188,15 @@ fn width(checked: &Checked, ty: Type) -> u32 {
     }
 }
 
+struct Loop {
+    header: u32,
+    exits: Vec<usize>,
+}
+
 struct Lower<'a> {
     checked: &'a Checked,
     function: Function,
+    loops: Vec<Loop>,
 }
 
 impl Lower<'_> {
@@ -322,10 +329,27 @@ impl Lower<'_> {
                         target: 0,
                     },
                 );
+                self.loops.push(Loop {
+                    header,
+                    exits: Vec::new(),
+                });
                 if !self.statement(*body) {
                     self.emit(id, Op::Jump(header));
                 }
+                for exit in self.loops.pop().unwrap().exits {
+                    self.patch(exit);
+                }
                 self.patch(branch);
+            }
+            NodeKind::Break | NodeKind::Continue => {
+                self.close_files(id);
+                if matches!(tree.node(id).kind, NodeKind::Break) {
+                    let exit = self.emit(id, Op::Jump(0));
+                    self.loops.last_mut().unwrap().exits.push(exit);
+                } else {
+                    self.emit(id, Op::Jump(self.loops.last().unwrap().header));
+                }
+                return true;
             }
             NodeKind::Return(value) => {
                 let value = value.map(|child| self.value(child));

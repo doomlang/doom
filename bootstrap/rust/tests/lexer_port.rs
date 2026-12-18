@@ -37,6 +37,7 @@ fn doom_scanner_matches_rust_token_boundaries_on_shared_corpus() {
 
     let inputs = [
         include_str!("../../../examples/fibonacci.dm"),
+        include_str!("fixtures/loop_control.dm"),
         include_str!("../../../examples/slices.dm"),
         include_str!("../../../examples/structs.dm"),
         include_str!("../../../compiler/frontend/lexer.dm"),
@@ -93,7 +94,7 @@ fn code(kind: Kind) -> u8 {
     match kind {
         Eof => 0,
         Ident | Extern | Export | Import | From | Unsafe | Function | Let | Const | Return | If
-        | Else | While | Struct | As | True | False | Reserved => 1,
+        | Else | While | Break | Continue | Struct | As | True | False | Reserved => 1,
         Int => 2,
         StringLiteral => 3,
         EqualEqual => 128,

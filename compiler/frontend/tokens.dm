@@ -35,8 +35,8 @@ function wordKind(word: i64, size: i32): i32 {
     if (word == 448357218366067) { return 254; } // extends
     if (word == 1685490) { return 254; } // for
     if (word == 14310) { return 254; } // of
-    if (word == 26547417323) { return 254; } // break
-    if (word == 56224039483194085) { return 254; } // continue
+    if (word == 26547417323) { return 217; } // break
+    if (word == 56224039483194085) { return 218; } // continue
     if (word == 29464801768) { return 254; } // match
     if (word == 232617580) { return 254; } // null
     if (word == 56224004072699621) { return 254; } // comptime

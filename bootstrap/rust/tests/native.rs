@@ -309,3 +309,20 @@ fn native_file_io_agrees_with_vm_and_preserves_existing_files() {
         bytes
     );
 }
+
+#[test]
+fn native_loop_control_drops_resources_and_targets_the_innermost_loop() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/loop_control.dm");
+    let vm = Command::new(env!("CARGO_BIN_EXE_doom"))
+        .arg("run")
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert_eq!(vm.status.code(), Some(42), "{vm:?}");
+    for backend in ["cranelift", "llvm"] {
+        let output = directory.path().join(backend);
+        build(&source, &output, &["--release", "--backend", backend]);
+        assert_eq!(Command::new(output).status().unwrap().code(), Some(42));
+    }
+}

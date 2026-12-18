@@ -67,6 +67,8 @@ pub enum NodeKind {
         yes: NodeId,
         no: Option<NodeId>,
     },
+    Break,
+    Continue,
     While {
         condition: NodeId,
         body: NodeId,

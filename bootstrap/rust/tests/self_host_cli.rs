@@ -49,6 +49,23 @@ fn self_hosted_frontend_accepts_command_line_subcommands() {
     assert_eq!(rejected.status.code(), Some(3), "{rejected:?}");
     assert!(String::from_utf8_lossy(&rejected.stdout).contains("type checking"));
 
+    for keyword in ["break", "continue"] {
+        let invalid = directory.join("invalid-loop.dm");
+        std::fs::write(&invalid, format!("function main(): i32 {{ {keyword}; }}")).unwrap();
+        let checked = command().arg("check").arg(&invalid).output().unwrap();
+        assert_eq!(checked.status.code(), Some(3), "{checked:?}");
+        let checked = Command::new(doom)
+            .arg("check")
+            .arg(&invalid)
+            .output()
+            .unwrap();
+        assert_eq!(checked.status.code(), Some(1), "{checked:?}");
+        assert!(
+            String::from_utf8_lossy(&checked.stderr)
+                .contains("loop control requires an enclosing loop")
+        );
+    }
+
     let emitted = command()
         .args(["emit", "--kind", "bytecode"])
         .arg(&example)

@@ -464,6 +464,7 @@ pub(crate) fn analyze<'s>(
             drops: &mut drops,
             owned: vec![Vec::new()],
             moved: HashSet::new(),
+            loop_scopes: Vec::new(),
             tree: &tree,
             info: &mut info,
             names: &names[&file],
@@ -550,6 +551,7 @@ struct Checker<'a> {
     drops: &'a mut HashMap<NodeId, Vec<u32>>,
     owned: Vec<Vec<u32>>,
     moved: HashSet<u32>,
+    loop_scopes: Vec<usize>,
     tree: &'a Tree,
     info: &'a mut [Info],
     names: &'a HashMap<&'a str, u32>,
@@ -786,7 +788,16 @@ impl Checker<'_> {
             }
             NodeKind::While { condition, body } => {
                 self.expression(*condition, Some(Type::Bool))?;
+                self.loop_scopes.push(self.owned.len());
                 self.statement(*body)?;
+                self.loop_scopes.pop();
+            }
+            NodeKind::Break | NodeKind::Continue => {
+                let Some(&first_scope) = self.loop_scopes.last() else {
+                    return Err(self.error(id, "loop control requires an enclosing loop"));
+                };
+                self.record_drops(id, first_scope);
+                return Ok(true);
             }
             NodeKind::Expression(expr) => {
                 if self.expression(*expr, None)?.owned() {

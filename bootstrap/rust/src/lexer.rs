@@ -19,6 +19,8 @@ pub enum Kind {
     If,
     Else,
     While,
+    Break,
+    Continue,
     Struct,
     Dot,
     OpenBracket,
@@ -101,6 +103,8 @@ pub fn lex(source: &Source) -> Result<Vec<Token>, Diagnostic> {
                     "if" => If,
                     "else" => Else,
                     "while" => While,
+                    "break" => Break,
+                    "continue" => Continue,
                     "as" => As,
                     "true" => True,
                     "false" => False,
@@ -110,8 +114,8 @@ pub fn lex(source: &Source) -> Result<Vec<Token>, Diagnostic> {
                     "import" => Import,
                     "from" => From,
                     "struct" => Struct,
-                    "enum" | "interface" | "implements" | "extends" | "for" | "of" | "break"
-                    | "continue" | "match" | "null" | "comptime" => Reserved,
+                    "enum" | "interface" | "implements" | "extends" | "for" | "of" | "match"
+                    | "null" | "comptime" => Reserved,
                     _ => Ident,
                 }
             }

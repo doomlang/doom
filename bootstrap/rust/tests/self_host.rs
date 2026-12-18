@@ -82,6 +82,7 @@ fn successive_doom_compiler_generations_are_reproducible() {
         ("examples/modules/main.dm", 42),
         ("examples/struct_modules/main.dm", 42),
         ("examples/buffers.dm", 42),
+        ("bootstrap/rust/tests/fixtures/loop_control.dm", 42),
     ]
     .into_iter()
     .enumerate()
