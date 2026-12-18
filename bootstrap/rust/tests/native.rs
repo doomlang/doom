@@ -49,6 +49,7 @@ fn cranelift_and_vm_agree_on_recursion_and_branches() {
         (root.join("../../examples/fibonacci.dm"), 55),
         (root.join("../../examples/loops.dm"), 55),
         (root.join("../../examples/structs.dm"), 42),
+        (root.join("../../examples/slices.dm"), 42),
         (root.join("../../examples/modules/main.dm"), 42),
         (root.join("tests/fixtures/arithmetic.dm"), 42),
         (source, 12),
@@ -229,4 +230,24 @@ fn native_build_failures_preserve_the_output_path() {
     std::fs::write(&output, b"existing output").unwrap();
     assert!(!compile(&fibonacci).status.success());
     assert_eq!(std::fs::read(&output).unwrap(), b"existing output");
+}
+
+#[test]
+fn native_slice_access_checks_negative_and_upper_bounds() {
+    use std::os::unix::process::ExitStatusExt;
+
+    let directory = tempfile::tempdir().unwrap();
+    for index in [-1, 1] {
+        let source = directory.path().join(format!("index-{index}.dm"));
+        let output = directory.path().join(format!("index-{index}"));
+        std::fs::write(&source, format!(
+            "function main(): i32 {{ const data = [42]; const view: []i32 = data; return view[{index}]; }}"
+        )).unwrap();
+        build(&source, &output, &["--release"]);
+        let status = Command::new(output)
+            .current_dir(directory.path())
+            .status()
+            .unwrap();
+        assert!(status.signal().is_some(), "{status:?}");
+    }
 }

@@ -18,6 +18,12 @@ pub enum Abi {
     CExport,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum BindingType {
+    Named(Span),
+    Slice(Span),
+}
+
 #[derive(Debug)]
 pub enum NodeKind {
     Function {
@@ -39,6 +45,8 @@ pub enum NodeKind {
     },
     Construct(Span, Range<u32>),
     Member(NodeId, Span),
+    Array(Range<u32>),
+    Index(NodeId, NodeId),
     Parameter {
         name: Span,
         ty: Span,
@@ -46,7 +54,7 @@ pub enum NodeKind {
     Block(Range<u32>),
     Binding {
         name: Span,
-        ty: Option<Span>,
+        ty: Option<BindingType>,
         init: NodeId,
         mutable: bool,
     },

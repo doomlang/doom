@@ -98,6 +98,21 @@ pub fn run(program: &Program) -> Result<i32, RunError> {
                 };
                 frame.write(*dest, value);
             }
+            Op::Index {
+                dest,
+                base,
+                length,
+                index,
+            } => {
+                let Value::I32(index) = frame.read(*index) else {
+                    unreachable!()
+                };
+                let offset = u32::try_from(index)
+                    .ok()
+                    .filter(|offset| offset < length)
+                    .ok_or_else(|| trap("index out of bounds"))?;
+                frame.write(*dest, frame.read(*base + offset));
+            }
             Op::Call(dest, index, args) => {
                 let index = *index as usize;
                 let callee = &program.functions[index];

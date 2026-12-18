@@ -34,8 +34,11 @@ pub fn verify(program: &Program) -> Result<(), String> {
             || function
                 .registers
                 .iter()
-                .any(|ty| matches!(ty, Type::Void | Type::Struct(_)))
-            || matches!(function.result, Type::Struct(_))
+                .any(|ty| !matches!(ty, Type::I32 | Type::I64 | Type::Bool))
+            || !matches!(
+                function.result,
+                Type::Void | Type::I32 | Type::I64 | Type::Bool
+            )
         {
             return Err(format!(
                 "invalid register layout or empty code in {}",
@@ -148,6 +151,26 @@ pub fn verify(program: &Program) -> Result<(), String> {
                 }
                 Op::Cast(dest, src) => {
                     require(ty(*dest)?.integer() && read(*src)?.integer())?;
+                    Some(*dest)
+                }
+                Op::Index {
+                    dest,
+                    base,
+                    length,
+                    index,
+                } => {
+                    require(ty(*dest)? == Type::I32 && read(*index)? == Type::I32)?;
+                    let end = base
+                        .checked_add(*length)
+                        .filter(|&end| {
+                            (end as usize) <= function.registers.len()
+                                && (1..=1024).contains(length)
+                        })
+                        .ok_or_else(|| error("invalid indexed register range"))?;
+                    branch_work = charge_branch(branch_work, *length as usize).map_err(error)?;
+                    for register in *base..end {
+                        require(read(register)? == Type::I32)?;
+                    }
                     Some(*dest)
                 }
                 Op::Call(dest, callee, args) => {

@@ -33,6 +33,12 @@ pub(crate) enum Op {
     Unary(Register, Kind, Register),
     Binary(Register, Kind, Register, Register),
     Cast(Register, Register),
+    Index {
+        dest: Register,
+        base: Register,
+        length: u32,
+        index: Register,
+    },
     Call(Option<Register>, u32, Vec<Register>),
     Branch {
         test: Register,
@@ -206,11 +212,19 @@ impl Lower<'_> {
                 }
             }
             NodeKind::Binding { init, .. } => {
-                let value = self.value(*init);
-                let Resolution::Local(slot) = self.checked.info[id.0 as usize].resolution else {
+                let info = self.checked.info[id.0 as usize];
+                let Resolution::Local(slot) = info.resolution else {
                     unreachable!()
                 };
-                self.copy(id, self.checked.info[id.0 as usize].ty, slot, value);
+                if let NodeKind::Array(elements) = &tree.node(*init).kind {
+                    for (offset, &element) in tree.children(elements).iter().enumerate() {
+                        let value = self.value(element);
+                        self.emit(element, Op::Copy(slot + offset as u32, value));
+                    }
+                } else if !matches!(info.ty, Type::Slice(_)) {
+                    let value = self.value(*init);
+                    self.copy(id, info.ty, slot, value);
+                }
             }
             NodeKind::If { condition, yes, no } => {
                 let test = self.value(*condition);
@@ -303,6 +317,17 @@ impl Lower<'_> {
                     self.emit(field, Op::Copy(dest.unwrap() + offset, value));
                 }
                 return dest;
+            }
+            NodeKind::Index(_, index) => {
+                let Resolution::Index { base, length } = info.resolution else {
+                    unreachable!()
+                };
+                Op::Index {
+                    dest: dest.unwrap(),
+                    base,
+                    length,
+                    index: self.value(*index),
+                }
             }
             NodeKind::Member(base, _) => {
                 let Resolution::Field(offset) = info.resolution else {

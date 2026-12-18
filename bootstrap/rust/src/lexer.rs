@@ -21,6 +21,8 @@ pub enum Kind {
     While,
     Struct,
     Dot,
+    OpenBracket,
+    CloseBracket,
     As,
     True,
     False,
@@ -198,7 +200,9 @@ pub fn lex(source: &Source) -> Result<Vec<Token>, Diagnostic> {
                 StringLiteral
             }
             (b'.', _) => Dot,
-            (b'[' | b']' | b'?' | b'&' | b'|' | b'^' | b'@', _) => {
+            (b'[', _) => OpenBracket,
+            (b']', _) => CloseBracket,
+            (b'?' | b'&' | b'|' | b'^' | b'@', _) => {
                 return Err(Diagnostic::new(
                     source.span(start, cursor),
                     "unsupported syntax in the bootstrap subset",

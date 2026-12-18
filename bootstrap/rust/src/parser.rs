@@ -1,7 +1,7 @@
 use crate::{
     lexer::{Kind, Kind::*, Token, lex},
     source::{Diagnostic, Source, Span},
-    syntax::{Abi, ImportDecl, NodeId, NodeKind, Tree},
+    syntax::{Abi, BindingType, ImportDecl, NodeId, NodeKind, Tree},
 };
 
 const MAX_DEPTH: u16 = 128;
@@ -270,7 +270,15 @@ impl Parser<'_> {
                 let name = self.expect(Ident, "binding name")?;
                 let ty = self
                     .take(Colon)
-                    .map(|_| self.expect(Ident, "binding type"))
+                    .map(|_| {
+                        if self.take(OpenBracket).is_some() {
+                            self.expect(CloseBracket, "']'")?;
+                            self.expect(Ident, "slice element type")
+                                .map(BindingType::Slice)
+                        } else {
+                            self.expect(Ident, "binding type").map(BindingType::Named)
+                        }
+                    })
                     .transpose()?;
                 self.expect(Equal, "'='")?;
                 let init = self.expression(0, 0)?.0;
@@ -318,10 +326,32 @@ impl Parser<'_> {
             .push(start.through(end), NodeKind::If { condition, yes, no }))
     }
 
+    fn array(&mut self, depth: u16) -> Result<(NodeId, u16), Diagnostic> {
+        let start = self.bump().span;
+        let mut elements = Vec::new();
+        let mut height = 1;
+        while self.current().kind != CloseBracket {
+            let (value, value_height) = self.expression(0, depth + 1)?;
+            height = height.max(value_height + 1);
+            elements.push(value);
+            if self.take(Comma).is_none() {
+                break;
+            }
+        }
+        let end = self.expect(CloseBracket, "']'")?;
+        let elements = self.tree.list(elements);
+        Ok((
+            self.tree
+                .push(start.through(end), NodeKind::Array(elements)),
+            height,
+        ))
+    }
+
     fn expression(&mut self, min: u8, depth: u16) -> Result<(NodeId, u16), Diagnostic> {
         self.depth(depth)?;
         let start = self.current();
         let (mut lhs, mut height) = match start.kind {
+            OpenBracket => self.array(depth)?,
             Ident
                 if self
                     .tokens
@@ -373,7 +403,7 @@ impl Parser<'_> {
                 Plus | Minus => (6, 7),
                 Star | Slash | Percent => (7, 8),
                 As => (8, 9),
-                OpenParen | Dot => (11, 12),
+                OpenParen | Dot | OpenBracket => (11, 12),
                 _ => break,
             };
             if left < min {
@@ -381,6 +411,12 @@ impl Parser<'_> {
             }
             self.bump();
             let (end, kind) = match op {
+                OpenBracket => {
+                    let (index, index_height) = self.expression(0, depth + 1)?;
+                    height = height.max(index_height);
+                    let end = self.expect(CloseBracket, "']'")?;
+                    (end, NodeKind::Index(lhs, index))
+                }
                 Dot => {
                     let field = self.expect(Ident, "field name")?;
                     (field, NodeKind::Member(lhs, field))

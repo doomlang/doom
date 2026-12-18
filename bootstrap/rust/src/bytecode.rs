@@ -10,7 +10,7 @@ use crate::{
 };
 
 const MAGIC: &[u8] = b"DVM\0";
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 const ABSENT: u32 = u32::MAX;
 const OPERATORS: &[Kind] = &[
@@ -34,7 +34,7 @@ fn type_tag(ty: Type) -> u8 {
         Type::Bool => 1,
         Type::I32 => 2,
         Type::I64 => 3,
-        Type::Struct(_) => unreachable!("aggregate lowered to scalar registers"),
+        _ => unreachable!("aggregate lowered to scalar registers"),
     }
 }
 
@@ -116,6 +116,17 @@ fn encode_op(bytes: &mut Vec<u8>, op: &Op) {
             bytes.push(7);
             word(bytes, target);
         }
+        Op::Index {
+            dest,
+            base,
+            length,
+            index,
+        } => {
+            bytes.push(9);
+            for operand in [dest, base, length, index] {
+                word(bytes, operand);
+            }
+        }
         Op::Return(value) => {
             bytes.push(8);
             word(bytes, value.unwrap_or(ABSENT));
@@ -132,7 +143,7 @@ pub fn decode(bytes: &[u8]) -> Result<Program, String> {
     let version = reader.word()?;
     let mut entry = match version {
         1 => None,
-        VERSION => reader.optional_register()?,
+        2 | VERSION => reader.optional_register()?,
         _ => return Err("unsupported bytecode version".into()),
     };
     let count = reader.count(17)?;
@@ -171,7 +182,7 @@ pub fn decode(bytes: &[u8]) -> Result<Program, String> {
             let span = Span { file, start, end };
             code.push(Instruction {
                 span,
-                op: reader.op()?,
+                op: reader.op(version)?,
             });
         }
         functions.push(Function {
@@ -260,7 +271,7 @@ impl<'a> Reader<'a> {
         Ok((value != ABSENT).then_some(value))
     }
 
-    fn op(&mut self) -> Result<Op, &'static str> {
+    fn op(&mut self, version: u32) -> Result<Op, &'static str> {
         Ok(match self.byte()? {
             0 => {
                 let dest = self.word()?;
@@ -298,6 +309,12 @@ impl<'a> Reader<'a> {
             },
             7 => Op::Jump(self.word()?),
             8 => Op::Return(self.optional_register()?),
+            9 if version >= 3 => Op::Index {
+                dest: self.word()?,
+                base: self.word()?,
+                length: self.word()?,
+                index: self.word()?,
+            },
             _ => return Err("unknown bytecode opcode"),
         })
     }
@@ -345,7 +362,7 @@ mod tests {
         with_trailer.push(0);
         assert!(decode(&with_trailer).is_err());
         let mut bad_version = bytes;
-        bad_version[4] = 3;
+        bad_version[4] = 4;
         assert!(decode(&bad_version).is_err());
     }
 }

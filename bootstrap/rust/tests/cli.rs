@@ -264,3 +264,38 @@ fn scalar_structs_copy_and_enforce_field_types() {
         assert!(diagnostics[0].message.contains(message), "{diagnostics:?}");
     }
 }
+
+#[test]
+fn readonly_slices_work_and_keep_their_lexical_owner() {
+    use doom_bootstrap::{ir, semantic, source::Sources, vm};
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/slices.dm");
+    assert_eq!(doom("run", &path).status.code(), Some(42));
+    for (text, expected) in [
+        (
+            "function main(): i32 { { const data = [42]; } const view: []i32 = data; return view[0]; }",
+            "unknown local",
+        ),
+        (
+            "function main(): i32 { const data = [42]; let view: []i32 = data; return view[0]; }",
+            "must be const",
+        ),
+        (
+            "function id(x: i32): i32 { return x; } function main(): i32 { const data = [42]; const view: []i32 = data; return id(view); }",
+            "can only be borrowed",
+        ),
+    ] {
+        let mut sources = Sources::default();
+        let source = sources.add(Path::new("slice.dm"), text.into()).unwrap();
+        let error = semantic::check(source).unwrap_err();
+        assert!(error[0].message.contains(expected), "{error:?}");
+    }
+    let mut sources = Sources::default();
+    let source = sources.add(Path::new("bounds.dm"),
+        "function main(): i32 { const data = [42]; const view: []i32 = data; return view[-1]; }".into()).unwrap();
+    let program = ir::lower(&semantic::check(source).unwrap());
+    let bytes = doom_bootstrap::bytecode::encode(&program).unwrap();
+    let decoded = doom_bootstrap::bytecode::decode(&bytes).unwrap();
+    assert!(
+        matches!(vm::run(&decoded), Err(vm::RunError::Trap(error)) if error.message == "index out of bounds")
+    );
+}

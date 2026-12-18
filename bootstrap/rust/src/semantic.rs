@@ -4,7 +4,7 @@ use crate::{
     lexer::Kind::{self, *},
     parser::parse,
     source::{Diagnostic, FileId, Source, Span},
-    syntax::{Abi, NodeId, NodeKind, Tree},
+    syntax::{Abi, BindingType, NodeId, NodeKind, Tree},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,6 +14,8 @@ pub enum Type {
     Bool,
     Void,
     Struct(u32),
+    Array(u32),
+    Slice(u32),
 }
 
 impl std::fmt::Display for Type {
@@ -24,6 +26,8 @@ impl std::fmt::Display for Type {
             Self::Bool => "bool",
             Self::Void => "void",
             Self::Struct(_) => "struct",
+            Self::Array(_) => "array",
+            Self::Slice(_) => "[]i32",
         })
     }
 }
@@ -41,6 +45,7 @@ pub(crate) enum Resolution {
     Function(u32),
     Integer(i64),
     Field(u32),
+    Index { base: u32, length: u32 },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -415,11 +420,41 @@ impl Checker<'_> {
                     .iter()
                     .map(|(_, ty)| *ty),
             );
+        } else if let Type::Array(length) = ty {
+            self.locals
+                .extend(std::iter::repeat_n(Type::I32, length as usize));
         } else {
             self.locals.push(ty);
         }
         scope.insert(name, local);
         Ok(local)
+    }
+
+    fn borrow_slice(&mut self, name: Span, init: NodeId) -> Result<Local, Diagnostic> {
+        let owner = self.local(init)?;
+        let (base, length) = self.sequence(init, owner)?;
+        let spelling = self.source.slice(name).unwrap();
+        let scope = self.scopes.last_mut().unwrap();
+        if scope.contains_key(spelling) {
+            return Err(Diagnostic::new(
+                name,
+                format!("duplicate binding '{spelling}'"),
+            ));
+        }
+        let slice = Local {
+            slot: base,
+            ty: Type::Slice(length),
+            mutable: false,
+        };
+        scope.insert(spelling, slice);
+        Ok(slice)
+    }
+
+    fn sequence(&self, id: NodeId, local: Local) -> Result<(u32, u32), Diagnostic> {
+        match local.ty {
+            Type::Array(length) | Type::Slice(length) => Ok((local.slot, length)),
+            _ => Err(self.error(id, "expected a local array or slice")),
+        }
     }
 
     fn lookup(&self, name: &str) -> Option<Local> {
@@ -472,10 +507,32 @@ impl Checker<'_> {
                 init,
                 mutable,
             } => {
-                let expected = ty
-                    .map(|span| self.types.value(self.source, span))
-                    .transpose()?;
-                let ty = self.expression(*init, expected)?;
+                if let Some(BindingType::Slice(element)) = ty {
+                    if *mutable || value_type(self.source, *element)? != Type::I32 {
+                        return Err(Diagnostic::new(
+                            *name,
+                            "slices must be const bindings of type []i32",
+                        ));
+                    }
+                    let local = self.borrow_slice(*name, *init)?;
+                    self.record(id, local.ty, Resolution::Local(local.slot));
+                    return Ok(false);
+                }
+                let expected = match ty {
+                    Some(BindingType::Named(span)) => Some(self.types.value(self.source, *span)?),
+                    _ => None,
+                };
+                let ty = if let NodeKind::Array(values) = &self.tree.node(*init).kind {
+                    if *mutable || expected.is_some() || !(1..=1024).contains(&values.len()) {
+                        return Err(self.error(*init, "array literals require an inferred const binding with 1 to 1024 i32 elements"));
+                    }
+                    for &value in self.tree.children(values) {
+                        self.expression(value, Some(Type::I32))?;
+                    }
+                    Type::Array(values.len() as u32)
+                } else {
+                    self.expression(*init, expected)?
+                };
                 if ty == Type::Void {
                     return Err(self.error(*init, "binding requires a value"));
                 }
@@ -527,8 +584,16 @@ impl Checker<'_> {
             NodeKind::Cast(_, span) | NodeKind::Construct(span, _) => {
                 self.types.read(self.source, span).ok()
             }
+            NodeKind::Index(_, _) => Some(Type::I32),
             NodeKind::Member(base, name) => {
-                self.field(self.hint(base)?, name).ok().map(|(_, ty)| ty)
+                let base = self.hint(base)?;
+                if matches!(base, Type::Array(_) | Type::Slice(_))
+                    && self.source.slice(name) == Some("length")
+                {
+                    Some(Type::I32)
+                } else {
+                    self.field(base, name).ok().map(|(_, ty)| ty)
+                }
             }
             NodeKind::Binary(op, lhs, rhs) if arithmetic(op) => {
                 self.hint(lhs).or_else(|| self.hint(rhs))
@@ -608,7 +673,18 @@ impl Checker<'_> {
             NodeKind::Boolean(_) => (Type::Bool, Resolution::Unused),
             NodeKind::Name => {
                 let local = self.local(id)?;
+                if matches!(local.ty, Type::Array(_) | Type::Slice(_)) {
+                    return Err(self.error(id, "an array or slice can only be borrowed, indexed, or queried for its length"));
+                }
                 (local.ty, Resolution::Local(local.slot))
+            }
+            NodeKind::Array(_) => {
+                return Err(self.error(id, "array literals require a local const binding"));
+            }
+            NodeKind::Index(base, index) => {
+                let (base, length) = self.sequence(*base, self.local(*base)?)?;
+                self.expression(*index, Some(Type::I32))?;
+                (Type::I32, Resolution::Index { base, length })
             }
             NodeKind::Unary(Minus, child) => {
                 if let NodeKind::Integer(value) = self.tree.node(*child).kind {
@@ -676,9 +752,16 @@ impl Checker<'_> {
                 (ty, Resolution::Unused)
             }
             NodeKind::Member(base, name) => {
-                let ty = self.expression(*base, None)?;
-                let (offset, field_ty) = self.field(ty, *name)?;
-                (field_ty, Resolution::Field(offset))
+                if self.source.slice(*name) == Some("length")
+                    && let Ok(local) = self.local(*base)
+                    && let Ok((_, length)) = self.sequence(*base, local)
+                {
+                    (Type::I32, Resolution::Integer(i64::from(length)))
+                } else {
+                    let ty = self.expression(*base, None)?;
+                    let (offset, field_ty) = self.field(ty, *name)?;
+                    (field_ty, Resolution::Field(offset))
+                }
             }
             NodeKind::Cast(child, target) => {
                 let ty = self.types.read(self.source, *target)?;

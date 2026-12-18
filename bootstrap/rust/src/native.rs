@@ -1,13 +1,17 @@
 //! Host object emission and linking from the verified register IR.
 
 use std::{
+    collections::HashMap,
     io::Write,
     path::{Path, PathBuf},
     process::Command,
 };
 
 use cranelift_codegen::{
-    ir::{AbiParam, Block, InstBuilder, TrapCode, UserFuncName, Value, condcodes::IntCC, types},
+    ir::{
+        AbiParam, Block, InstBuilder, MemFlags, StackSlot, StackSlotData, StackSlotKind, TrapCode,
+        UserFuncName, Value, condcodes::IntCC, types,
+    },
     settings::{self, Configurable},
 };
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
@@ -156,6 +160,8 @@ pub fn object_bytes(
             ids: &ids,
             vars: Vec::new(),
             blocks: vec![None; function.code.len()],
+            arrays: HashMap::new(),
+            homes: vec![None; function.registers.len()],
         };
         lower.translate();
         module
@@ -182,6 +188,8 @@ struct Lower<'a, 'b> {
     ids: &'a [FuncId],
     vars: Vec<Variable>,
     blocks: Vec<Option<Block>>,
+    arrays: HashMap<crate::ir::Register, StackSlot>,
+    homes: Vec<Option<(StackSlot, i32)>>,
 }
 
 impl Lower<'_, '_> {
@@ -200,6 +208,20 @@ impl Lower<'_, '_> {
                     self.mark(pc + 1);
                 }
                 Op::Jump(target) => self.mark(target as usize),
+                Op::Index { base, length, .. } => {
+                    self.arrays.entry(base).or_insert_with(|| {
+                        let slot = self.builder.create_sized_stack_slot(StackSlotData::new(
+                            StackSlotKind::ExplicitSlot,
+                            length * 4,
+                            2,
+                        ));
+                        for offset in 0..length {
+                            self.homes[(base + offset) as usize] =
+                                Some((slot, (offset * 4) as i32));
+                        }
+                        slot
+                    });
+                }
                 _ => {}
             }
         }
@@ -286,6 +308,32 @@ impl Lower<'_, '_> {
                 };
                 (dest, value)
             }
+            Op::Index {
+                dest,
+                base,
+                length,
+                index,
+            } => {
+                let index = self.builder.use_var(var(index));
+                let out = self.builder.ins().icmp_imm(
+                    IntCC::UnsignedGreaterThanOrEqual,
+                    index,
+                    i64::from(length),
+                );
+                self.builder.ins().trapnz(out, TrapCode::HEAP_OUT_OF_BOUNDS);
+                let offset = self.builder.ins().uextend(types::I64, index);
+                let offset = self.builder.ins().ishl_imm(offset, 2);
+                let base = self
+                    .builder
+                    .ins()
+                    .stack_addr(types::I64, self.arrays[&base], 0);
+                let address = self.builder.ins().iadd(base, offset);
+                let value = self
+                    .builder
+                    .ins()
+                    .load(types::I32, MemFlags::new(), address, 0);
+                (dest, value)
+            }
             Op::Call(dest, index, ref args) => {
                 let function = self
                     .module
@@ -325,6 +373,9 @@ impl Lower<'_, '_> {
             }
         };
         self.builder.def_var(self.vars[dest as usize], value);
+        if let Some((slot, offset)) = self.homes[dest as usize] {
+            self.builder.ins().stack_store(value, slot, offset);
+        }
         false
     }
 
