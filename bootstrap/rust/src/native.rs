@@ -89,8 +89,9 @@ pub fn object_bytes(
         );
     }
     if executable
-        && !program.functions.iter().any(|f| {
-            f.name == "main" && f.abi != Abi::CImport && f.params == 0 && f.result == Type::I32
+        && program.entry.is_none_or(|entry| {
+            let function = &program.functions[entry as usize];
+            function.params != 0 || function.result != Type::I32
         })
     {
         return Err("entry function must have signature main(): i32".into());
@@ -112,7 +113,7 @@ pub fn object_bytes(
     );
 
     let mut ids = Vec::new();
-    for function in &program.functions {
+    for (index, function) in program.functions.iter().enumerate() {
         let mut signature = module.make_signature();
         signature.params.extend(
             function.registers[..function.params]
@@ -127,7 +128,7 @@ pub fn object_bytes(
         let id = match function.abi {
             Abi::CImport => module.declare_function(&function.name, Linkage::Import, &signature),
             Abi::CExport => module.declare_function(&function.name, Linkage::Export, &signature),
-            Abi::Doom if executable && function.name == "main" => {
+            Abi::Doom if executable && program.entry == Some(index as u32) => {
                 module.declare_function("main", Linkage::Export, &signature)
             }
             Abi::Doom => module.declare_anonymous_function(&signature),

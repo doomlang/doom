@@ -62,6 +62,7 @@ pub(crate) struct Function {
 #[derive(Debug)]
 pub struct Program {
     pub(crate) functions: Vec<Function>,
+    pub(crate) entry: Option<u32>,
 }
 
 impl Program {
@@ -90,8 +91,8 @@ impl Program {
                 }
                 writeln!(
                     output,
-                    " @{}..{}",
-                    instruction.span.start, instruction.span.end
+                    " @{}:{}..{}",
+                    instruction.span.file.0, instruction.span.start, instruction.span.end
                 )
                 .unwrap();
             }
@@ -124,7 +125,10 @@ pub fn lower(checked: &Checked) -> Program {
             lower.function
         })
         .collect();
-    Program { functions }
+    Program {
+        functions,
+        entry: checked.entry,
+    }
 }
 
 struct Lower<'a> {

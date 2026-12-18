@@ -62,6 +62,7 @@ pub struct Checked {
     pub(crate) tree: Tree,
     pub(crate) info: Vec<Info>,
     pub functions: Vec<Function>,
+    pub(crate) entry: Option<u32>,
 }
 
 pub fn check(source: &Source) -> Result<Checked, Vec<Diagnostic>> {
@@ -153,10 +154,15 @@ fn analyze(source: &Source, tree: Tree) -> Result<Checked, Diagnostic> {
         }
         functions[index].locals = checker.locals;
     }
+    let entry = names
+        .get("main")
+        .copied()
+        .filter(|&index| functions[index as usize].abi != Abi::CImport);
     Ok(Checked {
         tree,
         info,
         functions,
+        entry,
     })
 }
 

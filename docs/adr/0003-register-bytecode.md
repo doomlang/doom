@@ -46,3 +46,10 @@ bounded.
 Version 1 is provisional. The model stores single-file source offsets. A later
 source map can preserve file metadata without embedding host filesystem paths.
 No artifact compatibility promise has been adopted.
+
+Version 2 keeps this instruction set and adds a u32 entry function index after
+the version word. The all-ones value represents a unit without an entry point.
+Each instruction now carries a u32 source file ID before its start and end
+offsets. Function names are labels and can repeat when multiple modules define
+the same spelling. Call targets remain function indices. The reader still
+accepts version 1 and derives its entry from the unique function named main.

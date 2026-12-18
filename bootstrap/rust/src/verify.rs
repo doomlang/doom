@@ -21,6 +21,14 @@ pub(crate) fn verify_portable(program: &Program) -> Result<(), String> {
 }
 
 pub fn verify(program: &Program) -> Result<(), String> {
+    if let Some(entry) = program.entry
+        && program
+            .functions
+            .get(entry as usize)
+            .is_none_or(|f| f.name != "main" || f.abi == Abi::CImport)
+    {
+        return Err("invalid program entry point".into());
+    }
     for function in &program.functions {
         if function.params > function.registers.len() || function.registers.contains(&Type::Void) {
             return Err(format!(

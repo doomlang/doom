@@ -9,7 +9,8 @@ use crate::{
     verify::{verify, verify_portable},
 };
 
-const HEADER: &[u8] = b"DVM\0\x01\0\0\0";
+const MAGIC: &[u8] = b"DVM\0";
+const VERSION: u32 = 2;
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 const ABSENT: u32 = u32::MAX;
 const OPERATORS: &[Kind] = &[
@@ -42,7 +43,9 @@ fn word(bytes: &mut Vec<u8>, value: u32) {
 
 pub fn encode(program: &Program) -> Result<Vec<u8>, String> {
     verify_portable(program)?;
-    let mut bytes = HEADER.to_vec();
+    let mut bytes = MAGIC.to_vec();
+    word(&mut bytes, VERSION);
+    word(&mut bytes, program.entry.unwrap_or(ABSENT));
     word(&mut bytes, program.functions.len() as u32);
     for function in &program.functions {
         word(&mut bytes, function.name.len() as u32);
@@ -53,6 +56,7 @@ pub fn encode(program: &Program) -> Result<Vec<u8>, String> {
         bytes.extend(function.registers.iter().map(|&ty| type_tag(ty)));
         word(&mut bytes, function.code.len() as u32);
         for instruction in &function.code {
+            word(&mut bytes, instruction.span.file.0);
             word(&mut bytes, instruction.span.start);
             word(&mut bytes, instruction.span.end);
             encode_op(&mut bytes, &instruction.op);
@@ -122,10 +126,14 @@ pub fn decode(bytes: &[u8]) -> Result<Program, String> {
     if bytes.len() > MAX_BYTES {
         return Err("bytecode exceeds 32 MiB".into());
     }
-    let bytes = bytes
-        .strip_prefix(HEADER)
-        .ok_or("invalid bytecode magic or unsupported version")?;
+    let bytes = bytes.strip_prefix(MAGIC).ok_or("invalid bytecode magic")?;
     let mut reader = Reader(bytes);
+    let version = reader.word()?;
+    let mut entry = match version {
+        1 => None,
+        VERSION => reader.optional_register()?,
+        _ => return Err("unsupported bytecode version".into()),
+    };
     let count = reader.count(17)?;
     let mut functions = Vec::new();
     for _ in 0..count {
@@ -146,19 +154,20 @@ pub fn decode(bytes: &[u8]) -> Result<Program, String> {
         let registers = (0..count)
             .map(|_| reader.ty())
             .collect::<Result<Vec<_>, _>>()?;
-        let count = reader.count(13)?;
+        let count = reader.count(if version == 1 { 13 } else { 17 })?;
         let mut code = Vec::new();
         for _ in 0..count {
+            let file = if version == 1 {
+                FileId(0)
+            } else {
+                FileId(reader.word()?)
+            };
             let start = reader.word()?;
             let end = reader.word()?;
             if start > end {
                 return Err("invalid instruction source range".into());
             }
-            let span = Span {
-                file: FileId(0),
-                start,
-                end,
-            };
+            let span = Span { file, start, end };
             code.push(Instruction {
                 span,
                 op: reader.op()?,
@@ -176,14 +185,18 @@ pub fn decode(bytes: &[u8]) -> Result<Program, String> {
     if !reader.0.is_empty() {
         return Err("trailing bytes in bytecode".into());
     }
-    let mut names = std::collections::HashSet::new();
-    if functions
-        .iter()
-        .any(|function| !names.insert(&function.name))
-    {
-        return Err("duplicate bytecode function name".into());
+    if version == 1 {
+        let mut names = std::collections::HashSet::new();
+        for (index, function) in functions.iter().enumerate() {
+            if !names.insert(&function.name) {
+                return Err("duplicate bytecode function name".into());
+            }
+            if function.name == "main" {
+                entry = Some(index as u32);
+            }
+        }
     }
-    let program = Program { functions };
+    let program = Program { functions, entry };
     verify(&program)?;
     Ok(program)
 }
@@ -296,6 +309,20 @@ mod tests {
     use std::path::Path;
 
     #[test]
+    fn reads_legacy_v1_artifacts() {
+        let bytes = [
+            b'D', b'V', b'M', 0, 1, 0, 0, 0, // Header
+            1, 0, 0, 0, // Function count
+            4, 0, 0, 0, b'm', b'a', b'i', b'n', 0, 0, 0, 0, 2, // Parameters and i32 return
+            1, 0, 0, 0, 2, // One i32 register
+            2, 0, 0, 0, // Two instructions
+            0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 2, 55, 0, 0, 0, // Load 55
+            1, 0, 0, 0, 2, 0, 0, 0, 8, 0, 0, 0, 0, // Return
+        ];
+        assert_eq!(run(&decode(&bytes).unwrap()).unwrap(), 55);
+    }
+
+    #[test]
     fn round_trips_and_rejects_malformed_artifacts() {
         let mut sources = Sources::default();
         let source = sources
@@ -317,7 +344,7 @@ mod tests {
         with_trailer.push(0);
         assert!(decode(&with_trailer).is_err());
         let mut bad_version = bytes;
-        bad_version[4] = 2;
+        bad_version[4] = 3;
         assert!(decode(&bad_version).is_err());
     }
 }

@@ -44,12 +44,11 @@ impl Frame {
 
 pub fn run(program: &Program) -> Result<i32, RunError> {
     verify_portable(program).map_err(RunError::InvalidProgram)?;
-    let (main, function) = program
-        .functions
-        .iter()
-        .enumerate()
-        .find(|(_, f)| f.name == "main")
-        .ok_or_else(|| RunError::InvalidProgram("missing entry function 'main'".into()))?;
+    let main = program
+        .entry
+        .ok_or_else(|| RunError::InvalidProgram("missing entry function 'main'".into()))?
+        as usize;
+    let function = &program.functions[main];
     if function.params != 0 || function.result != Type::I32 {
         return Err(RunError::InvalidProgram(
             "entry function must have signature main(): i32".into(),
