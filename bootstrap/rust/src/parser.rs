@@ -1,0 +1,336 @@
+use crate::{
+    lexer::{Kind, Kind::*, Token, lex},
+    source::{Diagnostic, Source, Span},
+    syntax::{NodeId, NodeKind, Tree},
+};
+
+const MAX_DEPTH: u16 = 128;
+
+pub fn parse(source: &Source) -> Result<Tree, Vec<Diagnostic>> {
+    let tokens = lex(source).map_err(|error| vec![error])?;
+    let mut parser = Parser {
+        source,
+        tokens,
+        cursor: 0,
+        tree: Tree::default(),
+    };
+    let mut errors = Vec::new();
+    while parser.current().kind != Eof {
+        let start = parser.cursor;
+        match parser.function() {
+            Ok(id) => parser.tree.functions.push(id),
+            Err(error) => {
+                errors.push(error);
+                if errors.len() == 32 {
+                    break;
+                }
+                if parser.cursor == start {
+                    parser.bump();
+                }
+                while !matches!(parser.current().kind, Function | Eof) {
+                    parser.bump();
+                }
+            }
+        }
+    }
+    if errors.is_empty() {
+        Ok(parser.tree)
+    } else {
+        Err(errors)
+    }
+}
+
+struct Parser<'s> {
+    source: &'s Source,
+    tokens: Vec<Token>,
+    cursor: usize,
+    tree: Tree,
+}
+
+type ResultNode = Result<NodeId, Diagnostic>;
+
+impl Parser<'_> {
+    fn current(&self) -> Token {
+        self.tokens[self.cursor]
+    }
+
+    fn bump(&mut self) -> Token {
+        let token = self.current();
+        if token.kind != Eof {
+            self.cursor += 1;
+        }
+        token
+    }
+
+    fn take(&mut self, kind: Kind) -> Option<Span> {
+        (self.current().kind == kind).then(|| self.bump().span)
+    }
+
+    fn expect(&mut self, kind: Kind, label: &str) -> Result<Span, Diagnostic> {
+        self.take(kind)
+            .ok_or_else(|| self.error(format!("expected {label}")))
+    }
+
+    fn error(&self, message: impl Into<String>) -> Diagnostic {
+        let token = self.current();
+        if matches!(token.kind, Reserved | Unsupported) {
+            let lexeme = self.source.slice(token.span).unwrap();
+            return Diagnostic::new(token.span, format!("unsupported syntax: {lexeme}"));
+        }
+        Diagnostic::new(token.span, message)
+    }
+
+    fn depth(&self, depth: u16) -> Result<(), Diagnostic> {
+        if depth > MAX_DEPTH {
+            return Err(self.error("syntax nesting limit exceeded"));
+        }
+        Ok(())
+    }
+
+    fn function(&mut self) -> ResultNode {
+        let start = self.expect(Function, "'function'")?;
+        let name = self.expect(Ident, "function name")?;
+        self.expect(OpenParen, "'('")?;
+        let mut params = Vec::new();
+        if self.current().kind != CloseParen {
+            loop {
+                let name = self.expect(Ident, "parameter name")?;
+                self.expect(Colon, "':'")?;
+                let ty = self.expect(Ident, "parameter type")?;
+                params.push(
+                    self.tree
+                        .push(name.through(ty), NodeKind::Parameter { name, ty }),
+                );
+                if self.take(Comma).is_none() {
+                    break;
+                }
+            }
+        }
+        self.expect(CloseParen, "')'")?;
+        self.expect(Colon, "':'")?;
+        let result = self.expect(Ident, "return type")?;
+        let body = self.block(0)?;
+        let params = self.tree.list(params);
+        Ok(self.tree.push(
+            start.through(self.tree.node(body).span),
+            NodeKind::Function {
+                name,
+                params,
+                result,
+                body,
+            },
+        ))
+    }
+
+    fn block(&mut self, depth: u16) -> ResultNode {
+        self.depth(depth)?;
+        let start = self.expect(OpenBrace, "'{'")?;
+        let mut statements = Vec::new();
+        while !matches!(self.current().kind, CloseBrace | Eof) {
+            statements.push(self.statement(depth)?);
+        }
+        let end = self.expect(CloseBrace, "'}'")?;
+        let statements = self.tree.list(statements);
+        Ok(self
+            .tree
+            .push(start.through(end), NodeKind::Block(statements)))
+    }
+
+    fn statement(&mut self, depth: u16) -> ResultNode {
+        let start = self.current();
+        let kind = match start.kind {
+            OpenBrace => return self.block(depth + 1),
+            If => return self.conditional(depth + 1),
+            Let | Const => {
+                self.bump();
+                let name = self.expect(Ident, "binding name")?;
+                let ty = self
+                    .take(Colon)
+                    .map(|_| self.expect(Ident, "binding type"))
+                    .transpose()?;
+                self.expect(Equal, "'='")?;
+                let init = self.expression(0, 0)?.0;
+                NodeKind::Binding {
+                    name,
+                    ty,
+                    init,
+                    mutable: start.kind == Let,
+                }
+            }
+            Return => {
+                self.bump();
+                let value = if self.current().kind == Semicolon {
+                    None
+                } else {
+                    Some(self.expression(0, 0)?.0)
+                };
+                NodeKind::Return(value)
+            }
+            _ => NodeKind::Expression(self.expression(0, 0)?.0),
+        };
+        let end = self.expect(Semicolon, "';'")?;
+        Ok(self.tree.push(start.span.through(end), kind))
+    }
+
+    fn conditional(&mut self, depth: u16) -> ResultNode {
+        self.depth(depth)?;
+        let start = self.expect(If, "'if'")?;
+        self.expect(OpenParen, "'('")?;
+        let condition = self.expression(0, 0)?.0;
+        self.expect(CloseParen, "')'")?;
+        let yes = self.block(depth)?;
+        let no = if self.take(Else).is_some() {
+            Some(if self.current().kind == If {
+                self.conditional(depth + 1)?
+            } else {
+                self.block(depth)?
+            })
+        } else {
+            None
+        };
+        let end = self.tree.node(no.unwrap_or(yes)).span;
+        Ok(self
+            .tree
+            .push(start.through(end), NodeKind::If { condition, yes, no }))
+    }
+
+    fn expression(&mut self, min: u8, depth: u16) -> Result<(NodeId, u16), Diagnostic> {
+        self.depth(depth)?;
+        let start = self.current();
+        let (mut lhs, mut height) = match start.kind {
+            Int | True | False | Ident => {
+                self.bump();
+                let kind = match start.kind {
+                    Int => {
+                        NodeKind::Integer(self.source.slice(start.span).unwrap().parse().unwrap())
+                    }
+                    True | False => NodeKind::Boolean(start.kind == True),
+                    _ => NodeKind::Name,
+                };
+                (self.tree.push(start.span, kind), 1)
+            }
+            Minus | Bang => {
+                self.bump();
+                let (rhs, height) = self.expression(10, depth + 1)?;
+                (
+                    self.tree.push(
+                        start.span.through(self.tree.node(rhs).span),
+                        NodeKind::Unary(start.kind, rhs),
+                    ),
+                    height + 1,
+                )
+            }
+            OpenParen => {
+                self.bump();
+                let grouped = self.expression(0, depth + 1)?;
+                self.expect(CloseParen, "')'")?;
+                grouped
+            }
+            _ => return Err(self.error("expected expression")),
+        };
+        loop {
+            let op = self.current().kind;
+            let (left, right) = match op {
+                Equal => (1, 1),
+                OrOr => (2, 3),
+                AndAnd => (3, 4),
+                EqualEqual | BangEqual => (4, 5),
+                Less | LessEqual | Greater | GreaterEqual => (5, 6),
+                Plus | Minus => (6, 7),
+                Star | Slash | Percent => (7, 8),
+                As => (8, 9),
+                OpenParen => (11, 12),
+                _ => break,
+            };
+            if left < min {
+                break;
+            }
+            self.bump();
+            let (end, kind) = match op {
+                As => {
+                    let ty = self.expect(Ident, "cast type")?;
+                    (ty, NodeKind::Cast(lhs, ty))
+                }
+                OpenParen => {
+                    let mut args = Vec::new();
+                    if self.current().kind != CloseParen {
+                        loop {
+                            let (arg, arg_height) = self.expression(0, depth + 1)?;
+                            height = height.max(arg_height);
+                            args.push(arg);
+                            if self.take(Comma).is_none() {
+                                break;
+                            }
+                        }
+                    }
+                    let end = self.expect(CloseParen, "')'")?;
+                    (end, NodeKind::Call(lhs, self.tree.list(args)))
+                }
+                _ => {
+                    let (rhs, rhs_height) = self.expression(right, depth + 1)?;
+                    height = height.max(rhs_height);
+                    (self.tree.node(rhs).span, NodeKind::Binary(op, lhs, rhs))
+                }
+            };
+            height += 1;
+            self.depth(height)?;
+            lhs = self.tree.push(start.span.through(end), kind);
+        }
+        Ok((lhs, height))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source::Sources;
+    use std::path::Path;
+
+    fn parse_text(text: &str) -> Result<Tree, Vec<Diagnostic>> {
+        parse(
+            Sources::default()
+                .add(Path::new("parser.dm"), text.into())
+                .unwrap(),
+        )
+    }
+
+    #[test]
+    fn snapshots_precedence() {
+        let tree = parse_text("function main(): i32 { return 1 + 2 * 3 as i32; }").unwrap();
+        let nodes: Vec<_> = tree
+            .nodes
+            .iter()
+            .map(|node| format!("{:?}", node.kind))
+            .collect();
+        assert_eq!(
+            &nodes[..6],
+            [
+                "Integer(1)",
+                "Integer(2)",
+                "Integer(3)",
+                "Cast(NodeId(2), Span { file: FileId(0), start: 43, end: 46 })",
+                "Binary(Star, NodeId(1), NodeId(3))",
+                "Binary(Plus, NodeId(0), NodeId(4))"
+            ]
+        );
+    }
+
+    #[test]
+    fn recovers_at_next_function() {
+        let errors =
+            parse_text("function a(): i32 { return 1 } function b(): i32 { return ;").unwrap_err();
+        assert_eq!(errors.len(), 2);
+        assert!(errors[0].message.contains("';'"));
+        assert!(errors[1].message.contains("'}'"));
+    }
+
+    #[test]
+    fn bounds_expression_depth() {
+        let input = format!("function f(): i32 {{ return 1{}; }}", "+1".repeat(200));
+        assert!(
+            parse_text(&input).unwrap_err()[0]
+                .message
+                .contains("nesting limit")
+        );
+    }
+}

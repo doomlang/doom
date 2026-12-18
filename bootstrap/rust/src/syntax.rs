@@ -1,0 +1,81 @@
+use std::ops::Range;
+
+use crate::{lexer::Kind, source::Span};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NodeId(pub(crate) u32);
+
+#[derive(Debug)]
+pub struct Node {
+    pub span: Span,
+    pub kind: NodeKind,
+}
+
+#[derive(Debug)]
+pub enum NodeKind {
+    Function {
+        name: Span,
+        params: Range<u32>,
+        result: Span,
+        body: NodeId,
+    },
+    Parameter {
+        name: Span,
+        ty: Span,
+    },
+    Block(Range<u32>),
+    Binding {
+        name: Span,
+        ty: Option<Span>,
+        init: NodeId,
+        mutable: bool,
+    },
+    Return(Option<NodeId>),
+    If {
+        condition: NodeId,
+        yes: NodeId,
+        no: Option<NodeId>,
+    },
+    Expression(NodeId),
+    Name,
+    Integer(u64),
+    Boolean(bool),
+    Unary(Kind, NodeId),
+    Binary(Kind, NodeId, NodeId),
+    Cast(NodeId, Span),
+    Call(NodeId, Range<u32>),
+}
+
+#[derive(Debug, Default)]
+pub struct Tree {
+    pub(crate) nodes: Vec<Node>,
+    pub(crate) children: Vec<NodeId>,
+    pub(crate) functions: Vec<NodeId>,
+}
+
+impl Tree {
+    pub fn functions(&self) -> &[NodeId] {
+        &self.functions
+    }
+
+    pub fn children(&self, range: &Range<u32>) -> &[NodeId] {
+        &self.children[range.start as usize..range.end as usize]
+    }
+
+    pub fn node(&self, id: NodeId) -> &Node {
+        &self.nodes[id.0 as usize]
+    }
+
+    pub(crate) fn push(&mut self, span: Span, kind: NodeKind) -> NodeId {
+        // The source cap bounds the number of tokens and nodes below u32::MAX.
+        let id = NodeId(self.nodes.len() as u32);
+        self.nodes.push(Node { span, kind });
+        id
+    }
+
+    pub(crate) fn list(&mut self, nodes: Vec<NodeId>) -> Range<u32> {
+        let start = self.children.len() as u32;
+        self.children.extend(nodes);
+        start..self.children.len() as u32
+    }
+}
