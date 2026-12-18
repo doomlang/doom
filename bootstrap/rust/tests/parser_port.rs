@@ -128,3 +128,48 @@ function f(): i32 { return 0; }",
 
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn doom_parser_emits_a_flat_tree_in_pratt_order() {
+    let compiler = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../compiler/tree.dm");
+    let directory = std::env::temp_dir().join(format!("doom-tree-port-{}", std::process::id()));
+    std::fs::create_dir(&directory).unwrap();
+    let source = directory.join("sample.dm");
+    let output = directory.join("sample.dast");
+    let text = "function main(): i32 { return 1 + 2 * 3; }";
+    std::fs::write(&source, text).unwrap();
+    let run = Command::new(env!("CARGO_BIN_EXE_doom"))
+        .arg("run")
+        .arg(&compiler)
+        .arg("--")
+        .arg(&source)
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{run:?}");
+    let bytes = std::fs::read(&output).unwrap();
+    assert_eq!(&bytes[..8], b"DAST\x01\0\0\0");
+    let nodes: Vec<[u32; 4]> = bytes[8..]
+        .chunks_exact(16)
+        .map(|row| {
+            std::array::from_fn(|index| {
+                u32::from_le_bytes(row[index * 4..index * 4 + 4].try_into().unwrap())
+            })
+        })
+        .collect();
+    assert_eq!(bytes.len(), 8 + nodes.len() * 16);
+    assert_eq!(
+        nodes.iter().map(|row| row[0]).collect::<Vec<_>>(),
+        [301, 2, 2, 2, 442, 443, 202, 302, 201, 300]
+    );
+    let mut roots = Vec::<[u32; 4]>::new();
+    for row in nodes {
+        let start = roots.len().checked_sub(row[3] as usize).unwrap();
+        for child in roots.drain(start..) {
+            assert!(row[1] <= child[1] && child[2] <= row[2]);
+        }
+        roots.push(row);
+    }
+    assert_eq!(roots, [[300, 0, text.len() as u32, 1]]);
+    std::fs::remove_dir_all(directory).unwrap();
+}

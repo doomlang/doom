@@ -1,16 +1,11 @@
 import { isSpace, isDigit, isIdentifierStart, isIdentifierContinue } from "std/ascii";
-import { byteAt, byteLength } from "std/bytes";
+import { byteAt, byteLength, byteOrEof } from "std/bytes";
 import { doubleToken, isPunctuation } from "./punctuation.dm";
 
 export struct Token {
     kind: i32;
     start: i32;
     end: i32;
-}
-
-function sourceByte(source: &ByteBuffer, position: i32): i32 {
-    if (position >= byteLength(source)) { return -1; }
-    return byteAt(source, position);
 }
 
 function token(kind: i32, start: i32, end: i32): Token {
@@ -55,23 +50,23 @@ export function nextToken(source: &ByteBuffer, offset: i32): Token {
     let position = offset;
     let skipping = true;
     while (skipping) {
-        const first = sourceByte(&source, position);
-        const second = sourceByte(&source, position + 1);
+        const first = byteOrEof(source, position);
+        const second = byteOrEof(source, position + 1);
         if (isSpace(first)) {
             position = position + 1;
         } else if (first == 47 && second == 47) {
             position = position + 2;
-            let byte = sourceByte(&source, position);
+            let byte = byteOrEof(source, position);
             while (byte != -1 && byte != 10) {
                 position = position + 1;
-                byte = sourceByte(&source, position);
+                byte = byteOrEof(source, position);
             }
         } else if (first == 47 && second == 42) {
             const start = position;
             position = position + 2;
             let closed = false;
-            while (sourceByte(&source, position) != -1 && !closed) {
-                if (sourceByte(&source, position) == 42 && sourceByte(&source, position + 1) == 47) {
+            while (byteOrEof(source, position) != -1 && !closed) {
+                if (byteOrEof(source, position) == 42 && byteOrEof(source, position + 1) == 47) {
                     closed = true;
                     position = position + 2;
                 } else {
@@ -85,7 +80,7 @@ export function nextToken(source: &ByteBuffer, offset: i32): Token {
     }
 
     const start = position;
-    const first = sourceByte(&source, position);
+    const first = byteOrEof(source, position);
     if (first == -1) { return token(0, start, start); }
     if (isIdentifierStart(first)) {
         let word: i64 = 0;
@@ -95,14 +90,14 @@ export function nextToken(source: &ByteBuffer, offset: i32): Token {
             if (size < 8) { word = word * 128 + (byte as i64); }
             size = size + 1;
             position = position + 1;
-            byte = sourceByte(&source, position);
+            byte = byteOrEof(source, position);
         }
         // The two longer reserved spellings use a checked suffix.
-        if (size == 9 && word == 59597543307849955 && sourceByte(&source, start + 8) == 101) {
+        if (size == 9 && word == 59597543307849955 && byteOrEof(source, start + 8) == 101) {
             return token(254, start, position);
         }
-        if (size == 10 && word == 59593009674285806 && sourceByte(&source, start + 8) == 116
-            && sourceByte(&source, start + 9) == 115) {
+        if (size == 10 && word == 59593009674285806 && byteOrEof(source, start + 8) == 116
+            && byteOrEof(source, start + 9) == 115) {
             return token(254, start, position);
         }
         return token(wordKind(word, size), start, position);
@@ -120,22 +115,22 @@ export function nextToken(source: &ByteBuffer, offset: i32): Token {
             if (high > 18446744073 || (high == 18446744073 && low > 709551615)) {
                 return token(255, start, position);
             }
-            byte = sourceByte(&source, position);
+            byte = byteOrEof(source, position);
         }
         if (isIdentifierStart(byte)) { return token(255, start, position + 1); }
         return token(2, start, position);
     }
     if (first == 34) {
         position = position + 1;
-        let byte = sourceByte(&source, position);
+        let byte = byteOrEof(source, position);
         while (byte != 34 && byte != 10 && byte != 13 && byte != 92 && byte != 0 && byte != -1) {
             position = position + 1;
-            byte = sourceByte(&source, position);
+            byte = byteOrEof(source, position);
         }
         if (byte != 34) { return token(255, start, position); }
         return token(3, start, position + 1);
     }
-    const pair = doubleToken(first, sourceByte(&source, position + 1));
+    const pair = doubleToken(first, byteOrEof(source, position + 1));
     if (pair != 0) { return token(pair, start, position + 2); }
     if (isPunctuation(first)) { return token(first, start, position + 1); }
     return token(255, start, position + 1);
@@ -163,11 +158,11 @@ export function invalidUtf8(source: &ByteBuffer): i32 {
             } else {
                 return position;
             }
-            const second = sourceByte(&source, position + 1);
+            const second = byteOrEof(source, position + 1);
             if (second < lower || second > upper) { return position; }
             let index = 2;
             while (index < width) {
-                const byte = sourceByte(&source, position + index);
+                const byte = byteOrEof(source, position + index);
                 if (byte < 128 || byte > 191) { return position; }
                 index = index + 1;
             }

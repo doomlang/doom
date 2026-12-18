@@ -1,17 +1,14 @@
-import { argBytes, newBuffer, pushByte } from "std/bytes";
-import { openRead, readByte, openWrite, writeByte } from "std/fs";
+import { argBytes, newBuffer } from "std/bytes";
+import { openWrite, writeByte } from "std/fs";
 import { parseModule } from "./frontend/parser.dm";
+import { readSource } from "./frontend/source.dm";
 
 function main(): i32 {
     const path = argBytes(0);
-    const input = openRead(path);
     const source = newBuffer();
-    let byte = readByte(input);
-    while (byte != -1) {
-        pushByte(source, byte);
-        byte = readByte(input);
-    }
-    const position = parseModule(&source);
+    readSource(&path, &mut source);
+    const arena = newBuffer();
+    const position = parseModule(&source, &mut arena);
     const reportPath = argBytes(1);
     const report = openWrite(reportPath);
     // Signed little-endian i32: end offset on success, -(error offset + 1) on error.
