@@ -53,7 +53,7 @@ fn cli_reports_source_locations_and_unsupported_commands() {
         (
             "check",
             "invalid_type.dm",
-            ":2:12: error: expected I32, found Bool",
+            ":2:12: error: expected i32, found bool",
         ),
         (
             "run",

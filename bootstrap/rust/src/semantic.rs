@@ -15,6 +15,17 @@ pub enum Type {
     Void,
 }
 
+impl std::fmt::Display for Type {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::I32 => "i32",
+            Self::I64 => "i64",
+            Self::Bool => "bool",
+            Self::Void => "void",
+        })
+    }
+}
+
 impl Type {
     pub(crate) fn integer(self) -> bool {
         matches!(self, Self::I32 | Self::I64)
@@ -341,7 +352,7 @@ impl Checker<'_> {
             _ => unreachable!(),
         };
         if !fits {
-            return Err(self.error(id, format!("integer literal is out of range for {ty:?}")));
+            return Err(self.error(id, format!("integer literal is out of range for {ty}")));
         }
         Ok((ty, Resolution::Integer(value as i64)))
     }
@@ -412,7 +423,7 @@ impl Checker<'_> {
         };
         if let Some(expected) = expected {
             if ty != expected {
-                return Err(self.error(id, format!("expected {expected:?}, found {ty:?}")));
+                return Err(self.error(id, format!("expected {expected}, found {ty}")));
             }
         }
         self.record(id, ty, resolution);
@@ -490,9 +501,9 @@ mod tests {
             ),
             (
                 "function f(): i32 { if (1) { return 1; } return 0; }",
-                "expected Bool",
+                "expected bool",
             ),
-            ("function f(x: i32): i64 { return x; }", "expected I64"),
+            ("function f(x: i32): i64 { return x; }", "expected i64"),
             (
                 "function f(x: i32): i32 { return f(); }",
                 "expected 1 arguments",
