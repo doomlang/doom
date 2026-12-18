@@ -63,6 +63,8 @@ ifStmt       = "if" "(" expression ")" block [ "else" ( block | ifStmt ) ] ;
 whileStmt    = "while" "(" expression ")" block ;
 ```
 
+The bootstrap resolves named imports from local relative file paths and imports explicitly exported functions. See [the local module ADR](docs/adr/0005-local-modules.md).
+
 Use recursive descent for declarations/statements and Pratt parsing for expressions. Complete grammar incrementally. Proposed precedence, high to low: postfix calls/index/member, unary, multiplicative, additive, shifts, comparisons, equality, bitwise AND/XOR/OR, logical AND/OR, ternary, assignment. Define associativity; assignment right-associative, ordinary binary operators left-associative, logical operators short-circuit. Specify range and `as` precedence before implementation. Reject ambiguous constructs rather than consulting the type checker. Generic declarations use `<T extends Interface>`; generic calls prefer `f<T>(x)` if a deterministic syntactic rule works, otherwise use `f::<T>(x)` (alternative `f[T](x)` not preferred). Do not implement all three.
 
 ### Control flow
@@ -194,7 +196,10 @@ struct NativeVector { x: f32; y: f32; z: f32; }
 
 Foreign calls are unsafe unless wrapped by a verified safe API. C string literals `c"hello"` are NUL-terminated; define interior NUL handling. Target ABI determines `c_int`, `c_long`, pointer sizes, struct padding, calling conventions, aggregate returns and variadic promotions. Export unmangled symbols and generate headers (e.g. `int add(int a, int b);`). Support C function pointers, callbacks, unions, static/shared libraries and variadics incrementally. Never unwind across C boundaries. Validate layout and calls against a C compiler in both directions. Import headers eventually via Clang (`import c "stdio.h";`), not a new C parser; account for preprocessor flags, target and unsupported macros.
 
-First target: host x86-64 Linux as proposed default; if development host differs, record target choice. Later Windows x64, macOS ARM64/x64, Linux ARM64, embedded and wasm32. Object formats ELF, COFF, Mach-O and WASM as appropriate. Cross compilation must separate host and target layouts. Use system linker or LLD. No promise of universal C ABI support in MVP.
+First target: host x86-64 Linux as proposed default; if development host differs, record target choice.
+The bootstrap also emits macOS ARM64 objects and executables for the development host.
+The initial C ABI subset covers fixed signatures with i32, c_int, i64 and void returns,
+plus C header generation. See [the native ADR](docs/adr/0004-native-host.md). Later Windows x64, macOS ARM64/x64, Linux ARM64, embedded and wasm32. Object formats ELF, COFF, Mach-O and WASM as appropriate. Cross compilation must separate host and target layouts. Use system linker or LLD. No promise of universal C ABI support in MVP.
 
 ## 8. Compile-time execution and GPU language features
 

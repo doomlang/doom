@@ -6,7 +6,8 @@ language project. See [the language specification](DOOM_LANGUAGE_SPEC.md) and
 
 ## Build and test
 
-Install stable Rust with Cargo, rustfmt, and Clippy.
+Install Rust 1.88 or newer with Cargo, rustfmt, and Clippy. Native linking
+uses the host C toolchain.
 
 ```sh
 cargo build --locked --workspace
@@ -39,10 +40,59 @@ The first command prints a register-instruction listing. Use `--kind ir` for
 the same listing before serialization. The binary output command requires a
 new `.dvm` path. Running the artifact also returns 55.
 
-The bootstrap subset supports single-file functions, recursion, local
-`let` and `const` bindings, assignments, `if/else`, and returns. Its types
-are `i32`, `i64`, `bool`, and return-only `void`. Integer arithmetic and
-narrowing casts trap on overflow. Loops, imports, strings, ownership, native
-builds, and C interoperability are future work. See the [integer
-ADR](docs/adr/0002-bootstrap-integers.md) and [bytecode
-ADR](docs/adr/0003-register-bytecode.md) for precise bootstrap rules.
+## Compile a native executable
+
+```sh
+./target/debug/doom build examples/fibonacci.dm -o target/fibonacci
+./target/fibonacci
+echo "$?"
+```
+
+The build produces a standalone host executable that returns 55. Add
+`--release` to enable Cranelift optimization. Use `--object` to emit a
+relocatable object. Repeat `--link FILE` to supply C objects or libraries when
+linking an executable, and set `CC` to select the host C compiler driver.
+Builds require a new output path.
+
+The native backend supports macOS ARM64 and Linux x86-64 hosts. Build with
+`cargo build --locked --workspace --no-default-features` for the frontend and
+VM without Cranelift.
+
+## Import functions from another file
+
+```typescript
+import { adjusted } from "./math.dm";
+
+function main(): i32 {
+    return adjusted(40);
+}
+```
+
+In `math.dm`, declare the function with `export function adjusted(...)`.
+Relative paths resolve from the importing file. A path without an extension
+gets `.dm`. Check, VM run, bytecode emit, and native build all resolve the
+same imports. The [module example](examples/modules/main.dm) returns 42.
+
+## Use the scalar C ABI
+
+Declare foreign functions inside `extern "C" { ... }` and call them from an
+`unsafe function`. Define a function that C can call with
+`export extern "C" function`. Use matching C signatures for `i32` or
+`c_int`, `i64`, and `void` returns.
+
+```sh
+./target/debug/doom build library.dm --object -o target/library.o
+./target/debug/doom emit --kind c-header library.dm -o target/library.h
+```
+
+Link the object with a C compiler and include the generated header from C.
+The [C round-trip fixture](bootstrap/rust/tests/fixtures/c_round_trip.dm)
+shows imports and exports. The [native ADR](docs/adr/0004-native-host.md)
+and [module ADR](docs/adr/0005-local-modules.md) record the current rules.
+
+The bootstrap also supports recursion, local `let` and `const` bindings,
+assignments, `if/else`, and returns. Integer arithmetic and narrowing casts
+trap on overflow. Loops, strings as values, aggregate types, ownership,
+packages, cross-linking, and pointer-based C APIs remain future work.
+See the [integer ADR](docs/adr/0002-bootstrap-integers.md) and
+[bytecode ADR](docs/adr/0003-register-bytecode.md) for precise bootstrap rules.
