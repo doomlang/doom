@@ -34,7 +34,7 @@ pub fn verify(program: &Program) -> Result<(), String> {
             || function
                 .registers
                 .iter()
-                .any(|ty| !matches!(ty, Type::I32 | Type::I64 | Type::Bool))
+                .any(|ty| !matches!(ty, Type::I32 | Type::I64 | Type::Bool | Type::File))
             || !matches!(
                 function.result,
                 Type::Void | Type::I32 | Type::I64 | Type::Bool
@@ -42,6 +42,12 @@ pub fn verify(program: &Program) -> Result<(), String> {
         {
             return Err(format!(
                 "invalid register layout or empty code in {}",
+                function.name
+            ));
+        }
+        if function.registers[..function.params].contains(&Type::File) {
+            return Err(format!(
+                "file parameters are unsupported in {}",
                 function.name
             ));
         }
@@ -77,7 +83,7 @@ pub fn verify(program: &Program) -> Result<(), String> {
                 )
             };
             if let Some(other) = incoming.remove(&pc) {
-                merge(&mut current, other);
+                merge(&mut current, other, &function.registers).map_err(error)?;
             }
             let mut state = current
                 .take()
@@ -107,6 +113,7 @@ pub fn verify(program: &Program) -> Result<(), String> {
                     Err(error("invalid operand type"))
                 }
             };
+            let mut consumed = None;
             let mut jump = None;
             let mut fallthrough = true;
 
@@ -116,7 +123,7 @@ pub fn verify(program: &Program) -> Result<(), String> {
                     Some(*dest)
                 }
                 Op::Copy(dest, src) => {
-                    require(ty(*dest)? == read(*src)?)?;
+                    require(ty(*dest)? != Type::File && ty(*dest)? == read(*src)?)?;
                     Some(*dest)
                 }
                 Op::Unary(dest, op, src) => {
@@ -143,7 +150,9 @@ pub fn verify(program: &Program) -> Result<(), String> {
                                 Less | LessEqual | Greater | GreaterEqual => {
                                     operand.integer() && result == Type::Bool
                                 }
-                                EqualEqual | BangEqual => result == Type::Bool,
+                                EqualEqual | BangEqual => {
+                                    operand != Type::File && result == Type::Bool
+                                }
                                 _ => false,
                             },
                     )?;
@@ -172,6 +181,35 @@ pub fn verify(program: &Program) -> Result<(), String> {
                         require(read(register)? == Type::I32)?;
                     }
                     Some(*dest)
+                }
+                Op::OpenFile { dest, path, .. } => {
+                    require(ty(*dest)? == Type::File && !state[*dest as usize])?;
+                    if path.is_empty() || path.len() > 4096 || path.as_bytes().contains(&0) {
+                        return Err(error("invalid file path"));
+                    }
+                    Some(*dest)
+                }
+                Op::MoveFile(dest, source) => {
+                    require(
+                        ty(*dest)? == Type::File
+                            && !state[*dest as usize]
+                            && read(*source)? == Type::File,
+                    )?;
+                    consumed = Some(*source);
+                    Some(*dest)
+                }
+                Op::ReadFile(dest, file) => {
+                    require(ty(*dest)? == Type::I32 && read(*file)? == Type::File)?;
+                    Some(*dest)
+                }
+                Op::WriteFile(file, source) => {
+                    require(read(*file)? == Type::File && read(*source)? == Type::I32)?;
+                    None
+                }
+                Op::CloseFile(file) => {
+                    require(read(*file)? == Type::File)?;
+                    consumed = Some(*file);
+                    None
                 }
                 Op::Call(dest, callee, args) => {
                     let callee = program
@@ -203,10 +241,20 @@ pub fn verify(program: &Program) -> Result<(), String> {
                 }
                 Op::Return(value) => {
                     require(value.map(read).transpose()?.unwrap_or(Type::Void) == function.result)?;
+                    if state
+                        .iter()
+                        .zip(&function.registers)
+                        .any(|(&live, &ty)| live && ty == Type::File)
+                    {
+                        return Err(error("return leaves an owned file open"));
+                    }
                     fallthrough = false;
                     None
                 }
             };
+            if let Some(source) = consumed {
+                state[source as usize] = false;
+            }
             if let Some(dest) = dest {
                 state[dest as usize] = true;
             }
@@ -221,15 +269,24 @@ pub fn verify(program: &Program) -> Result<(), String> {
                         .get(&target)
                         .filter(|_| matches!(instruction.op, Op::Jump(_)))
                         .ok_or_else(|| error("backward edges require an unconditional jump"))?;
-                    if header
-                        .iter()
-                        .zip(&state)
-                        .any(|(&required, &initialized)| required && !initialized)
-                    {
+                    if header.iter().zip(&state).zip(&function.registers).any(
+                        |((&required, &initialized), &ty)| {
+                            if ty == Type::File {
+                                required != initialized
+                            } else {
+                                required && !initialized
+                            }
+                        },
+                    ) {
                         return Err(error("backward edge can leave a register uninitialized"));
                     }
                 } else {
-                    merge(incoming.entry(target).or_insert(None), Some(state.clone()));
+                    merge(
+                        incoming.entry(target).or_insert(None),
+                        Some(state.clone()),
+                        &function.registers,
+                    )
+                    .map_err(error)?;
                 }
             }
             if fallthrough {
@@ -251,16 +308,24 @@ fn charge_branch(work: usize, registers: usize) -> Result<usize, &'static str> {
     Ok(work)
 }
 
-fn merge(current: &mut Option<Vec<bool>>, incoming: Option<Vec<bool>>) {
+fn merge(
+    current: &mut Option<Vec<bool>>,
+    incoming: Option<Vec<bool>>,
+    types: &[Type],
+) -> Result<(), &'static str> {
     if let Some(incoming) = incoming {
         if let Some(current) = current {
-            for (known, incoming) in current.iter_mut().zip(incoming) {
+            for ((known, incoming), &ty) in current.iter_mut().zip(incoming).zip(types) {
+                if ty == Type::File && *known != incoming {
+                    return Err("inconsistent file ownership at control-flow join");
+                }
                 *known &= incoming;
             }
         } else {
             *current = Some(incoming);
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]

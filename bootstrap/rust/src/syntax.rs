@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use crate::{lexer::Kind, source::Span};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct NodeId(pub(crate) u32);
 
 #[derive(Debug)]
@@ -72,6 +72,7 @@ pub enum NodeKind {
     Name,
     Integer(u64),
     Boolean(bool),
+    StringLiteral,
     Unary(Kind, NodeId),
     Binary(Kind, NodeId, NodeId),
     Cast(NodeId, Span),

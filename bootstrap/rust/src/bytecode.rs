@@ -10,7 +10,7 @@ use crate::{
 };
 
 const MAGIC: &[u8] = b"DVM\0";
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 const ABSENT: u32 = u32::MAX;
 const OPERATORS: &[Kind] = &[
@@ -34,6 +34,7 @@ fn type_tag(ty: Type) -> u8 {
         Type::Bool => 1,
         Type::I32 => 2,
         Type::I64 => 3,
+        Type::File => 4,
         _ => unreachable!("aggregate lowered to scalar registers"),
     }
 }
@@ -127,6 +128,29 @@ fn encode_op(bytes: &mut Vec<u8>, op: &Op) {
                 word(bytes, operand);
             }
         }
+        Op::OpenFile {
+            dest,
+            ref path,
+            write,
+        } => {
+            bytes.extend([10, u8::from(write)]);
+            word(bytes, dest);
+            word(bytes, path.len() as u32);
+            bytes.extend(path.as_bytes());
+        }
+        Op::MoveFile(dest, source) | Op::ReadFile(dest, source) | Op::WriteFile(dest, source) => {
+            bytes.push(match op {
+                Op::MoveFile(..) => 11,
+                Op::ReadFile(..) => 12,
+                _ => 13,
+            });
+            word(bytes, dest);
+            word(bytes, source);
+        }
+        Op::CloseFile(file) => {
+            bytes.push(14);
+            word(bytes, file);
+        }
         Op::Return(value) => {
             bytes.push(8);
             word(bytes, value.unwrap_or(ABSENT));
@@ -143,7 +167,7 @@ pub fn decode(bytes: &[u8]) -> Result<Program, String> {
     let version = reader.word()?;
     let mut entry = match version {
         1 => None,
-        2 | VERSION => reader.optional_register()?,
+        2..=VERSION => reader.optional_register()?,
         _ => return Err("unsupported bytecode version".into()),
     };
     let count = reader.count(17)?;
@@ -161,10 +185,10 @@ pub fn decode(bytes: &[u8]) -> Result<Program, String> {
             return Err("invalid bytecode function name".into());
         }
         let params = reader.word()? as usize;
-        let result = reader.ty()?;
+        let result = reader.ty(version)?;
         let count = reader.count(1)?;
         let registers = (0..count)
-            .map(|_| reader.ty())
+            .map(|_| reader.ty(version))
             .collect::<Result<Vec<_>, _>>()?;
         let count = reader.count(if version == 1 { 13 } else { 17 })?;
         let mut code = Vec::new();
@@ -241,12 +265,13 @@ impl<'a> Reader<'a> {
         Ok(count)
     }
 
-    fn ty(&mut self) -> Result<Type, &'static str> {
+    fn ty(&mut self, version: u32) -> Result<Type, &'static str> {
         match self.byte()? {
             0 => Ok(Type::Void),
             1 => Ok(Type::Bool),
             2 => Ok(Type::I32),
             3 => Ok(Type::I64),
+            4 if version >= 4 => Ok(Type::File),
             _ => Err("unknown bytecode type"),
         }
     }
@@ -275,7 +300,7 @@ impl<'a> Reader<'a> {
         Ok(match self.byte()? {
             0 => {
                 let dest = self.word()?;
-                let value = match self.ty()? {
+                let value = match self.ty(version)? {
                     Type::Bool => Value::Bool(self.boolean()?),
                     Type::I32 => Value::I32(i32::from_le_bytes(self.array()?)),
                     Type::I64 => Value::I64(i64::from_le_bytes(self.array()?)),
@@ -315,6 +340,25 @@ impl<'a> Reader<'a> {
                 length: self.word()?,
                 index: self.word()?,
             },
+            10 if version >= 4 => {
+                let write = self.boolean()?;
+                let dest = self.word()?;
+                let len = self.count(1)?;
+                if len > 4096 {
+                    return Err("file path exceeds the bytecode limit");
+                }
+                let path = std::str::from_utf8(self.take(len)?)
+                    .map_err(|_| "invalid file path encoding")?;
+                Op::OpenFile {
+                    dest,
+                    path: path.into(),
+                    write,
+                }
+            }
+            11 if version >= 4 => Op::MoveFile(self.word()?, self.word()?),
+            12 if version >= 4 => Op::ReadFile(self.word()?, self.word()?),
+            13 if version >= 4 => Op::WriteFile(self.word()?, self.word()?),
+            14 if version >= 4 => Op::CloseFile(self.word()?),
             _ => return Err("unknown bytecode opcode"),
         })
     }
@@ -362,7 +406,7 @@ mod tests {
         with_trailer.push(0);
         assert!(decode(&with_trailer).is_err());
         let mut bad_version = bytes;
-        bad_version[4] = 4;
+        bad_version[4] = 5;
         assert!(decode(&bad_version).is_err());
     }
 }

@@ -299,3 +299,74 @@ fn readonly_slices_work_and_keep_their_lexical_owner() {
         matches!(vm::run(&decoded), Err(vm::RunError::Trap(error)) if error.message == "index out of bounds")
     );
 }
+
+#[test]
+fn std_fs_moves_file_handles_and_closes_at_scope_exit() {
+    let dir = std::env::temp_dir().join(format!("doom-fs-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let source = dir.join("main.dm");
+    let artifact = dir.join("main.dvm");
+    std::fs::write(dir.join("input"), [42]).unwrap();
+    std::fs::write(
+        &source,
+        r#"
+        import { openRead, openWrite, readByte, writeByte } from "std/fs";
+        function main(): i32 {
+            {
+                const input = openRead("input");
+                const moved = input;
+                const output = openWrite("output");
+                writeByte(output, readByte(moved));
+            }
+            const result = openRead("output");
+            const byte = readByte(result);
+            if (readByte(result) != -1) { return 1; }
+            return byte;
+        }
+    "#,
+    )
+    .unwrap();
+    let cli = env!("CARGO_BIN_EXE_doom");
+    let emit = Command::new(cli)
+        .current_dir(&dir)
+        .args(["emit", "--kind", "bytecode", "main.dm", "-o", "main.dvm"])
+        .output()
+        .unwrap();
+    assert!(emit.status.success(), "{emit:?}");
+    let vm = Command::new(cli)
+        .current_dir(&dir)
+        .arg("run")
+        .arg(&artifact)
+        .output()
+        .unwrap();
+    assert_eq!(vm.status.code(), Some(42), "{vm:?}");
+    assert_eq!(std::fs::read(dir.join("output")).unwrap(), [42]);
+    let second = Command::new(cli)
+        .current_dir(&dir)
+        .arg("run")
+        .arg(&artifact)
+        .output()
+        .unwrap();
+    assert_eq!(second.status.code(), Some(1), "{second:?}");
+    assert!(String::from_utf8_lossy(&second.stderr).contains("cannot open 'output'"));
+    std::fs::write(
+        &source,
+        r#"
+        import { openRead, readByte } from "std/fs";
+        function main(): i32 {
+            const input = openRead("input");
+            const moved = input;
+            return readByte(input);
+        }
+    "#,
+    )
+    .unwrap();
+    let bad = Command::new(cli)
+        .arg("check")
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert_eq!(bad.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("use of moved file 'input'"));
+    std::fs::remove_dir_all(dir).unwrap();
+}

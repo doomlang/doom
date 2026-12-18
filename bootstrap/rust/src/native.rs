@@ -84,6 +84,13 @@ pub fn object_bytes(
     optimized: bool,
 ) -> Result<Vec<u8>, String> {
     verify(program)?;
+    if program
+        .functions
+        .iter()
+        .any(|f| f.registers.contains(&Type::File))
+    {
+        return Err("std/fs requires bytecode execution in this bootstrap".into());
+    }
     if !cfg!(any(
         all(target_os = "macos", target_arch = "aarch64"),
         all(target_os = "linux", target_arch = "x86_64"),
@@ -334,6 +341,11 @@ impl Lower<'_, '_> {
                     .load(types::I32, MemFlags::new(), address, 0);
                 (dest, value)
             }
+            Op::OpenFile { .. }
+            | Op::MoveFile(..)
+            | Op::ReadFile(..)
+            | Op::WriteFile(..)
+            | Op::CloseFile(..) => unreachable!("filesystem bytecode only"),
             Op::Call(dest, index, ref args) => {
                 let function = self
                     .module

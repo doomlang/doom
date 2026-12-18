@@ -361,13 +361,14 @@ impl Parser<'_> {
                 self.bump();
                 self.construct(start.span, depth)?
             }
-            Int | True | False | Ident => {
+            Int | True | False | Ident | StringLiteral => {
                 self.bump();
                 let kind = match start.kind {
                     Int => {
                         NodeKind::Integer(self.source.slice(start.span).unwrap().parse().unwrap())
                     }
                     True | False => NodeKind::Boolean(start.kind == True),
+                    StringLiteral => NodeKind::StringLiteral,
                     _ => NodeKind::Name,
                 };
                 (self.tree.push(start.span, kind), 1)
@@ -389,7 +390,6 @@ impl Parser<'_> {
                 self.expect(CloseParen, "')'")?;
                 grouped
             }
-            StringLiteral => return Err(self.error("string values are unsupported")),
             _ => return Err(self.error("expected expression")),
         };
         loop {

@@ -1,3 +1,9 @@
+use std::{
+    collections::HashMap,
+    fs::{File, OpenOptions},
+    io::{Read, Write},
+};
+
 use crate::{
     ir::{Function, Op, Program, Register, Value},
     lexer::Kind::{self, *},
@@ -21,6 +27,7 @@ struct Frame {
     pc: usize,
     dest: Option<Register>,
     registers: Vec<Option<Value>>,
+    files: HashMap<Register, File>,
 }
 
 impl Frame {
@@ -30,6 +37,7 @@ impl Frame {
             pc: 0,
             dest,
             registers: vec![None; function.registers.len()],
+            files: HashMap::new(),
         }
     }
 
@@ -112,6 +120,63 @@ pub fn run(program: &Program) -> Result<i32, RunError> {
                     .filter(|offset| offset < length)
                     .ok_or_else(|| trap("index out of bounds"))?;
                 frame.write(*dest, frame.read(*base + offset));
+            }
+            Op::OpenFile { dest, path, write } => {
+                let opened = if *write {
+                    OpenOptions::new().write(true).create_new(true).open(path)
+                } else {
+                    File::open(path)
+                };
+                let file = opened.map_err(|error| {
+                    RunError::Trap(Diagnostic::new(
+                        instruction.span,
+                        format!("cannot open '{path}': {error}"),
+                    ))
+                })?;
+                frame.files.insert(*dest, file);
+            }
+            Op::MoveFile(dest, source) => {
+                let file = frame.files.remove(source).unwrap();
+                frame.files.insert(*dest, file);
+            }
+            Op::ReadFile(dest, source) => {
+                let mut byte = [0];
+                let count = frame
+                    .files
+                    .get_mut(source)
+                    .unwrap()
+                    .read(&mut byte)
+                    .map_err(|error| {
+                        RunError::Trap(Diagnostic::new(
+                            instruction.span,
+                            format!("file read failed: {error}"),
+                        ))
+                    })?;
+                frame.write(
+                    *dest,
+                    Value::I32(if count == 0 { -1 } else { i32::from(byte[0]) }),
+                );
+            }
+            Op::WriteFile(file, source) => {
+                let Value::I32(value) = frame.read(*source) else {
+                    unreachable!()
+                };
+                let byte =
+                    u8::try_from(value).map_err(|_| trap("file byte must be between 0 and 255"))?;
+                frame
+                    .files
+                    .get_mut(file)
+                    .unwrap()
+                    .write_all(&[byte])
+                    .map_err(|error| {
+                        RunError::Trap(Diagnostic::new(
+                            instruction.span,
+                            format!("file write failed: {error}"),
+                        ))
+                    })?;
+            }
+            Op::CloseFile(file) => {
+                drop(frame.files.remove(file).unwrap());
             }
             Op::Call(dest, index, args) => {
                 let index = *index as usize;

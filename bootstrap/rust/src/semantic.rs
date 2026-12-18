@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::{
     lexer::Kind::{self, *},
@@ -16,6 +16,7 @@ pub enum Type {
     Struct(u32),
     Array(u32),
     Slice(u32),
+    File,
 }
 
 impl std::fmt::Display for Type {
@@ -28,6 +29,7 @@ impl std::fmt::Display for Type {
             Self::Struct(_) => "struct",
             Self::Array(_) => "array",
             Self::Slice(_) => "[]i32",
+            Self::File => "File",
         })
     }
 }
@@ -45,6 +47,10 @@ pub(crate) enum Resolution {
     Function(u32),
     Integer(i64),
     Field(u32),
+    OpenFile { path: u32, write: bool },
+    ReadFile(u32),
+    WriteFile(u32),
+    MoveFile(u32),
     Index { base: u32, length: u32 },
 }
 
@@ -105,6 +111,8 @@ pub struct Checked {
     pub functions: Vec<Function>,
     pub(crate) entry: Option<u32>,
     pub(crate) structs: Vec<StructDef>,
+    pub(crate) paths: Vec<String>,
+    pub(crate) drops: HashMap<NodeId, Vec<u32>>,
 }
 
 pub fn check(source: &Source) -> Result<Checked, Vec<Diagnostic>> {
@@ -120,8 +128,33 @@ pub fn check(source: &Source) -> Result<Checked, Vec<Diagnostic>> {
 
 pub(crate) struct LinkedImport {
     pub from: FileId,
-    pub target: FileId,
+    pub target: ImportTarget,
     pub names: Vec<Span>,
+}
+
+pub(crate) enum ImportTarget {
+    Source(FileId),
+    Filesystem,
+}
+
+#[derive(Clone, Copy)]
+enum FsBuiltin {
+    OpenRead,
+    OpenWrite,
+    ReadByte,
+    WriteByte,
+}
+
+impl FsBuiltin {
+    fn named(name: &str) -> Option<Self> {
+        match name {
+            "openRead" => Some(Self::OpenRead),
+            "openWrite" => Some(Self::OpenWrite),
+            "readByte" => Some(Self::ReadByte),
+            "writeByte" => Some(Self::WriteByte),
+            _ => None,
+        }
+    }
 }
 
 pub(crate) fn analyze<'s>(
@@ -278,23 +311,35 @@ pub(crate) fn analyze<'s>(
         .get(&root)
         .and_then(|scope| scope.get("main"))
         .copied();
+    let mut filesystem = HashMap::<FileId, HashMap<&str, FsBuiltin>>::new();
     for import in imports {
         let source = source_for(import.from);
         let scope = names.entry(import.from).or_default();
+        let std = filesystem.entry(import.from).or_default();
         for &name in &import.names {
             let spelling = source.slice(name).unwrap();
-            let index = exports.get(&(import.target, spelling)).ok_or_else(|| {
-                Diagnostic::new(name, format!("module does not export '{spelling}'"))
-            })?;
-            if scope.insert(spelling, *index).is_some() {
+            if scope.contains_key(spelling) || std.contains_key(spelling) {
                 return Err(Diagnostic::new(
                     name,
                     format!("duplicate module binding '{spelling}'"),
                 ));
             }
+            let missing = || Diagnostic::new(name, format!("module does not export '{spelling}'"));
+            match import.target {
+                ImportTarget::Source(target) => {
+                    let &index = exports.get(&(target, spelling)).ok_or_else(missing)?;
+                    scope.insert(spelling, index);
+                }
+                ImportTarget::Filesystem => {
+                    let builtin = FsBuiltin::named(spelling).ok_or_else(missing)?;
+                    std.insert(spelling, builtin);
+                }
+            }
         }
     }
 
+    let mut paths = Vec::new();
+    let mut drops = HashMap::new();
     let mut info = vec![
         Info {
             ty: Type::Void,
@@ -312,6 +357,11 @@ pub(crate) fn analyze<'s>(
         let mut checker = Checker {
             source,
             types: &types,
+            filesystem: filesystem.get(&file),
+            paths: &mut paths,
+            drops: &mut drops,
+            owned: vec![Vec::new()],
+            moved: HashSet::new(),
             tree: &tree,
             info: &mut info,
             names: &names[&file],
@@ -344,6 +394,8 @@ pub(crate) fn analyze<'s>(
         functions,
         entry,
         structs: types.structs,
+        paths,
+        drops,
     })
 }
 
@@ -391,6 +443,11 @@ struct Local {
 struct Checker<'a> {
     source: &'a Source,
     types: &'a TypeTable<'a>,
+    filesystem: Option<&'a HashMap<&'a str, FsBuiltin>>,
+    paths: &'a mut Vec<String>,
+    drops: &'a mut HashMap<NodeId, Vec<u32>>,
+    owned: Vec<Vec<u32>>,
+    moved: HashSet<u32>,
     tree: &'a Tree,
     info: &'a mut [Info],
     names: &'a HashMap<&'a str, u32>,
@@ -427,6 +484,9 @@ impl Checker<'_> {
             self.locals.push(ty);
         }
         scope.insert(name, local);
+        if ty == Type::File {
+            self.owned.last_mut().unwrap().push(local.slot);
+        }
         Ok(local)
     }
 
@@ -470,8 +530,13 @@ impl Checker<'_> {
             return Err(self.error(id, "expected a local binding name"));
         }
         let name = self.source.slice(node.span).unwrap();
-        self.lookup(name)
-            .ok_or_else(|| self.error(id, format!("unknown local '{name}'")))
+        let local = self
+            .lookup(name)
+            .ok_or_else(|| self.error(id, format!("unknown local '{name}'")))?;
+        if self.moved.contains(&local.slot) {
+            return Err(self.error(id, format!("use of moved file '{name}'")));
+        }
+        Ok(local)
     }
 
     fn error(&self, id: NodeId, message: impl Into<String>) -> Diagnostic {
@@ -490,15 +555,32 @@ impl Checker<'_> {
         for &statement in self.tree.children(children) {
             returns |= self.statement(statement)?;
         }
+        if !returns {
+            self.record_drops(id, self.owned.len() - 1);
+        }
         Ok(returns)
+    }
+
+    fn record_drops(&mut self, id: NodeId, first_scope: usize) {
+        let slots: Vec<_> = self.owned[first_scope..]
+            .iter()
+            .rev()
+            .flat_map(|scope| scope.iter().rev().copied())
+            .filter(|slot| !self.moved.contains(slot))
+            .collect();
+        if !slots.is_empty() {
+            self.drops.insert(id, slots);
+        }
     }
 
     fn statement(&mut self, id: NodeId) -> Result<bool, Diagnostic> {
         match &self.tree.node(id).kind {
             NodeKind::Block(_) => {
                 self.scopes.push(HashMap::new());
+                self.owned.push(Vec::new());
                 let returns = self.block(id)?;
                 self.scopes.pop();
+                self.owned.pop();
                 return Ok(returns);
             }
             NodeKind::Binding {
@@ -522,7 +604,25 @@ impl Checker<'_> {
                     Some(BindingType::Named(span)) => Some(self.types.value(self.source, *span)?),
                     _ => None,
                 };
-                let ty = if let NodeKind::Array(values) = &self.tree.node(*init).kind {
+                let moving = if matches!(self.tree.node(*init).kind, NodeKind::Name) {
+                    let local = self.local(*init)?;
+                    (local.ty == Type::File).then_some(local.slot)
+                } else {
+                    None
+                };
+                let ty = if let Some(slot) = moving {
+                    if !self.owned.last().unwrap().contains(&slot) {
+                        return Err(self.error(
+                            *init,
+                            "files may only move between bindings in the same block",
+                        ));
+                    }
+                    if expected.is_some() {
+                        return Err(self.error(*init, "file bindings require inferred types"));
+                    }
+                    self.moved.insert(slot);
+                    Type::File
+                } else if let NodeKind::Array(values) = &self.tree.node(*init).kind {
                     if *mutable || expected.is_some() || !(1..=1024).contains(&values.len()) {
                         return Err(self.error(*init, "array literals require an inferred const binding with 1 to 1024 i32 elements"));
                     }
@@ -536,8 +636,17 @@ impl Checker<'_> {
                 if ty == Type::Void {
                     return Err(self.error(*init, "binding requires a value"));
                 }
+                if ty == Type::File && (*mutable || expected.is_some()) {
+                    return Err(Diagnostic::new(
+                        *name,
+                        "files require inferred const bindings",
+                    ));
+                }
                 let local = self.bind(*name, ty, *mutable)?;
                 self.record(id, ty, Resolution::Local(local.slot));
+                if let Some(slot) = moving {
+                    self.record(*init, Type::File, Resolution::MoveFile(slot));
+                }
             }
             NodeKind::Return(value) => {
                 match (self.result, value) {
@@ -550,6 +659,7 @@ impl Checker<'_> {
                         self.expression(*value, Some(ty))?;
                     }
                 }
+                self.record_drops(id, 0);
                 return Ok(true);
             }
             NodeKind::If { condition, yes, no } => {
@@ -566,7 +676,9 @@ impl Checker<'_> {
                 self.statement(*body)?;
             }
             NodeKind::Expression(expr) => {
-                self.expression(*expr, None)?;
+                if self.expression(*expr, None)? == Type::File {
+                    return Err(self.error(*expr, "an owned file must be bound to a const"));
+                }
             }
             _ => unreachable!(),
         }
@@ -628,6 +740,68 @@ impl Checker<'_> {
             })
     }
 
+    fn filesystem_builtin(&self, callee: NodeId) -> Option<FsBuiltin> {
+        let node = self.tree.node(callee);
+        if !matches!(node.kind, NodeKind::Name) {
+            return None;
+        }
+        let name = self.source.slice(node.span)?;
+        if self.lookup(name).is_some() {
+            return None;
+        }
+        self.filesystem?.get(name).copied()
+    }
+
+    fn filesystem_call(
+        &mut self,
+        id: NodeId,
+        builtin: FsBuiltin,
+        args: &[NodeId],
+    ) -> Result<(Type, Resolution), Diagnostic> {
+        match (builtin, args) {
+            (FsBuiltin::OpenRead | FsBuiltin::OpenWrite, [path]) => {
+                let node = self.tree.node(*path);
+                if !matches!(node.kind, NodeKind::StringLiteral) {
+                    return Err(self.error(*path, "opening a file requires a string literal path"));
+                }
+                let quoted = self.source.slice(node.span).unwrap();
+                let path = &quoted[1..quoted.len() - 1];
+                if path.is_empty() || path.len() > 4096 {
+                    return Err(Diagnostic::new(
+                        node.span,
+                        "file path must contain 1 to 4096 bytes",
+                    ));
+                }
+                let index = self.paths.len() as u32;
+                self.paths.push(path.into());
+                Ok((
+                    Type::File,
+                    Resolution::OpenFile {
+                        path: index,
+                        write: matches!(builtin, FsBuiltin::OpenWrite),
+                    },
+                ))
+            }
+            (FsBuiltin::ReadByte, [owner]) => {
+                Ok((Type::I32, Resolution::ReadFile(self.file(*owner)?)))
+            }
+            (FsBuiltin::WriteByte, [owner, value]) => {
+                let slot = self.file(*owner)?;
+                self.expression(*value, Some(Type::I32))?;
+                Ok((Type::Void, Resolution::WriteFile(slot)))
+            }
+            _ => Err(self.error(id, "wrong argument count for std/fs function")),
+        }
+    }
+
+    fn file(&self, id: NodeId) -> Result<u32, Diagnostic> {
+        let local = self.local(id)?;
+        if local.ty != Type::File {
+            return Err(self.error(id, "expected an owned file binding"));
+        }
+        Ok(local.slot)
+    }
+
     fn function_id(&self, id: NodeId) -> Result<u32, Diagnostic> {
         let node = self.tree.node(id);
         if !matches!(node.kind, NodeKind::Name) {
@@ -671,8 +845,17 @@ impl Checker<'_> {
         let (ty, resolution) = match &self.tree.node(id).kind {
             NodeKind::Integer(value) => self.literal(id, *value, false, expected)?,
             NodeKind::Boolean(_) => (Type::Bool, Resolution::Unused),
+            NodeKind::StringLiteral => {
+                return Err(self.error(id, "string literals are only supported as file paths"));
+            }
             NodeKind::Name => {
                 let local = self.local(id)?;
+                if local.ty == Type::File {
+                    return Err(self.error(
+                        id,
+                        "a file can only move into a const binding or be used by std/fs",
+                    ));
+                }
                 if matches!(local.ty, Type::Array(_) | Type::Slice(_)) {
                     return Err(self.error(id, "an array or slice can only be borrowed, indexed, or queried for its length"));
                 }
@@ -770,6 +953,10 @@ impl Checker<'_> {
                     return Err(self.error(id, "only signed integer casts are supported"));
                 }
                 (ty, Resolution::Unused)
+            }
+            NodeKind::Call(callee, args) if self.filesystem_builtin(*callee).is_some() => {
+                let builtin = self.filesystem_builtin(*callee).unwrap();
+                self.filesystem_call(id, builtin, self.tree.children(args))?
             }
             NodeKind::Call(callee, args) => {
                 let index = self.function_id(*callee)?;

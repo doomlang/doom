@@ -8,7 +8,7 @@ use std::{
 
 use crate::{
     parser::parse_into,
-    semantic::{self, Checked, LinkedImport},
+    semantic::{self, Checked, ImportTarget, LinkedImport},
     source::{Diagnostic, FileId, Sources, Span},
     syntax::Tree,
 };
@@ -106,6 +106,14 @@ impl Loader<'_> {
             let source = self.sources.get(id).unwrap();
             let literal = source.slice(import.path).unwrap();
             let specifier = &literal[1..literal.len() - 1];
+            if specifier == "std/fs" {
+                self.imports.push(LinkedImport {
+                    from: id,
+                    target: ImportTarget::Filesystem,
+                    names: import.names,
+                });
+                continue;
+            }
             if !(specifier.starts_with("./") || specifier.starts_with("../")) {
                 return Err(at(
                     import.path,
@@ -122,7 +130,7 @@ impl Loader<'_> {
             let target = self.visit(&dependency, Some(import.path), depth + 1)?;
             self.imports.push(LinkedImport {
                 from: id,
-                target,
+                target: ImportTarget::Source(target),
                 names: import.names,
             });
         }

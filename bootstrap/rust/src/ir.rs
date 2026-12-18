@@ -39,6 +39,15 @@ pub(crate) enum Op {
         length: u32,
         index: Register,
     },
+    OpenFile {
+        dest: Register,
+        path: String,
+        write: bool,
+    },
+    MoveFile(Register, Register),
+    ReadFile(Register, Register),
+    WriteFile(Register, Register),
+    CloseFile(Register),
     Call(Option<Register>, u32, Vec<Register>),
     Branch {
         test: Register,
@@ -210,13 +219,25 @@ impl Lower<'_> {
                         return true;
                     }
                 }
+                self.close_files(id);
             }
             NodeKind::Binding { init, .. } => {
                 let info = self.checked.info[id.0 as usize];
                 let Resolution::Local(slot) = info.resolution else {
                     unreachable!()
                 };
-                if let NodeKind::Array(elements) = &tree.node(*init).kind {
+                if info.ty == Type::File {
+                    let op = match self.checked.info[init.0 as usize].resolution {
+                        Resolution::OpenFile { path, write } => Op::OpenFile {
+                            dest: slot,
+                            path: self.checked.paths[path as usize].clone(),
+                            write,
+                        },
+                        Resolution::MoveFile(source) => Op::MoveFile(slot, source),
+                        _ => unreachable!(),
+                    };
+                    self.emit(*init, op);
+                } else if let NodeKind::Array(elements) = &tree.node(*init).kind {
                     for (offset, &element) in tree.children(elements).iter().enumerate() {
                         let value = self.value(element);
                         self.emit(element, Op::Copy(slot + offset as u32, value));
@@ -266,6 +287,7 @@ impl Lower<'_> {
             }
             NodeKind::Return(value) => {
                 let value = value.map(|child| self.value(child));
+                self.close_files(id);
                 self.emit(id, Op::Return(value));
                 return true;
             }
@@ -275,6 +297,14 @@ impl Lower<'_> {
             _ => unreachable!(),
         }
         false
+    }
+
+    fn close_files(&mut self, id: NodeId) {
+        if let Some(slots) = self.checked.drops.get(&id) {
+            for &slot in slots {
+                self.emit(id, Op::CloseFile(slot));
+            }
+        }
     }
 
     fn value(&mut self, id: NodeId) -> Register {
@@ -369,6 +399,18 @@ impl Lower<'_> {
             }
             NodeKind::Cast(child, _) => Op::Cast(dest.unwrap(), self.value(*child)),
             NodeKind::Call(_, args) => {
+                match info.resolution {
+                    Resolution::ReadFile(slot) => {
+                        self.emit(id, Op::ReadFile(dest.unwrap(), slot));
+                        return dest;
+                    }
+                    Resolution::WriteFile(slot) => {
+                        let value = self.value(tree.children(args)[1]);
+                        self.emit(id, Op::WriteFile(slot, value));
+                        return None;
+                    }
+                    _ => {}
+                }
                 let Resolution::Function(function) = info.resolution else {
                     unreachable!()
                 };
