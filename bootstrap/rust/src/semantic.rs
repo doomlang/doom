@@ -76,6 +76,8 @@ pub(crate) enum Resolution {
     Argument,
     RuntimePath { buffer: u32, write: bool },
     PushByte(u32),
+    PushWord(u32),
+    ByteOrEof(u32),
     BufferByte(u32),
     BufferLen(u32),
     Index { base: u32, length: u32 },
@@ -174,6 +176,8 @@ enum Builtin {
     NewBuffer,
     Argument,
     PushByte,
+    PushWord,
+    ByteOrEof,
     BufferByte,
     BufferLen,
 }
@@ -187,6 +191,8 @@ impl Builtin {
             (ImportTarget::Filesystem, "writeByte") => Some(Self::WriteByte),
             (ImportTarget::Bytes, "argBytes") => Some(Self::Argument),
             (ImportTarget::Bytes, "newBuffer") => Some(Self::NewBuffer),
+            (ImportTarget::Bytes, "pushI32LE") => Some(Self::PushWord),
+            (ImportTarget::Bytes, "byteOrEof") => Some(Self::ByteOrEof),
             (ImportTarget::Bytes, "pushByte") => Some(Self::PushByte),
             (ImportTarget::Bytes, "byteAt") => Some(Self::BufferByte),
             (ImportTarget::Bytes, "byteLength") => Some(Self::BufferLen),
@@ -892,16 +898,33 @@ impl Checker<'_> {
                 Ok((Type::Buffer, Resolution::Argument))
             }
             (Builtin::NewBuffer, []) => Ok((Type::Buffer, Resolution::NewBuffer)),
-            (Builtin::PushByte | Builtin::BufferByte, [owner, operand]) => {
+            (
+                Builtin::PushByte | Builtin::PushWord | Builtin::BufferByte | Builtin::ByteOrEof,
+                [owner, operand],
+            ) => {
                 let slot = self.buffer(*owner)?;
                 self.expression(*operand, Some(Type::I32))?;
-                if matches!(builtin, Builtin::PushByte) {
+                if matches!(builtin, Builtin::PushByte | Builtin::PushWord) {
                     if !self.local(*owner)?.ty.writable_buffer() {
                         return Err(self.error(*owner, "cannot mutate a read-only buffer borrow"));
                     }
-                    Ok((Type::Void, Resolution::PushByte(slot)))
+                    Ok((
+                        Type::Void,
+                        if matches!(builtin, Builtin::PushWord) {
+                            Resolution::PushWord(slot)
+                        } else {
+                            Resolution::PushByte(slot)
+                        },
+                    ))
                 } else {
-                    Ok((Type::I32, Resolution::BufferByte(slot)))
+                    Ok((
+                        Type::I32,
+                        if matches!(builtin, Builtin::ByteOrEof) {
+                            Resolution::ByteOrEof(slot)
+                        } else {
+                            Resolution::BufferByte(slot)
+                        },
+                    ))
                 }
             }
             (Builtin::BufferLen, [owner]) => {

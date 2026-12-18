@@ -56,6 +56,8 @@ pub(crate) enum Op {
         write: bool,
     },
     PushByte(Register, Register),
+    PushWord(Register, Register),
+    ByteOrEof(Register, Register, Register),
     BufferByte(Register, Register, Register),
     BufferLen(Register, Register),
     Call(Option<Register>, u32, Vec<Register>),
@@ -434,14 +436,24 @@ impl Lower<'_> {
             NodeKind::Cast(child, _) => Op::Cast(dest.unwrap(), self.value(*child)),
             NodeKind::Call(_, args) => {
                 match info.resolution {
-                    Resolution::PushByte(slot) => {
+                    Resolution::PushByte(slot) | Resolution::PushWord(slot) => {
                         let value = self.value(tree.children(args)[1]);
-                        self.emit(id, Op::PushByte(slot, value));
+                        let op = if matches!(info.resolution, Resolution::PushWord(_)) {
+                            Op::PushWord(slot, value)
+                        } else {
+                            Op::PushByte(slot, value)
+                        };
+                        self.emit(id, op);
                         return None;
                     }
-                    Resolution::BufferByte(slot) => {
+                    Resolution::BufferByte(slot) | Resolution::ByteOrEof(slot) => {
                         let index = self.value(tree.children(args)[1]);
-                        self.emit(id, Op::BufferByte(dest.unwrap(), slot, index));
+                        let op = if matches!(info.resolution, Resolution::ByteOrEof(_)) {
+                            Op::ByteOrEof(dest.unwrap(), slot, index)
+                        } else {
+                            Op::BufferByte(dest.unwrap(), slot, index)
+                        };
+                        self.emit(id, op);
                         return dest;
                     }
                     Resolution::BufferLen(slot) => {

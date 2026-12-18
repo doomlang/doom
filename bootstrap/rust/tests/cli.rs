@@ -571,3 +571,27 @@ fn exclusive_buffer_borrows_reborrow_and_reject_aliases() {
     assert!(String::from_utf8_lossy(&result.stderr).contains("aliases another argument"));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn byte_buffers_write_signed_words_in_little_endian() {
+    let dir = std::env::temp_dir().join(format!("doom-buffer-word-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let source = dir.join("main.dm");
+    std::fs::write(
+        &source,
+        r#"
+        import { newBuffer, pushI32LE, byteOrEof } from "std/bytes";
+        function main(): i32 {
+            const bytes = newBuffer();
+            pushI32LE(bytes, -2147483606);
+            if (byteOrEof(bytes, 1) != 0 || byteOrEof(bytes, 3) != 128 ||
+                byteOrEof(bytes, 4) != -1) { return 1; }
+            return byteOrEof(bytes, 0);
+        }
+    "#,
+    )
+    .unwrap();
+    let result = doom("run", &source);
+    assert_eq!(result.status.code(), Some(42), "{result:?}");
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -116,3 +116,14 @@ struct doom_buffer *doom_m5_arg(int32_t index) {
     }
     return buffer;
 }
+
+int32_t doom_m5_word(struct doom_buffer *buffer, int32_t value) {
+    if (!reserve(buffer, buffer->length + 4)) return -1;
+    uint32_t bits = (uint32_t)value;
+    for (unsigned i = 0; i < 4; ++i) {
+        buffer->data[buffer->length++] = (unsigned char)(bits & 255);
+        bits >>= 8;
+    }
+    buffer->data[buffer->length] = 0;
+    return 0;
+}

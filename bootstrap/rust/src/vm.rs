@@ -224,31 +224,40 @@ pub fn run_with_args(program: &Program, args: &[OsString]) -> Result<i32, RunErr
             Op::NewBuffer(dest) => {
                 frame.buffers.insert(*dest, Rc::new(Vec::new()));
             }
-            Op::PushByte(buffer, src) => {
+            Op::PushByte(buffer, src) | Op::PushWord(buffer, src) => {
                 let Value::I32(value) = frame.read(*src) else {
                     unreachable!()
                 };
-                let byte = u8::try_from(value)
-                    .map_err(|_| trap("buffer byte must be between 0 and 255"))?;
+                let bytes = value.to_le_bytes();
+                let count = if matches!(instruction.op, Op::PushWord(..)) {
+                    4
+                } else {
+                    u8::try_from(value)
+                        .map_err(|_| trap("buffer byte must be between 0 and 255"))?;
+                    1
+                };
                 let buffer = Rc::get_mut(frame.buffers.get_mut(buffer).unwrap())
                     .expect("verified unique owner");
-                if buffer.len() == MAX_BUFFER {
+                if buffer.len() + count > MAX_BUFFER {
                     return Err(trap("byte buffer size limit exceeded"));
                 }
                 buffer
-                    .try_reserve(1)
+                    .try_reserve(count)
                     .map_err(|_| trap("could not grow byte buffer"))?;
-                buffer.push(byte);
+                buffer.extend_from_slice(&bytes[..count]);
             }
-            Op::BufferByte(dest, buffer, index) => {
+            Op::BufferByte(dest, buffer, index) | Op::ByteOrEof(dest, buffer, index) => {
                 let Value::I32(index) = frame.read(*index) else {
                     unreachable!()
                 };
-                let byte = usize::try_from(index)
-                    .ok()
-                    .and_then(|index| frame.buffers[buffer].get(index).copied())
-                    .ok_or_else(|| trap("buffer index out of bounds"))?;
-                frame.write(*dest, Value::I32(i32::from(byte)));
+                let index =
+                    usize::try_from(index).map_err(|_| trap("buffer index out of bounds"))?;
+                let value = match frame.buffers[buffer].get(index) {
+                    Some(&byte) => i32::from(byte),
+                    None if matches!(instruction.op, Op::ByteOrEof(..)) => -1,
+                    None => return Err(trap("buffer index out of bounds")),
+                };
+                frame.write(*dest, Value::I32(value));
             }
             Op::BufferLen(dest, buffer) => {
                 frame.write(*dest, Value::I32(frame.buffers[buffer].len() as i32));

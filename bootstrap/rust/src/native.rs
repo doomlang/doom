@@ -265,6 +265,7 @@ struct BufferRuntime {
     new: FuncId,
     drop: FuncId,
     push: FuncId,
+    word: FuncId,
     at: FuncId,
     len: FuncId,
     path: FuncId,
@@ -292,6 +293,7 @@ impl BufferRuntime {
             new: symbol("doom_m5_new", &[], Some(ptr))?,
             drop: symbol("doom_m5_drop", &[ptr], None)?,
             push: symbol("doom_m5_push", &[ptr, int], Some(int))?,
+            word: symbol("doom_m5_word", &[ptr, int], Some(int))?,
             at: symbol("doom_m5_at", &[ptr, int], Some(int))?,
             len: symbol("doom_m5_len", &[ptr], Some(int))?,
             path: symbol("doom_m5_path", &[ptr], Some(ptr))?,
@@ -556,18 +558,32 @@ impl Lower<'_, '_> {
                 self.builder.ins().trapz(buffer, IO_TRAP);
                 (dest, buffer)
             }
-            Op::PushByte(buffer, src) => {
+            Op::PushByte(buffer, src) | Op::PushWord(buffer, src) => {
                 let buffer = self.builder.use_var(var(buffer));
                 let byte = self.builder.use_var(var(src));
-                let status = self.runtime_call(self.buffers.unwrap().push, &[buffer, byte]);
+                let fs = self.buffers.unwrap();
+                let push = if matches!(op, Op::PushWord(..)) {
+                    fs.word
+                } else {
+                    fs.push
+                };
+                let status = self.runtime_call(push, &[buffer, byte]);
                 self.builder.ins().trapnz(status, IO_TRAP);
                 return false;
             }
-            Op::BufferByte(dest, buffer, index) => {
+            Op::BufferByte(dest, buffer, index) | Op::ByteOrEof(dest, buffer, index) => {
                 let buffer = self.builder.use_var(var(buffer));
                 let index = self.builder.use_var(var(index));
                 let byte = self.runtime_call(self.buffers.unwrap().at, &[buffer, index]);
-                let invalid = self.builder.ins().icmp_imm(IntCC::SignedLessThan, byte, 0);
+                let checked = if matches!(op, Op::ByteOrEof(..)) {
+                    index
+                } else {
+                    byte
+                };
+                let invalid = self
+                    .builder
+                    .ins()
+                    .icmp_imm(IntCC::SignedLessThan, checked, 0);
                 self.builder.ins().trapnz(invalid, IO_TRAP);
                 (dest, byte)
             }

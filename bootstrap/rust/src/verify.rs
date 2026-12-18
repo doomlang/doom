@@ -257,11 +257,11 @@ pub fn verify(program: &Program) -> Result<(), String> {
                     require(ty(*dest)? == Type::Buffer && !state[*dest as usize])?;
                     Some(*dest)
                 }
-                Op::PushByte(buffer, src) => {
+                Op::PushByte(buffer, src) | Op::PushWord(buffer, src) => {
                     require(read(*buffer)?.writable_buffer() && read(*src)? == Type::I32)?;
                     None
                 }
-                Op::BufferByte(dest, buffer, index) => {
+                Op::BufferByte(dest, buffer, index) | Op::ByteOrEof(dest, buffer, index) => {
                     require(
                         ty(*dest)? == Type::I32
                             && read(*buffer)?.readable_buffer()
