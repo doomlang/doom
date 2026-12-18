@@ -65,7 +65,7 @@ function relativePath(parent: &ByteBuffer, source: &ByteBuffer, start: i32,
 }
 
 function visit(path: &ByteBuffer, paths: &mut ByteBuffer, sources: &mut ByteBuffer, arena: &mut ByteBuffer,
-               modules: &mut ByteBuffer, edges: &mut ByteBuffer, depth: i32): i32 {
+               modules: &mut ByteBuffer, edges: &mut ByteBuffer, asciiIndex: i32, depth: i32): i32 {
     const canonical = canonicalPath(path);
     let id = 0;
     const existing = moduleCount(&modules);
@@ -124,14 +124,15 @@ function visit(path: &ByteBuffer, paths: &mut ByteBuffer, sources: &mut ByteBuff
             const standard = standardModule(&input, literal.start + 1, literal.end - 1);
             let target = -3;
             if (standard == 3) {
-                const ascii = argBytes(2);
-                target = visit(&ascii, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, depth + 1);
+                if (asciiIndex < 0) { return -3; }
+                const ascii = argBytes(asciiIndex);
+                target = visit(&ascii, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, asciiIndex, depth + 1);
             } else if (standard > 0) {
                 target = 256 + standard;
             } else {
                 const childPath = newBuffer();
                 if (!relativePath(&canonical, &input, literal.start + 1, literal.end - 1, &mut childPath)) { return -3; }
-                target = visit(&childPath, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, depth + 1);
+                target = visit(&childPath, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, asciiIndex, depth + 1);
             }
             if (target < 0) { return target; }
             pushI32LE(edges, id);
@@ -144,7 +145,7 @@ function visit(path: &ByteBuffer, paths: &mut ByteBuffer, sources: &mut ByteBuff
 }
 
 export function loadProject(input: &ByteBuffer, sources: &mut ByteBuffer, arena: &mut ByteBuffer,
-                            modules: &mut ByteBuffer, edges: &mut ByteBuffer): i32 {
+                            modules: &mut ByteBuffer, edges: &mut ByteBuffer, asciiIndex: i32): i32 {
     const paths = newBuffer();
-    return visit(&input, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, 0);
+    return visit(&input, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, asciiIndex, 0);
 }

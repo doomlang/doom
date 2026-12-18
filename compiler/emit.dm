@@ -1,19 +1,26 @@
-import { argBytes, newBuffer, byteAt, byteLength } from "std/bytes";
+import { argBytes, argCount, newBuffer, byteAt, byteLength } from "std/bytes";
+import { println } from "std/io";
 import { openWrite, writeByte } from "std/fs";
 import { loadProject, moduleCount } from "./frontend/modules.dm";
 import { analyzeConstant } from "./semantic/constant.dm";
 import { encodeLocals } from "./backend/locals.dm";
 import { encodeConstant } from "./backend/constant_bytecode.dm";
 
-function main(): i32 {
-    const input = argBytes(0);
-    const output = argBytes(1);
+function compile(inputIndex: i32, outputIndex: i32, asciiIndex: i32): i32 {
+    const input = argBytes(inputIndex);
     const source = newBuffer();
     const arena = newBuffer();
     const modules = newBuffer();
     const edges = newBuffer();
-    const loaded = loadProject(&input, &mut source, &mut arena, &mut modules, &mut edges);
-    if (loaded < 0) { return -loaded; }
+    const loaded = loadProject(&input, &mut source, &mut arena, &mut modules, &mut edges, asciiIndex);
+    if (loaded == -2) {
+        println("doomc: syntax error");
+        return 2;
+    }
+    if (loaded < 0) {
+        println("doomc: could not resolve imports; pass --std-ascii FILE when needed");
+        return 3;
+    }
     const artifact = newBuffer();
     let constant = false;
     if (moduleCount(&modules) == 1) {
@@ -23,7 +30,12 @@ function main(): i32 {
             constant = true;
         }
     }
-    if (!constant && !encodeLocals(&source, &arena, &modules, &edges, &mut artifact)) { return 3; }
+    if (!constant && !encodeLocals(&source, &arena, &modules, &edges, &mut artifact)) {
+        println("doomc: type checking or bytecode lowering failed");
+        return 3;
+    }
+    if (outputIndex < 0) { return 0; }
+    const output = argBytes(outputIndex);
     const file = openWrite(output);
     let offset = 0;
     const length = byteLength(artifact);
@@ -32,4 +44,79 @@ function main(): i32 {
         offset = offset + 1;
     }
     return 0;
+}
+
+function packed(arg: &ByteBuffer, start: i32, end: i32): i64 {
+    let value: i64 = 0;
+    let offset = start;
+    while (offset < end) {
+        const byte = byteAt(arg, offset);
+        if (byte > 127) { return -1; }
+        value = value * 128 + (byte as i64);
+        offset = offset + 1;
+    }
+    return value;
+}
+
+function named(index: i32, length: i32, prefix: i64, suffix: i64): bool {
+    const arg = argBytes(index);
+    if (byteLength(arg) != length) { return false; }
+    let split = length;
+    if (split > 8) { split = 8; }
+    return packed(&arg, 0, split) == prefix && packed(&arg, split, length) == suffix;
+}
+
+function usage(): void {
+    println("DOOM self-hosted compiler");
+    println("  doomc check INPUT [--std-ascii FILE]");
+    println("  doomc emit [--kind bytecode] INPUT -o OUTPUT [--std-ascii FILE]");
+    println("  doomc --help");
+    println("  doomc --version");
+}
+
+function badArguments(): i32 {
+    println("doomc: invalid arguments");
+    usage();
+    return 1;
+}
+
+function asciiOption(next: i32, count: i32): i32 {
+    if (count == next) { return -1; }
+    if (count == next + 2 && named(next, 11, 25534642715848947, 1635561)) { return next + 1; }
+    return -2;
+}
+
+function main(): i32 {
+    const count = argCount();
+    if (count == 0 || (count == 1 && ((named(0, 6, 1558487594608, 0) || named(0, 4, 219772528, 0) || named(0, 2, 5864, 0))))) {
+        usage();
+        return 0;
+    }
+    if (count == 1 && named(0, 9, 25534741799040239, 110)) {
+        println("doomc 0.1.0 (DOOM compiler)");
+        return 0;
+    }
+    if (named(0, 5, 26794881515, 0)) {
+        if (count < 2) { return badArguments(); }
+        const ascii = asciiOption(2, count);
+        if (ascii < -1) { return badArguments(); }
+        return compile(1, -1, ascii);
+    }
+    if (named(0, 4, 213611764, 0)) {
+        if (count < 4) { return badArguments(); }
+        let input = 1;
+        if (named(1, 6, 1558493951844, 0)) {
+            if (count < 6 || !named(2, 8, 55705272114213477, 0)) { return badArguments(); }
+            input = 3;
+        }
+        if (!(named(input + 1, 2, 5871, 0) || named(input + 1, 8, 25534505579985652, 0))) { return badArguments(); }
+        const ascii = asciiOption(input + 3, count);
+        if (ascii < -1) { return badArguments(); }
+        return compile(input, input + 2, ascii);
+    }
+
+    // Keep the positional invocation used by earlier bootstrap generations.
+    if (count == 2) { return compile(0, 1, -1); }
+    if (count == 3) { return compile(0, 1, 2); }
+    return badArguments();
 }

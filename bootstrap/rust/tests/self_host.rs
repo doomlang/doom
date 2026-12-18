@@ -63,9 +63,11 @@ fn successive_doom_compiler_generations_are_reproducible() {
     let rebuild = Command::new(doom)
         .arg("run")
         .arg(&stage2)
-        .args(["--fuel", FUEL, "--"])
+        .args(["--fuel", FUEL, "--", "emit"])
         .arg(&source)
+        .arg("-o")
         .arg(&stage3)
+        .arg("--std-ascii")
         .arg(&ascii)
         .output()
         .unwrap();

@@ -11,20 +11,24 @@ From the repository root, build the bootstrap and use a fresh output directory.
 ```sh
 cargo build --locked --workspace
 boot_dir=$(mktemp -d)
-./target/debug/doom build compiler/emit.dm --release -o "$boot_dir/stage1"
-"$boot_dir/stage1" compiler/emit.dm "$boot_dir/stage2.dvm" std/ascii.dm
+./target/debug/doom build compiler/emit.dm --release -o "$boot_dir/doomc"
+"$boot_dir/doomc" --help
+"$boot_dir/doomc" emit compiler/emit.dm -o "$boot_dir/stage2.dvm" --std-ascii std/ascii.dm
 ./target/debug/doom run "$boot_dir/stage2.dvm" --fuel 250000000 -- \
-    compiler/emit.dm "$boot_dir/stage3.dvm" std/ascii.dm
+    emit compiler/emit.dm -o "$boot_dir/stage3.dvm" --std-ascii std/ascii.dm
 cmp "$boot_dir/stage2.dvm" "$boot_dir/stage3.dvm"
 ./target/debug/doom run "$boot_dir/stage3.dvm" -- \
-    examples/fibonacci.dm "$boot_dir/fibonacci.dvm"
+    emit examples/fibonacci.dm -o "$boot_dir/fibonacci.dvm"
 ./target/debug/doom run "$boot_dir/fibonacci.dvm"
 echo "$?"  # 55
 ```
 
-The third program argument names the checked-in source for `std/ascii`. It
-is required when the input project imports that module. The compiler source
-imports it transitively. Use `doom emit --kind bytecode` to build stage 1
+The DOOM-written CLI supports `--help`, `--version`, `check INPUT`, and
+`emit [--kind bytecode] INPUT -o OUTPUT`. The `check` command validates
+through bytecode lowering without writing an output file. Use
+`--std-ascii std/ascii.dm` when the input imports that module, as the
+compiler source does. Earlier positional invocations
+`INPUT OUTPUT [STD_ASCII]` still work. Use `doom emit --kind bytecode` to build stage 1
 with the Rust bootstrap and run it with `doom run … --fuel 250000000` for
 a VM-only bootstrap.
 
@@ -49,7 +53,7 @@ including C interoperability and array and slice lowering. The DOOM compiler
 emits portable bytecode. Its syntax checker reports the first error offset.
 The emitter returns 2 for syntax failures and 3 for unsupported imports,
 type errors, or unsupported lowering. Standard library loading currently
-covers `std/ascii` and the bootstrap intrinsics in `std/bytes` and `std/fs`.
+covers `std/ascii` and the bootstrap intrinsics in `std/bytes`, `std/fs`, and `std/io`.
 
 ## Inspect syntax
 

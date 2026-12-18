@@ -1,0 +1,65 @@
+use std::{path::Path, process::Command};
+
+#[test]
+fn self_hosted_frontend_accepts_command_line_subcommands() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let directory = std::env::temp_dir().join(format!("doom-self-host-cli-{}", std::process::id()));
+    std::fs::create_dir(&directory).unwrap();
+    let compiler = directory.join("doomc.dvm");
+    let output = directory.join("fibonacci.dvm");
+    let example = root.join("examples/fibonacci.dm");
+    let doom = env!("CARGO_BIN_EXE_doom");
+    let bootstrap = Command::new(doom)
+        .args(["emit", "--kind", "bytecode"])
+        .arg(root.join("compiler/emit.dm"))
+        .arg("-o")
+        .arg(&compiler)
+        .output()
+        .unwrap();
+    assert!(bootstrap.status.success(), "{bootstrap:?}");
+
+    let command = || {
+        let mut run = Command::new(doom);
+        run.arg("run").arg(&compiler).arg("--");
+        run
+    };
+    for options in [&[][..], &["--help"], &["--version"]] {
+        let response = command().args(options).output().unwrap();
+        assert!(response.status.success(), "{response:?}");
+        assert!(String::from_utf8_lossy(&response.stdout).contains("doomc"));
+    }
+    let missing = command().arg("emit").output().unwrap();
+    assert_eq!(missing.status.code(), Some(1));
+    let invalid_kind = command()
+        .args(["emit", "--kind", "llvm-ir"])
+        .arg(&example)
+        .arg("-o")
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert_eq!(invalid_kind.status.code(), Some(1));
+    assert!(!output.exists());
+
+    let checked = command().arg("check").arg(&example).output().unwrap();
+    assert!(checked.status.success(), "{checked:?}");
+
+    let invalid = directory.join("invalid.dm");
+    std::fs::write(&invalid, "function main(): i32 { return true; }").unwrap();
+    let rejected = command().arg("check").arg(invalid).output().unwrap();
+    assert_eq!(rejected.status.code(), Some(3), "{rejected:?}");
+    assert!(String::from_utf8_lossy(&rejected.stdout).contains("type checking"));
+
+    let emitted = command()
+        .args(["emit", "--kind", "bytecode"])
+        .arg(&example)
+        .arg("-o")
+        .arg(&output)
+        .args(["--std-ascii"])
+        .arg(root.join("std/ascii.dm"))
+        .output()
+        .unwrap();
+    assert!(emitted.status.success(), "{emitted:?}");
+    let evaluated = Command::new(doom).arg("run").arg(output).output().unwrap();
+    assert_eq!(evaluated.status.code(), Some(55), "{evaluated:?}");
+    std::fs::remove_dir_all(directory).unwrap();
+}
