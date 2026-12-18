@@ -80,3 +80,17 @@ fn self_hosted_frontend_accepts_command_line_subcommands() {
     assert_eq!(evaluated.status.code(), Some(55), "{evaluated:?}");
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn syntax_tools_report_usage_before_reading_positional_arguments() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for (tool, usage) in [("main.dm", "doom-syntax"), ("tree.dm", "doom-tree")] {
+        let run = Command::new(env!("CARGO_BIN_EXE_doom"))
+            .arg("run")
+            .arg(root.join("compiler").join(tool))
+            .output()
+            .unwrap();
+        assert_eq!(run.status.code(), Some(1), "{run:?}");
+        assert!(String::from_utf8_lossy(&run.stdout).contains(usage));
+    }
+}

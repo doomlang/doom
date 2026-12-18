@@ -1,9 +1,14 @@
-import { argBytes, newBuffer, byteAt, byteLength } from "std/bytes";
+import { println } from "std/io";
+import { argBytes, argCount, newBuffer, byteAt, byteLength } from "std/bytes";
 import { openWrite, writeByte } from "std/fs";
 import { parseModule } from "./frontend/parser.dm";
 import { readSource } from "./frontend/source.dm";
 
 function main(): i32 {
+    if (argCount() != 2) {
+        println("Usage: doom-tree INPUT TREE");
+        return 1;
+    }
     const input = argBytes(0);
     const output = argBytes(1);
     const source = newBuffer();

@@ -1,9 +1,14 @@
-import { argBytes, newBuffer } from "std/bytes";
+import { println } from "std/io";
+import { argBytes, argCount, newBuffer } from "std/bytes";
 import { openWrite, writeByte } from "std/fs";
 import { parseModule } from "./frontend/parser.dm";
 import { readSource } from "./frontend/source.dm";
 
 function main(): i32 {
+    if (argCount() != 2) {
+        println("Usage: doom-syntax INPUT REPORT");
+        return 1;
+    }
     const path = argBytes(0);
     const source = newBuffer();
     readSource(&path, &mut source);
