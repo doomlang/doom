@@ -255,12 +255,6 @@ pub(crate) fn analyze<'s>(
             .collect::<Result<Vec<_>, _>>()?;
         let result_span = *result;
         let result = check_abi_type(*abi, types.read(source, result_span)?, result_span)?;
-        if matches!(result, Type::Struct(_)) {
-            return Err(Diagnostic::new(
-                result_span,
-                "returning structs is not supported yet",
-            ));
-        }
         if *abi != Abi::Doom {
             if crate::c_abi::reserved_name(spelling) {
                 return Err(Diagnostic::new(

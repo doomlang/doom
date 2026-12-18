@@ -70,7 +70,7 @@ pub(crate) struct Function {
     pub abi: Abi,
     pub registers: Vec<Type>,
     pub params: usize,
-    pub result: Type,
+    pub results: Vec<Type>,
     pub code: Vec<Instruction>,
 }
 
@@ -85,14 +85,18 @@ impl Program {
         use std::fmt::Write;
         let mut output = String::new();
         for (index, function) in self.functions.iter().enumerate() {
-            writeln!(
+            write!(
                 output,
-                "function {index} {}({:?}): {:?}",
+                "function {index} {}({:?}): ",
                 function.name,
-                &function.registers[..function.params],
-                function.result
+                &function.registers[..function.params]
             )
             .unwrap();
+            match function.results.as_slice() {
+                [] => writeln!(output, "Void").unwrap(),
+                [ty] => writeln!(output, "{ty:?}").unwrap(),
+                types => writeln!(output, "{types:?}").unwrap(),
+            }
             if function.abi != Abi::Doom {
                 writeln!(output, "  ABI {:?}", function.abi).unwrap();
             }
@@ -132,7 +136,15 @@ pub fn lower(checked: &Checked) -> Program {
                         .iter()
                         .map(|&ty| width(checked, ty) as usize)
                         .sum(),
-                    result: function.result,
+                    results: match function.result {
+                        Type::Void => Vec::new(),
+                        Type::Struct(index) => checked.structs[index as usize]
+                            .fields
+                            .iter()
+                            .map(|(_, ty)| *ty)
+                            .collect(),
+                        ty => vec![ty],
+                    },
                     code: Vec::new(),
                 },
             };

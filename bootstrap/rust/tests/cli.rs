@@ -240,6 +240,13 @@ fn cli_help_and_version_use_the_invoked_tool_name() {
 fn scalar_structs_copy_and_enforce_field_types() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/structs.dm");
     assert_eq!(doom("run", &path).status.code(), Some(42));
+    {
+        use doom_bootstrap::{bytecode, ir, semantic, source::Sources, vm};
+        let mut sources = Sources::default();
+        let checked = semantic::check(sources.load(&path).unwrap()).unwrap();
+        let bytes = bytecode::encode(&ir::lower(&checked)).unwrap();
+        assert_eq!(vm::run(&bytecode::decode(&bytes).unwrap()).unwrap(), 42);
+    }
     for (text, message) in [
         (
             "struct Pair { x: i32; } function main(): i32 { return Pair {}.x; }",

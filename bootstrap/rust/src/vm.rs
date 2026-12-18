@@ -57,7 +57,7 @@ pub fn run(program: &Program) -> Result<i32, RunError> {
         .ok_or_else(|| RunError::InvalidProgram("missing entry function 'main'".into()))?
         as usize;
     let function = &program.functions[main];
-    if function.params != 0 || function.result != Type::I32 {
+    if function.params != 0 || function.results != [Type::I32] {
         return Err(RunError::InvalidProgram(
             "entry function must have signature main(): i32".into(),
         ));
@@ -204,16 +204,17 @@ pub fn run(program: &Program) -> Result<i32, RunError> {
             }
             Op::Jump(target) => frame.pc = *target as usize,
             Op::Return(value) => {
-                let result = value.map(|src| frame.read(src));
-                let dest = frame.dest;
-                registers -= frame.registers.len();
-                stack.pop();
+                let finished = stack.pop().unwrap();
+                registers -= finished.registers.len();
                 if let Some(caller) = stack.last_mut() {
-                    if let Some(dest) = dest {
-                        caller.write(dest, result.unwrap());
+                    if let Some(dest) = finished.dest {
+                        let source = value.unwrap();
+                        for offset in 0..function.results.len() as u32 {
+                            caller.write(dest + offset, finished.read(source + offset));
+                        }
                     }
                 } else {
-                    let Some(Value::I32(exit)) = result else {
+                    let Value::I32(exit) = finished.read(value.unwrap()) else {
                         unreachable!()
                     };
                     return Ok(exit);

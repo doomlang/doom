@@ -95,12 +95,15 @@ pub fn object_bytes(
     if executable
         && program.entry.is_none_or(|entry| {
             let function = &program.functions[entry as usize];
-            function.params != 0 || function.result != Type::I32
+            function.params != 0 || function.results != [Type::I32]
         })
     {
         return Err("entry function must have signature main(): i32".into());
     }
     let mut flags = settings::builder();
+    flags
+        .set("enable_multi_ret_implicit_sret", "true")
+        .map_err(|error| error.to_string())?;
     flags
         .set("is_pic", "true")
         .map_err(|error| error.to_string())?;
@@ -144,11 +147,12 @@ pub fn object_bytes(
                 .iter()
                 .map(|&ty| AbiParam::new(cl_type(ty))),
         );
-        if function.result != Type::Void {
-            signature
-                .returns
-                .push(AbiParam::new(cl_type(function.result)));
-        }
+        signature.returns.extend(
+            function
+                .results
+                .iter()
+                .map(|&ty| AbiParam::new(cl_type(ty))),
+        );
         let id = match function.abi {
             Abi::CImport => module.declare_function(&function.name, Linkage::Import, &signature),
             Abi::CExport => module.declare_function(&function.name, Linkage::Export, &signature),
@@ -471,10 +475,13 @@ impl Lower<'_, '_> {
                     .map(|&arg| self.builder.use_var(var(arg)))
                     .collect();
                 let call = self.builder.ins().call(function, &args);
-                let Some(dest) = dest else {
-                    return false;
-                };
-                (dest, self.builder.inst_results(call)[0])
+                if let Some(dest) = dest {
+                    let results = self.builder.inst_results(call).to_vec();
+                    for (offset, value) in results.into_iter().enumerate() {
+                        self.assign(dest + offset as u32, value);
+                    }
+                }
+                return false;
             }
             Op::Branch { test, when, target } => {
                 let test = self.builder.use_var(var(test));
@@ -491,20 +498,24 @@ impl Lower<'_, '_> {
                 return true;
             }
             Op::Return(value) => {
-                if let Some(reg) = value {
-                    let value = self.builder.use_var(var(reg));
-                    self.builder.ins().return_(&[value]);
-                } else {
-                    self.builder.ins().return_(&[]);
-                }
+                let values = value.map_or_else(Vec::new, |base| {
+                    (base..base + self.function.results.len() as u32)
+                        .map(|reg| self.builder.use_var(var(reg)))
+                        .collect()
+                });
+                self.builder.ins().return_(&values);
                 return true;
             }
         };
+        self.assign(dest, value);
+        false
+    }
+
+    fn assign(&mut self, dest: crate::ir::Register, value: Value) {
         self.builder.def_var(self.vars[dest as usize], value);
         if let Some((slot, offset)) = self.homes[dest as usize] {
             self.builder.ins().stack_store(value, slot, offset);
         }
-        false
     }
 
     fn data_address(&mut self, data: DataId) -> Value {

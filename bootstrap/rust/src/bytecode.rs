@@ -10,7 +10,7 @@ use crate::{
 };
 
 const MAGIC: &[u8] = b"DVM\0";
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 const ABSENT: u32 = u32::MAX;
 const OPERATORS: &[Kind] = &[
@@ -53,7 +53,8 @@ pub fn encode(program: &Program) -> Result<Vec<u8>, String> {
         word(&mut bytes, function.name.len() as u32);
         bytes.extend(function.name.as_bytes());
         word(&mut bytes, function.params as u32);
-        bytes.push(type_tag(function.result));
+        word(&mut bytes, function.results.len() as u32);
+        bytes.extend(function.results.iter().map(|&ty| type_tag(ty)));
         word(&mut bytes, function.registers.len() as u32);
         bytes.extend(function.registers.iter().map(|&ty| type_tag(ty)));
         word(&mut bytes, function.code.len() as u32);
@@ -185,7 +186,20 @@ pub fn decode(bytes: &[u8]) -> Result<Program, String> {
             return Err("invalid bytecode function name".into());
         }
         let params = reader.word()? as usize;
-        let result = reader.ty(version)?;
+        let results = if version >= 5 {
+            let count = reader.count(1)?;
+            if count > 64 {
+                return Err("result count exceeds bytecode limit".into());
+            }
+            (0..count)
+                .map(|_| reader.ty(version))
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            match reader.ty(version)? {
+                Type::Void => Vec::new(),
+                ty => vec![ty],
+            }
+        };
         let count = reader.count(1)?;
         let registers = (0..count)
             .map(|_| reader.ty(version))
@@ -214,7 +228,7 @@ pub fn decode(bytes: &[u8]) -> Result<Program, String> {
             abi: Abi::Doom,
             registers,
             params,
-            result,
+            results,
             code,
         });
     }
@@ -406,7 +420,7 @@ mod tests {
         with_trailer.push(0);
         assert!(decode(&with_trailer).is_err());
         let mut bad_version = bytes;
-        bad_version[4] = 5;
+        bad_version[4] = 6;
         assert!(decode(&bad_version).is_err());
     }
 }

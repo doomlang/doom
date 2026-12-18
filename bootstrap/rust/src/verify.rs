@@ -35,10 +35,12 @@ pub fn verify(program: &Program) -> Result<(), String> {
                 .registers
                 .iter()
                 .any(|ty| !matches!(ty, Type::I32 | Type::I64 | Type::Bool | Type::File))
-            || !matches!(
-                function.result,
-                Type::Void | Type::I32 | Type::I64 | Type::Bool
-            )
+            || function.results.len() > 64
+            || function
+                .results
+                .iter()
+                .any(|ty| !matches!(ty, Type::I32 | Type::I64 | Type::Bool))
+            || function.abi != Abi::Doom && function.results.len() > 1
         {
             return Err(format!(
                 "invalid register layout or empty code in {}",
@@ -114,6 +116,7 @@ pub fn verify(program: &Program) -> Result<(), String> {
                 }
             };
             let mut consumed = None;
+            let mut dest_width = 1;
             let mut jump = None;
             let mut fallthrough = true;
 
@@ -226,7 +229,8 @@ pub fn verify(program: &Program) -> Result<(), String> {
                     for (&arg, &param) in args.iter().zip(params) {
                         require(read(arg)? == param)?;
                     }
-                    require(dest.map(ty).transpose()?.unwrap_or(Type::Void) == callee.result)?;
+                    check_results(*dest, &callee.results, ty, error)?;
+                    dest_width = callee.results.len() as u32;
                     *dest
                 }
                 Op::Branch { test, target, .. } => {
@@ -240,7 +244,7 @@ pub fn verify(program: &Program) -> Result<(), String> {
                     None
                 }
                 Op::Return(value) => {
-                    require(value.map(read).transpose()?.unwrap_or(Type::Void) == function.result)?;
+                    check_results(*value, &function.results, read, error)?;
                     if state
                         .iter()
                         .zip(&function.registers)
@@ -256,7 +260,7 @@ pub fn verify(program: &Program) -> Result<(), String> {
                 state[source as usize] = false;
             }
             if let Some(dest) = dest {
-                state[dest as usize] = true;
+                state[dest as usize..(dest + dest_width) as usize].fill(true);
             }
             if let Some(target) = jump {
                 let target = target as usize;
@@ -298,6 +302,29 @@ pub fn verify(program: &Program) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn check_results(
+    base: Option<Register>,
+    types: &[Type],
+    lookup: impl Fn(Register) -> Result<Type, String>,
+    error: impl Fn(&'static str) -> String,
+) -> Result<(), String> {
+    match (base, types.is_empty()) {
+        (None, true) => Ok(()),
+        (Some(base), false) => {
+            for (offset, &ty) in types.iter().enumerate() {
+                let register = base
+                    .checked_add(offset as u32)
+                    .ok_or_else(|| error("result register out of bounds"))?;
+                if lookup(register)? != ty {
+                    return Err(error("invalid result register type"));
+                }
+            }
+            Ok(())
+        }
+        _ => Err(error("invalid result register range")),
+    }
 }
 
 fn charge_branch(work: usize, registers: usize) -> Result<usize, &'static str> {
