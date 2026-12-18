@@ -100,11 +100,11 @@ impl Parser<'_> {
         if self.take(Import).is_some() {
             return self.import();
         }
-        if let Some(start) = self.take(Struct) {
-            return self.structure(start);
-        }
         let start = self.current().span;
         let exported = self.take(Export).is_some();
+        if self.take(Struct).is_some() {
+            return self.structure(start, exported);
+        }
         let extern_c = self.take(Extern).is_some();
         if extern_c {
             let language = self.expect(StringLiteral, "\"C\"")?;
@@ -128,7 +128,7 @@ impl Parser<'_> {
         Ok(())
     }
 
-    fn structure(&mut self, start: Span) -> Result<(), Diagnostic> {
+    fn structure(&mut self, start: Span, exported: bool) -> Result<(), Diagnostic> {
         let name = self.expect(Ident, "struct name")?;
         self.expect(OpenBrace, "'{'")?;
         let mut fields = Vec::new();
@@ -144,9 +144,14 @@ impl Parser<'_> {
         }
         let end = self.bump().span;
         let fields = self.tree.list(fields);
-        let id = self
-            .tree
-            .push(start.through(end), NodeKind::Struct { name, fields });
+        let id = self.tree.push(
+            start.through(end),
+            NodeKind::Struct {
+                name,
+                fields,
+                exported,
+            },
+        );
         self.tree.structs.push(id);
         Ok(())
     }

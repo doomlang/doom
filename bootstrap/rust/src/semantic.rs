@@ -167,8 +167,14 @@ pub(crate) fn analyze<'s>(
         names: HashMap::new(),
         structs: Vec::new(),
     };
+    let mut exported_types = HashMap::new();
     for &id in &tree.structs {
-        let NodeKind::Struct { name, fields } = &tree.node(id).kind else {
+        let NodeKind::Struct {
+            name,
+            fields,
+            exported,
+        } = &tree.node(id).kind
+        else {
             unreachable!()
         };
         let source = source_for(name.file);
@@ -206,10 +212,30 @@ pub(crate) fn analyze<'s>(
                 .map_err(|_| Diagnostic::new(ty, "struct field must be i32, i64, or bool"))?;
             layout.push((field_name.into(), field_type));
         }
+        if *exported {
+            exported_types.insert((name.file, spelling), types.structs.len() as u32);
+        }
         types.structs.push(StructDef {
             name: spelling.into(),
             fields: layout,
         });
+    }
+
+    for import in imports {
+        if let ImportTarget::Source(target) = import.target {
+            let source = source_for(import.from);
+            for &name in &import.names {
+                let spelling = source.slice(name).unwrap();
+                if let Some(&index) = exported_types.get(&(target, spelling))
+                    && types.names.insert((import.from, spelling), index).is_some()
+                {
+                    return Err(Diagnostic::new(
+                        name,
+                        format!("duplicate type binding '{spelling}'"),
+                    ));
+                }
+            }
+        }
     }
 
     let mut names = HashMap::<FileId, HashMap<&str, u32>>::new();
@@ -321,8 +347,11 @@ pub(crate) fn analyze<'s>(
             let missing = || Diagnostic::new(name, format!("module does not export '{spelling}'"));
             match import.target {
                 ImportTarget::Source(target) => {
-                    let &index = exports.get(&(target, spelling)).ok_or_else(missing)?;
-                    scope.insert(spelling, index);
+                    if let Some(&index) = exports.get(&(target, spelling)) {
+                        scope.insert(spelling, index);
+                    } else if !exported_types.contains_key(&(target, spelling)) {
+                        return Err(missing());
+                    }
                 }
                 ImportTarget::Filesystem => {
                     let builtin = FsBuiltin::named(spelling).ok_or_else(missing)?;

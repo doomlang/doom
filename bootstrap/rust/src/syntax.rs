@@ -38,6 +38,7 @@ pub enum NodeKind {
     Struct {
         name: Span,
         fields: Range<u32>,
+        exported: bool,
     },
     FieldInit {
         name: Span,

@@ -49,6 +49,7 @@ fn cranelift_and_vm_agree_on_recursion_and_branches() {
         (root.join("../../examples/fibonacci.dm"), 55),
         (root.join("../../examples/loops.dm"), 55),
         (root.join("../../examples/structs.dm"), 42),
+        (root.join("../../examples/struct_modules/main.dm"), 42),
         (root.join("../../examples/slices.dm"), 42),
         (root.join("../../examples/modules/main.dm"), 42),
         (root.join("tests/fixtures/arithmetic.dm"), 42),
