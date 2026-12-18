@@ -541,3 +541,33 @@ fn readonly_buffer_arguments_can_be_reborrowed_but_cannot_escape() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn exclusive_buffer_borrows_reborrow_and_reject_aliases() {
+    let dir = std::env::temp_dir().join(format!("doom-exclusive-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let source = dir.join("main.dm");
+    let text = |body: &str| {
+        format!(
+            r#"
+        import {{ newBuffer, pushByte, byteAt }} from "std/bytes";
+        function add(view: &mut ByteBuffer): void {{ pushByte(view, 42); }}
+        function outer(view: &mut ByteBuffer): void {{ add(&mut view); }}
+        function both(view: &mut ByteBuffer, other: &ByteBuffer): void {{ return; }}
+        function main(): i32 {{
+            const buffer = newBuffer();
+            {body}
+            return byteAt(buffer, 0);
+        }}
+    "#
+        )
+    };
+    std::fs::write(&source, text("outer(&mut buffer);")).unwrap();
+    let result = doom("run", &source);
+    assert_eq!(result.status.code(), Some(42), "{result:?}");
+    std::fs::write(&source, text("both(&mut buffer, &buffer);")).unwrap();
+    let result = doom("check", &source);
+    assert_eq!(result.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("aliases another argument"));
+    std::fs::remove_dir_all(dir).unwrap();
+}

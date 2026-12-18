@@ -52,6 +52,7 @@ pub enum NodeKind {
         name: Span,
         ty: Span,
         borrowed: bool,
+        exclusive: bool,
     },
     Block(Range<u32>),
     Binding {
@@ -76,6 +77,10 @@ pub enum NodeKind {
     Boolean(bool),
     StringLiteral,
     Unary(Kind, NodeId),
+    Borrow {
+        target: NodeId,
+        exclusive: bool,
+    },
     Binary(Kind, NodeId, NodeId),
     Cast(NodeId, Span),
     Call(NodeId, Range<u32>),

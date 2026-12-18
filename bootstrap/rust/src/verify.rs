@@ -40,6 +40,7 @@ pub fn verify(program: &Program) -> Result<(), String> {
                         | Type::File
                         | Type::Buffer
                         | Type::BufferRef
+                        | Type::BufferMut
                 )
             })
             || function.results.len() > 64
@@ -54,7 +55,10 @@ pub fn verify(program: &Program) -> Result<(), String> {
                 function.name
             ));
         }
-        if function.registers[function.params..].contains(&Type::BufferRef) {
+        if function.registers[function.params..]
+            .iter()
+            .any(|ty| ty.borrowed_buffer())
+        {
             return Err("buffer borrows are only valid in parameter registers".into());
         }
         if function.registers[..function.params]
@@ -141,7 +145,7 @@ pub fn verify(program: &Program) -> Result<(), String> {
                 Op::Copy(dest, src) => {
                     require(
                         !ty(*dest)?.owned()
-                            && ty(*dest)? != Type::BufferRef
+                            && !ty(*dest)?.borrowed_buffer()
                             && ty(*dest)? == read(*src)?,
                     )?;
                     Some(*dest)
@@ -172,7 +176,7 @@ pub fn verify(program: &Program) -> Result<(), String> {
                                 }
                                 EqualEqual | BangEqual => {
                                     !operand.owned()
-                                        && operand != Type::BufferRef
+                                        && !operand.borrowed_buffer()
                                         && result == Type::Bool
                                 }
                                 _ => false,
@@ -254,7 +258,7 @@ pub fn verify(program: &Program) -> Result<(), String> {
                     Some(*dest)
                 }
                 Op::PushByte(buffer, src) => {
-                    require(read(*buffer)? == Type::Buffer && read(*src)? == Type::I32)?;
+                    require(read(*buffer)?.writable_buffer() && read(*src)? == Type::I32)?;
                     None
                 }
                 Op::BufferByte(dest, buffer, index) => {
@@ -281,13 +285,25 @@ pub fn verify(program: &Program) -> Result<(), String> {
                     if args.len() != params.len() {
                         return Err(error("invalid argument count"));
                     }
+                    let mut borrows = BTreeMap::new();
                     for (&arg, &param) in args.iter().zip(params) {
                         let source = read(arg)?;
-                        require(if param == Type::BufferRef {
-                            source.readable_buffer()
-                        } else {
-                            source == param
+                        require(match param {
+                            Type::BufferRef => source.readable_buffer(),
+                            Type::BufferMut => source.writable_buffer(),
+                            _ => source == param,
                         })?;
+                        if param.borrowed_buffer() {
+                            let exclusive = param == Type::BufferMut;
+                            if borrows
+                                .insert(arg, exclusive)
+                                .is_some_and(|previous| previous || exclusive)
+                            {
+                                return Err(error(
+                                    "exclusive buffer argument aliases another argument",
+                                ));
+                            }
+                        }
                     }
                     check_results(*dest, &callee.results, ty, error)?;
                     dest_width = callee.results.len() as u32;

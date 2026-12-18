@@ -143,6 +143,7 @@ impl Parser<'_> {
                     name,
                     ty,
                     borrowed: false,
+                    exclusive: false,
                 },
             ));
         }
@@ -201,6 +202,15 @@ impl Parser<'_> {
         Ok(())
     }
 
+    fn take_mut(&mut self) -> bool {
+        let token = self.current();
+        if token.kind == Ident && self.source.slice(token.span) == Some("mut") {
+            self.bump();
+            return true;
+        }
+        false
+    }
+
     fn function(&mut self, start: Span, abi: Abi, is_unsafe: bool, exported: bool) -> ResultNode {
         self.expect(Function, "'function'")?;
         let name = self.expect(Ident, "function name")?;
@@ -211,11 +221,17 @@ impl Parser<'_> {
                 let name = self.expect(Ident, "parameter name")?;
                 self.expect(Colon, "':'")?;
                 let borrowed = self.take(Amp).is_some();
+                let exclusive = borrowed && self.take_mut();
                 let ty = self.expect(Ident, "parameter type")?;
-                params.push(
-                    self.tree
-                        .push(name.through(ty), NodeKind::Parameter { name, ty, borrowed }),
-                );
+                params.push(self.tree.push(
+                    name.through(ty),
+                    NodeKind::Parameter {
+                        name,
+                        ty,
+                        borrowed,
+                        exclusive,
+                    },
+                ));
                 if self.take(Comma).is_none() {
                     break;
                 }
@@ -383,7 +399,19 @@ impl Parser<'_> {
                 };
                 (self.tree.push(start.span, kind), 1)
             }
-            Minus | Bang | Amp => {
+            Amp => {
+                self.bump();
+                let exclusive = self.take_mut();
+                let (target, height) = self.expression(10, depth + 1)?;
+                (
+                    self.tree.push(
+                        start.span.through(self.tree.node(target).span),
+                        NodeKind::Borrow { target, exclusive },
+                    ),
+                    height + 1,
+                )
+            }
+            Minus | Bang => {
                 self.bump();
                 let (rhs, height) = self.expression(10, depth + 1)?;
                 (

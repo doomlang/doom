@@ -467,7 +467,7 @@ impl Lower<'_> {
                     .iter()
                     .flat_map(|&arg| {
                         let info = self.checked.info[arg.0 as usize];
-                        let start = if info.ty == Type::BufferRef {
+                        let start = if info.ty.borrowed_buffer() {
                             let Resolution::Local(slot) = info.resolution else {
                                 unreachable!()
                             };

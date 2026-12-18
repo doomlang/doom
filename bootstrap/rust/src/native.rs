@@ -252,7 +252,7 @@ fn cl_type(ty: Type) -> cranelift_codegen::ir::Type {
     match ty {
         Type::Bool => types::I8,
         Type::I32 => types::I32,
-        Type::I64 | Type::File | Type::Buffer | Type::BufferRef => types::I64,
+        Type::I64 | Type::File | Type::Buffer | Type::BufferRef | Type::BufferMut => types::I64,
         _ => unreachable!(),
     }
 }

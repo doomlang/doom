@@ -7,6 +7,15 @@ function fail(token: Token): i32 {
     return -token.start - 1;
 }
 
+function skipMut(source: &ByteBuffer, position: i32): i32 {
+    const next = nextToken(&source, position);
+    if (next.kind == 1 && next.end - next.start == 3 && byteAt(source, next.start) == 109
+        && byteAt(source, next.start + 1) == 117 && byteAt(source, next.start + 2) == 116) {
+        return next.end;
+    }
+    return position;
+}
+
 function expect(source: &ByteBuffer, position: i32, kind: i32): i32 {
     if (position < 0) { return position; }
     const token = nextToken(&source, position);
@@ -70,6 +79,7 @@ function expression(source: &ByteBuffer, start: i32, minimum: i32, depth: i32): 
     } else if (first.kind == 91) {
         position = values(&source, position, 93, depth + 1, true);
     } else if (first.kind == 45 || first.kind == 33 || first.kind == 38) {
+        if (first.kind == 38) { position = skipMut(&source, position); }
         position = expression(&source, position, 10, depth + 1);
     } else if (first.kind == 1) {
         const following = nextToken(&source, position);
@@ -173,7 +183,7 @@ function functionDeclaration(source: &ByteBuffer, start: i32, foreign: bool): i3
             position = expect(&source, expect(&source, position, 1), 58);
             if (position < 0) { return position; }
             const type = nextToken(&source, position);
-            if (type.kind == 38) { position = type.end; }
+            if (type.kind == 38) { position = skipMut(&source, type.end); }
             position = expect(&source, position, 1);
             if (position < 0) { return position; }
             next = nextToken(&source, position);

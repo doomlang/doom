@@ -32,6 +32,7 @@ struct Frame {
     registers: Vec<Option<Value>>,
     files: HashMap<Register, File>,
     buffers: HashMap<Register, Rc<Vec<u8>>>,
+    exclusive: Vec<(Register, Register)>,
 }
 
 impl Frame {
@@ -43,6 +44,7 @@ impl Frame {
             registers: vec![None; function.registers.len()],
             files: HashMap::new(),
             buffers: HashMap::new(),
+            exclusive: Vec::new(),
         }
     }
 
@@ -266,11 +268,17 @@ pub fn run_with_args(program: &Program, args: &[OsString]) -> Result<i32, RunErr
                     .ok_or_else(|| trap("VM instruction budget exceeded"))?;
                 let mut next = Frame::new(index, callee, *dest);
                 for (slot, &arg) in args.iter().enumerate() {
-                    if callee.registers[slot] == Type::BufferRef {
-                        next.buffers
-                            .insert(slot as u32, Rc::clone(&frame.buffers[&arg]));
-                    } else {
-                        next.registers[slot] = Some(frame.read(arg));
+                    match callee.registers[slot] {
+                        Type::BufferRef => {
+                            next.buffers
+                                .insert(slot as u32, Rc::clone(&frame.buffers[&arg]));
+                        }
+                        Type::BufferMut => {
+                            next.buffers
+                                .insert(slot as u32, frame.buffers.remove(&arg).unwrap());
+                            next.exclusive.push((slot as u32, arg));
+                        }
+                        _ => next.registers[slot] = Some(frame.read(arg)),
                     }
                 }
                 stack.push(next);
@@ -282,9 +290,14 @@ pub fn run_with_args(program: &Program, args: &[OsString]) -> Result<i32, RunErr
             }
             Op::Jump(target) => frame.pc = *target as usize,
             Op::Return(value) => {
-                let finished = stack.pop().unwrap();
+                let mut finished = stack.pop().unwrap();
                 registers -= finished.registers.len();
                 if let Some(caller) = stack.last_mut() {
+                    for (callee, source) in finished.exclusive.drain(..) {
+                        caller
+                            .buffers
+                            .insert(source, finished.buffers.remove(&callee).unwrap());
+                    }
                     if let Some(dest) = finished.dest {
                         let source = value.unwrap();
                         for offset in 0..function.results.len() as u32 {

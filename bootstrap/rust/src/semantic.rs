@@ -19,6 +19,7 @@ pub enum Type {
     File,
     Buffer,
     BufferRef,
+    BufferMut,
 }
 
 impl std::fmt::Display for Type {
@@ -34,6 +35,7 @@ impl std::fmt::Display for Type {
             Self::File => "File",
             Self::Buffer => "ByteBuffer",
             Self::BufferRef => "&ByteBuffer",
+            Self::BufferMut => "&mut ByteBuffer",
         })
     }
 }
@@ -44,7 +46,14 @@ impl Type {
     }
 
     pub(crate) fn readable_buffer(self) -> bool {
-        matches!(self, Self::Buffer | Self::BufferRef)
+        matches!(self, Self::Buffer | Self::BufferRef | Self::BufferMut)
+    }
+
+    pub(crate) fn borrowed_buffer(self) -> bool {
+        matches!(self, Self::BufferRef | Self::BufferMut)
+    }
+    pub(crate) fn writable_buffer(self) -> bool {
+        matches!(self, Self::Buffer | Self::BufferMut)
     }
 
     pub(crate) fn integer(self) -> bool {
@@ -302,16 +311,26 @@ pub(crate) fn analyze<'s>(
             .children(params)
             .iter()
             .map(|&id| {
-                let NodeKind::Parameter { ty, borrowed, .. } = tree.node(id).kind else {
+                let NodeKind::Parameter {
+                    ty,
+                    borrowed,
+                    exclusive,
+                    ..
+                } = tree.node(id).kind
+                else {
                     unreachable!()
                 };
                 if borrowed {
                     if *abi == Abi::Doom && source.slice(ty) == Some("ByteBuffer") {
-                        return Ok(Type::BufferRef);
+                        return Ok(if exclusive {
+                            Type::BufferMut
+                        } else {
+                            Type::BufferRef
+                        });
                     }
                     return Err(Diagnostic::new(
                         ty,
-                        "only DOOM parameters of type &ByteBuffer are supported",
+                        "only DOOM parameters borrowing ByteBuffer are supported",
                     ));
                 }
                 check_abi_type(*abi, types.value(source, ty)?, ty)
@@ -877,7 +896,7 @@ impl Checker<'_> {
                 let slot = self.buffer(*owner)?;
                 self.expression(*operand, Some(Type::I32))?;
                 if matches!(builtin, Builtin::PushByte) {
-                    if self.local(*owner)?.ty != Type::Buffer {
+                    if !self.local(*owner)?.ty.writable_buffer() {
                         return Err(self.error(*owner, "cannot mutate a read-only buffer borrow"));
                     }
                     Ok((Type::Void, Resolution::PushByte(slot)))
@@ -956,7 +975,7 @@ impl Checker<'_> {
             }
             NodeKind::Name => {
                 let local = self.local(id)?;
-                if local.ty.owned() || local.ty == Type::BufferRef {
+                if local.ty.owned() || local.ty.borrowed_buffer() {
                     return Err(self.error(
                         id,
                         "an owned resource can only move into a const binding or be used by its standard library operations",
@@ -986,7 +1005,7 @@ impl Checker<'_> {
                     (ty, Resolution::Unused)
                 }
             }
-            NodeKind::Unary(Amp, _) => {
+            NodeKind::Borrow { .. } => {
                 return Err(self.error(id, "buffer borrows are only allowed as call arguments"));
             }
             NodeKind::Unary(Bang, child) => {
@@ -1090,15 +1109,32 @@ impl Checker<'_> {
                         ),
                     ));
                 }
+                let mut borrows = HashMap::new();
                 for (&arg, &param) in args.iter().zip(&function.params) {
-                    if param == Type::BufferRef {
-                        let NodeKind::Unary(Amp, owner) = self.tree.node(arg).kind else {
+                    if param.borrowed_buffer() {
+                        let NodeKind::Borrow { target, exclusive } = self.tree.node(arg).kind
+                        else {
+                            return Err(self.error(arg, "read-only buffer arguments require & followed by a buffer name; exclusive arguments require &mut"));
+                        };
+                        if exclusive != (param == Type::BufferMut) {
                             return Err(self.error(
                                 arg,
-                                "read-only buffer arguments require & followed by a buffer name",
+                                "buffer borrow does not match the parameter's mutability",
                             ));
-                        };
-                        let slot = self.buffer(owner)?;
+                        }
+                        let slot = self.buffer(target)?;
+                        if exclusive && !self.local(target)?.ty.writable_buffer() {
+                            return Err(
+                                self.error(arg, "cannot exclusively borrow a read-only buffer")
+                            );
+                        }
+                        if borrows
+                            .insert(slot, exclusive)
+                            .is_some_and(|previous| previous || exclusive)
+                        {
+                            return Err(self
+                                .error(arg, "exclusive buffer argument aliases another argument"));
+                        }
                         self.record(arg, param, Resolution::Local(slot));
                     } else {
                         self.expression(arg, Some(param))?;
