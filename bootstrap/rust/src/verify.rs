@@ -31,10 +31,12 @@ pub fn verify(program: &Program) -> Result<(), String> {
     }
     for function in &program.functions {
         if function.params > function.registers.len()
-            || function
-                .registers
-                .iter()
-                .any(|ty| !matches!(ty, Type::I32 | Type::I64 | Type::Bool | Type::File))
+            || function.registers.iter().any(|ty| {
+                !matches!(
+                    ty,
+                    Type::I32 | Type::I64 | Type::Bool | Type::File | Type::Buffer
+                )
+            })
             || function.results.len() > 64
             || function
                 .results
@@ -47,7 +49,10 @@ pub fn verify(program: &Program) -> Result<(), String> {
                 function.name
             ));
         }
-        if function.registers[..function.params].contains(&Type::File) {
+        if function.registers[..function.params]
+            .iter()
+            .any(|ty| ty.owned())
+        {
             return Err(format!(
                 "file parameters are unsupported in {}",
                 function.name
@@ -126,7 +131,7 @@ pub fn verify(program: &Program) -> Result<(), String> {
                     Some(*dest)
                 }
                 Op::Copy(dest, src) => {
-                    require(ty(*dest)? != Type::File && ty(*dest)? == read(*src)?)?;
+                    require(!ty(*dest)?.owned() && ty(*dest)? == read(*src)?)?;
                     Some(*dest)
                 }
                 Op::Unary(dest, op, src) => {
@@ -153,9 +158,7 @@ pub fn verify(program: &Program) -> Result<(), String> {
                                 Less | LessEqual | Greater | GreaterEqual => {
                                     operand.integer() && result == Type::Bool
                                 }
-                                EqualEqual | BangEqual => {
-                                    operand != Type::File && result == Type::Bool
-                                }
+                                EqualEqual | BangEqual => !operand.owned() && result == Type::Bool,
                                 _ => false,
                             },
                     )?;
@@ -192,11 +195,11 @@ pub fn verify(program: &Program) -> Result<(), String> {
                     }
                     Some(*dest)
                 }
-                Op::MoveFile(dest, source) => {
+                Op::MoveOwner(dest, source) => {
                     require(
-                        ty(*dest)? == Type::File
+                        ty(*dest)?.owned()
                             && !state[*dest as usize]
-                            && read(*source)? == Type::File,
+                            && read(*source)? == ty(*dest)?,
                     )?;
                     consumed = Some(*source);
                     Some(*dest)
@@ -209,10 +212,30 @@ pub fn verify(program: &Program) -> Result<(), String> {
                     require(read(*file)? == Type::File && read(*source)? == Type::I32)?;
                     None
                 }
-                Op::CloseFile(file) => {
-                    require(read(*file)? == Type::File)?;
+                Op::DropOwner(file) => {
+                    require(read(*file)?.owned())?;
                     consumed = Some(*file);
                     None
+                }
+                Op::NewBuffer(dest) => {
+                    require(ty(*dest)? == Type::Buffer && !state[*dest as usize])?;
+                    Some(*dest)
+                }
+                Op::PushByte(buffer, src) => {
+                    require(read(*buffer)? == Type::Buffer && read(*src)? == Type::I32)?;
+                    None
+                }
+                Op::BufferByte(dest, buffer, index) => {
+                    require(
+                        ty(*dest)? == Type::I32
+                            && read(*buffer)? == Type::Buffer
+                            && read(*index)? == Type::I32,
+                    )?;
+                    Some(*dest)
+                }
+                Op::BufferLen(dest, buffer) => {
+                    require(ty(*dest)? == Type::I32 && read(*buffer)? == Type::Buffer)?;
+                    Some(*dest)
                 }
                 Op::Call(dest, callee, args) => {
                     let callee = program
@@ -248,7 +271,7 @@ pub fn verify(program: &Program) -> Result<(), String> {
                     if state
                         .iter()
                         .zip(&function.registers)
-                        .any(|(&live, &ty)| live && ty == Type::File)
+                        .any(|(&live, &ty)| live && ty.owned())
                     {
                         return Err(error("return leaves an owned file open"));
                     }
@@ -275,7 +298,7 @@ pub fn verify(program: &Program) -> Result<(), String> {
                         .ok_or_else(|| error("backward edges require an unconditional jump"))?;
                     if header.iter().zip(&state).zip(&function.registers).any(
                         |((&required, &initialized), &ty)| {
-                            if ty == Type::File {
+                            if ty.owned() {
                                 required != initialized
                             } else {
                                 required && !initialized
@@ -343,7 +366,7 @@ fn merge(
     if let Some(incoming) = incoming {
         if let Some(current) = current {
             for ((known, incoming), &ty) in current.iter_mut().zip(incoming).zip(types) {
-                if ty == Type::File && *known != incoming {
+                if ty.owned() && *known != incoming {
                     return Err("inconsistent file ownership at control-flow join");
                 }
                 *known &= incoming;
@@ -412,7 +435,7 @@ mod tests {
         for (code, expected) in [
             (vec![open(), Op::Copy(2, 1)], "invalid operand type"),
             (
-                vec![open(), Op::MoveFile(2, 1), Op::ReadFile(0, 1)],
+                vec![open(), Op::MoveOwner(2, 1), Op::ReadFile(0, 1)],
                 "uninitialized",
             ),
             (

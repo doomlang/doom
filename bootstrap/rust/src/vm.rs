@@ -14,6 +14,7 @@ use crate::{
 
 const MAX_FRAMES: usize = 256;
 const MAX_REGISTERS: usize = 1_000_000;
+const MAX_BUFFER: usize = 1024 * 1024;
 const MAX_FUEL: usize = 10_000_000;
 
 #[derive(Debug)]
@@ -28,6 +29,7 @@ struct Frame {
     dest: Option<Register>,
     registers: Vec<Option<Value>>,
     files: HashMap<Register, File>,
+    buffers: HashMap<Register, Vec<u8>>,
 }
 
 impl Frame {
@@ -38,6 +40,7 @@ impl Frame {
             dest,
             registers: vec![None; function.registers.len()],
             files: HashMap::new(),
+            buffers: HashMap::new(),
         }
     }
 
@@ -135,9 +138,13 @@ pub fn run(program: &Program) -> Result<i32, RunError> {
                 })?;
                 frame.files.insert(*dest, file);
             }
-            Op::MoveFile(dest, source) => {
-                let file = frame.files.remove(source).unwrap();
-                frame.files.insert(*dest, file);
+            Op::MoveOwner(dest, source) => {
+                if let Some(file) = frame.files.remove(source) {
+                    frame.files.insert(*dest, file);
+                } else {
+                    let buffer = frame.buffers.remove(source).unwrap();
+                    frame.buffers.insert(*dest, buffer);
+                }
             }
             Op::ReadFile(dest, source) => {
                 let mut byte = [0];
@@ -175,8 +182,43 @@ pub fn run(program: &Program) -> Result<i32, RunError> {
                         ))
                     })?;
             }
-            Op::CloseFile(file) => {
-                drop(frame.files.remove(file).unwrap());
+            Op::DropOwner(file) => {
+                if let Some(file) = frame.files.remove(file) {
+                    drop(file);
+                } else {
+                    drop(frame.buffers.remove(file).unwrap());
+                }
+            }
+            Op::NewBuffer(dest) => {
+                frame.buffers.insert(*dest, Vec::new());
+            }
+            Op::PushByte(buffer, src) => {
+                let Value::I32(value) = frame.read(*src) else {
+                    unreachable!()
+                };
+                let byte = u8::try_from(value)
+                    .map_err(|_| trap("buffer byte must be between 0 and 255"))?;
+                let buffer = frame.buffers.get_mut(buffer).unwrap();
+                if buffer.len() == MAX_BUFFER {
+                    return Err(trap("byte buffer size limit exceeded"));
+                }
+                buffer
+                    .try_reserve(1)
+                    .map_err(|_| trap("could not grow byte buffer"))?;
+                buffer.push(byte);
+            }
+            Op::BufferByte(dest, buffer, index) => {
+                let Value::I32(index) = frame.read(*index) else {
+                    unreachable!()
+                };
+                let byte = usize::try_from(index)
+                    .ok()
+                    .and_then(|index| frame.buffers[buffer].get(index).copied())
+                    .ok_or_else(|| trap("buffer index out of bounds"))?;
+                frame.write(*dest, Value::I32(i32::from(byte)));
+            }
+            Op::BufferLen(dest, buffer) => {
+                frame.write(*dest, Value::I32(frame.buffers[buffer].len() as i32));
             }
             Op::Call(dest, index, args) => {
                 let index = *index as usize;

@@ -10,7 +10,7 @@ use crate::{
 };
 
 const MAGIC: &[u8] = b"DVM\0";
-const VERSION: u32 = 5;
+const VERSION: u32 = 6;
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 const ABSENT: u32 = u32::MAX;
 const OPERATORS: &[Kind] = &[
@@ -35,6 +35,7 @@ fn type_tag(ty: Type) -> u8 {
         Type::I32 => 2,
         Type::I64 => 3,
         Type::File => 4,
+        Type::Buffer => 5,
         _ => unreachable!("aggregate lowered to scalar registers"),
     }
 }
@@ -139,18 +140,38 @@ fn encode_op(bytes: &mut Vec<u8>, op: &Op) {
             word(bytes, path.len() as u32);
             bytes.extend(path.as_bytes());
         }
-        Op::MoveFile(dest, source) | Op::ReadFile(dest, source) | Op::WriteFile(dest, source) => {
+        Op::MoveOwner(dest, source) | Op::ReadFile(dest, source) | Op::WriteFile(dest, source) => {
             bytes.push(match op {
-                Op::MoveFile(..) => 11,
+                Op::MoveOwner(..) => 11,
                 Op::ReadFile(..) => 12,
                 _ => 13,
             });
             word(bytes, dest);
             word(bytes, source);
         }
-        Op::CloseFile(file) => {
+        Op::DropOwner(file) => {
             bytes.push(14);
             word(bytes, file);
+        }
+        Op::NewBuffer(dest) => {
+            bytes.push(15);
+            word(bytes, dest);
+        }
+        Op::PushByte(buffer, src) => {
+            bytes.push(16);
+            word(bytes, buffer);
+            word(bytes, src);
+        }
+        Op::BufferByte(dest, buffer, index) => {
+            bytes.push(17);
+            word(bytes, dest);
+            word(bytes, buffer);
+            word(bytes, index);
+        }
+        Op::BufferLen(dest, buffer) => {
+            bytes.push(18);
+            word(bytes, dest);
+            word(bytes, buffer);
         }
         Op::Return(value) => {
             bytes.push(8);
@@ -286,6 +307,7 @@ impl<'a> Reader<'a> {
             2 => Ok(Type::I32),
             3 => Ok(Type::I64),
             4 if version >= 4 => Ok(Type::File),
+            5 if version >= 6 => Ok(Type::Buffer),
             _ => Err("unknown bytecode type"),
         }
     }
@@ -369,10 +391,14 @@ impl<'a> Reader<'a> {
                     write,
                 }
             }
-            11 if version >= 4 => Op::MoveFile(self.word()?, self.word()?),
+            11 if version >= 4 => Op::MoveOwner(self.word()?, self.word()?),
             12 if version >= 4 => Op::ReadFile(self.word()?, self.word()?),
             13 if version >= 4 => Op::WriteFile(self.word()?, self.word()?),
-            14 if version >= 4 => Op::CloseFile(self.word()?),
+            14 if version >= 4 => Op::DropOwner(self.word()?),
+            15 if version >= 6 => Op::NewBuffer(self.word()?),
+            16 if version >= 6 => Op::PushByte(self.word()?, self.word()?),
+            17 if version >= 6 => Op::BufferByte(self.word()?, self.word()?, self.word()?),
+            18 if version >= 6 => Op::BufferLen(self.word()?, self.word()?),
             _ => return Err("unknown bytecode opcode"),
         })
     }
@@ -420,7 +446,7 @@ mod tests {
         with_trailer.push(0);
         assert!(decode(&with_trailer).is_err());
         let mut bad_version = bytes;
-        bad_version[4] = 6;
+        bad_version[4] = 7;
         assert!(decode(&bad_version).is_err());
     }
 }

@@ -84,6 +84,13 @@ pub fn object_bytes(
     optimized: bool,
 ) -> Result<Vec<u8>, String> {
     verify(program)?;
+    if program
+        .functions
+        .iter()
+        .any(|f| f.registers.contains(&Type::Buffer))
+    {
+        return Err("std/bytes currently requires bytecode execution".into());
+    }
     if !cfg!(any(
         all(target_os = "macos", target_arch = "aarch64"),
         all(target_os = "linux", target_arch = "x86_64"),
@@ -425,6 +432,9 @@ impl Lower<'_, '_> {
                     .load(types::I32, MemFlags::new(), address, 0);
                 (dest, value)
             }
+            Op::NewBuffer(_) | Op::PushByte(..) | Op::BufferByte(..) | Op::BufferLen(..) => {
+                unreachable!("checked backend support")
+            }
             Op::OpenFile { dest, write, .. } => {
                 let fs = self.filesystem.unwrap();
                 let path = self.data_address(self.paths[&pc]);
@@ -433,7 +443,7 @@ impl Lower<'_, '_> {
                 self.builder.ins().trapz(file, IO_TRAP);
                 (dest, file)
             }
-            Op::MoveFile(dest, source) => (dest, self.builder.use_var(var(source))),
+            Op::MoveOwner(dest, source) => (dest, self.builder.use_var(var(source))),
             Op::ReadFile(dest, source) => {
                 let fs = self.filesystem.unwrap();
                 let source = self.builder.use_var(var(source));
@@ -459,7 +469,7 @@ impl Lower<'_, '_> {
                 self.builder.ins().trapnz(error, IO_TRAP);
                 return false;
             }
-            Op::CloseFile(file) => {
+            Op::DropOwner(file) => {
                 let close = self.filesystem.unwrap().close;
                 let file = self.builder.use_var(var(file));
                 let result = self.runtime_call(close, &[file]);

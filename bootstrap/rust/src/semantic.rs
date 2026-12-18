@@ -17,6 +17,7 @@ pub enum Type {
     Array(u32),
     Slice(u32),
     File,
+    Buffer,
 }
 
 impl std::fmt::Display for Type {
@@ -30,11 +31,16 @@ impl std::fmt::Display for Type {
             Self::Array(_) => "array",
             Self::Slice(_) => "[]i32",
             Self::File => "File",
+            Self::Buffer => "ByteBuffer",
         })
     }
 }
 
 impl Type {
+    pub(crate) fn owned(self) -> bool {
+        matches!(self, Self::File | Self::Buffer)
+    }
+
     pub(crate) fn integer(self) -> bool {
         matches!(self, Self::I32 | Self::I64)
     }
@@ -50,7 +56,11 @@ pub(crate) enum Resolution {
     OpenFile { path: u32, write: bool },
     ReadFile(u32),
     WriteFile(u32),
-    MoveFile(u32),
+    MoveOwner(u32),
+    NewBuffer,
+    PushByte(u32),
+    BufferByte(u32),
+    BufferLen(u32),
     Index { base: u32, length: u32 },
 }
 
@@ -135,23 +145,32 @@ pub(crate) struct LinkedImport {
 pub(crate) enum ImportTarget {
     Source(FileId),
     Filesystem,
+    Bytes,
 }
 
 #[derive(Clone, Copy)]
-enum FsBuiltin {
+enum Builtin {
     OpenRead,
     OpenWrite,
     ReadByte,
     WriteByte,
+    NewBuffer,
+    PushByte,
+    BufferByte,
+    BufferLen,
 }
 
-impl FsBuiltin {
-    fn named(name: &str) -> Option<Self> {
-        match name {
-            "openRead" => Some(Self::OpenRead),
-            "openWrite" => Some(Self::OpenWrite),
-            "readByte" => Some(Self::ReadByte),
-            "writeByte" => Some(Self::WriteByte),
+impl Builtin {
+    fn named(module: &ImportTarget, name: &str) -> Option<Self> {
+        match (module, name) {
+            (ImportTarget::Filesystem, "openRead") => Some(Self::OpenRead),
+            (ImportTarget::Filesystem, "openWrite") => Some(Self::OpenWrite),
+            (ImportTarget::Filesystem, "readByte") => Some(Self::ReadByte),
+            (ImportTarget::Filesystem, "writeByte") => Some(Self::WriteByte),
+            (ImportTarget::Bytes, "newBuffer") => Some(Self::NewBuffer),
+            (ImportTarget::Bytes, "pushByte") => Some(Self::PushByte),
+            (ImportTarget::Bytes, "byteAt") => Some(Self::BufferByte),
+            (ImportTarget::Bytes, "byteLength") => Some(Self::BufferLen),
             _ => None,
         }
     }
@@ -331,7 +350,7 @@ pub(crate) fn analyze<'s>(
         .get(&root)
         .and_then(|scope| scope.get("main"))
         .copied();
-    let mut filesystem = HashMap::<FileId, HashMap<&str, FsBuiltin>>::new();
+    let mut filesystem = HashMap::<FileId, HashMap<&str, Builtin>>::new();
     for import in imports {
         let source = source_for(import.from);
         let scope = names.entry(import.from).or_default();
@@ -353,8 +372,8 @@ pub(crate) fn analyze<'s>(
                         return Err(missing());
                     }
                 }
-                ImportTarget::Filesystem => {
-                    let builtin = FsBuiltin::named(spelling).ok_or_else(missing)?;
+                ImportTarget::Filesystem | ImportTarget::Bytes => {
+                    let builtin = Builtin::named(&import.target, spelling).ok_or_else(missing)?;
                     std.insert(spelling, builtin);
                 }
             }
@@ -380,7 +399,7 @@ pub(crate) fn analyze<'s>(
         let mut checker = Checker {
             source,
             types: &types,
-            filesystem: filesystem.get(&file),
+            builtins: filesystem.get(&file),
             paths: &mut paths,
             drops: &mut drops,
             owned: vec![Vec::new()],
@@ -466,7 +485,7 @@ struct Local {
 struct Checker<'a> {
     source: &'a Source,
     types: &'a TypeTable<'a>,
-    filesystem: Option<&'a HashMap<&'a str, FsBuiltin>>,
+    builtins: Option<&'a HashMap<&'a str, Builtin>>,
     paths: &'a mut Vec<String>,
     drops: &'a mut HashMap<NodeId, Vec<u32>>,
     owned: Vec<Vec<u32>>,
@@ -507,7 +526,7 @@ impl Checker<'_> {
             self.locals.push(ty);
         }
         scope.insert(name, local);
-        if ty == Type::File {
+        if ty.owned() {
             self.owned.last_mut().unwrap().push(local.slot);
         }
         Ok(local)
@@ -557,7 +576,17 @@ impl Checker<'_> {
             .lookup(name)
             .ok_or_else(|| self.error(id, format!("unknown local '{name}'")))?;
         if self.moved.contains(&local.slot) {
-            return Err(self.error(id, format!("use of moved file '{name}'")));
+            return Err(self.error(
+                id,
+                format!(
+                    "use of moved {} '{name}'",
+                    if local.ty == Type::File {
+                        "file"
+                    } else {
+                        "buffer"
+                    }
+                ),
+            ));
         }
         Ok(local)
     }
@@ -629,22 +658,23 @@ impl Checker<'_> {
                 };
                 let moving = if matches!(self.tree.node(*init).kind, NodeKind::Name) {
                     let local = self.local(*init)?;
-                    (local.ty == Type::File).then_some(local.slot)
+                    local.ty.owned().then_some(local)
                 } else {
                     None
                 };
-                let ty = if let Some(slot) = moving {
+                let ty = if let Some(owner) = moving {
+                    let slot = owner.slot;
                     if !self.owned.last().unwrap().contains(&slot) {
                         return Err(self.error(
                             *init,
-                            "files may only move between bindings in the same block",
+                            "resources may only move between bindings in the same block",
                         ));
                     }
                     if expected.is_some() {
-                        return Err(self.error(*init, "file bindings require inferred types"));
+                        return Err(self.error(*init, "owned bindings require inferred types"));
                     }
                     self.moved.insert(slot);
-                    Type::File
+                    owner.ty
                 } else if let NodeKind::Array(values) = &self.tree.node(*init).kind {
                     if *mutable || expected.is_some() || !(1..=1024).contains(&values.len()) {
                         return Err(self.error(*init, "array literals require an inferred const binding with 1 to 1024 i32 elements"));
@@ -659,16 +689,16 @@ impl Checker<'_> {
                 if ty == Type::Void {
                     return Err(self.error(*init, "binding requires a value"));
                 }
-                if ty == Type::File && (*mutable || expected.is_some()) {
+                if ty.owned() && (*mutable || expected.is_some()) {
                     return Err(Diagnostic::new(
                         *name,
-                        "files require inferred const bindings",
+                        "owned resources require inferred const bindings",
                     ));
                 }
                 let local = self.bind(*name, ty, *mutable)?;
                 self.record(id, ty, Resolution::Local(local.slot));
-                if let Some(slot) = moving {
-                    self.record(*init, Type::File, Resolution::MoveFile(slot));
+                if let Some(owner) = moving {
+                    self.record(*init, owner.ty, Resolution::MoveOwner(owner.slot));
                 }
             }
             NodeKind::Return(value) => {
@@ -699,8 +729,8 @@ impl Checker<'_> {
                 self.statement(*body)?;
             }
             NodeKind::Expression(expr) => {
-                if self.expression(*expr, None)? == Type::File {
-                    return Err(self.error(*expr, "an owned file must be bound to a const"));
+                if self.expression(*expr, None)?.owned() {
+                    return Err(self.error(*expr, "an owned resource must be bound to a const"));
                 }
             }
             _ => unreachable!(),
@@ -763,7 +793,7 @@ impl Checker<'_> {
             })
     }
 
-    fn filesystem_builtin(&self, callee: NodeId) -> Option<FsBuiltin> {
+    fn builtin(&self, callee: NodeId) -> Option<Builtin> {
         let node = self.tree.node(callee);
         if !matches!(node.kind, NodeKind::Name) {
             return None;
@@ -772,17 +802,17 @@ impl Checker<'_> {
         if self.lookup(name).is_some() {
             return None;
         }
-        self.filesystem?.get(name).copied()
+        self.builtins?.get(name).copied()
     }
 
-    fn filesystem_call(
+    fn builtin_call(
         &mut self,
         id: NodeId,
-        builtin: FsBuiltin,
+        builtin: Builtin,
         args: &[NodeId],
     ) -> Result<(Type, Resolution), Diagnostic> {
         match (builtin, args) {
-            (FsBuiltin::OpenRead | FsBuiltin::OpenWrite, [path]) => {
+            (Builtin::OpenRead | Builtin::OpenWrite, [path]) => {
                 let node = self.tree.node(*path);
                 if !matches!(node.kind, NodeKind::StringLiteral) {
                     return Err(self.error(*path, "opening a file requires a string literal path"));
@@ -801,20 +831,41 @@ impl Checker<'_> {
                     Type::File,
                     Resolution::OpenFile {
                         path: index,
-                        write: matches!(builtin, FsBuiltin::OpenWrite),
+                        write: matches!(builtin, Builtin::OpenWrite),
                     },
                 ))
             }
-            (FsBuiltin::ReadByte, [owner]) => {
+            (Builtin::ReadByte, [owner]) => {
                 Ok((Type::I32, Resolution::ReadFile(self.file(*owner)?)))
             }
-            (FsBuiltin::WriteByte, [owner, value]) => {
+            (Builtin::WriteByte, [owner, value]) => {
                 let slot = self.file(*owner)?;
                 self.expression(*value, Some(Type::I32))?;
                 Ok((Type::Void, Resolution::WriteFile(slot)))
             }
-            _ => Err(self.error(id, "wrong argument count for std/fs function")),
+            (Builtin::NewBuffer, []) => Ok((Type::Buffer, Resolution::NewBuffer)),
+            (Builtin::PushByte | Builtin::BufferByte, [owner, operand]) => {
+                let slot = self.buffer(*owner)?;
+                self.expression(*operand, Some(Type::I32))?;
+                if matches!(builtin, Builtin::PushByte) {
+                    Ok((Type::Void, Resolution::PushByte(slot)))
+                } else {
+                    Ok((Type::I32, Resolution::BufferByte(slot)))
+                }
+            }
+            (Builtin::BufferLen, [owner]) => {
+                Ok((Type::I32, Resolution::BufferLen(self.buffer(*owner)?)))
+            }
+            _ => Err(self.error(id, "wrong argument count for standard library function")),
         }
+    }
+
+    fn buffer(&self, id: NodeId) -> Result<u32, Diagnostic> {
+        let local = self.local(id)?;
+        if local.ty != Type::Buffer {
+            return Err(self.error(id, "expected an owned byte buffer"));
+        }
+        Ok(local.slot)
     }
 
     fn file(&self, id: NodeId) -> Result<u32, Diagnostic> {
@@ -873,10 +924,10 @@ impl Checker<'_> {
             }
             NodeKind::Name => {
                 let local = self.local(id)?;
-                if local.ty == Type::File {
+                if local.ty.owned() {
                     return Err(self.error(
                         id,
-                        "a file can only move into a const binding or be used by std/fs",
+                        "an owned resource can only move into a const binding or be used by its standard library operations",
                     ));
                 }
                 if matches!(local.ty, Type::Array(_) | Type::Slice(_)) {
@@ -977,9 +1028,9 @@ impl Checker<'_> {
                 }
                 (ty, Resolution::Unused)
             }
-            NodeKind::Call(callee, args) if self.filesystem_builtin(*callee).is_some() => {
-                let builtin = self.filesystem_builtin(*callee).unwrap();
-                self.filesystem_call(id, builtin, self.tree.children(args))?
+            NodeKind::Call(callee, args) if self.builtin(*callee).is_some() => {
+                let builtin = self.builtin(*callee).unwrap();
+                self.builtin_call(id, builtin, self.tree.children(args))?
             }
             NodeKind::Call(callee, args) => {
                 let index = self.function_id(*callee)?;

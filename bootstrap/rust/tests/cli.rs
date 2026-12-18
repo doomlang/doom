@@ -416,3 +416,47 @@ fn compiler_can_inspect_tokens_without_checking_a_program() {
     assert!(listing.contains("\tInt\t\"42\""));
     assert!(listing.ends_with("\tEof\t\"\"\n"));
 }
+
+#[test]
+fn growable_buffers_move_and_check_indices() {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/buffers.dm");
+    assert_eq!(doom("run", &source).status.code(), Some(42));
+    let dir = std::env::temp_dir().join(format!("doom-buffer-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let invalid = dir.join("main.dm");
+    for (body, command, expected) in [
+        (
+            "const moved = data; return byteAt(data, 0);",
+            "check",
+            "use of moved buffer",
+        ),
+        (
+            "return byteAt(data, -1);",
+            "run",
+            "buffer index out of bounds",
+        ),
+        (
+            "pushByte(data, 256); return 0;",
+            "run",
+            "buffer byte must be between 0 and 255",
+        ),
+    ] {
+        std::fs::write(
+            &invalid,
+            format!(
+                r#"
+            import {{ newBuffer, byteAt, pushByte }} from "std/bytes";
+            function main(): i32 {{ const data = newBuffer(); {body} }}
+        "#
+            ),
+        )
+        .unwrap();
+        let result = doom(command, &invalid);
+        assert_eq!(result.status.code(), Some(1));
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(expected),
+            "{result:?}"
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

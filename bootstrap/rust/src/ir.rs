@@ -44,10 +44,14 @@ pub(crate) enum Op {
         path: String,
         write: bool,
     },
-    MoveFile(Register, Register),
+    MoveOwner(Register, Register),
     ReadFile(Register, Register),
     WriteFile(Register, Register),
-    CloseFile(Register),
+    DropOwner(Register),
+    NewBuffer(Register),
+    PushByte(Register, Register),
+    BufferByte(Register, Register, Register),
+    BufferLen(Register, Register),
     Call(Option<Register>, u32, Vec<Register>),
     Branch {
         test: Register,
@@ -238,14 +242,15 @@ impl Lower<'_> {
                 let Resolution::Local(slot) = info.resolution else {
                     unreachable!()
                 };
-                if info.ty == Type::File {
+                if info.ty.owned() {
                     let op = match self.checked.info[init.0 as usize].resolution {
                         Resolution::OpenFile { path, write } => Op::OpenFile {
                             dest: slot,
                             path: self.checked.paths[path as usize].clone(),
                             write,
                         },
-                        Resolution::MoveFile(source) => Op::MoveFile(slot, source),
+                        Resolution::NewBuffer => Op::NewBuffer(slot),
+                        Resolution::MoveOwner(source) => Op::MoveOwner(slot, source),
                         _ => unreachable!(),
                     };
                     self.emit(*init, op);
@@ -314,7 +319,7 @@ impl Lower<'_> {
     fn close_files(&mut self, id: NodeId) {
         if let Some(slots) = self.checked.drops.get(&id) {
             for &slot in slots {
-                self.emit(id, Op::CloseFile(slot));
+                self.emit(id, Op::DropOwner(slot));
             }
         }
     }
@@ -412,6 +417,20 @@ impl Lower<'_> {
             NodeKind::Cast(child, _) => Op::Cast(dest.unwrap(), self.value(*child)),
             NodeKind::Call(_, args) => {
                 match info.resolution {
+                    Resolution::PushByte(slot) => {
+                        let value = self.value(tree.children(args)[1]);
+                        self.emit(id, Op::PushByte(slot, value));
+                        return None;
+                    }
+                    Resolution::BufferByte(slot) => {
+                        let index = self.value(tree.children(args)[1]);
+                        self.emit(id, Op::BufferByte(dest.unwrap(), slot, index));
+                        return dest;
+                    }
+                    Resolution::BufferLen(slot) => {
+                        self.emit(id, Op::BufferLen(dest.unwrap(), slot));
+                        return dest;
+                    }
                     Resolution::ReadFile(slot) => {
                         self.emit(id, Op::ReadFile(dest.unwrap(), slot));
                         return dest;
