@@ -131,10 +131,22 @@ pub(crate) fn analyze<'s>(
             .collect::<Result<Vec<_>, _>>()?;
         let result = check_abi_type(*abi, read_type(source, *result)?, *result)?;
         if *abi != Abi::Doom {
+            if crate::c_abi::reserved_name(spelling) {
+                return Err(Diagnostic::new(
+                    *name,
+                    format!("'{spelling}' is reserved in C"),
+                ));
+            }
             if spelling == "main" && (*abi == Abi::CImport || name.file != root) {
                 return Err(Diagnostic::new(
                     *name,
                     "C symbol 'main' is reserved for the root entry point",
+                ));
+            }
+            if spelling == "main" && (!params.is_empty() || result != Type::I32) {
+                return Err(Diagnostic::new(
+                    *name,
+                    "C entry function must have signature main(): i32",
                 ));
             }
             let definition = *abi == Abi::CExport;

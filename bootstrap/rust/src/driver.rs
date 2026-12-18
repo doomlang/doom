@@ -14,7 +14,7 @@ use crate::{
     vm::{self, RunError},
 };
 
-const USAGE: &str = "Usage: doom check FILE.dm\n       doom run FILE.dm|FILE.dvm\n       doom emit --kind bytecode FILE.dm [-o FILE.dvm]\n       doom emit --kind ir FILE.dm\n       doom build FILE.dm [-o OUTPUT] [--object] [--release] [--link FILE]";
+const USAGE: &str = "Usage: doom check FILE.dm\n       doom run FILE.dm|FILE.dvm\n       doom emit --kind bytecode FILE.dm [-o FILE.dvm]\n       doom emit --kind ir FILE.dm\n       doom emit --kind c-header FILE.dm [-o FILE.h]\n       doom build FILE.dm [-o OUTPUT] [--object] [--release] [--link FILE]";
 
 pub fn main() {
     match dispatch(&std::env::args_os().skip(1).collect::<Vec<_>>()) {
@@ -44,6 +44,22 @@ fn dispatch(args: &[OsString]) -> Result<i32, String> {
         #[cfg(not(feature = "native"))]
         [command, ..] if command == "build" => {
             Err("error: native backend was disabled at build time".into())
+        }
+        [command, flag, kind, file, options @ ..]
+            if command == "emit" && flag == "--kind" && kind == "c-header" =>
+        {
+            let checked = check(&mut Sources::default(), Path::new(file))?;
+            let header = crate::c_abi::header(&checked);
+            match options {
+                [] => print_output(header.trim_end())?,
+                [flag, out] if flag == "-o" => {
+                    let path = Path::new(out);
+                    require_extension(path, "h")?;
+                    write_artifact(path, header.as_bytes())?;
+                }
+                _ => return Err(format!("error: unsupported emit options\n{USAGE}")),
+            }
+            Ok(0)
         }
         [command, flag, kind, file, options @ ..] if command == "emit" && flag == "--kind" => {
             let mut sources = Sources::default();

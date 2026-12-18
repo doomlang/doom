@@ -32,3 +32,7 @@ with C linkage can still execute in the VM because their bodies are DOOM.
 Interop relies on the foreign definitions matching their declared signatures.
 Pointers, C bool, aggregates, variadics, dynamic loading, and unwinding across
 C boundaries are outside this subset.
+
+`doom emit --kind c-header` generates C prototypes from the checked export
+signatures across the module graph. It uses the fixed-width types from
+`stdint.h`. The round-trip C tests compile against the generated header.

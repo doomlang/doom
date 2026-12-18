@@ -135,17 +135,25 @@ fn links_c_imports_and_exports_with_host_c_compiler() {
     let doom = root.join("tests/fixtures/c_round_trip.dm");
     let c = directory.path().join("bridge.c");
     let harness = directory.path().join("harness.c");
+    let header = directory.path().join("doom_exports.h");
     let c_object = directory.path().join("bridge.o");
     let doom_object = directory.path().join("doom.o");
     let doom_executable = directory.path().join("doom-main");
     let c_executable = directory.path().join("c-main");
 
+    let emitted = Command::new(env!("CARGO_BIN_EXE_doom"))
+        .args(["emit", "--kind", "c-header"])
+        .arg(&doom)
+        .arg("-o")
+        .arg(&header)
+        .output()
+        .unwrap();
+    assert!(emitted.status.success(), "{emitted:?}");
+
     std::fs::write(
         &c,
         r#"
-        #include <stdint.h>
-        extern int64_t doom_delta(int64_t, int);
-        extern void doom_nop(void);
+        #include "doom_exports.h"
 
         static int result;
         void c_set(int value) { result = value; }
@@ -161,9 +169,7 @@ fn links_c_imports_and_exports_with_host_c_compiler() {
     std::fs::write(
         &harness,
         r#"
-        #include <stdint.h>
-        extern int64_t doom_delta(int64_t, int);
-        extern void doom_nop(void);
+        #include "doom_exports.h"
         int main(void) {
             doom_nop();
             return doom_delta(INT64_C(4294967296), -7) == INT64_C(4294967303) ? 0 : 1;

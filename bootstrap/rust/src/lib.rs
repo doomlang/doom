@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod bytecode;
+mod c_abi;
 pub mod driver;
 pub mod ir;
 pub mod lexer;
