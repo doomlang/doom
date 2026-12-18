@@ -595,3 +595,22 @@ fn byte_buffers_write_signed_words_in_little_endian() {
     assert_eq!(result.status.code(), Some(42), "{result:?}");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn vm_fuel_override_is_explicit_and_bounded() {
+    let cli = env!("CARGO_BIN_EXE_doom");
+    let source = fixture("arithmetic.dm");
+    let run = |fuel: &str| {
+        Command::new(cli)
+            .arg("run")
+            .arg(&source)
+            .args(["--fuel", fuel])
+            .output()
+            .unwrap()
+    };
+    let bounded = run("1");
+    assert_eq!(bounded.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&bounded.stderr).contains("VM instruction budget exceeded"));
+    assert_eq!(run("1000").status.code(), Some(42));
+    assert_eq!(run("0").status.code(), Some(1));
+}

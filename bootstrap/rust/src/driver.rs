@@ -18,7 +18,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("check", "FILE.dm", "Check a source project"),
     (
         "run",
-        "FILE.dm|FILE.dvm [-- ARG...]",
+        "FILE.dm|FILE.dvm [--fuel COUNT] [-- ARG...]",
         "Execute with the DOOM VM",
     ),
     (
@@ -86,10 +86,7 @@ fn dispatch(tool: &str, args: &[OsString]) -> Result<i32, String> {
             check(&mut sources, path)?;
             Ok(0)
         }
-        [command, file] if command == "run" => run_path(Path::new(file), &[]),
-        [command, file, separator, args @ ..] if command == "run" && separator == "--" => {
-            run_path(Path::new(file), args)
-        }
+        [command, file, options @ ..] if command == "run" => run_path(Path::new(file), options),
         #[cfg(feature = "native")]
         [command, file, options @ ..] if command == "build" => {
             build(tool, Path::new(file), options)
@@ -238,7 +235,23 @@ fn check(sources: &mut Sources, path: &Path) -> Result<semantic::Checked, String
     project::check_path(sources, path).map_err(|error| error.render(sources))
 }
 
-fn run_path(path: &Path, args: &[OsString]) -> Result<i32, String> {
+fn run_path(path: &Path, options: &[OsString]) -> Result<i32, String> {
+    let (fuel, remaining) = match options {
+        [flag, amount, remaining @ ..] if flag == "--fuel" => (
+            amount
+                .to_str()
+                .and_then(|amount| amount.parse::<usize>().ok())
+                .filter(|&amount| amount > 0)
+                .ok_or("error: --fuel requires a positive integer")?,
+            remaining,
+        ),
+        _ => (vm::DEFAULT_FUEL, options),
+    };
+    let args = match remaining {
+        [] => &[][..],
+        [separator, args @ ..] if separator == "--" => args,
+        _ => return Err("error: expected --fuel COUNT or -- before program arguments".into()),
+    };
     if path.extension().is_some_and(|ext| ext == "dvm") {
         let mut bytes = Vec::new();
         File::open(path)
@@ -248,11 +261,11 @@ fn run_path(path: &Path, args: &[OsString]) -> Result<i32, String> {
             })
             .map_err(|error| path_error(path, error))?;
         let program = bytecode::decode(&bytes).map_err(|error| path_error(path, error))?;
-        run(&program, path, None, args)
+        run(&program, path, None, args, fuel)
     } else {
         let mut sources = Sources::default();
         let program = ir::lower(&check(&mut sources, path)?);
-        run(&program, path, Some(&sources), args)
+        run(&program, path, Some(&sources), args, fuel)
     }
 }
 
@@ -261,8 +274,9 @@ fn run(
     path: &Path,
     sources: Option<&Sources>,
     args: &[OsString],
+    fuel: usize,
 ) -> Result<i32, String> {
-    vm::run_with_args(program, args).map_err(|error| match error {
+    vm::run_with_fuel(program, args, fuel).map_err(|error| match error {
         RunError::InvalidProgram(message) => path_error(path, message),
         RunError::Trap(diagnostic) => match sources {
             Some(sources) => sources.render(&diagnostic),

@@ -1,53 +1,118 @@
-#![cfg(all(
-    feature = "native",
-    any(
-        all(target_os = "macos", target_arch = "aarch64"),
-        all(target_os = "linux", target_arch = "x86_64"),
-    )
-))]
-
 use std::{path::Path, process::Command};
 
+const FUEL: &str = "250000000";
+
 #[test]
-fn native_doom_compiler_builds_a_working_second_generation() {
+fn successive_doom_compiler_generations_are_reproducible() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let source = root.join("compiler/emit.dm");
     let ascii = root.join("std/ascii.dm");
-    let directory = tempfile::tempdir().unwrap();
-    let stage1 = directory.path().join("stage1");
-    let stage2 = directory.path().join("stage2.dvm");
-    let fixture = directory.path().join("fibonacci.dvm");
+    let directory = std::env::temp_dir().join(format!("doom-self-host-{}", std::process::id()));
+    std::fs::create_dir(&directory).unwrap();
+    let stage1 = directory.join("stage1");
+    let stage2 = directory.join("stage2.dvm");
+    let stage3 = directory.join("stage3.dvm");
     let doom = env!("CARGO_BIN_EXE_doom");
 
-    let native = Command::new(doom)
-        .arg("build")
-        .arg(source.as_os_str())
-        .args(["--release", "-o"])
-        .arg(&stage1)
-        .output()
-        .unwrap();
-    assert!(native.status.success(), "{native:?}");
-    let build = Command::new(&stage1)
-        .arg(&source)
-        .arg(&stage2)
-        .arg(&ascii)
-        .output()
-        .unwrap();
+    let native = cfg!(all(
+        feature = "native",
+        any(
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(target_os = "linux", target_arch = "x86_64"),
+        )
+    ));
+    let bootstrap = if native {
+        Command::new(doom)
+            .arg("build")
+            .arg(&source)
+            .arg("--release")
+            .arg("-o")
+            .arg(&stage1)
+            .output()
+            .unwrap()
+    } else {
+        Command::new(doom)
+            .args(["emit", "--kind", "bytecode"])
+            .arg(&source)
+            .arg("-o")
+            .arg(stage1.with_extension("dvm"))
+            .output()
+            .unwrap()
+    };
+    assert!(bootstrap.status.success(), "{bootstrap:?}");
+
+    let build = if native {
+        Command::new(&stage1)
+            .arg(&source)
+            .arg(&stage2)
+            .arg(&ascii)
+            .output()
+            .unwrap()
+    } else {
+        Command::new(doom)
+            .arg("run")
+            .arg(stage1.with_extension("dvm"))
+            .args(["--fuel", FUEL, "--"])
+            .arg(&source)
+            .arg(&stage2)
+            .arg(&ascii)
+            .output()
+            .unwrap()
+    };
     assert!(build.status.success(), "{build:?}");
-    let compiled = Command::new(doom)
+    let rebuild = Command::new(doom)
         .arg("run")
         .arg(&stage2)
-        .arg("--")
-        .arg(root.join("examples/fibonacci.dm"))
-        .arg(&fixture)
+        .args(["--fuel", FUEL, "--"])
+        .arg(&source)
+        .arg(&stage3)
         .arg(&ascii)
         .output()
         .unwrap();
-    assert!(compiled.status.success(), "{compiled:?}");
-    let executed = Command::new(doom)
-        .arg("run")
-        .arg(&fixture)
-        .output()
-        .unwrap();
-    assert_eq!(executed.status.code(), Some(55), "{executed:?}");
+    assert!(rebuild.status.success(), "{rebuild:?}");
+    assert_eq!(
+        std::fs::read(&stage2).unwrap(),
+        std::fs::read(&stage3).unwrap()
+    );
+
+    for (index, (file, expected)) in [
+        ("examples/fibonacci.dm", 55),
+        ("examples/modules/main.dm", 42),
+        ("examples/struct_modules/main.dm", 42),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut reference = None;
+        for (generation, compiler) in [&stage2, &stage3].into_iter().enumerate() {
+            let fixture = directory.join(format!("fixture-{generation}-{index}.dvm"));
+            let compiled = Command::new(doom)
+                .arg("run")
+                .arg(compiler)
+                .arg("--")
+                .arg(root.join(file))
+                .arg(&fixture)
+                .arg(&ascii)
+                .output()
+                .unwrap();
+            assert!(compiled.status.success(), "{file}: {compiled:?}");
+            let emitted = std::fs::read(&fixture).unwrap();
+            if let Some(ref previous) = reference {
+                assert_eq!(previous, &emitted, "{file}");
+            }
+            reference = Some(emitted);
+            let executed = Command::new(doom)
+                .arg("run")
+                .arg(&fixture)
+                .output()
+                .unwrap();
+            assert_eq!(
+                executed.status.code(),
+                Some(expected),
+                "{file}: {executed:?}"
+            );
+        }
+    }
+
+    std::fs::remove_dir_all(directory).unwrap();
 }

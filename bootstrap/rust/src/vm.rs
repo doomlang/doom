@@ -17,7 +17,7 @@ use crate::{
 const MAX_FRAMES: usize = 256;
 const MAX_REGISTERS: usize = 1_000_000;
 const MAX_BUFFER: usize = 1024 * 1024;
-const MAX_FUEL: usize = 10_000_000;
+pub const DEFAULT_FUEL: usize = 10_000_000;
 
 #[derive(Debug)]
 pub enum RunError {
@@ -62,6 +62,10 @@ pub fn run(program: &Program) -> Result<i32, RunError> {
 }
 
 pub fn run_with_args(program: &Program, args: &[OsString]) -> Result<i32, RunError> {
+    run_with_fuel(program, args, DEFAULT_FUEL)
+}
+
+pub fn run_with_fuel(program: &Program, args: &[OsString], budget: usize) -> Result<i32, RunError> {
     verify_portable(program).map_err(RunError::InvalidProgram)?;
     let main = program
         .entry
@@ -80,7 +84,9 @@ pub fn run_with_args(program: &Program, args: &[OsString]) -> Result<i32, RunErr
         ));
     }
     let mut stack = vec![Frame::new(main, function, None)];
-    let mut fuel = MAX_FUEL - registers;
+    let mut fuel = budget.checked_sub(registers).ok_or_else(|| {
+        RunError::InvalidProgram("VM instruction budget exceeded at entry".into())
+    })?;
     loop {
         let depth = stack.len();
         let frame = stack.last_mut().unwrap();
