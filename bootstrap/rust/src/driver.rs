@@ -14,7 +14,7 @@ use crate::{
     vm::{self, RunError},
 };
 
-const USAGE: &str = "Usage: doom check FILE.dm\n       doom run FILE.dm|FILE.dvm\n       doom emit --kind bytecode FILE.dm [-o FILE.dvm]\n       doom emit --kind ir FILE.dm";
+const USAGE: &str = "Usage: doom check FILE.dm\n       doom run FILE.dm|FILE.dvm\n       doom emit --kind bytecode FILE.dm [-o FILE.dvm]\n       doom emit --kind ir FILE.dm\n       doom build FILE.dm [-o OUTPUT] [--object] [--release] [--link FILE]";
 
 pub fn main() {
     match dispatch(&std::env::args_os().skip(1).collect::<Vec<_>>()) {
@@ -39,6 +39,12 @@ fn dispatch(args: &[OsString]) -> Result<i32, String> {
             Ok(0)
         }
         [command, file] if command == "run" => run_path(Path::new(file)),
+        #[cfg(feature = "native")]
+        [command, file, options @ ..] if command == "build" => build(Path::new(file), options),
+        #[cfg(not(feature = "native"))]
+        [command, ..] if command == "build" => {
+            Err("error: native backend was disabled at build time".into())
+        }
         [command, flag, kind, file, options @ ..] if command == "emit" && flag == "--kind" => {
             let mut sources = Sources::default();
             let source = load(&mut sources, Path::new(file))?;
@@ -60,6 +66,45 @@ fn dispatch(args: &[OsString]) -> Result<i32, String> {
         }
         _ => Err(format!("error: unsupported command or arguments\n{USAGE}")),
     }
+}
+
+#[cfg(feature = "native")]
+fn build(path: &Path, mut options: &[OsString]) -> Result<i32, String> {
+    let mut object = false;
+    let mut optimized = false;
+    let mut output = None;
+    let mut libraries = Vec::new();
+    while let Some((flag, rest)) = options.split_first() {
+        options = match (flag.to_str(), rest) {
+            (Some("-o"), [value, rest @ ..]) if output.is_none() => {
+                output = Some(std::path::PathBuf::from(value));
+                rest
+            }
+            (Some("--link"), [value, rest @ ..]) => {
+                libraries.push(std::path::PathBuf::from(value));
+                rest
+            }
+            (Some("--object"), _) if !object => {
+                object = true;
+                rest
+            }
+            (Some("--release"), _) if !optimized => {
+                optimized = true;
+                rest
+            }
+            _ => return Err(format!("error: unsupported build option {flag:?}\n{USAGE}")),
+        };
+    }
+    if object && !libraries.is_empty() {
+        return Err("error: --link requires an executable build".into());
+    }
+    let output = output.unwrap_or_else(|| path.with_extension(if object { "o" } else { "" }));
+    let mut sources = Sources::default();
+    let source = load(&mut sources, path)?;
+    let program = ir::lower(&check(source)?);
+    crate::native::build(&program, &output, object, optimized, &libraries)
+        .map_err(|error| path_error(&output, error))?;
+    Ok(0)
 }
 
 fn check(source: &Source) -> Result<semantic::Checked, String> {

@@ -421,10 +421,8 @@ impl Checker<'_> {
             }
             _ => unreachable!(),
         };
-        if let Some(expected) = expected {
-            if ty != expected {
-                return Err(self.error(id, format!("expected {expected}, found {ty}")));
-            }
+        if let Some(expected) = expected.filter(|&expected| expected != ty) {
+            return Err(self.error(id, format!("expected {expected}, found {ty}")));
         }
         self.record(id, ty, resolution);
         Ok(ty)

@@ -60,7 +60,7 @@ fn cli_reports_source_locations_and_unsupported_commands() {
             "division_by_zero.dm",
             ":2:12: error: division by zero",
         ),
-        ("build", "arithmetic.dm", "unsupported command"),
+        ("fmt", "arithmetic.dm", "unsupported command"),
     ] {
         let result = doom(command, &fixture(file));
         assert_eq!(result.status.code(), Some(1));
