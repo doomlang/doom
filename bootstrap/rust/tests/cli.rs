@@ -401,3 +401,18 @@ fn bundled_ascii_module_checks_byte_boundaries() {
     assert_eq!(doom("run", &source).status.code(), Some(42));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn compiler_can_inspect_tokens_without_checking_a_program() {
+    let source = fixture("invalid_syntax.dm");
+    let output = Command::new(env!("CARGO_BIN_EXE_doomc"))
+        .args(["emit", "--kind", "tokens"])
+        .arg(source)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let listing = String::from_utf8(output.stdout).unwrap();
+    assert!(listing.starts_with("0..8\tFunction\t\"function\"\n"));
+    assert!(listing.contains("\tInt\t\"42\""));
+    assert!(listing.ends_with("\tEof\t\"\"\n"));
+}

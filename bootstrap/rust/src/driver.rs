@@ -24,7 +24,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "emit",
-        "--kind bytecode|ir|c-header FILE.dm [-o FILE]",
+        "--kind bytecode|ir|tokens|c-header FILE.dm [-o FILE]",
         "Write a compiler artifact",
     ),
 ];
@@ -90,6 +90,41 @@ fn dispatch(tool: &str, args: &[OsString]) -> Result<i32, String> {
         #[cfg(not(feature = "native"))]
         [command, ..] if command == "build" => {
             Err("error: native backend was disabled at build time".into())
+        }
+        [command, flag, kind, file, options @ ..]
+            if command == "emit" && flag == "--kind" && kind == "tokens" =>
+        {
+            let path = Path::new(file);
+            require_extension(path, "dm")?;
+            let mut sources = Sources::default();
+            let source = sources
+                .load(path)
+                .map_err(|error| path_error(path, error))?;
+            let tokens = crate::lexer::lex(source).map_err(|error| source.render(&error))?;
+            let mut listing = String::new();
+            for token in tokens {
+                use std::fmt::Write as _;
+                writeln!(
+                    listing,
+                    "{}..{}\t{:?}\t{:?}",
+                    token.span.start,
+                    token.span.end,
+                    token.kind,
+                    source.slice(token.span).unwrap()
+                )
+                .unwrap();
+            }
+            match options {
+                [] => print_output(listing.trim_end())?,
+                [flag, out] if flag == "-o" => write_artifact(Path::new(out), listing.as_bytes())?,
+                _ => {
+                    return Err(format!(
+                        "error: unsupported emit options\n{}",
+                        help(tool, Some("emit"))?
+                    ));
+                }
+            }
+            Ok(0)
         }
         [command, flag, kind, file, options @ ..]
             if command == "emit" && flag == "--kind" && kind == "c-header" =>
