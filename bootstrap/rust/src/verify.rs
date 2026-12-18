@@ -188,6 +188,35 @@ mod tests {
     use std::path::Path;
 
     #[test]
+    fn rejects_values_initialized_on_only_one_predecessor() {
+        let mut sources = Sources::default();
+        let source = sources
+            .add(
+                Path::new("join.dm"),
+                "function main(): i32 { return 1; }".into(),
+            )
+            .unwrap();
+        let mut program = lower(&check(source).unwrap());
+        let function = &mut program.functions[0];
+        let span = function.code[0].span;
+        function.registers.push(Type::Bool);
+        function.code = [
+            Op::Load(1, Value::Bool(true)),
+            Op::Branch {
+                test: 1,
+                when: false,
+                target: 3,
+            },
+            Op::Load(0, Value::I32(1)),
+            Op::Return(Some(0)),
+        ]
+        .into_iter()
+        .map(|op| crate::ir::Instruction { span, op })
+        .collect();
+        assert!(verify(&program).unwrap_err().contains("uninitialized"));
+    }
+
+    #[test]
     fn rejects_invalid_control_flow_and_registers() {
         let mut sources = Sources::default();
         let source = sources

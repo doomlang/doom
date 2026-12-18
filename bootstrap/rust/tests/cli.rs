@@ -99,3 +99,13 @@ fn cli_emits_and_loads_bytecode() {
     assert_eq!(malformed.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&malformed.stderr).contains("bytecode magic"));
 }
+
+#[test]
+fn cli_rejects_malformed_utf8_source() {
+    let path = std::env::temp_dir().join(format!("doom-invalid-utf8-{}.dm", std::process::id()));
+    std::fs::write(&path, [0xff]).unwrap();
+    let result = doom("check", &path);
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("utf-8"));
+}
