@@ -276,12 +276,12 @@ impl Lower<'_> {
                 self.close_files(id);
             }
             NodeKind::Binding { init, .. } => {
-                let info = self.checked_function.info[&id];
+                let info = self.checked_function.info(id);
                 let Resolution::Local(slot) = info.resolution else {
                     unreachable!()
                 };
                 if info.ty.owned() {
-                    let op = match self.checked_function.info[init].resolution {
+                    let op = match self.checked_function.info(*init).resolution {
                         Resolution::OpenFile { path, write } => Op::OpenFile {
                             dest: slot,
                             path: self.checked.literals[path as usize].clone(),
@@ -396,7 +396,7 @@ impl Lower<'_> {
     }
 
     fn expression(&mut self, id: NodeId) -> Option<Register> {
-        let info = self.checked_function.info[&id];
+        let info = self.checked_function.info(id);
         if let Resolution::Integer(value) = info.resolution {
             let dest = self.register(info.ty);
             let value = match info.ty {
@@ -423,7 +423,7 @@ impl Lower<'_> {
                     let NodeKind::FieldInit { value, .. } = tree.node(field).kind else {
                         unreachable!()
                     };
-                    let Resolution::Field(offset) = self.checked_function.info[&field].resolution
+                    let Resolution::Field(offset) = self.checked_function.info(field).resolution
                     else {
                         unreachable!()
                     };
@@ -578,7 +578,7 @@ impl Lower<'_> {
                     .children(args)
                     .iter()
                     .flat_map(|&arg| {
-                        let info = self.checked_function.info[&arg];
+                        let info = self.checked_function.info(arg);
                         let start = if info.ty.borrowed_buffer() {
                             let Resolution::Local(slot) = info.resolution else {
                                 unreachable!()

@@ -27,6 +27,7 @@ pub enum BindingType {
 #[derive(Debug)]
 pub enum NodeKind {
     Function {
+        first_node: u32,
         name: Span,
         params: Range<u32>,
         result: Span,

@@ -109,8 +109,15 @@ pub struct Function {
     pub params: Vec<Type>,
     pub result: Type,
     pub(crate) locals: Vec<Type>,
-    pub(crate) info: HashMap<NodeId, Info>,
+    first_node: u32,
+    info: Vec<Info>,
     pub(crate) drops: HashMap<NodeId, Vec<u32>>,
+}
+
+impl Function {
+    pub(crate) fn info(&self, node: NodeId) -> Info {
+        self.info[(node.0 - self.first_node) as usize]
+    }
 }
 
 #[derive(Debug)]
@@ -288,6 +295,7 @@ pub(crate) fn analyze<'s>(
             name,
             fields,
             exported,
+            ..
         } = &tree.node(id).kind
         else {
             unreachable!()
@@ -369,6 +377,7 @@ pub(crate) fn analyze<'s>(
             abi,
             is_unsafe,
             exported,
+            ..
         } = &tree.node(id).kind
         else {
             unreachable!()
@@ -514,7 +523,8 @@ pub(crate) fn analyze<'s>(
                 params,
                 result,
                 locals: Vec::new(),
-                info: HashMap::new(),
+                first_node: 0,
+                info: Vec::new(),
                 drops: HashMap::new(),
             },
             id,
@@ -566,11 +576,24 @@ pub(crate) fn analyze<'s>(
     let mut literals = Vec::new();
     let mut index = 0;
     while let Some(&(id, substitution)) = specializations.plans.get(index) {
-        let mut info = HashMap::new();
-        let mut drops = HashMap::new();
-        let NodeKind::Function { params, body, .. } = &tree.node(id).kind else {
+        let NodeKind::Function {
+            first_node,
+            params,
+            body,
+            ..
+        } = &tree.node(id).kind
+        else {
             unreachable!()
         };
+        let first_node = *first_node;
+        let mut info = vec![
+            Info {
+                ty: Type::Void,
+                resolution: Resolution::Unused
+            };
+            (id.0 - first_node) as usize
+        ];
+        let mut drops = HashMap::new();
         let file = tree.node(id).span.file;
         let source = source_for(file);
         let function = &specializations.functions[index];
@@ -587,6 +610,7 @@ pub(crate) fn analyze<'s>(
             moved: HashSet::new(),
             loop_scopes: Vec::new(),
             tree: &tree,
+            first_node,
             info: &mut info,
             names: &names[&file],
             declarations: &declarations,
@@ -615,6 +639,7 @@ pub(crate) fn analyze<'s>(
         let locals = checker.locals;
         let function = &mut specializations.functions[index];
         function.locals = locals;
+        function.first_node = first_node;
         function.info = info;
         function.drops = drops;
         index += 1;
@@ -680,7 +705,8 @@ struct Checker<'a, 's> {
     moved: HashSet<u32>,
     loop_scopes: Vec<usize>,
     tree: &'a Tree,
-    info: &'a mut HashMap<NodeId, Info>,
+    first_node: u32,
+    info: &'a mut [Info],
     names: &'a HashMap<&'a str, u32>,
     declarations: &'a [Declaration<'s>],
     specializations: &'a mut Specializations<'s>,
@@ -789,7 +815,7 @@ impl Checker<'_, '_> {
     }
 
     fn record(&mut self, id: NodeId, ty: Type, resolution: Resolution) {
-        self.info.insert(id, Info { ty, resolution });
+        self.info[(id.0 - self.first_node) as usize] = Info { ty, resolution };
     }
 
     fn block(&mut self, id: NodeId) -> Result<bool, Diagnostic> {
@@ -1220,7 +1246,8 @@ impl Checker<'_, '_> {
                         params,
                         result: generic.result.unwrap_or(ty),
                         locals: Vec::new(),
-                        info: HashMap::new(),
+                        first_node: 0,
+                        info: Vec::new(),
                         drops: HashMap::new(),
                     },
                     generic.node,

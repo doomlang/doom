@@ -212,6 +212,7 @@ impl Parser<'_> {
     }
 
     fn function(&mut self, start: Span, abi: Abi, is_unsafe: bool, exported: bool) -> ResultNode {
+        let first_node = self.tree.nodes.len() as u32;
         self.expect(Function, "'function'")?;
         let name = self.expect(Ident, "function name")?;
         let generic = if self.take(Less).is_some() {
@@ -257,6 +258,7 @@ impl Parser<'_> {
         let id = self.tree.push(
             start.through(end),
             NodeKind::Function {
+                first_node,
                 name,
                 params,
                 result,
