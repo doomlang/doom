@@ -1,13 +1,14 @@
 # DOOM
 
 DOOM (Data-Oriented Optimizing Machine) is an independent systems programming
-language project. See [the language specification](DOOM_LANGUAGE_SPEC.md) and
-[implementation status](STATUS.md).
+language project. See the [language specification](DOOM_LANGUAGE_SPEC.md),
+[implementation status](STATUS.md), and [roadmap](ROADMAP.md).
 
 ## Build and test
 
 Install Rust 1.88 or newer with Cargo, rustfmt, and Clippy. Native linking
-uses the host C toolchain.
+uses the host C toolchain. LLVM release builds and their native tests require
+Clang.
 
 ```sh
 cargo build --locked --workspace
@@ -48,15 +49,26 @@ new `.dvm` path. Running the artifact also returns 55.
 echo "$?"
 ```
 
-The build produces a standalone host executable that returns 55. Add
-`--release` to enable Cranelift optimization. Use `--object` to emit a
-relocatable object. Repeat `--link FILE` to supply C objects or libraries when
-linking an executable, and set `CC` to select the host C compiler driver.
-Builds require a new output path.
+The build produces a standalone host executable that returns 55. Ordinary
+builds use Cranelift. `--release` selects Clang/LLVM at `-O3`. Use
+`--backend cranelift --release` for optimized Cranelift or `--backend llvm`
+to select LLVM explicitly. For LLVM executable builds, `--lto` enables
+ThinLTO when the host linker supports it.
+
+```sh
+./target/debug/doom build examples/fibonacci.dm --release -o target/fibonacci-release
+./target/debug/doom emit --kind llvm-ir examples/fibonacci.dm -o target/fibonacci.ll
+```
+
+Use `--object` to emit a relocatable object. Repeat `--link FILE` to supply
+C objects or libraries for an executable. Set `CC` to select the linker driver
+for Cranelift or `DOOM_CLANG` to select the Clang executable for LLVM. Builds
+require a new output path. See the [LLVM ADR](docs/adr/0008-llvm-release.md)
+and [native benchmark](benchmarks/README.md).
 
 The native backend supports macOS ARM64 and Linux x86-64 hosts. Build with
 `cargo build --locked --workspace --no-default-features` for the frontend and
-VM without Cranelift.
+VM without native backends.
 
 ## Import functions from another file
 
@@ -109,12 +121,15 @@ indexing. The [file example](examples/file_io.dm) reads one byte from
 `std/ascii` supplies byte classifiers implemented in DOOM.
 
 The [ownership ADR](docs/adr/0006-bootstrap-ownership.md) records the current
-rules. The [compiler port](compiler/README.md) includes a DOOM-written token
+rules. Inside a `while` loop, `break;` exits the innermost loop and
+`continue;` reevaluates its condition. Both close resources owned by scopes
+they exit. The [compiler port](compiler/README.md) includes a DOOM-written token
 scanner and a Rust/DOOM comparison test. The M5 port adds growable buffers,
 call-scoped shared and exclusive buffer borrows, and runtime file paths.
 The DOOM-written compiler rebuilds its own source into portable bytecode.
 Successive generations produce identical compiler artifacts and compile the
 same test programs. See the [reproducible bootstrap
 instructions](compiler/README.md) for the build and comparison commands.
-The Rust bootstrap still provides the reference frontend, native backend,
-and VM.
+The DOOM-written compiler has its own `check`, `emit`, `--help`, and
+`--version` commands. The Rust bootstrap provides the reference frontend,
+native backends, and VM.

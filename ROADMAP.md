@@ -1,0 +1,40 @@
+# DOOM roadmap
+
+**31 of 54 tracked checkpoints complete (57%). M6 is 5 of 8 complete (63%).**
+
+Percentages count the checkpoints listed here equally and are rounded to the
+nearest whole percent. A checkpoint counts after implementation and validation
+within its stated scope. These figures measure deliverable completion within the listed scope.
+Milestone scope follows the
+[language specification](DOOM_LANGUAGE_SPEC.md#14-roadmap-and-acceptance-gates).
+
+| Milestone | Done | Verified checkpoints | Open checkpoints |
+|---|---:|---|---|
+| M0 Specification and foundations | 4/4 (100%) | MVP specification, Rust workspace, architecture records, automated checks | |
+| M1 Bootstrap frontend | 5/5 (100%) | Spans and diagnostics, lexer, parser, name resolution, static typing of MVP fixtures | |
+| M2 Bytecode and VM | 4/4 (100%) | Typed register IR, versioned bytecode, verification, recursive VM programs | |
+| M3 Native and C ABI | 4/4 (100%) | Cranelift objects, host executables, bidirectional scalar C ABI, VM/native parity tests | |
+| M4 Systems and core library | 4/6 (67%) | Scalar structs, read-only local slices, scoped ownership, byte file I/O | General allocator APIs, broader core library |
+| M5 Initial self-hosting | 4/4 (100%) | Compile own sources, stage 1 builds stage 2, stage 2 reproduces stage 3, fixture parity | Further feature parity and native emission are ongoing compiler-port work |
+| M6 Optimized native | 5/8 (63%) | LLVM release backend, optimized LLVM SSA inspection, ThinLTO on macOS, backend semantic parity tests, reproducible bootstrap benchmark | DOOM-owned SSA passes, generics, language-level SIMD |
+| M7 Parallel and incremental | 1/5 (20%) | File-level module dependency resolution | Persistent cache, correct invalidation, multicore pipeline, measured SIMD compiler stages |
+| M8 GPU compiler research | 0/4 (0%) | | GPU scanning prototype, CPU equivalence, crossover measurements, fallback scheduler |
+| M9 Ecosystem | 0/5 (0%) | | Packages and lockfiles, language server, formatter, debugger, wider libraries |
+| M10 Advanced language | 0/5 (0%) | | Async, reflection, native GPU kernels, wider targets, freestanding builds |
+
+The [DOOM-written compiler](compiler/README.md) exposes a CLI and produces
+portable bytecode for its bootstrap subset. It still uses the Rust VM to
+execute that bytecode. The Rust compiler handles native code generation,
+scalar C interoperability, arrays, and slices. The
+[native benchmark](benchmarks/README.md) records the current optimized
+backend comparison on one workload.
+
+## Next checkpoints
+
+- Define a DOOM-owned SSA representation and preserve checked traps,
+  evaluation order, and resource cleanup through its first optimization pass.
+- Specify generic instantiation and SIMD semantics before implementing their
+  source syntax and backend lowering.
+- Extend the DOOM compiler's lowering coverage and add source-located
+  semantic diagnostics.
+- Expand native execution checks and benchmarks across supported hosts.

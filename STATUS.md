@@ -1,5 +1,7 @@
 # Implementation status
 
+See the [roadmap](ROADMAP.md) for milestone checkpoints and progress.
+
 ## Completed
 
 - M0 to M2. A Rust workspace, source diagnostics, the scalar frontend, name and
@@ -16,7 +18,15 @@
 - The Rust bootstrap builds stage 1. Stage 1 emits stage 2 as bytecode, and
   stage 2 emits a byte-for-byte identical stage 3. Those generations also
   produce matching bytecode for recursion, modules, struct imports and
-  buffer-borrow fixtures. The test can start with either native or VM stage 1.
+  buffer-borrow and loop-control fixtures. The test starts with native stage 1
+  when available and uses VM stage 1 in the VM-only configuration.
+- The DOOM-written compiler has `check`, `emit`, `--help`, and `--version`.
+  Its CLI uses `std/bytes.argCount` and literal-only `std/io.println`.
+- Both compilers support `break` and `continue` with scoped resource cleanup.
+- M6 optimized native subset. Release builds use Clang/LLVM, LLVM SSA is
+  inspectable, and ThinLTO is available on supported linkers. Debug builds
+  use Cranelift by default. See the [native benchmark](benchmarks/README.md)
+  for measured stage 1 build and rebuild times.
 
 ## Limits
 
@@ -25,12 +35,13 @@ interoperability, arrays and slices, and native compilation still rely on
 the Rust compiler. Rust also provides the VM used to execute the self-hosted
 bytecode. The DOOM compiler reports a status code for semantic errors, and
 its syntax checker reports the first error offset. Native object-only output
-using the buffer runtime still needs an external linkage contract.
+using the bootstrap runtime still needs an external linkage contract.
+DOOM-owned SSA passes, generics, and language-level SIMD remain open in M6.
 
 ## Validation
 
-- Debug and release each passed 52 tests. The VM-only configuration passed
-  46, including its own reproducible compiler bootstrap.
+- Debug and release each passed 58 tests. The VM-only configuration passed
+  48, including its own reproducible compiler bootstrap.
 - The reproducibility test compares complete stage 2 and stage 3 artifacts
   and runs both generations' output on the same fixtures. A separate local
   run rebuilt stage 4, matched it byte-for-byte against stages 2 and 3,
@@ -40,4 +51,5 @@ using the buffer runtime still needs an external linkage contract.
 - The default VM budget is 10 million instructions. The bootstrap test opts
   into a larger explicit budget for compiler regeneration.
 - Development host and native test execution are macOS ARM64. Linux x86-64
-  is covered by a cross-target compilation check.
+  passed a cross-target compilation check. ThinLTO was tested locally with
+  Apple Clang and the macOS linker.

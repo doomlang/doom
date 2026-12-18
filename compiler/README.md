@@ -45,7 +45,7 @@ canonical paths, rejects import cycles, and collects function signatures
 before lowering, so forward and recursive calls work. It checks `i32`,
 `i64`, `bool`, `void`, scalar-field nominal structs, and the scoped buffer
 borrows used by the bootstrap. It lowers blocks, guards, short-circuit
-operators, loops, and returns, and emits the buffer and file operations used
+operators, loops with `break` and `continue`, and returns, and emits the buffer and file operations used
 by its own source.
 
 The Rust compiler remains the reference for features outside this subset,
