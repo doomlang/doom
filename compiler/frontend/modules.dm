@@ -1,8 +1,9 @@
-import { byteAt, byteLength, newBuffer, pushByte, pushI32LE, setI32LE } from "std/bytes";
+import { argBytes, byteAt, byteLength, newBuffer, pushByte, pushI32LE, setI32LE } from "std/bytes";
 import { canonicalPath } from "std/fs";
 import { readNode, appendNode, readWord } from "./arena.dm";
 import { parseModule } from "./parser.dm";
 import { readSource } from "./source.dm";
+import { standardModule } from "../semantic/intrinsics.dm";
 
 export struct Module {
     path: i32;
@@ -120,9 +121,18 @@ function visit(path: &ByteBuffer, paths: &mut ByteBuffer, sources: &mut ByteBuff
         const node = readNode(&parsed, index);
         if (node.kind == 211) {
             const literal = readNode(&parsed, index - 1);
-            const childPath = newBuffer();
-            if (!relativePath(&canonical, &input, literal.start + 1, literal.end - 1, &mut childPath)) { return -3; }
-            const target = visit(&childPath, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, depth + 1);
+            const standard = standardModule(&input, literal.start + 1, literal.end - 1);
+            let target = -3;
+            if (standard == 3) {
+                const ascii = argBytes(2);
+                target = visit(&ascii, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, depth + 1);
+            } else if (standard > 0) {
+                target = 256 + standard;
+            } else {
+                const childPath = newBuffer();
+                if (!relativePath(&canonical, &input, literal.start + 1, literal.end - 1, &mut childPath)) { return -3; }
+                target = visit(&childPath, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, depth + 1);
+            }
             if (target < 0) { return target; }
             pushI32LE(edges, id);
             pushI32LE(edges, target);

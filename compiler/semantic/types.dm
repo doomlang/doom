@@ -76,27 +76,55 @@ export function exportsType(source: &ByteBuffer, layouts: &ByteBuffer, module: i
     return offset >= 0 && readWord(&layouts, offset + 12) == 1;
 }
 
+export function ownerType(type: i32): bool { return type == 1000001 || type == 1000002; }
+export function bufferType(type: i32): bool { return type == 1000002 || type == 1000003 || type == 1000004; }
+export function writableBuffer(type: i32): bool { return type == 1000002 || type == 1000004; }
+export function borrowType(type: i32): bool { return type == 1000003 || type == 1000004; }
+export function aggregate(type: i32): bool { return type >= 4 && type < 1000000; }
+
+function borrow(source: &ByteBuffer, start: i32, end: i32): i32 {
+    const marker = nextToken(&source, start);
+    if (marker.kind != 38) { return -1; }
+    let name = nextToken(&source, marker.end);
+    let exclusive = false;
+    if (name.end - name.start == 3 && byteAt(source, name.start) == 109
+        && byteAt(source, name.start + 1) == 117 && byteAt(source, name.start + 2) == 116) {
+        name = nextToken(&source, name.end);
+        exclusive = true;
+    }
+    if (name.end != end || name.end - name.start != 10
+        || byteAt(source, name.start) != 66 || byteAt(source, name.start + 1) != 121
+        || byteAt(source, name.start + 2) != 116 || byteAt(source, name.start + 3) != 101
+        || byteAt(source, name.start + 4) != 66 || byteAt(source, name.start + 5) != 117
+        || byteAt(source, name.start + 6) != 102 || byteAt(source, name.start + 7) != 102
+        || byteAt(source, name.start + 8) != 101 || byteAt(source, name.start + 9) != 114) { return -1; }
+    if (exclusive) { return 1000004; }
+    return 1000003;
+}
+
 export function knownType(source: &ByteBuffer, layouts: &ByteBuffer, module: i32, start: i32, end: i32): i32 {
     const primitive = scalarType(&source, start, end);
     if (primitive >= 0) { return primitive; }
+    if (byteAt(source, start) == 38) { return borrow(&source, start, end); }
     const offset = findLayout(&source, &layouts, module, start, end);
     if (offset < 0) { return -1; }
     return readWord(&layouts, offset + 20) + 4;
 }
 
 export function typeWidth(layouts: &ByteBuffer, type: i32): i32 {
-    if (type >= 4) { return readWord(&layouts, type - 4 + 16); }
+    if (aggregate(type)) { return readWord(&layouts, type - 4 + 16); }
     if (type == 0) { return 0; }
     return 1;
 }
 
 export function fieldType(layouts: &ByteBuffer, type: i32, index: i32): i32 {
-    if (type < 4) { return type; }
+    if (type >= 1000000) { return type - 999997; }
+    if (!aggregate(type)) { return type; }
     return readWord(&layouts, type - 4 + 24 + index * 12 + 8);
 }
 
 export function fieldIndex(source: &ByteBuffer, layouts: &ByteBuffer, type: i32, name: Token): i32 {
-    if (type < 4) { return -1; }
+    if (!aggregate(type)) { return -1; }
     let i = 0;
     const width = typeWidth(&layouts, type);
     while (i < width) {

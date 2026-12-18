@@ -1,8 +1,9 @@
 import { byteAt, byteLength, pushByte, pushI32LE, newBuffer } from "std/bytes";
 import { readNode, readWord, previous } from "../frontend/arena.dm";
 import { Token, nextToken } from "../frontend/tokens.dm";
+import { intrinsic } from "./intrinsics.dm";
 import { moduleAt, moduleCount } from "../frontend/modules.dm";
-import { knownType, exportsType } from "./types.dm";
+import { knownType, exportsType, ownerType, borrowType } from "./types.dm";
 
 export struct FunctionSymbol {
     node: i32;
@@ -82,7 +83,7 @@ export function collectFunctions(source: &ByteBuffer, arena: &ByteBuffer, module
                 if (resolveFunction(&source, &symbols, module, name) >= 0) { return -1; }
                 const type = readNode(&arena, previous(&arena, index - 1));
                 const result = knownType(&source, &layouts, module, type.start, type.end);
-                if (result < 0) { return -1; }
+                if (result < 0 || ownerType(result) || borrowType(result)) { return -1; }
                 const parameters = info.children - 2;
                 const reversed = newBuffer();
                 let param = previous(&arena, previous(&arena, index - 1));
@@ -90,7 +91,7 @@ export function collectFunctions(source: &ByteBuffer, arena: &ByteBuffer, module
                 while (p < parameters) {
                     const type = readNode(&arena, param - 1);
                     const tag = knownType(&source, &layouts, module, type.start, type.end);
-                    if (tag <= 0) { return -1; }
+                    if (tag <= 0 || ownerType(tag)) { return -1; }
                     pushI32LE(reversed, tag);
                     param = previous(&arena, param);
                     p = p + 1;
@@ -132,8 +133,16 @@ export function resolveImports(source: &ByteBuffer, arena: &ByteBuffer, function
         while (i < declaration - 1) {
             const node = readNode(&arena, i);
             const name = nextToken(&source, node.start);
-            const id = resolveFunction(&source, &functions, target, name);
-            if (id < 0 || !functionAt(&functions, id).exported) {
+            let id = -1;
+            if (target >= 257) {
+                const built = intrinsic(&source, name, target);
+                if (built.operation < 0) { return false; }
+                id = 1000000 + built.operation;
+            } else {
+                id = resolveFunction(&source, &functions, target, name);
+                if (id >= 0 && !functionAt(&functions, id).exported) { id = -1; }
+            }
+            if (id < 0) {
                 if (!exportsType(&source, &layouts, target, name.start, name.end)) { return false; }
             } else {
                 if (resolveFunction(&source, &functions, origin, name) >= 0) { return false; }
