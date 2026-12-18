@@ -51,7 +51,11 @@ fn dispatch(args: &[OsString]) -> Result<i32, String> {
             let program = ir::lower(&check(source)?);
             match options {
                 [] if kind == "ir" || kind == "bytecode" => {
-                    verify::verify(&program)?;
+                    if kind == "bytecode" {
+                        verify::verify_portable(&program)?;
+                    } else {
+                        verify::verify(&program)?;
+                    }
                     print_output(program.dump().trim_end())?;
                 }
                 [flag, out] if flag == "-o" && kind == "bytecode" => {

@@ -3,7 +3,7 @@ use crate::{
     lexer::Kind::{self, *},
     semantic::Type,
     source::Diagnostic,
-    verify::verify,
+    verify::verify_portable,
 };
 
 const MAX_FRAMES: usize = 256;
@@ -43,7 +43,7 @@ impl Frame {
 }
 
 pub fn run(program: &Program) -> Result<i32, RunError> {
-    verify(program).map_err(RunError::InvalidProgram)?;
+    verify_portable(program).map_err(RunError::InvalidProgram)?;
     let (main, function) = program
         .functions
         .iter()

@@ -17,3 +17,18 @@ place block parameters. Keep checked signed arithmetic and casts even with
 `--release`. A native trap terminates through the host's trap mechanism.
 Native execution uses the host stack. The VM's explicit fuel and frame
 budgets remain VM-specific.
+
+Use the target C calling convention for fixed signatures with i32, i64 and
+void returns. The supported targets have a 32-bit C int, and the bootstrap
+treats c_int as an i32 alias. C imports are declared with `extern "C" { ... }`.
+A direct call to a C import or an unsafe DOOM function requires an unsafe
+function body. Export C definitions with `export extern "C" function`. Exported
+symbol names use the target's normal C decoration. Object output keeps
+ordinary DOOM functions local. Only executable mode exposes an ordinary
+DOOM main as the C entry point.
+
+The VM and bytecode emitter reject units with C imports. Local definitions
+with C linkage can still execute in the VM because their bodies are DOOM.
+Interop relies on the foreign definitions matching their declared signatures.
+Pointers, C bool, aggregates, variadics, dynamic loading, and unwinding across
+C boundaries are outside this subset.

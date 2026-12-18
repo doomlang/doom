@@ -5,7 +5,8 @@ use crate::{
     lexer::Kind::{self, *},
     semantic::Type,
     source::{FileId, Span},
-    verify::verify,
+    syntax::Abi,
+    verify::{verify, verify_portable},
 };
 
 const HEADER: &[u8] = b"DVM\0\x01\0\0\0";
@@ -40,7 +41,7 @@ fn word(bytes: &mut Vec<u8>, value: u32) {
 }
 
 pub fn encode(program: &Program) -> Result<Vec<u8>, String> {
-    verify(program)?;
+    verify_portable(program)?;
     let mut bytes = HEADER.to_vec();
     word(&mut bytes, program.functions.len() as u32);
     for function in &program.functions {
@@ -165,6 +166,7 @@ pub fn decode(bytes: &[u8]) -> Result<Program, String> {
         }
         functions.push(Function {
             name: name.into(),
+            abi: Abi::Doom,
             registers,
             params,
             result,

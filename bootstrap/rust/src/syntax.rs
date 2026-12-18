@@ -11,13 +11,22 @@ pub struct Node {
     pub kind: NodeKind,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Abi {
+    Doom,
+    CImport,
+    CExport,
+}
+
 #[derive(Debug)]
 pub enum NodeKind {
     Function {
         name: Span,
         params: Range<u32>,
         result: Span,
-        body: NodeId,
+        body: Option<NodeId>,
+        abi: Abi,
+        is_unsafe: bool,
     },
     Parameter {
         name: Span,

@@ -4,7 +4,7 @@ use crate::{
     lexer::Kind::{self, *},
     semantic::{Checked, Resolution, Type},
     source::Span,
-    syntax::{NodeId, NodeKind},
+    syntax::{Abi, NodeId, NodeKind},
 };
 
 pub(crate) type Register = u32;
@@ -52,6 +52,7 @@ pub(crate) struct Instruction {
 #[derive(Debug)]
 pub(crate) struct Function {
     pub name: String,
+    pub abi: Abi,
     pub registers: Vec<Type>,
     pub params: usize,
     pub result: Type,
@@ -76,6 +77,9 @@ impl Program {
                 function.result
             )
             .unwrap();
+            if function.abi != Abi::Doom {
+                writeln!(output, "  ABI {:?}", function.abi).unwrap();
+            }
             writeln!(output, "  registers {:?}", function.registers).unwrap();
             for (pc, instruction) in function.code.iter().enumerate() {
                 match instruction.op {
@@ -105,14 +109,17 @@ pub fn lower(checked: &Checked) -> Program {
                 checked,
                 function: Function {
                     name: function.name.clone(),
+                    abi: function.abi,
                     registers: function.locals.clone(),
                     params: function.params.len(),
                     result: function.result,
                     code: Vec::new(),
                 },
             };
-            if !lower.statement(function.body) {
-                lower.emit(function.body, Op::Return(None));
+            if let Some(body) = function.body
+                && !lower.statement(body)
+            {
+                lower.emit(body, Op::Return(None));
             }
             lower.function
         })

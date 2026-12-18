@@ -109,3 +109,27 @@ fn cli_rejects_malformed_utf8_source() {
     assert_eq!(result.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&result.stderr).contains("utf-8"));
 }
+
+#[test]
+fn foreign_calls_are_native_only_and_require_unsafe() {
+    let mut sources = doom_bootstrap::source::Sources::default();
+    let source = sources
+        .add(
+            Path::new("safe.dm"),
+            r#"
+        extern "C" { function callee(): c_int; }
+        function main(): i32 { return callee(); }
+    "#
+            .into(),
+        )
+        .unwrap();
+    let errors = doom_bootstrap::semantic::check(source).unwrap_err();
+    assert!(
+        errors[0]
+            .message
+            .contains("requires an unsafe function body")
+    );
+    let result = doom("run", &fixture("c_round_trip.dm"));
+    assert_eq!(result.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("requires native compilation"));
+}

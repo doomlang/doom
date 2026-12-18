@@ -110,3 +110,87 @@ fn native_arithmetic_traps_match_vm_failures() {
         assert!(status.signal().is_some(), "{expression}: {status:?}");
     }
 }
+
+fn cc(args: &[&Path], flags: &[&str], output: &Path) {
+    let compiler = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
+    let result = Command::new(compiler)
+        .args(flags)
+        .args(args)
+        .arg("-o")
+        .arg(output)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+#[test]
+fn links_c_imports_and_exports_with_host_c_compiler() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let doom = root.join("tests/fixtures/c_round_trip.dm");
+    let c = directory.path().join("bridge.c");
+    let harness = directory.path().join("harness.c");
+    let c_object = directory.path().join("bridge.o");
+    let doom_object = directory.path().join("doom.o");
+    let doom_executable = directory.path().join("doom-main");
+    let c_executable = directory.path().join("c-main");
+
+    std::fs::write(
+        &c,
+        r#"
+        #include <stdint.h>
+        extern int64_t doom_delta(int64_t, int);
+        extern void doom_nop(void);
+
+        static int result;
+        void c_set(int value) { result = value; }
+        int c_read(void) { return result; }
+        int64_t c_mix(int64_t a, int b, int64_t c, int d, int64_t e, int f,
+                      int64_t g, int h, int64_t i) {
+            doom_nop();
+            return doom_delta(a, b) - INT64_C(4294967296) + c + d + e + f + g + h + i;
+        }
+    "#,
+    )
+    .unwrap();
+    std::fs::write(
+        &harness,
+        r#"
+        #include <stdint.h>
+        extern int64_t doom_delta(int64_t, int);
+        extern void doom_nop(void);
+        int main(void) {
+            doom_nop();
+            return doom_delta(INT64_C(4294967296), -7) == INT64_C(4294967303) ? 0 : 1;
+        }
+    "#,
+    )
+    .unwrap();
+
+    cc(
+        &[&c],
+        &["-std=c11", "-Wall", "-Wextra", "-Werror", "-c"],
+        &c_object,
+    );
+    build(
+        &doom,
+        &doom_executable,
+        &["--link", c_object.to_str().unwrap()],
+    );
+    assert_eq!(
+        Command::new(doom_executable).status().unwrap().code(),
+        Some(98)
+    );
+
+    build(&doom, &doom_object, &["--object"]);
+    cc(
+        &[&harness, &c_object, &doom_object],
+        &["-std=c11", "-Wall", "-Wextra", "-Werror"],
+        &c_executable,
+    );
+    assert!(Command::new(c_executable).status().unwrap().success());
+}

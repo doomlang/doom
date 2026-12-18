@@ -18,6 +18,7 @@ use crate::{
     ir::{Function, Op, Program, Value as Constant},
     lexer::Kind::{self, *},
     semantic::Type,
+    syntax::Abi,
     verify::verify,
 };
 
@@ -88,10 +89,9 @@ pub fn object_bytes(
         );
     }
     if executable
-        && !program
-            .functions
-            .iter()
-            .any(|f| f.name == "main" && f.params == 0 && f.result == Type::I32)
+        && !program.functions.iter().any(|f| {
+            f.name == "main" && f.abi != Abi::CImport && f.params == 0 && f.result == Type::I32
+        })
     {
         return Err("entry function must have signature main(): i32".into());
     }
@@ -112,7 +112,7 @@ pub fn object_bytes(
     );
 
     let mut ids = Vec::new();
-    for (index, function) in program.functions.iter().enumerate() {
+    for function in &program.functions {
         let mut signature = module.make_signature();
         signature.params.extend(
             function.registers[..function.params]
@@ -124,20 +124,23 @@ pub fn object_bytes(
                 .returns
                 .push(AbiParam::new(cl_type(function.result)));
         }
-        let (symbol, linkage) = if executable && function.name == "main" {
-            ("main".into(), Linkage::Export)
-        } else {
-            (format!("__doom_fn_{index}"), Linkage::Local)
-        };
-        ids.push(
-            module
-                .declare_function(&symbol, linkage, &signature)
-                .map_err(|error| error.to_string())?,
-        );
+        let id = match function.abi {
+            Abi::CImport => module.declare_function(&function.name, Linkage::Import, &signature),
+            Abi::CExport => module.declare_function(&function.name, Linkage::Export, &signature),
+            Abi::Doom if executable && function.name == "main" => {
+                module.declare_function("main", Linkage::Export, &signature)
+            }
+            Abi::Doom => module.declare_anonymous_function(&signature),
+        }
+        .map_err(|error| error.to_string())?;
+        ids.push(id);
     }
     let mut context = module.make_context();
     let mut frontend = FunctionBuilderContext::new();
     for (function, &id) in program.functions.iter().zip(&ids) {
+        if function.abi == Abi::CImport {
+            continue;
+        }
         context.func.signature = module
             .declarations()
             .get_function_decl(id)

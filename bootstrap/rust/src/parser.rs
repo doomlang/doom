@@ -1,7 +1,7 @@
 use crate::{
     lexer::{Kind, Kind::*, Token, lex},
     source::{Diagnostic, Source, Span},
-    syntax::{NodeId, NodeKind, Tree},
+    syntax::{Abi, NodeId, NodeKind, Tree},
 };
 
 const MAX_DEPTH: u16 = 128;
@@ -17,8 +17,8 @@ pub fn parse(source: &Source) -> Result<Tree, Vec<Diagnostic>> {
     let mut errors = Vec::new();
     while parser.current().kind != Eof {
         let start = parser.cursor;
-        match parser.function() {
-            Ok(id) => parser.tree.functions.push(id),
+        match parser.declaration() {
+            Ok(()) => {}
             Err(error) => {
                 errors.push(error);
                 if errors.len() == 32 {
@@ -27,7 +27,10 @@ pub fn parse(source: &Source) -> Result<Tree, Vec<Diagnostic>> {
                 if parser.cursor == start {
                     parser.bump();
                 }
-                while !matches!(parser.current().kind, Function | Eof) {
+                while !matches!(
+                    parser.current().kind,
+                    Export | Extern | Unsafe | Function | Eof
+                ) {
                     parser.bump();
                 }
             }
@@ -87,8 +90,37 @@ impl Parser<'_> {
         Ok(())
     }
 
-    fn function(&mut self) -> ResultNode {
-        let start = self.expect(Function, "'function'")?;
+    fn declaration(&mut self) -> Result<(), Diagnostic> {
+        let start = self.current().span;
+        let exported = self.take(Export).is_some();
+        let extern_c = self.take(Extern).is_some();
+        if extern_c {
+            let language = self.expect(StringLiteral, "\"C\"")?;
+            if self.source.slice(language) != Some("\"C\"") {
+                return Err(Diagnostic::new(language, "only the C ABI is supported"));
+            }
+            if !exported {
+                self.expect(OpenBrace, "'{'")?;
+                while self.current().kind != CloseBrace {
+                    let function = self.function(self.current().span, Abi::CImport, true)?;
+                    self.tree.functions.push(function);
+                }
+                self.bump();
+                return Ok(());
+            }
+        }
+        let is_unsafe = self.take(Unsafe).is_some();
+        let abi = if extern_c { Abi::CExport } else { Abi::Doom };
+        if exported && abi == Abi::Doom {
+            return Err(self.error("'export' currently requires 'extern \"C\"'"));
+        }
+        let function = self.function(start, abi, is_unsafe)?;
+        self.tree.functions.push(function);
+        Ok(())
+    }
+
+    fn function(&mut self, start: Span, abi: Abi, is_unsafe: bool) -> ResultNode {
+        self.expect(Function, "'function'")?;
         let name = self.expect(Ident, "function name")?;
         self.expect(OpenParen, "'('")?;
         let mut params = Vec::new();
@@ -109,15 +141,22 @@ impl Parser<'_> {
         self.expect(CloseParen, "')'")?;
         self.expect(Colon, "':'")?;
         let result = self.expect(Ident, "return type")?;
-        let body = self.block(0)?;
+        let (body, end) = if abi == Abi::CImport {
+            (None, self.expect(Semicolon, "';'")?)
+        } else {
+            let body = self.block(0)?;
+            (Some(body), self.tree.node(body).span)
+        };
         let params = self.tree.list(params);
         Ok(self.tree.push(
-            start.through(self.tree.node(body).span),
+            start.through(end),
             NodeKind::Function {
                 name,
                 params,
                 result,
                 body,
+                abi,
+                is_unsafe,
             },
         ))
     }
@@ -226,6 +265,7 @@ impl Parser<'_> {
                 self.expect(CloseParen, "')'")?;
                 grouped
             }
+            StringLiteral => return Err(self.error("string values are unsupported")),
             _ => return Err(self.error("expected expression")),
         };
         loop {

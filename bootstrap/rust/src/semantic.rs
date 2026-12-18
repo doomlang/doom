@@ -4,7 +4,7 @@ use crate::{
     lexer::Kind::{self, *},
     parser::parse,
     source::{Diagnostic, Source, Span},
-    syntax::{NodeId, NodeKind, Tree},
+    syntax::{Abi, NodeId, NodeKind, Tree},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,7 +48,9 @@ pub(crate) struct Info {
 
 #[derive(Debug)]
 pub struct Function {
-    pub(crate) body: NodeId,
+    pub(crate) body: Option<NodeId>,
+    pub(crate) abi: Abi,
+    is_unsafe: bool,
     pub name: String,
     pub params: Vec<Type>,
     pub result: Type,
@@ -76,6 +78,8 @@ fn analyze(source: &Source, tree: Tree) -> Result<Checked, Diagnostic> {
             params,
             result,
             body,
+            abi,
+            is_unsafe,
         } = &tree.node(id).kind
         else {
             unreachable!()
@@ -94,14 +98,17 @@ fn analyze(source: &Source, tree: Tree) -> Result<Checked, Diagnostic> {
                 let NodeKind::Parameter { ty, .. } = tree.node(id).kind else {
                     unreachable!()
                 };
-                value_type(source, ty)
+                let ty_kind = value_type(source, ty)?;
+                check_abi_type(*abi, ty_kind, ty)
             })
             .collect::<Result<Vec<_>, _>>()?;
         functions.push(Function {
             body: *body,
+            abi: *abi,
+            is_unsafe: *is_unsafe,
             name: spelling.into(),
             params,
-            result: read_type(source, *result)?,
+            result: check_abi_type(*abi, read_type(source, *result)?, *result)?,
             locals: Vec::new(),
         });
     }
@@ -127,6 +134,7 @@ fn analyze(source: &Source, tree: Tree) -> Result<Checked, Diagnostic> {
             scopes: vec![HashMap::new()],
             locals: Vec::new(),
             result: function.result,
+            is_unsafe: function.is_unsafe,
         };
         for (&param, &ty) in tree.children(params).iter().zip(&function.params) {
             let NodeKind::Parameter { name, .. } = tree.node(param).kind else {
@@ -134,7 +142,10 @@ fn analyze(source: &Source, tree: Tree) -> Result<Checked, Diagnostic> {
             };
             checker.bind(name, ty, false)?;
         }
-        if !checker.block(*body)? && checker.result != Type::Void {
+        if let Some(body) = body
+            && !checker.block(*body)?
+            && checker.result != Type::Void
+        {
             return Err(Diagnostic::new(
                 tree.node(*body).span,
                 "function can reach its end without returning a value",
@@ -149,9 +160,19 @@ fn analyze(source: &Source, tree: Tree) -> Result<Checked, Diagnostic> {
     })
 }
 
+fn check_abi_type(abi: Abi, ty: Type, span: Span) -> Result<Type, Diagnostic> {
+    if abi != Abi::Doom && ty == Type::Bool {
+        return Err(Diagnostic::new(
+            span,
+            "C ABI supports i32, c_int, i64 and void returns",
+        ));
+    }
+    Ok(ty)
+}
+
 fn read_type(source: &Source, span: Span) -> Result<Type, Diagnostic> {
     match source.slice(span).unwrap() {
-        "i32" => Ok(Type::I32),
+        "i32" | "c_int" => Ok(Type::I32),
         "i64" => Ok(Type::I64),
         "bool" => Ok(Type::Bool),
         "void" => Ok(Type::Void),
@@ -189,6 +210,7 @@ struct Checker<'a> {
     scopes: Vec<HashMap<&'a str, Local>>,
     locals: Vec<Type>,
     result: Type,
+    is_unsafe: bool,
 }
 
 impl Checker<'_> {
@@ -403,6 +425,15 @@ impl Checker<'_> {
             NodeKind::Call(callee, args) => {
                 let index = self.function_id(*callee)?;
                 let function = &self.functions[index as usize];
+                if function.is_unsafe && !self.is_unsafe {
+                    return Err(self.error(
+                        id,
+                        format!(
+                            "call to unsafe function '{}' requires an unsafe function body",
+                            function.name
+                        ),
+                    ));
+                }
                 let args = self.tree.children(args);
                 if args.len() != function.params.len() {
                     return Err(self.error(

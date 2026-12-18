@@ -6,6 +6,10 @@ pub enum Kind {
     Eof,
     Ident,
     Int,
+    StringLiteral,
+    Extern,
+    Export,
+    Unsafe,
     Function,
     Let,
     Const,
@@ -91,9 +95,12 @@ pub fn lex(source: &Source) -> Result<Vec<Token>, Diagnostic> {
                     "as" => As,
                     "true" => True,
                     "false" => False,
-                    "import" | "from" | "export" | "extern" | "unsafe" | "struct" | "enum"
-                    | "interface" | "implements" | "extends" | "while" | "for" | "of" | "break"
-                    | "continue" | "match" | "null" | "comptime" => Reserved,
+                    "export" => Export,
+                    "extern" => Extern,
+                    "unsafe" => Unsafe,
+                    "import" | "from" | "struct" | "enum" | "interface" | "implements"
+                    | "extends" | "while" | "for" | "of" | "break" | "continue" | "match"
+                    | "null" | "comptime" => Reserved,
                     _ => Ident,
                 }
             }
@@ -166,7 +173,23 @@ pub fn lex(source: &Source) -> Result<Vec<Token>, Diagnostic> {
             (b'!', _) => Bang,
             (b'<', _) => Less,
             (b'>', _) => Greater,
-            (b'"' | b'[' | b']' | b'?' | b'.' | b'&' | b'|' | b'^' | b'@', _) => {
+            (b'"', _) => {
+                while let Some(&next) = bytes.get(cursor) {
+                    if matches!(next, b'"' | b'\n' | b'\r' | b'\\' | 0) {
+                        break;
+                    }
+                    cursor += 1;
+                }
+                if bytes.get(cursor) != Some(&b'"') {
+                    return Err(Diagnostic::new(
+                        source.span(start, cursor),
+                        "expected closing quote in string without escapes",
+                    ));
+                }
+                cursor += 1;
+                StringLiteral
+            }
+            (b'[' | b']' | b'?' | b'.' | b'&' | b'|' | b'^' | b'@', _) => {
                 return Err(Diagnostic::new(
                     source.span(start, cursor),
                     "unsupported syntax in the bootstrap subset",
@@ -220,7 +243,13 @@ mod tests {
 
     #[test]
     fn rejects_invalid_input() {
-        for input in ["/*", "😐", "123suffix", "18446744073709551616", "\"a\""] {
+        for input in [
+            "/*",
+            "😐",
+            "123suffix",
+            "18446744073709551616",
+            "\"unterminated",
+        ] {
             assert!(scan(input).is_err(), "{input}");
         }
     }

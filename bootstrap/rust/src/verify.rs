@@ -7,18 +7,35 @@ use crate::{
     lexer::Kind::*,
     semantic::Type,
     source::Diagnostic,
+    syntax::Abi,
 };
+
+pub(crate) fn verify_portable(program: &Program) -> Result<(), String> {
+    if let Some(function) = program.functions.iter().find(|f| f.abi == Abi::CImport) {
+        return Err(format!(
+            "C import '{}' requires native compilation",
+            function.name
+        ));
+    }
+    verify(program)
+}
 
 pub fn verify(program: &Program) -> Result<(), String> {
     for function in &program.functions {
-        if function.code.is_empty()
-            || function.params > function.registers.len()
-            || function.registers.contains(&Type::Void)
-        {
+        if function.params > function.registers.len() || function.registers.contains(&Type::Void) {
             return Err(format!(
                 "invalid register layout or empty code in {}",
                 function.name
             ));
+        }
+        if function.abi == Abi::CImport
+            && function.code.is_empty()
+            && function.params == function.registers.len()
+        {
+            continue;
+        }
+        if function.abi == Abi::CImport || function.code.is_empty() {
+            return Err(format!("invalid function body for {}", function.name));
         }
         let mut incoming = BTreeMap::new();
         let mut current = Some(vec![false; function.registers.len()]);
