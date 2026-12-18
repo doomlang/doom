@@ -1,8 +1,31 @@
-import { pushI32LE } from "std/bytes";
+import { pushI32LE, byteAt } from "std/bytes";
 
 export function appendNode(output: &mut ByteBuffer, kind: i32, start: i32, end: i32, children: i32): void {
     pushI32LE(output, kind);
     pushI32LE(output, start);
     pushI32LE(output, end);
     pushI32LE(output, children);
+}
+
+export struct SyntaxNode {
+    kind: i32;
+    start: i32;
+    end: i32;
+    children: i32;
+}
+
+function readWord(arena: &ByteBuffer, offset: i32): i32 {
+    // All four fields in an in-memory syntax record are nonnegative i32s.
+    return byteAt(arena, offset) + byteAt(arena, offset + 1) * 256
+        + byteAt(arena, offset + 2) * 65536 + byteAt(arena, offset + 3) * 16777216;
+}
+
+export function readNode(arena: &ByteBuffer, index: i32): SyntaxNode {
+    const offset = index * 16;
+    return SyntaxNode {
+        kind: readWord(&arena, offset),
+        start: readWord(&arena, offset + 4),
+        end: readWord(&arena, offset + 8),
+        children: readWord(&arena, offset + 12),
+    };
 }

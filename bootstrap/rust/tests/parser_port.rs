@@ -173,3 +173,110 @@ fn doom_parser_emits_a_flat_tree_in_pratt_order() {
     assert_eq!(roots, [[300, 0, text.len() as u32, 1]]);
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn doom_written_compiler_emits_executable_bytecode_for_constant_programs() {
+    use doom_bootstrap::{bytecode, ir, semantic, vm};
+
+    let compiler = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../compiler/emit.dm");
+    let directory = std::env::temp_dir().join(format!("doom-emitter-port-{}", std::process::id()));
+    std::fs::create_dir(&directory).unwrap();
+    let source = directory.join("sample.dm");
+    let compiler_artifact = directory.join("compiler.dvm");
+    let cli = env!("CARGO_BIN_EXE_doom");
+    let bootstrap = Command::new(cli)
+        .args(["emit", "--kind", "bytecode"])
+        .arg(&compiler)
+        .arg("-o")
+        .arg(&compiler_artifact)
+        .output()
+        .unwrap();
+    assert!(bootstrap.status.success(), "{bootstrap:?}");
+
+    let native = if cfg!(all(
+        feature = "native",
+        any(
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(target_os = "linux", target_arch = "x86_64"),
+        )
+    )) {
+        let path = directory.join("compiler");
+        let build = Command::new(cli)
+            .arg("build")
+            .arg(&compiler)
+            .arg("-o")
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(build.status.success(), "{build:?}");
+        Some(path)
+    } else {
+        None
+    };
+
+    for (index, expression) in [
+        "55",
+        "2 + 3 * (4 + 5)",
+        "36 / 4 - 20 % 3",
+        "-(2147483648)",
+        "(-7 as i32) * 3",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let artifact = directory.join(format!("compiled-{index}.dvm"));
+        std::fs::write(
+            &source,
+            format!("function main(): i32 {{ return {expression}; }}"),
+        )
+        .unwrap();
+        let emit = Command::new(cli)
+            .arg("run")
+            .arg(&compiler_artifact)
+            .arg("--")
+            .arg(&source)
+            .arg(&artifact)
+            .output()
+            .unwrap();
+        assert!(emit.status.success(), "{expression}: {emit:?}");
+        let mut sources = Sources::default();
+        let source = sources.load(&source).unwrap();
+        let reference = ir::lower(&semantic::check(source).unwrap());
+        let bytes = std::fs::read(artifact).unwrap();
+        if let Some(native) = &native {
+            let native_artifact = directory.join(format!("native-compiled-{index}.dvm"));
+            let emit = Command::new(native)
+                .arg(directory.join("sample.dm"))
+                .arg(&native_artifact)
+                .output()
+                .unwrap();
+            assert!(emit.status.success(), "{expression}: {emit:?}");
+            assert_eq!(std::fs::read(native_artifact).unwrap(), bytes);
+        }
+        let compiled = bytecode::decode(&bytes).unwrap();
+        assert_eq!(vm::run(&compiled).unwrap(), vm::run(&reference).unwrap());
+    }
+
+    for (text, status) in [
+        ("function main(): i32 { return 2147483647 + 1; }", 3),
+        ("function main(): i32 { return -2147483648 % -1; }", 3),
+        ("function main(): i32 { return 1 / 0; }", 3),
+        ("function main(): i32 { return call(); }", 3),
+        ("export function main(): i32 { return 1; }", 3),
+        ("function main(): i32 { return 1 }", 2),
+    ] {
+        let artifact = directory.join("invalid.dvm");
+        std::fs::write(&source, text).unwrap();
+        let emit = Command::new(cli)
+            .arg("run")
+            .arg(&compiler_artifact)
+            .arg("--")
+            .arg(&source)
+            .arg(&artifact)
+            .output()
+            .unwrap();
+        assert_eq!(emit.status.code(), Some(status), "{emit:?}");
+        assert!(!artifact.exists());
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
