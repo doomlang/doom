@@ -188,7 +188,7 @@ fn modules_report_loading_visibility_cycles_and_dependency_errors() {
             "helper.dm:1:35: error: expected i32, found bool",
         ),
         (
-            r#"import { f } from "std/io";"#,
+            r#"import { f } from "std/net";"#,
             "",
             "expected a relative module path",
         ),

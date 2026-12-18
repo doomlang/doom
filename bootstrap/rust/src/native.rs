@@ -26,11 +26,13 @@ use crate::{
     verify::verify,
 };
 
-pub(crate) fn needs_buffers(program: &Program) -> bool {
-    program
-        .functions
-        .iter()
-        .any(|f| f.registers.iter().any(|ty| ty.readable_buffer()))
+pub(crate) fn needs_runtime(program: &Program) -> bool {
+    program.functions.iter().any(|f| {
+        f.registers.iter().any(|ty| ty.readable_buffer())
+            || f.code.iter().any(|instruction| {
+                matches!(instruction.op, Op::ArgumentCount(_) | Op::PrintLine(_))
+            })
+    })
 }
 
 pub fn build(
@@ -61,7 +63,7 @@ pub fn build(
         let cc = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
         let mut command = Command::new(&cc);
         command.arg(source);
-        if needs_buffers(program) {
+        if needs_runtime(program) {
             let runtime = directory.path().join("doom-bytes.c");
             std::fs::write(&runtime, include_str!("../../../runtime/bytes.c"))
                 .map_err(|error| error.to_string())?;
@@ -95,8 +97,8 @@ pub fn build(
 }
 
 pub(crate) fn validate_host(program: &Program, executable: bool) -> Result<(), String> {
-    if needs_buffers(program) && !executable {
-        return Err("native byte buffers require executable linking with the DOOM runtime".into());
+    if needs_runtime(program) && !executable {
+        return Err("this program requires executable linking with the DOOM runtime".into());
     }
     if !cfg!(any(
         all(target_os = "macos", target_arch = "aarch64"),
@@ -130,13 +132,13 @@ pub(crate) fn validate_host(program: &Program, executable: bool) -> Result<(), S
             }
         }
     }
-    if needs_buffers(program) {
+    if needs_runtime(program) {
         if program
             .functions
             .iter()
             .any(|function| function.abi != Abi::Doom && function.name.starts_with("doom_m5_"))
         {
-            return Err("C symbol conflicts with the DOOM byte buffer runtime".into());
+            return Err("C symbol conflicts with the DOOM runtime".into());
         }
     }
     Ok(())
@@ -149,7 +151,7 @@ pub fn object_bytes(
 ) -> Result<Vec<u8>, String> {
     verify(program)?;
     validate_host(program, executable)?;
-    let uses_buffers = needs_buffers(program);
+    let uses_buffers = needs_runtime(program);
     let mut flags = settings::builder();
     flags
         .set("enable_multi_ret_implicit_sret", "true")
@@ -227,7 +229,7 @@ pub fn object_bytes(
         context.func.name = UserFuncName::user(0, id.as_u32());
         let mut paths = HashMap::new();
         for (pc, instruction) in function.code.iter().enumerate() {
-            if let Op::OpenFile { path, .. } = &instruction.op {
+            if let Op::OpenFile { path, .. } | Op::PrintLine(path) = &instruction.op {
                 paths.insert(pc, c_string(&mut module, path)?);
             }
         }
@@ -275,6 +277,8 @@ const IO_TRAP: TrapCode = TrapCode::unwrap_user(1);
 struct BufferRuntime {
     set_args: FuncId,
     argument: FuncId,
+    arg_count: FuncId,
+    print_line: FuncId,
     new: FuncId,
     drop: FuncId,
     push: FuncId,
@@ -305,6 +309,8 @@ impl BufferRuntime {
         };
         Ok(Self {
             set_args: symbol("doom_m5_set_args", &[int, ptr], None)?,
+            arg_count: symbol("doom_m5_arg_count", &[], Some(int))?,
+            print_line: symbol("doom_m5_println", &[ptr], Some(int))?,
             argument: symbol("doom_m5_arg", &[int], Some(ptr))?,
             new: symbol("doom_m5_new", &[], Some(ptr))?,
             drop: symbol("doom_m5_drop", &[ptr], None)?,
@@ -576,6 +582,16 @@ impl Lower<'_, '_> {
                 let buffer = self.runtime_call(self.buffers.unwrap().canonical, &[source]);
                 self.builder.ins().trapz(buffer, IO_TRAP);
                 (dest, buffer)
+            }
+            Op::ArgumentCount(dest) => (
+                dest,
+                self.runtime_call(self.buffers.unwrap().arg_count, &[]),
+            ),
+            Op::PrintLine(_) => {
+                let text = self.data_address(self.paths[&pc]);
+                let status = self.runtime_call(self.buffers.unwrap().print_line, &[text]);
+                self.builder.ins().trapnz(status, IO_TRAP);
+                return false;
             }
             Op::Argument(dest, index) => {
                 let index = self.builder.use_var(var(index));

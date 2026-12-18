@@ -1,6 +1,7 @@
 #define _XOPEN_SOURCE 700
 #include <stdint.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 
 enum { max_bytes = 1024 * 1024 };
@@ -17,6 +18,14 @@ static char **argv;
 void doom_m5_set_args(int32_t count, char **values) {
     argc = count;
     argv = values;
+}
+
+int32_t doom_m5_arg_count(void) {
+    return argc > 0 ? argc - 1 : 0;
+}
+
+int32_t doom_m5_println(const char *text) {
+    return puts(text) == EOF || fflush(stdout) == EOF ? -1 : 0;
 }
 
 static int valid_utf8(const unsigned char *bytes, size_t length) {

@@ -117,3 +117,47 @@ fn successive_doom_compiler_generations_are_reproducible() {
 
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn cli_intrinsics_work_in_bootstrap_and_doom_emitted_bytecode() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let directory =
+        std::env::temp_dir().join(format!("doom-cli-intrinsics-{}", std::process::id()));
+    std::fs::create_dir(&directory).unwrap();
+    let source = directory.join("cli.dm");
+    let bytecode = directory.join("cli.dvm");
+    std::fs::write(
+        &source,
+        r#"
+        import { argCount } from "std/bytes";
+        import { println } from "std/io";
+        function main(): i32 {
+            println("hello DOOM");
+            println("");
+            return argCount();
+        }
+        "#,
+    )
+    .unwrap();
+    let doom = env!("CARGO_BIN_EXE_doom");
+    let built = Command::new(doom)
+        .arg("run")
+        .arg(root.join("compiler/emit.dm"))
+        .arg("--")
+        .arg(&source)
+        .arg(&bytecode)
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{built:?}");
+    for input in [&source, &bytecode] {
+        let run = Command::new(doom)
+            .arg("run")
+            .arg(input)
+            .args(["--", "one", "two"])
+            .output()
+            .unwrap();
+        assert_eq!(run.status.code(), Some(2), "{run:?}");
+        assert_eq!(run.stdout, b"hello DOOM\n\n");
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}

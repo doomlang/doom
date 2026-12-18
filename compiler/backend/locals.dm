@@ -138,7 +138,7 @@ function resource(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBuffer,
 function intrinsicResult(op: i32): i32 {
     if (op == 15 || op == 19 || op == 25) { return 2000002; }
     if (op == 40 || op == 41) { return 2000001; }
-    if (op == 12 || op == 17 || op == 18 || op == 22) { return 2; }
+    if (op == 12 || op == 17 || op == 18 || op == 22 || op == 26) { return 2; }
     return 0;
 }
 
@@ -147,10 +147,23 @@ function intrinsicCall(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBu
                        code: &mut ByteBuffer, registers: &mut ByteBuffer, children: &ByteBuffer,
                        node: SyntaxNode, op: i32, count: i32, depth: i32): Emission {
     let parameters = 1;
-    if (op == 15) { parameters = 0; }
+    if (op == 15 || op == 26) { parameters = 0; }
     if (op == 13 || op == 16 || op == 17 || op == 21 || op == 22 || op == 24) { parameters = 2; }
     if (op == 23) { parameters = 3; }
     if (node.children != parameters + 1) { return invalid(); }
+    if (op == 27) {
+        const literal = readNode(&arena, readWord(&children, 0));
+        if (literal.kind != 3 || literal.end - literal.start - 2 > 4096) { return invalid(); }
+        span(&mut code, node.start, node.end);
+        pushByte(code, 27);
+        pushI32LE(code, literal.end - literal.start - 2);
+        let i = literal.start + 1;
+        while (i < literal.end - 1) {
+            pushByte(code, byteAt(source, i));
+            i = i + 1;
+        }
+        return emitted(-2, 0, count + 1);
+    }
     let current = count;
     const operands = newBuffer();
     let remaining = parameters;
@@ -764,7 +777,7 @@ export function encodeLocals(source: &ByteBuffer, arena: &ByteBuffer, modules: &
     pushByte(artifact, 86);
     pushByte(artifact, 77);
     pushByte(artifact, 0);
-    pushI32LE(artifact, 12);
+    pushI32LE(artifact, 13);
     pushI32LE(artifact, entry);
     const count = functionCount(&functions);
     pushI32LE(artifact, count);

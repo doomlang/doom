@@ -10,7 +10,7 @@ use std::{
 use crate::{
     ir::{Function, Op, Program, Value},
     lexer::Kind::{self, *},
-    native::{needs_buffers, validate_host},
+    native::{needs_runtime, validate_host},
     semantic::Type,
     syntax::Abi,
     verify::verify,
@@ -44,7 +44,7 @@ pub(crate) fn build(
         command.arg("-flto=thin");
     }
     command.arg(input);
-    if needs_buffers(program) {
+    if needs_runtime(program) {
         let runtime = temp.path().join("bytes.c");
         std::fs::write(&runtime, include_str!("../../../runtime/bytes.c"))
             .map_err(|error| error.to_string())?;
@@ -83,6 +83,8 @@ const PREAMBLE: &str = r#"
 struct doom_buffer;
 extern void doom_m5_set_args(int32_t, char **);
 extern struct doom_buffer *doom_m5_arg(int32_t);
+extern int32_t doom_m5_arg_count(void);
+extern int32_t doom_m5_println(const char *);
 extern struct doom_buffer *doom_m5_new(void);
 extern void doom_m5_drop(struct doom_buffer *);
 extern int32_t doom_m5_push(struct doom_buffer *, int32_t);
@@ -153,7 +155,7 @@ fn lower(program: &Program, executable: bool) -> Result<String, String> {
     }
     if let Some(entry) = entry {
         writeln!(out, "int main(int argc, char **argv) {{").unwrap();
-        if needs_buffers(program) {
+        if needs_runtime(program) {
             writeln!(out, "  doom_m5_set_args(argc, argv);").unwrap();
         }
         writeln!(out, "  return doom_fn_{entry}();\n}}").unwrap();
@@ -294,6 +296,13 @@ fn lower_instruction(
             }
         }
         Op::NewBuffer(dest) => emit_buffer(out, dest, "doom_m5_new()"),
+        Op::ArgumentCount(dest) => writeln!(out, "  r{dest} = doom_m5_arg_count();").unwrap(),
+        Op::PrintLine(ref text) => writeln!(
+            out,
+            "  DOOM_CHECK(doom_m5_println({}) == 0);",
+            c_string(text)
+        )
+        .unwrap(),
         Op::Argument(dest, src) => emit_buffer(out, dest, &format!("doom_m5_arg(r{src})")),
         Op::CanonicalPath(dest, src) => {
             emit_buffer(out, dest, &format!("doom_m5_canonical(r{src})"))

@@ -245,6 +245,16 @@ pub fn verify(program: &Program) -> Result<(), String> {
                     )?;
                     Some(*dest)
                 }
+                Op::ArgumentCount(dest) => {
+                    require(ty(*dest)? == Type::I32)?;
+                    Some(*dest)
+                }
+                Op::PrintLine(text) => {
+                    if text.len() > 4096 || text.as_bytes().contains(&0) {
+                        return Err("invalid println literal".into());
+                    }
+                    None
+                }
                 Op::Argument(dest, index) => {
                     require(
                         ty(*dest)? == Type::Buffer

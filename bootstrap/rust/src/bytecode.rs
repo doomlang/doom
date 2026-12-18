@@ -10,7 +10,7 @@ use crate::{
 };
 
 const MAGIC: &[u8] = b"DVM\0";
-const VERSION: u32 = 12;
+const VERSION: u32 = 13;
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 const ABSENT: u32 = u32::MAX;
 const OPERATORS: &[Kind] = &[
@@ -174,6 +174,15 @@ fn encode_op(bytes: &mut Vec<u8>, op: &Op) {
             bytes.push(18);
             word(bytes, dest);
             word(bytes, buffer);
+        }
+        Op::ArgumentCount(dest) => {
+            bytes.push(26);
+            word(bytes, dest);
+        }
+        Op::PrintLine(ref text) => {
+            bytes.push(27);
+            word(bytes, text.len() as u32);
+            bytes.extend(text.as_bytes());
         }
         Op::Argument(dest, index) => {
             bytes.push(19);
@@ -458,6 +467,16 @@ impl<'a> Reader<'a> {
             23 if version >= 11 => Op::SetWord(self.word()?, self.word()?, self.word()?),
             24 if version >= 11 => Op::Truncate(self.word()?, self.word()?),
             25 if version >= 12 => Op::CanonicalPath(self.word()?, self.word()?),
+            26 if version >= 13 => Op::ArgumentCount(self.word()?),
+            27 if version >= 13 => {
+                let len = self.word()? as usize;
+                if len > 4096 {
+                    return Err("println literal exceeds the bytecode limit");
+                }
+                let text =
+                    std::str::from_utf8(self.take(len)?).map_err(|_| "invalid println encoding")?;
+                Op::PrintLine(text.into())
+            }
             _ => return Err("unknown bytecode opcode"),
         })
     }
@@ -505,7 +524,7 @@ mod tests {
         with_trailer.push(0);
         assert!(decode(&with_trailer).is_err());
         let mut bad_version = bytes;
-        bad_version[4] = 13;
+        bad_version[4..8].copy_from_slice(&(VERSION + 1).to_le_bytes());
         assert!(decode(&bad_version).is_err());
     }
 }

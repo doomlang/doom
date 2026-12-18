@@ -179,6 +179,16 @@ pub fn run_with_fuel(program: &Program, args: &[OsString], budget: usize) -> Res
                     .to_vec();
                 frame.buffers.insert(*dest, Rc::new(bytes));
             }
+            Op::ArgumentCount(dest) => {
+                let count = i32::try_from(args.len()).map_err(|_| trap("too many arguments"))?;
+                frame.registers[*dest as usize] = Some(Value::I32(count));
+            }
+            Op::PrintLine(text) => {
+                use std::io::Write;
+                let mut out = std::io::stdout().lock();
+                writeln!(out, "{text}").map_err(|_| trap("could not write to stdout"))?;
+                out.flush().map_err(|_| trap("could not flush stdout"))?;
+            }
             Op::Argument(dest, index) => {
                 let Value::I32(index) = frame.read(*index) else {
                     unreachable!()

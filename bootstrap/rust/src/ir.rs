@@ -50,6 +50,8 @@ pub(crate) enum Op {
     DropOwner(Register),
     NewBuffer(Register),
     Argument(Register, Register),
+    ArgumentCount(Register),
+    PrintLine(String),
     CanonicalPath(Register, Register),
     RuntimePath {
         dest: Register,
@@ -257,7 +259,7 @@ impl Lower<'_> {
                     let op = match self.checked.info[init.0 as usize].resolution {
                         Resolution::OpenFile { path, write } => Op::OpenFile {
                             dest: slot,
-                            path: self.checked.paths[path as usize].clone(),
+                            path: self.checked.literals[path as usize].clone(),
                             write,
                         },
                         Resolution::NewBuffer => Op::NewBuffer(slot),
@@ -479,6 +481,17 @@ impl Lower<'_> {
                     Resolution::ReadFile(slot) => {
                         self.emit(id, Op::ReadFile(dest.unwrap(), slot));
                         return dest;
+                    }
+                    Resolution::ArgumentCount => {
+                        self.emit(id, Op::ArgumentCount(dest.unwrap()));
+                        return dest;
+                    }
+                    Resolution::PrintLine(index) => {
+                        self.emit(
+                            id,
+                            Op::PrintLine(self.checked.literals[index as usize].clone()),
+                        );
+                        return None;
                     }
                     Resolution::WriteFile(slot) => {
                         let value = self.value(tree.children(args)[1]);

@@ -9,6 +9,7 @@ export function standardModule(source: &ByteBuffer, start: i32, end: i32): i32 {
     if (length == 6 && pack(&source, start + 4, end) == 13171) { return 1; } // fs
     if (length == 9 && pack(&source, start + 4, end) == 26562343667) { return 2; } // bytes
     if (length == 9 && pack(&source, start + 4, end) == 26281047273) { return 3; } // ascii
+    if (length == 6 && pack(&source, start + 4, end) == 13551) { return 4; } // io
     return 0;
 }
 
@@ -47,7 +48,9 @@ export function intrinsic(source: &ByteBuffer, name: Token, module: i32): Intrin
         if (named(&source, name, 9, 67496060883352820, 101)) { return descriptor(13, 2, 0); } // writeByte
         if (named(&source, name, 13, 56162465500262881, 29160405608)) { return descriptor(25, 1, 2000002); } // canonicalPath
     }
+    if (module == 260 && named(&source, name, 7, 496526637741678, 0)) { return descriptor(27, 1, 0); } // println
     if (module == 258) {
+        if (named(&source, name, 8, 55111080057075572, 0)) { return descriptor(26, 0, 2); } // argCount
         if (named(&source, name, 9, 62372804346622821, 114)) { return descriptor(15, 0, 2000002); } // newBuffer
         if (named(&source, name, 8, 63568945652595301, 0)) { return descriptor(16, 2, 0); } // pushByte
         if (named(&source, name, 6, 3399979983092, 0)) { return descriptor(17, 2, 2); } // byteAt

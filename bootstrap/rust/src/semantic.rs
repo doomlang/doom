@@ -71,6 +71,8 @@ pub(crate) enum Resolution {
     OpenFile { path: u32, write: bool },
     ReadFile(u32),
     WriteFile(u32),
+    PrintLine(u32),
+    ArgumentCount,
     MoveOwner(u32),
     NewBuffer,
     Argument,
@@ -143,7 +145,7 @@ pub struct Checked {
     pub functions: Vec<Function>,
     pub(crate) entry: Option<u32>,
     pub(crate) structs: Vec<StructDef>,
-    pub(crate) paths: Vec<String>,
+    pub(crate) literals: Vec<String>,
     pub(crate) drops: HashMap<NodeId, Vec<u32>>,
 }
 
@@ -168,6 +170,7 @@ pub(crate) enum ImportTarget {
     Source(FileId),
     Filesystem,
     Bytes,
+    Io,
 }
 
 #[derive(Clone, Copy)]
@@ -179,6 +182,8 @@ enum Builtin {
     WriteByte,
     NewBuffer,
     Argument,
+    ArgumentCount,
+    PrintLine,
     PushByte,
     PushWord,
     SetWord,
@@ -196,6 +201,8 @@ impl Builtin {
             (ImportTarget::Filesystem, "openWrite") => Some(Self::OpenWrite),
             (ImportTarget::Filesystem, "readByte") => Some(Self::ReadByte),
             (ImportTarget::Filesystem, "writeByte") => Some(Self::WriteByte),
+            (ImportTarget::Io, "println") => Some(Self::PrintLine),
+            (ImportTarget::Bytes, "argCount") => Some(Self::ArgumentCount),
             (ImportTarget::Bytes, "argBytes") => Some(Self::Argument),
             (ImportTarget::Bytes, "newBuffer") => Some(Self::NewBuffer),
             (ImportTarget::Bytes, "setI32LE") => Some(Self::SetWord),
@@ -425,7 +432,7 @@ pub(crate) fn analyze<'s>(
                         return Err(missing());
                     }
                 }
-                ImportTarget::Filesystem | ImportTarget::Bytes => {
+                ImportTarget::Filesystem | ImportTarget::Bytes | ImportTarget::Io => {
                     let builtin = Builtin::named(&import.target, spelling).ok_or_else(missing)?;
                     std.insert(spelling, builtin);
                 }
@@ -433,7 +440,7 @@ pub(crate) fn analyze<'s>(
         }
     }
 
-    let mut paths = Vec::new();
+    let mut literals = Vec::new();
     let mut drops = HashMap::new();
     let mut info = vec![
         Info {
@@ -453,7 +460,7 @@ pub(crate) fn analyze<'s>(
             source,
             types: &types,
             builtins: filesystem.get(&file),
-            paths: &mut paths,
+            literals: &mut literals,
             drops: &mut drops,
             owned: vec![Vec::new()],
             moved: HashSet::new(),
@@ -489,7 +496,7 @@ pub(crate) fn analyze<'s>(
         functions,
         entry,
         structs: types.structs,
-        paths,
+        literals,
         drops,
     })
 }
@@ -539,7 +546,7 @@ struct Checker<'a> {
     source: &'a Source,
     types: &'a TypeTable<'a>,
     builtins: Option<&'a HashMap<&'a str, Builtin>>,
-    paths: &'a mut Vec<String>,
+    literals: &'a mut Vec<String>,
     drops: &'a mut HashMap<NodeId, Vec<u32>>,
     owned: Vec<Vec<u32>>,
     moved: HashSet<u32>,
@@ -884,8 +891,8 @@ impl Checker<'_> {
                         "file path must contain 1 to 4096 bytes",
                     ));
                 }
-                let index = self.paths.len() as u32;
-                self.paths.push(path.into());
+                let index = self.literals.len() as u32;
+                self.literals.push(path.into());
                 Ok((
                     Type::File,
                     Resolution::OpenFile {
@@ -904,6 +911,21 @@ impl Checker<'_> {
             }
             (Builtin::CanonicalPath, [path]) => {
                 Ok((Type::Buffer, Resolution::CanonicalPath(self.buffer(*path)?)))
+            }
+            (Builtin::ArgumentCount, []) => Ok((Type::I32, Resolution::ArgumentCount)),
+            (Builtin::PrintLine, [literal]) => {
+                let node = self.tree.node(*literal);
+                if !matches!(node.kind, NodeKind::StringLiteral) {
+                    return Err(self.error(*literal, "println expects a string literal"));
+                }
+                let quoted = self.source.slice(node.span).unwrap();
+                let text = &quoted[1..quoted.len() - 1];
+                if text.len() > 4096 {
+                    return Err(self.error(*literal, "println literal exceeds 4096 bytes"));
+                }
+                let index = self.literals.len() as u32;
+                self.literals.push(text.into());
+                Ok((Type::Void, Resolution::PrintLine(index)))
             }
             (Builtin::Argument, [index]) => {
                 self.expression(*index, Some(Type::I32))?;
@@ -1025,7 +1047,10 @@ impl Checker<'_> {
             NodeKind::Integer(value) => self.literal(id, *value, false, expected)?,
             NodeKind::Boolean(_) => (Type::Bool, Resolution::Unused),
             NodeKind::StringLiteral => {
-                return Err(self.error(id, "string literals are only supported as file paths"));
+                return Err(self.error(
+                    id,
+                    "string literals are only supported for file paths and println",
+                ));
             }
             NodeKind::Name => {
                 let local = self.local(id)?;
@@ -1262,7 +1287,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_invalid_names_types_and_paths() {
+    fn rejects_invalid_names_types_and_literals() {
         for (text, message) in [
             ("function f(): i32 { return missing; }", "unknown local"),
             (
