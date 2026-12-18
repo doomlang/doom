@@ -1,0 +1,227 @@
+use crate::source::{Diagnostic, Source, Span};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Kind {
+    Eof,
+    Ident,
+    Int,
+    Function,
+    Let,
+    Const,
+    Return,
+    If,
+    Else,
+    As,
+    True,
+    False,
+    Reserved,
+    Unsupported,
+    OpenParen,
+    CloseParen,
+    OpenBrace,
+    CloseBrace,
+    Colon,
+    Semicolon,
+    Comma,
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Percent,
+    Equal,
+    EqualEqual,
+    Bang,
+    BangEqual,
+    Less,
+    LessEqual,
+    Greater,
+    GreaterEqual,
+    AndAnd,
+    OrOr,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Token {
+    pub kind: Kind,
+    pub span: Span,
+}
+
+pub fn lex(source: &Source) -> Result<Vec<Token>, Diagnostic> {
+    use Kind::*;
+    let text = source.text();
+    let bytes = text.as_bytes();
+    let mut tokens = Vec::new();
+    let mut cursor = 0;
+    while let Some(&byte) = bytes.get(cursor) {
+        let start = cursor;
+        cursor += 1;
+        let next = bytes.get(cursor).copied();
+        let kind = match (byte, next) {
+            (b' ', _) | (b'\t', _) | (b'\r', _) | (b'\n', _) => continue,
+            (b'/', Some(b'/')) => {
+                cursor += bytes[cursor..].iter().take_while(|&&b| b != b'\n').count();
+                continue;
+            }
+            (b'/', Some(b'*')) => {
+                cursor += 1;
+                let Some(end) = bytes[cursor..].windows(2).position(|pair| pair == b"*/") else {
+                    return Err(Diagnostic::new(
+                        source.span(start, bytes.len()),
+                        "unterminated block comment",
+                    ));
+                };
+                cursor += end + 2;
+                continue;
+            }
+            (b'a'..=b'z' | b'A'..=b'Z' | b'_', _) => {
+                while bytes
+                    .get(cursor)
+                    .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                {
+                    cursor += 1;
+                }
+                match &text[start..cursor] {
+                    "function" => Function,
+                    "let" => Let,
+                    "const" => Const,
+                    "return" => Return,
+                    "if" => If,
+                    "else" => Else,
+                    "as" => As,
+                    "true" => True,
+                    "false" => False,
+                    "import" | "from" | "export" | "extern" | "unsafe" | "struct" | "enum"
+                    | "interface" | "implements" | "extends" | "while" | "for" | "of" | "break"
+                    | "continue" | "match" | "null" | "comptime" => Reserved,
+                    _ => Ident,
+                }
+            }
+            (b'0'..=b'9', _) => {
+                while bytes.get(cursor).is_some_and(u8::is_ascii_digit) {
+                    cursor += 1;
+                }
+                if bytes
+                    .get(cursor)
+                    .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+                {
+                    return Err(Diagnostic::new(
+                        source.span(start, cursor + 1),
+                        "only plain decimal integer literals are supported",
+                    ));
+                }
+                if text[start..cursor].parse::<u64>().is_err() {
+                    return Err(Diagnostic::new(
+                        source.span(start, cursor),
+                        "integer literal exceeds the bootstrap magnitude limit",
+                    ));
+                }
+                Int
+            }
+            (b'=', Some(b'=')) => {
+                cursor += 1;
+                EqualEqual
+            }
+            (b'!', Some(b'=')) => {
+                cursor += 1;
+                BangEqual
+            }
+            (b'<', Some(b'=')) => {
+                cursor += 1;
+                LessEqual
+            }
+            (b'>', Some(b'=')) => {
+                cursor += 1;
+                GreaterEqual
+            }
+            (b'&', Some(b'&')) => {
+                cursor += 1;
+                AndAnd
+            }
+            (b'|', Some(b'|')) => {
+                cursor += 1;
+                OrOr
+            }
+            (b'+', Some(b'+'))
+            | (b'-', Some(b'-'))
+            | (b'=', Some(b'>'))
+            | (b'<', Some(b'<'))
+            | (b'>', Some(b'>')) => {
+                cursor += 1;
+                Unsupported
+            }
+            (b'(', _) => OpenParen,
+            (b')', _) => CloseParen,
+            (b'{', _) => OpenBrace,
+            (b'}', _) => CloseBrace,
+            (b':', _) => Colon,
+            (b';', _) => Semicolon,
+            (b',', _) => Comma,
+            (b'+', _) => Plus,
+            (b'-', _) => Minus,
+            (b'*', _) => Star,
+            (b'/', _) => Slash,
+            (b'%', _) => Percent,
+            (b'=', _) => Equal,
+            (b'!', _) => Bang,
+            (b'<', _) => Less,
+            (b'>', _) => Greater,
+            (b'"' | b'[' | b']' | b'?' | b'.' | b'&' | b'|' | b'^' | b'@', _) => {
+                return Err(Diagnostic::new(
+                    source.span(start, cursor),
+                    "unsupported syntax in the bootstrap subset",
+                ));
+            }
+            _ => {
+                let character = text[start..].chars().next().unwrap();
+                return Err(Diagnostic::new(
+                    source.span(start, start + character.len_utf8()),
+                    format!("unexpected character {character:?}"),
+                ));
+            }
+        };
+        tokens.push(Token {
+            kind,
+            span: source.span(start, cursor),
+        });
+    }
+    tokens.push(Token {
+        kind: Eof,
+        span: source.span(cursor, cursor),
+    });
+    Ok(tokens)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source::Sources;
+    use std::path::Path;
+
+    fn scan(text: &str) -> Result<Vec<Token>, Diagnostic> {
+        lex(Sources::default()
+            .add(Path::new("lexer.dm"), text.into())
+            .unwrap())
+    }
+
+    #[test]
+    fn recognizes_keywords_comments_and_longest_operators() {
+        use Kind::*;
+        let tokens = scan("if /* ö */ (name <= 0 && name != 1) // ignore\n return;").unwrap();
+        assert_eq!(
+            tokens.iter().map(|token| token.kind).collect::<Vec<_>>(),
+            [
+                If, OpenParen, Ident, LessEqual, Int, AndAnd, Ident, BangEqual, Int, CloseParen,
+                Return, Semicolon, Eof
+            ]
+        );
+        assert_eq!(scan("").unwrap()[0].kind, Eof);
+    }
+
+    #[test]
+    fn rejects_invalid_input() {
+        for input in ["/*", "😐", "123suffix", "18446744073709551616", "\"a\""] {
+            assert!(scan(input).is_err(), "{input}");
+        }
+    }
+}
