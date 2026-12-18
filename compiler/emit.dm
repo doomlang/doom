@@ -86,23 +86,33 @@ function asciiOption(next: i32, count: i32): i32 {
     return -2;
 }
 
+function helpFlag(index: i32): bool {
+    return named(index, 6, 1558487594608, 0) || named(index, 2, 5864, 0); // --help or -h
+}
+
 function main(): i32 {
     const count = argCount();
-    if (count == 0 || (count == 1 && ((named(0, 6, 1558487594608, 0) || named(0, 4, 219772528, 0) || named(0, 2, 5864, 0))))) {
+    if (count == 0 || (count == 1 && (helpFlag(0) || named(0, 4, 219772528, 0)))) {
         usage();
         return 0;
     }
-    if (count == 1 && named(0, 9, 25534741799040239, 110)) {
+    const checking = named(0, 5, 26794881515, 0); // check
+    const emitting = named(0, 4, 213611764, 0); // emit
+    if (count == 2 && (checking || emitting) && helpFlag(1)) {
+        usage();
+        return 0;
+    }
+    if (count == 1 && (named(0, 9, 25534741799040239, 110) || named(0, 2, 5846, 0))) {
         println("doomc 0.1.0 (DOOM compiler)");
         return 0;
     }
-    if (named(0, 5, 26794881515, 0)) {
+    if (checking) {
         if (count < 2) { return badArguments(); }
         const ascii = asciiOption(2, count);
         if (ascii < -1) { return badArguments(); }
         return compile(1, -1, ascii);
     }
-    if (named(0, 4, 213611764, 0)) {
+    if (emitting) {
         if (count < 4) { return badArguments(); }
         let input = 1;
         if (named(1, 6, 1558493951844, 0)) {

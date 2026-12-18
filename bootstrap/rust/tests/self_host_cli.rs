@@ -23,7 +23,14 @@ fn self_hosted_frontend_accepts_command_line_subcommands() {
         run.arg("run").arg(&compiler).arg("--");
         run
     };
-    for options in [&[][..], &["--help"], &["--version"]] {
+    for options in [
+        &[][..],
+        &["--help"],
+        &["--version"],
+        &["-V"],
+        &["check", "--help"],
+        &["emit", "-h"],
+    ] {
         let response = command().args(options).output().unwrap();
         assert!(response.status.success(), "{response:?}");
         assert!(String::from_utf8_lossy(&response.stdout).contains("doomc"));
