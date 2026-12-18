@@ -361,3 +361,29 @@ fn llvm_thin_lto_links_compiler_and_runtime() {
     build(&source, &output, &["--release", "--lto"]);
     assert_eq!(Command::new(output).status().unwrap().code(), Some(42));
 }
+
+#[test]
+fn rejects_c_exports_that_shadow_terminal_runtime_symbols() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("stdout.dm");
+    let output = directory.path().join("stdout");
+    std::fs::write(
+        &source,
+        r#"import { println } from "std/io";
+           export extern "C" function puts(value: i32): i32 { return value; }
+           function main(): i32 { println("hello"); return 0; }"#,
+    )
+    .unwrap();
+    for backend in ["cranelift", "llvm"] {
+        let rejected = Command::new(env!("CARGO_BIN_EXE_doom"))
+            .arg("build")
+            .arg(&source)
+            .args(["--backend", backend, "-o"])
+            .arg(&output)
+            .output()
+            .unwrap();
+        assert!(!rejected.status.success(), "{rejected:?}");
+        assert!(String::from_utf8_lossy(&rejected.stderr).contains("conflicts with std/io"));
+        assert!(!output.exists());
+    }
+}

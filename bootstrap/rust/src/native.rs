@@ -132,13 +132,30 @@ pub(crate) fn validate_host(program: &Program, executable: bool) -> Result<(), S
             }
         }
     }
-    if needs_runtime(program) {
-        if program
+    if needs_runtime(program)
+        && program
             .functions
             .iter()
             .any(|function| function.abi != Abi::Doom && function.name.starts_with("doom_m5_"))
-        {
-            return Err("C symbol conflicts with the DOOM runtime".into());
+    {
+        return Err("C symbol conflicts with the DOOM runtime".into());
+    }
+    let prints = program.functions.iter().any(|function| {
+        function
+            .code
+            .iter()
+            .any(|instruction| matches!(instruction.op, Op::PrintLine(_)))
+    });
+    if prints {
+        for function in &program.functions {
+            if function.abi == Abi::CExport
+                && ["puts", "fflush", "stdout", "__stdoutp"].contains(&function.name.as_str())
+            {
+                return Err(format!(
+                    "C export '{}' conflicts with std/io",
+                    function.name
+                ));
+            }
         }
     }
     Ok(())
