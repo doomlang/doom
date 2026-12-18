@@ -10,6 +10,7 @@ export function standardModule(source: &ByteBuffer, start: i32, end: i32): i32 {
     if (length == 9 && pack(&source, start + 4, end) == 26562343667) { return 2; } // bytes
     if (length == 9 && pack(&source, start + 4, end) == 26281047273) { return 3; } // ascii
     if (length == 6 && pack(&source, start + 4, end) == 13551) { return 4; } // io
+    if (length == 8 && pack(&source, start + 4, end) == 242906852) { return 5; } // simd
     return 0;
 }
 
@@ -60,6 +61,14 @@ export function intrinsic(source: &ByteBuffer, name: Token, module: i32): Intrin
         if (named(&source, name, 9, 55705272072315631, 102)) { return descriptor(22, 2, 2); } // byteOrEof
         if (named(&source, name, 8, 65187452774295109, 0)) { return descriptor(23, 3, 0); } // setI32LE
         if (named(&source, name, 13, 65807621725649509, 17972409075)) { return descriptor(24, 2, 0); } // truncateBytes
+    }
+    if (module == 261) {
+        if (named(&source, name, 5, 28293512244, 0)) { return descriptor(50, 4, 2000005); } // i32x4
+        if (named(&source, name, 4, 228095845, 0)) { return descriptor(51, 2, 2); } // lane
+        if (named(&source, name, 7, 430073513292016, 0)) { return descriptor(52, 2, 2000005); } // addWrap
+        if (named(&source, name, 6, 3395684431716, 0)) { return descriptor(53, 2, 2000005); } // bitAnd
+        if (named(&source, name, 5, 26528786418, 0)) { return descriptor(54, 2, 2000005); } // bitOr
+        if (named(&source, name, 6, 3395684808690, 0)) { return descriptor(55, 2, 2000005); } // bitXor
     }
     return descriptor(-1, 0, 0);
 }

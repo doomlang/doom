@@ -136,16 +136,68 @@ function resource(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBuffer,
 }
 
 function intrinsicResult(op: i32): i32 {
+    if (op == 51) { return 2; }
+    if (op >= 50 && op <= 55) { return 2000005; }
     if (op == 15 || op == 19 || op == 25) { return 2000002; }
     if (op == 40 || op == 41) { return 2000001; }
     if (op == 12 || op == 17 || op == 18 || op == 22 || op == 26) { return 2; }
     return 0;
 }
 
+function simdCall(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBuffer,
+                  functions: &ByteBuffer, signatures: &ByteBuffer, layouts: &ByteBuffer,
+                  code: &mut ByteBuffer, registers: &mut ByteBuffer, children: &ByteBuffer,
+                  node: SyntaxNode, op: i32, count: i32, depth: i32): Emission {
+    const type = intrinsicResult(op);
+    if (op == 50) {
+        if (node.children != 5) { return invalid(); }
+        const dest = allocateValue(&mut registers, &layouts, type);
+        let lane = 0;
+        let current = count;
+        while (lane < 4) {
+            const value = expression(&source, &arena, &symbols, &functions, &signatures, &layouts,
+                &mut code, &mut registers, readWord(&children, (3 - lane) * 4), current, 2, depth + 1);
+            if (value.value < 0 || value.type != 2) { return invalid(); }
+            copy(&mut code, node, dest + lane, value.value);
+            current = value.instructions + 1;
+            lane = lane + 1;
+        }
+        return emitted(dest, type, current);
+    }
+    if (node.children != 3) { return invalid(); }
+    const lhs = expression(&source, &arena, &symbols, &functions, &signatures, &layouts,
+        &mut code, &mut registers, readWord(&children, 4), count, 2000005, depth + 1);
+    if (lhs.value < 0 || lhs.type != 2000005) { return invalid(); }
+    let rightType = 2000005;
+    if (op == 51) { rightType = 2; }
+    const rhs = expression(&source, &arena, &symbols, &functions, &signatures, &layouts,
+        &mut code, &mut registers, readWord(&children, 0), lhs.instructions, rightType, depth + 1);
+    if (rhs.value < 0 || rhs.type != rightType) { return invalid(); }
+    const dest = allocateValue(&mut registers, &layouts, type);
+    span(&mut code, node.start, node.end);
+    if (op == 51) {
+        pushByte(code, 9);
+        pushI32LE(code, dest);
+        pushI32LE(code, lhs.value);
+        pushI32LE(code, 4);
+    } else {
+        pushByte(code, 28);
+        pushByte(code, op - 52);
+        pushI32LE(code, dest);
+        pushI32LE(code, lhs.value);
+    }
+    pushI32LE(code, rhs.value);
+    return emitted(dest, type, rhs.instructions + 1);
+}
+
 function intrinsicCall(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBuffer,
                        functions: &ByteBuffer, signatures: &ByteBuffer, layouts: &ByteBuffer,
                        code: &mut ByteBuffer, registers: &mut ByteBuffer, children: &ByteBuffer,
                        node: SyntaxNode, op: i32, count: i32, depth: i32): Emission {
+    if (op >= 50 && op <= 55) {
+        return simdCall(&source, &arena, &symbols, &functions, &signatures, &layouts,
+            &mut code, &mut registers, &children, node, op, count, depth);
+    }
     let parameters = 1;
     if (op == 15 || op == 26) { parameters = 0; }
     if (op == 13 || op == 16 || op == 17 || op == 21 || op == 22 || op == 24) { parameters = 2; }
@@ -810,7 +862,7 @@ export function encodeLocals(source: &ByteBuffer, arena: &ByteBuffer, modules: &
     pushByte(artifact, 86);
     pushByte(artifact, 77);
     pushByte(artifact, 0);
-    pushI32LE(artifact, 13);
+    pushI32LE(artifact, 14);
     pushI32LE(artifact, entry);
     const count = functionCount(&functions);
     pushI32LE(artifact, count);

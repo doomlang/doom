@@ -105,6 +105,9 @@ function borrow(source: &ByteBuffer, start: i32, end: i32): i32 {
 export function knownType(source: &ByteBuffer, layouts: &ByteBuffer, module: i32, start: i32, end: i32): i32 {
     const primitive = scalarType(&source, start, end);
     if (primitive >= 0) { return primitive; }
+    if (end - start == 5 && byteAt(source, start) == 105 && byteAt(source, start + 1) == 51
+        && byteAt(source, start + 2) == 50 && byteAt(source, start + 3) == 120
+        && byteAt(source, start + 4) == 52) { return 2000005; }
     if (byteAt(source, start) == 38) { return borrow(&source, start, end); }
     const offset = findLayout(&source, &layouts, module, start, end);
     if (offset < 0) { return -1; }
@@ -112,12 +115,14 @@ export function knownType(source: &ByteBuffer, layouts: &ByteBuffer, module: i32
 }
 
 export function typeWidth(layouts: &ByteBuffer, type: i32): i32 {
+    if (type == 2000005) { return 4; }
     if (aggregate(type)) { return readWord(&layouts, type - 4 + 16); }
     if (type == 0) { return 0; }
     return 1;
 }
 
 export function fieldType(layouts: &ByteBuffer, type: i32, index: i32): i32 {
+    if (type == 2000005) { return 2; }
     if (type >= 2000000) { return type - 1999997; }
     if (!aggregate(type)) { return type; }
     return readWord(&layouts, type - 4 + 24 + index * 12 + 8);
