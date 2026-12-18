@@ -13,6 +13,7 @@ pub mod parser;
 pub mod project;
 pub mod semantic;
 pub mod source;
+#[cfg(any(feature = "native", test))]
 mod ssa;
 pub mod syntax;
 pub mod verify;
