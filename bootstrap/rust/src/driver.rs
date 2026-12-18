@@ -1,0 +1,142 @@
+use std::{
+    ffi::OsString,
+    fs::{self, File},
+    io::{self, Read, Write},
+    path::Path,
+};
+
+use crate::{
+    bytecode,
+    ir::{self, Program},
+    semantic,
+    source::{Source, Sources},
+    verify,
+    vm::{self, RunError},
+};
+
+const USAGE: &str = "Usage: doom check FILE.dm\n       doom run FILE.dm|FILE.dvm\n       doom emit --kind bytecode FILE.dm [-o FILE.dvm]\n       doom emit --kind ir FILE.dm";
+
+pub fn main() {
+    match dispatch(&std::env::args_os().skip(1).collect::<Vec<_>>()) {
+        Ok(code) => std::process::exit(code),
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn dispatch(args: &[OsString]) -> Result<i32, String> {
+    match args {
+        [flag] if flag == "--help" || flag == "-h" => {
+            print_output(USAGE)?;
+            Ok(0)
+        }
+        [command, file] if command == "check" => {
+            let path = Path::new(file);
+            let mut sources = Sources::default();
+            check(load(&mut sources, path)?)?;
+            Ok(0)
+        }
+        [command, file] if command == "run" => run_path(Path::new(file)),
+        [command, flag, kind, file, options @ ..] if command == "emit" && flag == "--kind" => {
+            let mut sources = Sources::default();
+            let source = load(&mut sources, Path::new(file))?;
+            let program = ir::lower(&check(source)?);
+            match options {
+                [] if kind == "ir" || kind == "bytecode" => {
+                    verify::verify(&program)?;
+                    print_output(program.dump().trim_end())?;
+                }
+                [flag, out] if flag == "-o" && kind == "bytecode" => {
+                    let path = Path::new(out);
+                    require_extension(path, "dvm")?;
+                    let bytes = bytecode::encode(&program)?;
+                    write_artifact(path, &bytes)?;
+                }
+                _ => return Err(format!("error: unsupported emit mode or options\n{USAGE}")),
+            }
+            Ok(0)
+        }
+        _ => Err(format!("error: unsupported command or arguments\n{USAGE}")),
+    }
+}
+
+fn check(source: &Source) -> Result<semantic::Checked, String> {
+    semantic::check(source).map_err(|errors| {
+        errors
+            .iter()
+            .map(|error| source.render(error))
+            .collect::<Vec<_>>()
+            .join("\n")
+    })
+}
+
+fn load<'a>(sources: &'a mut Sources, path: &Path) -> Result<&'a Source, String> {
+    require_extension(path, "dm")?;
+    sources.load(path).map_err(|error| path_error(path, error))
+}
+
+fn run_path(path: &Path) -> Result<i32, String> {
+    if path.extension().is_some_and(|ext| ext == "dvm") {
+        let mut bytes = Vec::new();
+        File::open(path)
+            .and_then(|file| {
+                file.take(bytecode::MAX_BYTES as u64 + 1)
+                    .read_to_end(&mut bytes)
+            })
+            .map_err(|error| path_error(path, error))?;
+        let program = bytecode::decode(&bytes).map_err(|error| path_error(path, error))?;
+        run(&program, path, None)
+    } else {
+        let mut sources = Sources::default();
+        let source = load(&mut sources, path)?;
+        run(&ir::lower(&check(source)?), path, Some(source))
+    }
+}
+
+fn run(program: &Program, path: &Path, source: Option<&Source>) -> Result<i32, String> {
+    vm::run(program).map_err(|error| match error {
+        RunError::InvalidProgram(message) => path_error(path, message),
+        RunError::Trap(diagnostic) => match source {
+            Some(source) => source.render(&diagnostic),
+            None => format!(
+                "{}: source byte {}: error: {}",
+                path.display(),
+                diagnostic.span.start,
+                diagnostic.message
+            ),
+        },
+    })
+}
+
+fn require_extension(path: &Path, expected: &str) -> Result<(), String> {
+    if path.extension().is_some_and(|ext| ext == expected) {
+        return Ok(());
+    }
+    Err(path_error(path, format!("expected a .{expected} file")))
+}
+
+fn path_error(path: &Path, message: impl std::fmt::Display) -> String {
+    format!("{}: error: {message}", path.display())
+}
+
+fn print_output(output: &str) -> Result<(), String> {
+    writeln!(io::stdout().lock(), "{output}").map_err(|error| format!("error: {error}"))
+}
+
+fn write_artifact(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let mut file = File::create_new(path).map_err(|error| path_error(path, error))?;
+    if let Err(error) = file.write_all(bytes) {
+        drop(file);
+        let cleanup = fs::remove_file(path);
+        return Err(match cleanup {
+            Ok(()) => path_error(path, error),
+            Err(cleanup) => path_error(
+                path,
+                format!("{error}; could not remove partial artifact: {cleanup}"),
+            ),
+        });
+    }
+    Ok(())
+}
