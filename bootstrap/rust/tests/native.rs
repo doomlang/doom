@@ -201,3 +201,30 @@ fn links_c_imports_and_exports_with_host_c_compiler() {
     );
     assert!(Command::new(c_executable).status().unwrap().success());
 }
+
+#[test]
+fn native_build_failures_preserve_the_output_path() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let c_imports = root.join("tests/fixtures/c_round_trip.dm");
+    let fibonacci = root.join("../../examples/fibonacci.dm");
+    let output = directory.path().join("program");
+    let compile = |source: &Path| {
+        Command::new(env!("CARGO_BIN_EXE_doom"))
+            .arg("build")
+            .arg(source)
+            .arg("-o")
+            .arg(&output)
+            .output()
+            .unwrap()
+    };
+
+    let unresolved = compile(&c_imports);
+    assert!(!unresolved.status.success());
+    assert!(String::from_utf8_lossy(&unresolved.stderr).contains("host linker failed"));
+    assert!(!output.exists());
+
+    std::fs::write(&output, b"existing output").unwrap();
+    assert!(!compile(&fibonacci).status.success());
+    assert_eq!(std::fs::read(&output).unwrap(), b"existing output");
+}
