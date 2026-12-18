@@ -1,0 +1,211 @@
+//! Validate register types and definite initialization before execution.
+
+use std::collections::BTreeMap;
+
+use crate::{
+    ir::{Op, Program, Register},
+    lexer::Kind::*,
+    semantic::Type,
+    source::Diagnostic,
+};
+
+pub fn verify(program: &Program) -> Result<(), String> {
+    for function in &program.functions {
+        if function.code.is_empty()
+            || function.params > function.registers.len()
+            || function.registers.contains(&Type::Void)
+        {
+            return Err(format!(
+                "invalid register layout or empty code in {}",
+                function.name
+            ));
+        }
+        let mut incoming = BTreeMap::new();
+        let mut current = Some(vec![false; function.registers.len()]);
+        current.as_mut().unwrap()[..function.params].fill(true);
+        let mut branch_work = 0usize;
+
+        for (pc, instruction) in function.code.iter().enumerate() {
+            let error = |message| {
+                let diagnostic = Diagnostic::new(instruction.span, message);
+                format!(
+                    "{} instruction {pc} (source byte {}): {}",
+                    function.name, diagnostic.span.start, diagnostic.message
+                )
+            };
+            if let Some(other) = incoming.remove(&pc) {
+                merge(&mut current, other);
+            }
+            let mut state = current
+                .take()
+                .ok_or_else(|| error("unreachable instruction"))?;
+            let ty = |reg: Register| {
+                function
+                    .registers
+                    .get(reg as usize)
+                    .copied()
+                    .ok_or_else(|| error("register out of bounds"))
+            };
+            let read = |reg| {
+                let ty = ty(reg)?;
+                if !state[reg as usize] {
+                    return Err(error("read of uninitialized register"));
+                }
+                Ok(ty)
+            };
+            let require = |valid| {
+                if valid {
+                    Ok(())
+                } else {
+                    Err(error("invalid operand type"))
+                }
+            };
+            let mut jump = None;
+            let mut fallthrough = true;
+
+            let dest = match &instruction.op {
+                Op::Load(dest, value) => {
+                    require(ty(*dest)? == value.ty())?;
+                    Some(*dest)
+                }
+                Op::Copy(dest, src) => {
+                    require(ty(*dest)? == read(*src)?)?;
+                    Some(*dest)
+                }
+                Op::Unary(dest, op, src) => {
+                    let source = read(*src)?;
+                    require(
+                        ty(*dest)? == source
+                            && match op {
+                                Minus => source.integer(),
+                                Bang => source == Type::Bool,
+                                _ => false,
+                            },
+                    )?;
+                    Some(*dest)
+                }
+                Op::Binary(dest, op, a, b) => {
+                    let operand = read(*a)?;
+                    let result = ty(*dest)?;
+                    require(
+                        operand == read(*b)?
+                            && match op {
+                                Plus | Minus | Star | Slash | Percent => {
+                                    operand.integer() && result == operand
+                                }
+                                Less | LessEqual | Greater | GreaterEqual => {
+                                    operand.integer() && result == Type::Bool
+                                }
+                                EqualEqual | BangEqual => result == Type::Bool,
+                                _ => false,
+                            },
+                    )?;
+                    Some(*dest)
+                }
+                Op::Cast(dest, src) => {
+                    require(ty(*dest)?.integer() && read(*src)?.integer())?;
+                    Some(*dest)
+                }
+                Op::Call(dest, callee, args) => {
+                    let callee = program
+                        .functions
+                        .get(*callee as usize)
+                        .ok_or_else(|| error("callee out of bounds"))?;
+                    let params = callee
+                        .registers
+                        .get(..callee.params)
+                        .ok_or_else(|| error("invalid callee signature"))?;
+                    if args.len() != params.len() {
+                        return Err(error("invalid argument count"));
+                    }
+                    for (&arg, &param) in args.iter().zip(params) {
+                        require(read(arg)? == param)?;
+                    }
+                    require(dest.map(ty).transpose()?.unwrap_or(Type::Void) == callee.result)?;
+                    *dest
+                }
+                Op::Branch { test, target, .. } => {
+                    require(read(*test)? == Type::Bool)?;
+                    jump = Some(*target);
+                    None
+                }
+                Op::Jump(target) => {
+                    jump = Some(*target);
+                    fallthrough = false;
+                    None
+                }
+                Op::Return(value) => {
+                    require(value.map(read).transpose()?.unwrap_or(Type::Void) == function.result)?;
+                    fallthrough = false;
+                    None
+                }
+            };
+            if let Some(dest) = dest {
+                state[dest as usize] = true;
+            }
+            if let Some(target) = jump {
+                let target = target as usize;
+                if target <= pc || target >= function.code.len() {
+                    return Err(error("invalid forward jump target"));
+                }
+                branch_work = branch_work.saturating_add(state.len());
+                if branch_work > 16 * 1024 * 1024 {
+                    return Err(error("branch verification budget exceeded"));
+                }
+                merge(incoming.entry(target).or_insert(None), Some(state.clone()));
+            }
+            if fallthrough {
+                if pc + 1 == function.code.len() {
+                    return Err(error("control falls off the end"));
+                }
+                current = Some(state);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn merge(current: &mut Option<Vec<bool>>, incoming: Option<Vec<bool>>) {
+    if let Some(incoming) = incoming {
+        if let Some(current) = current {
+            for (known, incoming) in current.iter_mut().zip(incoming) {
+                *known &= incoming;
+            }
+        } else {
+            *current = Some(incoming);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        ir::{Value, lower},
+        semantic::check,
+        source::Sources,
+    };
+    use std::path::Path;
+
+    #[test]
+    fn rejects_invalid_control_flow_and_registers() {
+        let mut sources = Sources::default();
+        let source = sources
+            .add(
+                Path::new("verify.dm"),
+                "function main(): i32 { return 1; }".into(),
+            )
+            .unwrap();
+        let checked = check(source).unwrap();
+        for (op, expected) in [
+            (Op::Jump(0), "invalid forward jump"),
+            (Op::Return(Some(0)), "uninitialized"),
+            (Op::Load(42, Value::I32(1)), "register out of bounds"),
+            (Op::Load(0, Value::Bool(false)), "invalid operand type"),
+        ] {
+            let mut program = lower(&checked);
+            program.functions[0].code[0].op = op;
+            assert!(verify(&program).unwrap_err().contains(expected));
+        }
+    }
+}

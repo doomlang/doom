@@ -78,7 +78,18 @@ impl Program {
             .unwrap();
             writeln!(output, "  registers {:?}", function.registers).unwrap();
             for (pc, instruction) in function.code.iter().enumerate() {
-                writeln!(output, "  {pc:04} {:?}", instruction.op).unwrap();
+                match instruction.op {
+                    Op::Branch { test, when, target } => {
+                        write!(output, "  {pc:04} Branch {test} {when} {target}").unwrap();
+                    }
+                    _ => write!(output, "  {pc:04} {:?}", instruction.op).unwrap(),
+                }
+                writeln!(
+                    output,
+                    " @{}..{}",
+                    instruction.span.start, instruction.span.end
+                )
+                .unwrap();
             }
         }
         output
