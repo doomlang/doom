@@ -149,15 +149,16 @@ fn doom_parser_emits_a_flat_tree_in_pratt_order() {
     assert!(run.status.success(), "{run:?}");
     let bytes = std::fs::read(&output).unwrap();
     assert_eq!(&bytes[..8], b"DAST\x01\0\0\0");
-    let nodes: Vec<[u32; 4]> = bytes[8..]
-        .chunks_exact(16)
+    let (records, remainder) = bytes[8..].as_chunks::<16>();
+    assert!(remainder.is_empty());
+    let nodes: Vec<[u32; 4]> = records
+        .iter()
         .map(|row| {
             std::array::from_fn(|index| {
                 u32::from_le_bytes(row[index * 4..index * 4 + 4].try_into().unwrap())
             })
         })
         .collect();
-    assert_eq!(bytes.len(), 8 + nodes.len() * 16);
     assert_eq!(
         nodes.iter().map(|row| row[0]).collect::<Vec<_>>(),
         [301, 2, 2, 2, 442, 443, 202, 302, 201, 300]
