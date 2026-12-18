@@ -79,6 +79,7 @@ fn successive_doom_compiler_generations_are_reproducible() {
         ("examples/fibonacci.dm", 55),
         ("examples/modules/main.dm", 42),
         ("examples/struct_modules/main.dm", 42),
+        ("examples/buffers.dm", 42),
     ]
     .into_iter()
     .enumerate()

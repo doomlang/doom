@@ -41,18 +41,18 @@ function descriptor(operation: i32, parameters: i32, result: i32): Intrinsic {
 
 export function intrinsic(source: &ByteBuffer, name: Token, module: i32): Intrinsic {
     if (module == 257) {
-        if (named(&source, name, 8, 62983526074118372, 0)) { return descriptor(40, 1, 1000001); } // openRead
-        if (named(&source, name, 9, 62983526084818164, 101)) { return descriptor(41, 1, 1000001); } // openWrite
+        if (named(&source, name, 8, 62983526074118372, 0)) { return descriptor(40, 1, 2000001); } // openRead
+        if (named(&source, name, 9, 62983526084818164, 101)) { return descriptor(41, 1, 2000001); } // openWrite
         if (named(&source, name, 8, 64623857266227813, 0)) { return descriptor(12, 1, 2); } // readByte
         if (named(&source, name, 9, 67496060883352820, 101)) { return descriptor(13, 2, 0); } // writeByte
-        if (named(&source, name, 13, 56162465500262881, 29160405608)) { return descriptor(25, 1, 1000002); } // canonicalPath
+        if (named(&source, name, 13, 56162465500262881, 29160405608)) { return descriptor(25, 1, 2000002); } // canonicalPath
     }
     if (module == 258) {
-        if (named(&source, name, 9, 62372804346622821, 114)) { return descriptor(15, 0, 1000002); } // newBuffer
+        if (named(&source, name, 9, 62372804346622821, 114)) { return descriptor(15, 0, 2000002); } // newBuffer
         if (named(&source, name, 8, 63568945652595301, 0)) { return descriptor(16, 2, 0); } // pushByte
         if (named(&source, name, 6, 3399979983092, 0)) { return descriptor(17, 2, 2); } // byteAt
         if (named(&source, name, 10, 55705272065816423, 14952)) { return descriptor(18, 1, 2); } // byteLength
-        if (named(&source, name, 8, 55111079809594099, 0)) { return descriptor(19, 1, 1000002); } // argBytes
+        if (named(&source, name, 8, 55111079809594099, 0)) { return descriptor(19, 1, 2000002); } // argBytes
         if (named(&source, name, 9, 63568945666120012, 69)) { return descriptor(21, 2, 0); } // pushI32LE
         if (named(&source, name, 9, 55705272072315631, 102)) { return descriptor(22, 2, 2); } // byteOrEof
         if (named(&source, name, 8, 65187452774295109, 0)) { return descriptor(23, 3, 0); } // setI32LE

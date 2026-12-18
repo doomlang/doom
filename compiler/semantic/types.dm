@@ -76,11 +76,11 @@ export function exportsType(source: &ByteBuffer, layouts: &ByteBuffer, module: i
     return offset >= 0 && readWord(&layouts, offset + 12) == 1;
 }
 
-export function ownerType(type: i32): bool { return type == 1000001 || type == 1000002; }
-export function bufferType(type: i32): bool { return type == 1000002 || type == 1000003 || type == 1000004; }
-export function writableBuffer(type: i32): bool { return type == 1000002 || type == 1000004; }
-export function borrowType(type: i32): bool { return type == 1000003 || type == 1000004; }
-export function aggregate(type: i32): bool { return type >= 4 && type < 1000000; }
+export function ownerType(type: i32): bool { return type == 2000001 || type == 2000002; }
+export function bufferType(type: i32): bool { return type == 2000002 || type == 2000003 || type == 2000004; }
+export function writableBuffer(type: i32): bool { return type == 2000002 || type == 2000004; }
+export function borrowType(type: i32): bool { return type == 2000003 || type == 2000004; }
+export function aggregate(type: i32): bool { return type >= 4 && type < 2000000; }
 
 function borrow(source: &ByteBuffer, start: i32, end: i32): i32 {
     const marker = nextToken(&source, start);
@@ -98,8 +98,8 @@ function borrow(source: &ByteBuffer, start: i32, end: i32): i32 {
         || byteAt(source, name.start + 4) != 66 || byteAt(source, name.start + 5) != 117
         || byteAt(source, name.start + 6) != 102 || byteAt(source, name.start + 7) != 102
         || byteAt(source, name.start + 8) != 101 || byteAt(source, name.start + 9) != 114) { return -1; }
-    if (exclusive) { return 1000004; }
-    return 1000003;
+    if (exclusive) { return 2000004; }
+    return 2000003;
 }
 
 export function knownType(source: &ByteBuffer, layouts: &ByteBuffer, module: i32, start: i32, end: i32): i32 {
@@ -118,7 +118,7 @@ export function typeWidth(layouts: &ByteBuffer, type: i32): i32 {
 }
 
 export function fieldType(layouts: &ByteBuffer, type: i32, index: i32): i32 {
-    if (type >= 1000000) { return type - 999997; }
+    if (type >= 2000000) { return type - 1999997; }
     if (!aggregate(type)) { return type; }
     return readWord(&layouts, type - 4 + 24 + index * 12 + 8);
 }

@@ -131,13 +131,13 @@ function resource(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBuffer,
     const node = readNode(&arena, index);
     if (node.kind != 1) { return invalid(); }
     const slot = binding(&source, &symbols, nextToken(&source, node.start));
-    if (slot < 0 || readWord(&symbols, slot + 16) == 2) { return invalid(); }
+    if (slot < 0 || readWord(&symbols, slot + 16) >= 2) { return invalid(); }
     return emitted(readWord(&symbols, slot + 8), readWord(&symbols, slot + 12), 0);
 }
 
 function intrinsicResult(op: i32): i32 {
-    if (op == 15 || op == 19 || op == 25) { return 1000002; }
-    if (op == 40 || op == 41) { return 1000001; }
+    if (op == 15 || op == 19 || op == 25) { return 2000002; }
+    if (op == 40 || op == 41) { return 2000001; }
     if (op == 12 || op == 17 || op == 18 || op == 22) { return 2; }
     return 0;
 }
@@ -165,7 +165,7 @@ function intrinsicCall(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBu
             const handle = resource(&source, &arena, &symbols, index);
             if (handle.value < 0) { return invalid(); }
             if (op == 12 || op == 13) {
-                if (handle.type != 1000001) { return invalid(); }
+                if (handle.type != 2000001) { return invalid(); }
             } else if (op == 16 || op == 21 || op == 23 || op == 24) {
                 if (!writableBuffer(handle.type)) { return invalid(); }
             } else if (!bufferType(handle.type)) { return invalid(); }
@@ -395,7 +395,7 @@ function expression(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBuffe
             const index = readWord(&children, remaining * 4);
             if (borrowType(type)) {
                 const supplied = readNode(&arena, index);
-                const exclusive = type == 1000004;
+                const exclusive = type == 2000004;
                 if ((exclusive && supplied.kind != 323) || (!exclusive && supplied.kind != 322)) { return invalid(); }
                 const arg = resource(&source, &arena, &symbols, index - 1);
                 if (arg.value < 0 || !bufferType(arg.type) || (exclusive && !writableBuffer(arg.type))) { return invalid(); }
@@ -519,7 +519,7 @@ function dropBindings(symbols: &ByteBuffer, code: &mut ByteBuffer, node: SyntaxN
     let count = 0;
     while (offset > floor) {
         offset = offset - 20;
-        if (ownerType(readWord(&symbols, offset + 12))) {
+        if (ownerType(readWord(&symbols, offset + 12)) && readWord(&symbols, offset + 16) != 3) {
             span(&mut code, node.start, node.end);
             pushByte(code, 14);
             pushI32LE(code, readWord(&symbols, offset + 8));
@@ -537,11 +537,20 @@ function block(source: &ByteBuffer, arena: &ByteBuffer, functions: &ByteBuffer, 
     reverseChildren(&arena, index, &mut statements);
     let remaining = byteLength(statements) / 4;
     let state = flow(count, true);
-    while (remaining > 0 && state.fallsThrough) {
+    while (remaining > 0) {
         remaining = remaining - 1;
-        state = statement(&source, &arena, &functions, &signatures, &layouts, &mut symbols, &mut code, &mut registers,
-            readWord(&statements, remaining * 4), state.instructions, result, floor, depth);
-        if (state.instructions < 0) { return state; }
+        const statementIndex = readWord(&statements, remaining * 4);
+        if (state.fallsThrough) {
+            state = statement(&source, &arena, &functions, &signatures, &layouts, &mut symbols, &mut code, &mut registers,
+                statementIndex, state.instructions, result, floor, depth);
+            if (state.instructions < 0) { return state; }
+        } else {
+            // Validate unreachable statements without putting unreachable instructions in the artifact.
+            const discarded = newBuffer();
+            const checked = statement(&source, &arena, &functions, &signatures, &layouts, &mut symbols,
+                &mut discarded, &mut registers, statementIndex, 0, result, floor, depth);
+            if (checked.instructions < 0) { return checked; }
+        }
     }
     if (state.fallsThrough) {
         state = flow(state.instructions + dropBindings(&symbols, &mut code, readNode(&arena, index), saved), true);
@@ -568,6 +577,28 @@ function statement(source: &ByteBuffer, arena: &ByteBuffer, functions: &ByteBuff
             const type = readNode(&arena, previous(&arena, index - 1));
             expected = knownType(&source, &layouts, readWord(&symbols, 0), type.start, type.end);
             if (expected <= 0 || borrowType(expected) || ownerType(expected)) { return flow(-1, false); }
+        }
+        let initializer = index - 1;
+        while (readNode(&arena, initializer).kind == 316) { initializer = initializer - 1; }
+        const leaf = readNode(&arena, initializer);
+        if (leaf.kind == 1) {
+            const sourceSlot = binding(&source, &symbols, nextToken(&source, leaf.start));
+            if (sourceSlot >= 0) {
+                const type = readWord(&symbols, sourceSlot + 12);
+                if (ownerType(type)) {
+                    if (sourceSlot < floor || node.kind != 204 || expected >= 0 || readWord(&symbols, sourceSlot + 16) == 3) {
+                        return flow(-1, false);
+                    }
+                    const dest = allocateValue(&mut registers, &layouts, type);
+                    span(&mut code, node.start, node.end);
+                    pushByte(code, 11);
+                    pushI32LE(code, dest);
+                    pushI32LE(code, readWord(&symbols, sourceSlot + 8));
+                    setI32LE(symbols, sourceSlot + 16, 3);
+                    addBinding(&mut symbols, name, dest, type, false);
+                    return flow(count + 1, true);
+                }
+            }
         }
         const value = expression(&source, &arena, &symbols, &functions, &signatures, &layouts, &mut code, &mut registers,
             index - 1, count, expected, 0);
