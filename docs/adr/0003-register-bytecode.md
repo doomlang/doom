@@ -53,3 +53,21 @@ Each instruction now carries a u32 source file ID before its start and end
 offsets. Function names are labels and can repeat when multiple modules define
 the same spelling. Call targets remain function indices. The reader still
 accepts version 1 and derives its entry from the unique function named main.
+
+Version 3 adds opcode 9 for indexed scalar storage. Its four u32 operands
+are destination, base register, element count and index register. The verifier
+checks the entire register range. Execution checks each index. Structured
+loops use backward unconditional jumps whose incoming register state must
+satisfy the header's initialization requirements.
+
+Version 4 adds the File register type with tag 4 and opcodes 10 through 14.
+Opcode 10 encodes a mode byte (read or create-new write), destination register,
+path byte count and UTF-8 path. Move, read, and write each encode two register
+indices. Close encodes one. File registers participate in linear ownership
+verification and are unavailable to ordinary copy, argument and return
+operands.
+
+Version 5 replaces the function's scalar result tag with a u32 result count
+and that many scalar type tags. Zero represents void. Call and return operands
+keep their existing encoding. Their optional register now names the start of
+a contiguous result range. The reader continues to accept versions 1 to 4.

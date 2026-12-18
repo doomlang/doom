@@ -90,9 +90,25 @@ The [C round-trip fixture](bootstrap/rust/tests/fixtures/c_round_trip.dm)
 shows imports and exports. The [native ADR](docs/adr/0004-native-host.md)
 and [module ADR](docs/adr/0005-local-modules.md) record the current rules.
 
-The bootstrap also supports recursion, local `let` and `const` bindings,
-assignments, `if/else`, and returns. Integer arithmetic and narrowing casts
-trap on overflow. Loops, strings as values, aggregate types, ownership,
-packages, cross-linking, and pointer-based C APIs remain future work.
-See the [integer ADR](docs/adr/0002-bootstrap-integers.md) and
-[bytecode ADR](docs/adr/0003-register-bytecode.md) for precise bootstrap rules.
+## M4 systems subset
+
+```sh
+./target/debug/doom run examples/struct_modules/main.dm
+echo "$?"  # 42
+./target/debug/doom run examples/slices.dm
+echo "$?"  # 42
+./target/debug/doomc emit --kind tokens examples/structs.dm
+./target/debug/doom help build
+```
+
+Scalar-field structs can be copied, passed, returned, and exported from a
+module. A const array supports a read-only local `[]i32` view with checked
+indexing. The [file example](examples/file_io.dm) reads one byte from
+`input.bin` and creates `output.bin` in the program's working directory.
+`std/fs` handles move between const bindings and close automatically.
+`std/ascii` supplies byte classifiers implemented in DOOM.
+
+The [ownership ADR](docs/adr/0006-bootstrap-ownership.md) records the current
+rules. The [compiler port](compiler/README.md) includes a DOOM-written token
+scanner and a Rust/DOOM comparison test. General references, dynamic byte
+storage, runtime file paths, and self-hosted compilation remain open.

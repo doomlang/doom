@@ -2,48 +2,44 @@
 
 ## Completed
 
-- M0 project foundations and provisional bootstrap subset.
-- M1 UTF-8 source loading, spans, source diagnostics, scalar lexical analysis,
-  flat syntax arena, recursive-descent and Pratt parsing, symbol resolution,
-  primitive type checking, and return-path validation.
-- M2 typed register lowering, verification, versioned bytecode, and a bounded
-  VM. Fibonacci returns 55 from source and from a serialized artifact.
-- M3 Cranelift host object emission, C-driver linking, and checked native
-  arithmetic. The scalar C ABI supports imports, exports, and generated
-  headers. Apple Clang tests cover calls in both directions, including a C
-  function calling back into a DOOM export and stack-passed arguments.
-- Local source imports with explicit exports, canonical file deduplication,
-  cycle diagnostics, and one root entry point. The same module graph feeds
-  check, VM run, bytecode emit, and native build. Bytecode v2 preserves source
-  file IDs and the entry index. The reader accepts v1 artifacts.
+- M0 to M2. A Rust workspace, source diagnostics, the scalar frontend, name and
+  type checking, typed register lowering, versioned bytecode, verification,
+  and a bounded VM. Fibonacci returns 55 from source and bytecode.
+- M3. Cranelift host objects and executables, checked arithmetic, scalar C
+  imports and exports, and generated headers. Apple Clang tests cover calls
+  in both directions. Local relative named imports work across both backends.
+- Approved M4 subset. Copyable scalar structs with typed fields, imports,
+  parameters and returns. Immutable i32 arrays and read-only local slices
+  with bounds checks. While loops. Owned std/fs handles with move checking,
+  block cleanup, byte reads, and create-new writes in both backends. A
+  std/ascii module written in DOOM. CLI help, versions, token and IR listings.
+- Initial compiler port. The Rust bootstrap builds and runs a DOOM-written
+  token scanner. Native and VM tests compare it with the Rust lexer on a
+  shared corpus, including the scanner source itself.
 
 ## Local validation
 
-- Formatting, workspace check and build, and Clippy with warnings denied
-  passed on macOS ARM64 with Rust 1.98.1. Clippy also passed with the native
-  backend disabled.
-- Debug and release each passed 31 tests. A build with default features
-  disabled passed 27 tests. Mutation tests tried 2,048 variants each of source
-  and bytecode.
-- Rust 1.88.0 passed a workspace all-targets check. The Linux x86-64 all-targets
-  check passed from macOS. Linux linking and execution await a Linux host or
-  the configured Ubuntu CI workflow.
-- Independent CLI smoke tests returned 55 for Fibonacci and 42 for the
-  module example in both native and serialized bytecode modes. The native
-  outputs were Mach-O ARM64 executables linked to the host system library.
+- Formatting and Clippy passed with warnings denied, with and without
+  Cranelift. Debug and release each passed 41 tests. The no-default-features
+  suite passed 35 tests.
+- Rust 1.88.0 and Linux x86-64 all-targets checks passed. Native execution,
+  filesystem parity, and C round-trip tests ran on macOS ARM64. Linux linking
+  and execution still need a Linux host or the configured Ubuntu CI workflow.
+- Mutation tests exercised 2,048 variants each of source and bytecode. No
+  compiler performance measurements have been taken.
 
-## Limits and next steps
+## Limits and next gates
 
-The backend builds for the host. Cross-target linking, shared libraries,
-pointers, C aggregates, variadics, ownership, and unwinding are outside the
-implemented subset. Native traps use the host trap mechanism. The VM's
-explicit fuel and frame limits apply to bytecode execution. Modules support
-relative file paths and named function exports. Package resolution, import
-cycles, and global initialization await later milestones. Bytecode traps
-report source IDs and byte offsets when no sources are loaded.
+Structs contain primitive fields. Slice storage is fixed sized, lexical and
+read-only. File paths are literals. Ownership analysis covers file moves
+within a block, with no escaping resources, general references, or
+user-defined destructors. Native code uses the host C toolchain and libc.
+The numeric defaults, bytecode compatibility policy, public C ABI expansion,
+licensing, and branding remain open.
 
-Run the Linux native and C round-trip tests on Ubuntu. For M4, specify data
-layout, allocation, and the ownership subset before adding structs, slices,
-and file I/O. Numeric defaults, artifact compatibility, licensing, and
-public branding remain open for maintainer ratification. Performance has
-not been measured.
+The DOOM scanner emits token categories. The Rust bootstrap still provides
+full lexical validation and all later compiler passes. For M5, define growable
+owned byte storage, runtime paths and call-scoped borrows, then port full
+tokenization, parsing, semantic analysis, and bytecode emission. The
+self-hosting gate remains a DOOM-built compiler compiling a successive
+generation and passing the same semantic tests.

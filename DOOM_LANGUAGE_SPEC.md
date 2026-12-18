@@ -119,6 +119,11 @@ struct Circle implements Drawable {
 
 Value types by default; no object headers or implicit allocation. Explicit nominal interface implementation, static dispatch by default, explicit dynamic dispatch later (representation and lifetime ADR). Define receiver auto-borrow rules. Default struct layout may be compiler-selected; only explicit C representation guarantees C layout. No inheritance.
 
+The M4 bootstrap supports nominal, copyable scalar-field structs and lexical
+read-only i32 slices over immutable local arrays. Structs lower to scalar
+registers through both backends. See [the bootstrap ownership
+ADR](docs/adr/0006-bootstrap-ownership.md) for precise rules and pending cases.
+
 ### Generics, enums, narrowing
 
 ```typescript
@@ -178,6 +183,11 @@ unsafe function writeRegister(address: usize, value: u32): void {
 ```
 
 Define pointer provenance, alignment, initialization, aliasing, atomics, volatile access and data races before optimizing unsafe code. Native threads, synchronization, atomics and explicit shared ownership; data-race freedom in safe code is a goal. Async/await and selectable executors later; no mandatory event loop. Freestanding mode must permit custom entry points, no allocator, no OS, no mandatory runtime, explicit panic handler and target-specific hardware intrinsics.
+
+The bootstrap provides owned file handles through `std/fs`. They move between
+inferred const bindings in the same block and close on scope exit. This is
+the first resource-ownership subset. The general reference and destruction
+model remains open.
 
 ## 7. C interoperability and targets
 
