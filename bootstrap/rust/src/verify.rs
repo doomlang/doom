@@ -34,7 +34,12 @@ pub fn verify(program: &Program) -> Result<(), String> {
             || function.registers.iter().any(|ty| {
                 !matches!(
                     ty,
-                    Type::I32 | Type::I64 | Type::Bool | Type::File | Type::Buffer
+                    Type::I32
+                        | Type::I64
+                        | Type::Bool
+                        | Type::File
+                        | Type::Buffer
+                        | Type::BufferRef
                 )
             })
             || function.results.len() > 64
@@ -48,6 +53,9 @@ pub fn verify(program: &Program) -> Result<(), String> {
                 "invalid register layout or empty code in {}",
                 function.name
             ));
+        }
+        if function.registers[function.params..].contains(&Type::BufferRef) {
+            return Err("buffer borrows are only valid in parameter registers".into());
         }
         if function.registers[..function.params]
             .iter()
@@ -131,7 +139,11 @@ pub fn verify(program: &Program) -> Result<(), String> {
                     Some(*dest)
                 }
                 Op::Copy(dest, src) => {
-                    require(!ty(*dest)?.owned() && ty(*dest)? == read(*src)?)?;
+                    require(
+                        !ty(*dest)?.owned()
+                            && ty(*dest)? != Type::BufferRef
+                            && ty(*dest)? == read(*src)?,
+                    )?;
                     Some(*dest)
                 }
                 Op::Unary(dest, op, src) => {
@@ -158,7 +170,11 @@ pub fn verify(program: &Program) -> Result<(), String> {
                                 Less | LessEqual | Greater | GreaterEqual => {
                                     operand.integer() && result == Type::Bool
                                 }
-                                EqualEqual | BangEqual => !operand.owned() && result == Type::Bool,
+                                EqualEqual | BangEqual => {
+                                    !operand.owned()
+                                        && operand != Type::BufferRef
+                                        && result == Type::Bool
+                                }
                                 _ => false,
                             },
                     )?;
@@ -229,7 +245,7 @@ pub fn verify(program: &Program) -> Result<(), String> {
                     require(
                         ty(*dest)? == Type::File
                             && !state[*dest as usize]
-                            && read(*buffer)? == Type::Buffer,
+                            && read(*buffer)?.readable_buffer(),
                     )?;
                     Some(*dest)
                 }
@@ -244,13 +260,13 @@ pub fn verify(program: &Program) -> Result<(), String> {
                 Op::BufferByte(dest, buffer, index) => {
                     require(
                         ty(*dest)? == Type::I32
-                            && read(*buffer)? == Type::Buffer
+                            && read(*buffer)?.readable_buffer()
                             && read(*index)? == Type::I32,
                     )?;
                     Some(*dest)
                 }
                 Op::BufferLen(dest, buffer) => {
-                    require(ty(*dest)? == Type::I32 && read(*buffer)? == Type::Buffer)?;
+                    require(ty(*dest)? == Type::I32 && read(*buffer)?.readable_buffer())?;
                     Some(*dest)
                 }
                 Op::Call(dest, callee, args) => {
@@ -266,7 +282,12 @@ pub fn verify(program: &Program) -> Result<(), String> {
                         return Err(error("invalid argument count"));
                     }
                     for (&arg, &param) in args.iter().zip(params) {
-                        require(read(arg)? == param)?;
+                        let source = read(arg)?;
+                        require(if param == Type::BufferRef {
+                            source.readable_buffer()
+                        } else {
+                            source == param
+                        })?;
                     }
                     check_results(*dest, &callee.results, ty, error)?;
                     dest_width = callee.results.len() as u32;

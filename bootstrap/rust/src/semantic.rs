@@ -18,6 +18,7 @@ pub enum Type {
     Slice(u32),
     File,
     Buffer,
+    BufferRef,
 }
 
 impl std::fmt::Display for Type {
@@ -32,6 +33,7 @@ impl std::fmt::Display for Type {
             Self::Slice(_) => "[]i32",
             Self::File => "File",
             Self::Buffer => "ByteBuffer",
+            Self::BufferRef => "&ByteBuffer",
         })
     }
 }
@@ -39,6 +41,10 @@ impl std::fmt::Display for Type {
 impl Type {
     pub(crate) fn owned(self) -> bool {
         matches!(self, Self::File | Self::Buffer)
+    }
+
+    pub(crate) fn readable_buffer(self) -> bool {
+        matches!(self, Self::Buffer | Self::BufferRef)
     }
 
     pub(crate) fn integer(self) -> bool {
@@ -221,7 +227,7 @@ pub(crate) fn analyze<'s>(
         }
         let mut layout = Vec::<(String, Type)>::new();
         for &field in tree.children(fields) {
-            let NodeKind::Parameter { name, ty } = tree.node(field).kind else {
+            let NodeKind::Parameter { name, ty, .. } = tree.node(field).kind else {
                 unreachable!()
             };
             let field_name = source.slice(name).unwrap();
@@ -296,9 +302,18 @@ pub(crate) fn analyze<'s>(
             .children(params)
             .iter()
             .map(|&id| {
-                let NodeKind::Parameter { ty, .. } = tree.node(id).kind else {
+                let NodeKind::Parameter { ty, borrowed, .. } = tree.node(id).kind else {
                     unreachable!()
                 };
+                if borrowed {
+                    if *abi == Abi::Doom && source.slice(ty) == Some("ByteBuffer") {
+                        return Ok(Type::BufferRef);
+                    }
+                    return Err(Diagnostic::new(
+                        ty,
+                        "only DOOM parameters of type &ByteBuffer are supported",
+                    ));
+                }
                 check_abi_type(*abi, types.value(source, ty)?, ty)
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -862,6 +877,9 @@ impl Checker<'_> {
                 let slot = self.buffer(*owner)?;
                 self.expression(*operand, Some(Type::I32))?;
                 if matches!(builtin, Builtin::PushByte) {
+                    if self.local(*owner)?.ty != Type::Buffer {
+                        return Err(self.error(*owner, "cannot mutate a read-only buffer borrow"));
+                    }
                     Ok((Type::Void, Resolution::PushByte(slot)))
                 } else {
                     Ok((Type::I32, Resolution::BufferByte(slot)))
@@ -876,8 +894,8 @@ impl Checker<'_> {
 
     fn buffer(&self, id: NodeId) -> Result<u32, Diagnostic> {
         let local = self.local(id)?;
-        if local.ty != Type::Buffer {
-            return Err(self.error(id, "expected an owned byte buffer"));
+        if !local.ty.readable_buffer() {
+            return Err(self.error(id, "expected a byte buffer or read-only buffer parameter"));
         }
         Ok(local.slot)
     }
@@ -938,7 +956,7 @@ impl Checker<'_> {
             }
             NodeKind::Name => {
                 let local = self.local(id)?;
-                if local.ty.owned() {
+                if local.ty.owned() || local.ty == Type::BufferRef {
                     return Err(self.error(
                         id,
                         "an owned resource can only move into a const binding or be used by its standard library operations",
@@ -967,6 +985,9 @@ impl Checker<'_> {
                     }
                     (ty, Resolution::Unused)
                 }
+            }
+            NodeKind::Unary(Amp, _) => {
+                return Err(self.error(id, "buffer borrows are only allowed as call arguments"));
             }
             NodeKind::Unary(Bang, child) => {
                 self.expression(*child, Some(Type::Bool))?;
@@ -1070,7 +1091,18 @@ impl Checker<'_> {
                     ));
                 }
                 for (&arg, &param) in args.iter().zip(&function.params) {
-                    self.expression(arg, Some(param))?;
+                    if param == Type::BufferRef {
+                        let NodeKind::Unary(Amp, owner) = self.tree.node(arg).kind else {
+                            return Err(self.error(
+                                arg,
+                                "read-only buffer arguments require & followed by a buffer name",
+                            ));
+                        };
+                        let slot = self.buffer(owner)?;
+                        self.record(arg, param, Resolution::Local(slot));
+                    } else {
+                        self.expression(arg, Some(param))?;
+                    }
                 }
                 (function.result, Resolution::Function(index))
             }

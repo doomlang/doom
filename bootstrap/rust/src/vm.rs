@@ -3,6 +3,7 @@ use std::{
     ffi::OsString,
     fs::{File, OpenOptions},
     io::{Read, Write},
+    rc::Rc,
 };
 
 use crate::{
@@ -30,7 +31,7 @@ struct Frame {
     dest: Option<Register>,
     registers: Vec<Option<Value>>,
     files: HashMap<Register, File>,
-    buffers: HashMap<Register, Vec<u8>>,
+    buffers: HashMap<Register, Rc<Vec<u8>>>,
 }
 
 impl Frame {
@@ -165,7 +166,7 @@ pub fn run_with_args(program: &Program, args: &[OsString]) -> Result<i32, RunErr
                 fuel = fuel
                     .checked_sub(bytes.len())
                     .ok_or_else(|| trap("VM instruction budget exceeded"))?;
-                frame.buffers.insert(*dest, bytes.to_vec());
+                frame.buffers.insert(*dest, Rc::new(bytes.to_vec()));
             }
             Op::MoveOwner(dest, source) => {
                 if let Some(file) = frame.files.remove(source) {
@@ -219,7 +220,7 @@ pub fn run_with_args(program: &Program, args: &[OsString]) -> Result<i32, RunErr
                 }
             }
             Op::NewBuffer(dest) => {
-                frame.buffers.insert(*dest, Vec::new());
+                frame.buffers.insert(*dest, Rc::new(Vec::new()));
             }
             Op::PushByte(buffer, src) => {
                 let Value::I32(value) = frame.read(*src) else {
@@ -227,7 +228,8 @@ pub fn run_with_args(program: &Program, args: &[OsString]) -> Result<i32, RunErr
                 };
                 let byte = u8::try_from(value)
                     .map_err(|_| trap("buffer byte must be between 0 and 255"))?;
-                let buffer = frame.buffers.get_mut(buffer).unwrap();
+                let buffer = Rc::get_mut(frame.buffers.get_mut(buffer).unwrap())
+                    .expect("verified unique owner");
                 if buffer.len() == MAX_BUFFER {
                     return Err(trap("byte buffer size limit exceeded"));
                 }
@@ -263,8 +265,13 @@ pub fn run_with_args(program: &Program, args: &[OsString]) -> Result<i32, RunErr
                     .checked_sub(callee.registers.len())
                     .ok_or_else(|| trap("VM instruction budget exceeded"))?;
                 let mut next = Frame::new(index, callee, *dest);
-                for (slot, &arg) in next.registers.iter_mut().zip(args) {
-                    *slot = Some(frame.read(arg));
+                for (slot, &arg) in args.iter().enumerate() {
+                    if callee.registers[slot] == Type::BufferRef {
+                        next.buffers
+                            .insert(slot as u32, Rc::clone(&frame.buffers[&arg]));
+                    } else {
+                        next.registers[slot] = Some(frame.read(arg));
+                    }
                 }
                 stack.push(next);
             }

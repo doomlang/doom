@@ -137,10 +137,14 @@ impl Parser<'_> {
             self.expect(Colon, "':'")?;
             let ty = self.expect(Ident, "field type")?;
             let end = self.expect(Semicolon, "';'")?;
-            fields.push(
-                self.tree
-                    .push(name.through(end), NodeKind::Parameter { name, ty }),
-            );
+            fields.push(self.tree.push(
+                name.through(end),
+                NodeKind::Parameter {
+                    name,
+                    ty,
+                    borrowed: false,
+                },
+            ));
         }
         let end = self.bump().span;
         let fields = self.tree.list(fields);
@@ -206,10 +210,11 @@ impl Parser<'_> {
             loop {
                 let name = self.expect(Ident, "parameter name")?;
                 self.expect(Colon, "':'")?;
+                let borrowed = self.take(Amp).is_some();
                 let ty = self.expect(Ident, "parameter type")?;
                 params.push(
                     self.tree
-                        .push(name.through(ty), NodeKind::Parameter { name, ty }),
+                        .push(name.through(ty), NodeKind::Parameter { name, ty, borrowed }),
                 );
                 if self.take(Comma).is_none() {
                     break;
@@ -378,7 +383,7 @@ impl Parser<'_> {
                 };
                 (self.tree.push(start.span, kind), 1)
             }
-            Minus | Bang => {
+            Minus | Bang | Amp => {
                 self.bump();
                 let (rhs, height) = self.expression(10, depth + 1)?;
                 (

@@ -10,7 +10,7 @@ use crate::{
 };
 
 const MAGIC: &[u8] = b"DVM\0";
-const VERSION: u32 = 7;
+const VERSION: u32 = 8;
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 const ABSENT: u32 = u32::MAX;
 const OPERATORS: &[Kind] = &[
@@ -36,6 +36,7 @@ fn type_tag(ty: Type) -> u8 {
         Type::I64 => 3,
         Type::File => 4,
         Type::Buffer => 5,
+        Type::BufferRef => 6,
         _ => unreachable!("aggregate lowered to scalar registers"),
     }
 }
@@ -322,6 +323,7 @@ impl<'a> Reader<'a> {
             3 => Ok(Type::I64),
             4 if version >= 4 => Ok(Type::File),
             5 if version >= 6 => Ok(Type::Buffer),
+            6 if version >= 8 => Ok(Type::BufferRef),
             _ => Err("unknown bytecode type"),
         }
     }
@@ -469,7 +471,7 @@ mod tests {
         with_trailer.push(0);
         assert!(decode(&with_trailer).is_err());
         let mut bad_version = bytes;
-        bad_version[4] = 8;
+        bad_version[4] = 9;
         assert!(decode(&bad_version).is_err());
     }
 }

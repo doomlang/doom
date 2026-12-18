@@ -113,6 +113,7 @@ fn code(kind: Kind) -> u8 {
         Semicolon => b';',
         Comma => b',',
         Dot => b'.',
+        Amp => b'&',
         Plus => b'+',
         Minus => b'-',
         Star => b'*',

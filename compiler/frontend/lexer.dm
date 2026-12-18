@@ -20,7 +20,7 @@ function isPunctuation(byte: i32): bool {
         || byte == 91 || byte == 93 || byte == 58 || byte == 59
         || byte == 44 || byte == 46 || byte == 43 || byte == 45
         || byte == 42 || byte == 47 || byte == 37 || byte == 61
-        || byte == 33 || byte == 60 || byte == 62;
+        || byte == 33 || byte == 60 || byte == 62 || byte == 38;
 }
 
 function main(): i32 {

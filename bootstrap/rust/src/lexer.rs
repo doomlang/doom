@@ -48,6 +48,7 @@ pub enum Kind {
     LessEqual,
     Greater,
     GreaterEqual,
+    Amp,
     AndAnd,
     OrOr,
 }
@@ -202,7 +203,8 @@ pub fn lex(source: &Source) -> Result<Vec<Token>, Diagnostic> {
             (b'.', _) => Dot,
             (b'[', _) => OpenBracket,
             (b']', _) => CloseBracket,
-            (b'?' | b'&' | b'|' | b'^' | b'@', _) => {
+            (b'&', _) => Amp,
+            (b'?' | b'|' | b'^' | b'@', _) => {
                 return Err(Diagnostic::new(
                     source.span(start, cursor),
                     "unsupported syntax in the bootstrap subset",

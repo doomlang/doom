@@ -500,3 +500,44 @@ fn runtime_paths_are_forwarded_to_source_and_bytecode() {
     assert!(String::from_utf8_lossy(&missing.stderr).contains("argument index out of bounds"));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn readonly_buffer_arguments_can_be_reborrowed_but_cannot_escape() {
+    let dir = std::env::temp_dir().join(format!("doom-buffer-borrow-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let source = dir.join("main.dm");
+    let text = |body: &str| {
+        format!(
+            r#"
+        import {{ newBuffer, pushByte, byteAt }} from "std/bytes";
+        function first(view: &ByteBuffer): i32 {{ return byteAt(view, 0); }}
+        function second(view: &ByteBuffer): i32 {{ {body} }}
+        function main(): i32 {{
+            const buffer = newBuffer();
+            pushByte(buffer, 42);
+            const result = second(&buffer);
+            pushByte(buffer, 1);
+            return result;
+        }}
+    "#
+        )
+    };
+    std::fs::write(&source, text("return first(&view);")).unwrap();
+    assert_eq!(doom("run", &source).status.code(), Some(42));
+    for (body, expected) in [
+        ("pushByte(view, 0); return 0;", "cannot mutate"),
+        ("return first(view);", "require &"),
+        (
+            "const other = &view; return 0;",
+            "only allowed as call arguments",
+        ),
+    ] {
+        std::fs::write(&source, text(body)).unwrap();
+        let result = doom("check", &source);
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(expected),
+            "{result:?}"
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

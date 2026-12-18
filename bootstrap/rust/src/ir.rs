@@ -466,8 +466,16 @@ impl Lower<'_> {
                     .children(args)
                     .iter()
                     .flat_map(|&arg| {
-                        let start = self.value(arg);
-                        start..start + width(self.checked, self.checked.info[arg.0 as usize].ty)
+                        let info = self.checked.info[arg.0 as usize];
+                        let start = if info.ty == Type::BufferRef {
+                            let Resolution::Local(slot) = info.resolution else {
+                                unreachable!()
+                            };
+                            slot
+                        } else {
+                            self.value(arg)
+                        };
+                        start..start + width(self.checked, info.ty)
                     })
                     .collect();
                 Op::Call(dest, function, args)

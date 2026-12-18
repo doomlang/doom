@@ -87,7 +87,7 @@ pub fn object_bytes(
     if program
         .functions
         .iter()
-        .any(|f| f.registers.contains(&Type::Buffer))
+        .any(|f| f.registers.iter().any(|ty| ty.readable_buffer()))
     {
         return Err("std/bytes currently requires bytecode execution".into());
     }

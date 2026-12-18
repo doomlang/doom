@@ -51,6 +51,7 @@ pub enum NodeKind {
     Parameter {
         name: Span,
         ty: Span,
+        borrowed: bool,
     },
     Block(Range<u32>),
     Binding {
