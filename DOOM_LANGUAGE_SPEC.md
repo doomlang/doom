@@ -370,6 +370,10 @@ function main(): i32 {
 }
 ```
 
+The bootstrap implements this fixture in `examples/fibonacci.dm`.
+See [STATUS.md](STATUS.md) for verified functionality and accepted inputs, and
+[the integer ADR](docs/adr/0002-bootstrap-integers.md) for provisional details.
+
 Expected process exit code 55 (VM result 55). Later add a loop from 0 to 20 and C `printf(c"%lld\n", ...)` with a target-correct `long long` argument and variadic promotions; or use std println. Do not block initial milestone on variadics or strings.
 
 ### First implementation sprint (execute in order)

@@ -18,3 +18,9 @@ and traps on narrowing overflow. Signed arithmetic is checked in all builds,
 including signed minimum divided by minus one. Division truncates toward zero.
 Division or remainder by zero traps. These rules apply to the bootstrap subset
 pending ratification of the complete numeric and memory model.
+
+A cast supplies no literal context to its operand. For a wide literal, use a
+typed binding, return, or argument to establish i64 before converting it. Signed
+minimum remainder by minus one traps under the bootstrap checked-division rule.
+Parameters are read-only bindings. The outer function block shares the
+parameter scope, and nested blocks can shadow names.

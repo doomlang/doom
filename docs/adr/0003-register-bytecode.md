@@ -1,0 +1,48 @@
+# Register bytecode for the bootstrap
+
+Use the typed register IR as the decoded bytecode representation. A function
+contains a register type table, parameter prefix, instructions and source byte
+ranges. Instructions define explicit forward branches and returns. The verifier
+checks register bounds, operand types, call signatures, forward jump targets,
+definite initialization at joins, and termination of reachable paths. The
+bootstrap subset needs no back edges. Ownership MIR and SSA are deferred until
+their consumers arrive.
+
+Wire version 1 starts with the four bytes DVM followed by NUL, then the
+little-endian u32 version number. Next comes a u32 function count. Each function
+contains a u32 name length, UTF-8 identifier, u32 parameter count, u8 return
+type, u32 register count followed by the u8 register types, and u32 instruction
+count. Types 0 through 3 are void, bool, i32, and i64. Each instruction begins
+with a u32 source start and exclusive end byte offset, then a u8 opcode.
+
+Register indices, function indices, jump targets, and argument counts are u32.
+The all-ones index represents an absent register where explicitly allowed.
+Booleans are u8 values zero or one, and signed constants use little-endian
+two's-complement encoding. Operator tags are assigned in order to addition,
+subtraction or unary negation, multiplication, division, remainder, logical
+negation, equality, inequality, less-than, less-than-or-equal, greater-than,
+and greater-than-or-equal. All tags start at zero.
+
+| Opcode | Operands in wire order |
+|---|---|
+| 0 | Destination register, type tag, typed literal |
+| 1 | Destination register, source register |
+| 2 | Operator tag, destination register, source register |
+| 3 | Operator tag, destination register, left register, right register |
+| 4 | Destination register, source register |
+| 5 | Optional destination register, callee index, argument count, argument registers |
+| 6 | Branch polarity, test register, target instruction |
+| 7 | Target instruction |
+| 8 | Optional return register |
+
+Reject unknown versions, trailing data and malformed instructions. The bootstrap
+reader has a 32 MiB artifact limit. Verification bounds branch-state work at
+16 million register entries per function. Execution limits the call stack to
+256 frames, live frame storage to one million registers, and fuel to ten
+million units. Each executed instruction and each register allocated in a
+frame costs one fuel unit. Source is limited to 1 MiB and syntax nesting is
+bounded.
+
+Version 1 is provisional. The model stores single-file source offsets. A later
+source map can preserve file metadata without embedding host filesystem paths.
+No artifact compatibility promise has been adopted.
