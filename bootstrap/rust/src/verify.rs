@@ -237,6 +237,14 @@ pub fn verify(program: &Program) -> Result<(), String> {
                     consumed = Some(*file);
                     None
                 }
+                Op::CanonicalPath(dest, path) => {
+                    require(
+                        ty(*dest)? == Type::Buffer
+                            && !state[*dest as usize]
+                            && read(*path)?.readable_buffer(),
+                    )?;
+                    Some(*dest)
+                }
                 Op::Argument(dest, index) => {
                     require(
                         ty(*dest)? == Type::Buffer

@@ -1,3 +1,4 @@
+#define _XOPEN_SOURCE 700
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -144,4 +145,25 @@ int32_t doom_m5_truncate(struct doom_buffer *buffer, int32_t length) {
     buffer->length = (size_t)length;
     if (buffer->data) buffer->data[buffer->length] = 0;
     return 0;
+}
+
+struct doom_buffer *doom_m5_canonical(const struct doom_buffer *source) {
+    const char *path = doom_m5_path(source);
+    if (!path) return NULL;
+    unsigned char *resolved = (unsigned char *)realpath(path, NULL);
+    if (!resolved) return NULL;
+    size_t length = strlen((const char *)resolved);
+    if (length > 4096 || !valid_utf8(resolved, length)) {
+        free(resolved);
+        return NULL;
+    }
+    struct doom_buffer *buffer = doom_m5_new();
+    if (!buffer) {
+        free(resolved);
+        return NULL;
+    }
+    buffer->data = resolved;
+    buffer->length = length;
+    buffer->capacity = length;
+    return buffer;
 }

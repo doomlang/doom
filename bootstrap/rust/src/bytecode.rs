@@ -10,7 +10,7 @@ use crate::{
 };
 
 const MAGIC: &[u8] = b"DVM\0";
-const VERSION: u32 = 11;
+const VERSION: u32 = 12;
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 const ABSENT: u32 = u32::MAX;
 const OPERATORS: &[Kind] = &[
@@ -210,6 +210,11 @@ fn encode_op(bytes: &mut Vec<u8>, op: &Op) {
             bytes.push(24);
             word(bytes, buffer);
             word(bytes, length);
+        }
+        Op::CanonicalPath(dest, source) => {
+            bytes.push(25);
+            word(bytes, dest);
+            word(bytes, source);
         }
         Op::Return(value) => {
             bytes.push(8);
@@ -452,6 +457,7 @@ impl<'a> Reader<'a> {
             22 if version >= 10 => Op::ByteOrEof(self.word()?, self.word()?, self.word()?),
             23 if version >= 11 => Op::SetWord(self.word()?, self.word()?, self.word()?),
             24 if version >= 11 => Op::Truncate(self.word()?, self.word()?),
+            25 if version >= 12 => Op::CanonicalPath(self.word()?, self.word()?),
             _ => return Err("unknown bytecode opcode"),
         })
     }
@@ -499,7 +505,7 @@ mod tests {
         with_trailer.push(0);
         assert!(decode(&with_trailer).is_err());
         let mut bad_version = bytes;
-        bad_version[4] = 12;
+        bad_version[4] = 13;
         assert!(decode(&bad_version).is_err());
     }
 }

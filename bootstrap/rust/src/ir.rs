@@ -50,6 +50,7 @@ pub(crate) enum Op {
     DropOwner(Register),
     NewBuffer(Register),
     Argument(Register, Register),
+    CanonicalPath(Register, Register),
     RuntimePath {
         dest: Register,
         buffer: Register,
@@ -260,6 +261,7 @@ impl Lower<'_> {
                             write,
                         },
                         Resolution::NewBuffer => Op::NewBuffer(slot),
+                        Resolution::CanonicalPath(path) => Op::CanonicalPath(slot, path),
                         Resolution::Argument => {
                             let NodeKind::Call(_, args) = &tree.node(*init).kind else {
                                 unreachable!()

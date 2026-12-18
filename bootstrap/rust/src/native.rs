@@ -271,6 +271,7 @@ struct BufferRuntime {
     at: FuncId,
     len: FuncId,
     path: FuncId,
+    canonical: FuncId,
 }
 
 impl BufferRuntime {
@@ -301,6 +302,7 @@ impl BufferRuntime {
             at: symbol("doom_m5_at", &[ptr, int], Some(int))?,
             len: symbol("doom_m5_len", &[ptr], Some(int))?,
             path: symbol("doom_m5_path", &[ptr], Some(ptr))?,
+            canonical: symbol("doom_m5_canonical", &[ptr], Some(ptr))?,
         })
     }
 }
@@ -553,6 +555,12 @@ impl Lower<'_, '_> {
             }
             Op::NewBuffer(dest) => {
                 let buffer = self.runtime_call(self.buffers.unwrap().new, &[]);
+                self.builder.ins().trapz(buffer, IO_TRAP);
+                (dest, buffer)
+            }
+            Op::CanonicalPath(dest, source) => {
+                let source = self.builder.use_var(var(source));
+                let buffer = self.runtime_call(self.buffers.unwrap().canonical, &[source]);
                 self.builder.ins().trapz(buffer, IO_TRAP);
                 (dest, buffer)
             }

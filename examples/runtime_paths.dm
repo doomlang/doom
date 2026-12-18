@@ -1,8 +1,9 @@
 import { argBytes, pushByte } from "std/bytes";
-import { openRead, openWrite, readByte, writeByte } from "std/fs";
+import { canonicalPath, openRead, openWrite, readByte, writeByte } from "std/fs";
 
 function main(): i32 {
-    const sourcePath = argBytes(0);
+    const argument = argBytes(0);
+    const sourcePath = canonicalPath(argument);
     const targetPath = argBytes(1);
     pushByte(targetPath, 46);
     pushByte(targetPath, 111);

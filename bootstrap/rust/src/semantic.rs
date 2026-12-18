@@ -74,6 +74,7 @@ pub(crate) enum Resolution {
     MoveOwner(u32),
     NewBuffer,
     Argument,
+    CanonicalPath(u32),
     RuntimePath { buffer: u32, write: bool },
     PushByte(u32),
     PushWord(u32),
@@ -171,6 +172,7 @@ pub(crate) enum ImportTarget {
 
 #[derive(Clone, Copy)]
 enum Builtin {
+    CanonicalPath,
     OpenRead,
     OpenWrite,
     ReadByte,
@@ -189,6 +191,7 @@ enum Builtin {
 impl Builtin {
     fn named(module: &ImportTarget, name: &str) -> Option<Self> {
         match (module, name) {
+            (ImportTarget::Filesystem, "canonicalPath") => Some(Self::CanonicalPath),
             (ImportTarget::Filesystem, "openRead") => Some(Self::OpenRead),
             (ImportTarget::Filesystem, "openWrite") => Some(Self::OpenWrite),
             (ImportTarget::Filesystem, "readByte") => Some(Self::ReadByte),
@@ -898,6 +901,9 @@ impl Checker<'_> {
                 let slot = self.file(*owner)?;
                 self.expression(*value, Some(Type::I32))?;
                 Ok((Type::Void, Resolution::WriteFile(slot)))
+            }
+            (Builtin::CanonicalPath, [path]) => {
+                Ok((Type::Buffer, Resolution::CanonicalPath(self.buffer(*path)?)))
             }
             (Builtin::Argument, [index]) => {
                 self.expression(*index, Some(Type::I32))?;

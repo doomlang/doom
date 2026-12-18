@@ -151,6 +151,28 @@ pub fn run_with_args(program: &Program, args: &[OsString]) -> Result<i32, RunErr
                 let file = open_file(path, *write, instruction.span)?;
                 frame.files.insert(*dest, file);
             }
+            Op::CanonicalPath(dest, source) => {
+                let bytes = &frame.buffers[source];
+                let path = std::str::from_utf8(bytes)
+                    .ok()
+                    .filter(|path| {
+                        !path.is_empty() && path.len() <= 4096 && !path.as_bytes().contains(&0)
+                    })
+                    .ok_or_else(|| trap("file path must be 1 to 4096 UTF-8 bytes without NUL"))?;
+                let canonical = std::fs::canonicalize(path).map_err(|error| {
+                    RunError::Trap(Diagnostic::new(
+                        instruction.span,
+                        format!("cannot resolve '{path}': {error}"),
+                    ))
+                })?;
+                let bytes = canonical
+                    .to_str()
+                    .filter(|path| path.len() <= 4096)
+                    .ok_or_else(|| trap("resolved path must be UTF-8 and at most 4096 bytes"))?
+                    .as_bytes()
+                    .to_vec();
+                frame.buffers.insert(*dest, Rc::new(bytes));
+            }
             Op::Argument(dest, index) => {
                 let Value::I32(index) = frame.read(*index) else {
                     unreachable!()
