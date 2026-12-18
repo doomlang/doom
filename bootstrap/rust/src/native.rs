@@ -26,6 +26,13 @@ use crate::{
     verify::verify,
 };
 
+fn needs_buffers(program: &Program) -> bool {
+    program
+        .functions
+        .iter()
+        .any(|f| f.registers.iter().any(|ty| ty.readable_buffer()))
+}
+
 pub fn build(
     program: &Program,
     output: &Path,
@@ -54,6 +61,15 @@ pub fn build(
         let cc = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
         let mut command = Command::new(&cc);
         command.arg(source);
+        if needs_buffers(program) {
+            let runtime = directory.path().join("doom-bytes.c");
+            std::fs::write(&runtime, include_str!("../../../runtime/bytes.c"))
+                .map_err(|error| error.to_string())?;
+            command
+                .arg("-std=c11")
+                .arg(if optimized { "-O2" } else { "-O0" })
+                .arg(runtime);
+        }
         for library in libraries {
             command.arg(
                 library
@@ -84,12 +100,9 @@ pub fn object_bytes(
     optimized: bool,
 ) -> Result<Vec<u8>, String> {
     verify(program)?;
-    if program
-        .functions
-        .iter()
-        .any(|f| f.registers.iter().any(|ty| ty.readable_buffer()))
-    {
-        return Err("std/bytes currently requires bytecode execution".into());
+    let uses_buffers = needs_buffers(program);
+    if uses_buffers && !executable {
+        return Err("native byte buffers require executable linking with the DOOM runtime".into());
     }
     if !cfg!(any(
         all(target_os = "macos", target_arch = "aarch64"),
@@ -146,6 +159,19 @@ pub fn object_bytes(
         None
     };
 
+    let buffers = if uses_buffers {
+        if program
+            .functions
+            .iter()
+            .any(|function| function.abi != Abi::Doom && function.name.starts_with("doom_m5_"))
+        {
+            return Err("C symbol conflicts with the DOOM byte buffer runtime".into());
+        }
+        Some(BufferRuntime::declare(&mut module)?)
+    } else {
+        None
+    };
+
     let mut ids = Vec::new();
     for (index, function) in program.functions.iter().enumerate() {
         let mut signature = module.make_signature();
@@ -161,6 +187,9 @@ pub fn object_bytes(
                 .map(|&ty| AbiParam::new(cl_type(ty))),
         );
         let id = match function.abi {
+            Abi::Doom | Abi::CExport if uses_buffers && program.entry == Some(index as u32) => {
+                module.declare_anonymous_function(&signature)
+            }
             Abi::CImport => module.declare_function(&function.name, Linkage::Import, &signature),
             Abi::CExport => module.declare_function(&function.name, Linkage::Export, &signature),
             Abi::Doom if executable && program.entry == Some(index as u32) => {
@@ -196,6 +225,7 @@ pub fn object_bytes(
             builder,
             ids: &ids,
             filesystem: filesystem.as_ref(),
+            buffers: buffers.as_ref(),
             paths,
             vars: Vec::new(),
             blocks: vec![None; function.code.len()],
@@ -208,6 +238,13 @@ pub fn object_bytes(
             .map_err(|error| format!("{}: {error:?}", function.name))?;
         module.clear_context(&mut context);
     }
+    if let Some(buffers) = buffers {
+        define_buffer_entry(
+            &mut module,
+            buffers.set_args,
+            ids[program.entry.unwrap() as usize],
+        )?;
+    }
     module.finish().emit().map_err(|error| error.to_string())
 }
 
@@ -215,12 +252,87 @@ fn cl_type(ty: Type) -> cranelift_codegen::ir::Type {
     match ty {
         Type::Bool => types::I8,
         Type::I32 => types::I32,
-        Type::I64 | Type::File => types::I64,
+        Type::I64 | Type::File | Type::Buffer | Type::BufferRef => types::I64,
         _ => unreachable!(),
     }
 }
 
 const IO_TRAP: TrapCode = TrapCode::unwrap_user(1);
+
+struct BufferRuntime {
+    set_args: FuncId,
+    argument: FuncId,
+    new: FuncId,
+    drop: FuncId,
+    push: FuncId,
+    at: FuncId,
+    len: FuncId,
+    path: FuncId,
+}
+
+impl BufferRuntime {
+    fn declare(module: &mut ObjectModule) -> Result<Self, String> {
+        let ptr = types::I64;
+        let int = types::I32;
+        let mut symbol = |name,
+                          params: &[cranelift_codegen::ir::Type],
+                          result: Option<cranelift_codegen::ir::Type>| {
+            let mut signature = module.make_signature();
+            signature
+                .params
+                .extend(params.iter().copied().map(AbiParam::new));
+            signature.returns.extend(result.map(AbiParam::new));
+            module
+                .declare_function(name, Linkage::Import, &signature)
+                .map_err(|error| error.to_string())
+        };
+        Ok(Self {
+            set_args: symbol("doom_m5_set_args", &[int, ptr], None)?,
+            argument: symbol("doom_m5_arg", &[int], Some(ptr))?,
+            new: symbol("doom_m5_new", &[], Some(ptr))?,
+            drop: symbol("doom_m5_drop", &[ptr], None)?,
+            push: symbol("doom_m5_push", &[ptr, int], Some(int))?,
+            at: symbol("doom_m5_at", &[ptr, int], Some(int))?,
+            len: symbol("doom_m5_len", &[ptr], Some(int))?,
+            path: symbol("doom_m5_path", &[ptr], Some(ptr))?,
+        })
+    }
+}
+
+fn define_buffer_entry(
+    module: &mut ObjectModule,
+    set_args: FuncId,
+    entry: FuncId,
+) -> Result<(), String> {
+    let mut ctx = module.make_context();
+    ctx.func
+        .signature
+        .params
+        .extend([AbiParam::new(types::I32), AbiParam::new(types::I64)]);
+    ctx.func.signature.returns.push(AbiParam::new(types::I32));
+    let main = module
+        .declare_function("main", Linkage::Export, &ctx.func.signature)
+        .map_err(|error| error.to_string())?;
+    ctx.func.name = UserFuncName::user(0, main.as_u32());
+    let set_args = module.declare_func_in_func(set_args, &mut ctx.func);
+    let entry = module.declare_func_in_func(entry, &mut ctx.func);
+    let mut frontend = FunctionBuilderContext::new();
+    let mut builder = FunctionBuilder::new(&mut ctx.func, &mut frontend);
+    let block = builder.create_block();
+    builder.append_block_params_for_function_params(block);
+    builder.switch_to_block(block);
+    let argc = builder.block_params(block)[0];
+    let argv = builder.block_params(block)[1];
+    builder.ins().call(set_args, &[argc, argv]);
+    let call = builder.ins().call(entry, &[]);
+    let status = builder.inst_results(call)[0];
+    builder.ins().return_(&[status]);
+    builder.seal_all_blocks();
+    builder.finalize();
+    module
+        .define_function(main, &mut ctx)
+        .map_err(|error| format!("{error:?}"))
+}
 
 struct FileRuntime {
     open: FuncId,
@@ -283,6 +395,7 @@ struct Lower<'a, 'b> {
     builder: FunctionBuilder<'b>,
     ids: &'a [FuncId],
     filesystem: Option<&'a FileRuntime>,
+    buffers: Option<&'a BufferRuntime>,
     paths: HashMap<usize, DataId>,
     vars: Vec<Variable>,
     blocks: Vec<Option<Block>>,
@@ -432,21 +545,52 @@ impl Lower<'_, '_> {
                     .load(types::I32, MemFlags::new(), address, 0);
                 (dest, value)
             }
-            Op::Argument(..)
-            | Op::RuntimePath { .. }
-            | Op::NewBuffer(_)
-            | Op::PushByte(..)
-            | Op::BufferByte(..)
-            | Op::BufferLen(..) => {
-                unreachable!("checked backend support")
+            Op::NewBuffer(dest) => {
+                let buffer = self.runtime_call(self.buffers.unwrap().new, &[]);
+                self.builder.ins().trapz(buffer, IO_TRAP);
+                (dest, buffer)
+            }
+            Op::Argument(dest, index) => {
+                let index = self.builder.use_var(var(index));
+                let buffer = self.runtime_call(self.buffers.unwrap().argument, &[index]);
+                self.builder.ins().trapz(buffer, IO_TRAP);
+                (dest, buffer)
+            }
+            Op::PushByte(buffer, src) => {
+                let buffer = self.builder.use_var(var(buffer));
+                let byte = self.builder.use_var(var(src));
+                let status = self.runtime_call(self.buffers.unwrap().push, &[buffer, byte]);
+                self.builder.ins().trapnz(status, IO_TRAP);
+                return false;
+            }
+            Op::BufferByte(dest, buffer, index) => {
+                let buffer = self.builder.use_var(var(buffer));
+                let index = self.builder.use_var(var(index));
+                let byte = self.runtime_call(self.buffers.unwrap().at, &[buffer, index]);
+                let invalid = self.builder.ins().icmp_imm(IntCC::SignedLessThan, byte, 0);
+                self.builder.ins().trapnz(invalid, IO_TRAP);
+                (dest, byte)
+            }
+            Op::BufferLen(dest, buffer) => {
+                let buffer = self.builder.use_var(var(buffer));
+                (
+                    dest,
+                    self.runtime_call(self.buffers.unwrap().len, &[buffer]),
+                )
+            }
+            Op::RuntimePath {
+                dest,
+                buffer,
+                write,
+            } => {
+                let buffer = self.builder.use_var(var(buffer));
+                let path = self.runtime_call(self.buffers.unwrap().path, &[buffer]);
+                self.builder.ins().trapz(path, IO_TRAP);
+                (dest, self.open_file(path, write))
             }
             Op::OpenFile { dest, write, .. } => {
-                let fs = self.filesystem.unwrap();
                 let path = self.data_address(self.paths[&pc]);
-                let mode = self.data_address(if write { fs.write_mode } else { fs.read_mode });
-                let file = self.runtime_call(fs.open, &[path, mode]);
-                self.builder.ins().trapz(file, IO_TRAP);
-                (dest, file)
+                (dest, self.open_file(path, write))
             }
             Op::MoveOwner(dest, source) => (dest, self.builder.use_var(var(source))),
             Op::ReadFile(dest, source) => {
@@ -474,11 +618,14 @@ impl Lower<'_, '_> {
                 self.builder.ins().trapnz(error, IO_TRAP);
                 return false;
             }
-            Op::DropOwner(file) => {
-                let close = self.filesystem.unwrap().close;
-                let file = self.builder.use_var(var(file));
-                let result = self.runtime_call(close, &[file]);
-                self.builder.ins().trapnz(result, IO_TRAP);
+            Op::DropOwner(owner) => {
+                let value = self.builder.use_var(var(owner));
+                if self.function.registers[owner as usize] == Type::Buffer {
+                    self.emit_call(self.buffers.unwrap().drop, &[value]);
+                } else {
+                    let result = self.runtime_call(self.filesystem.unwrap().close, &[value]);
+                    self.builder.ins().trapnz(result, IO_TRAP);
+                }
                 return false;
             }
             Op::Call(dest, index, ref args) => {
@@ -538,12 +685,24 @@ impl Lower<'_, '_> {
         self.builder.ins().global_value(types::I64, address)
     }
 
-    fn runtime_call(&mut self, function: FuncId, args: &[Value]) -> Value {
+    fn emit_call(&mut self, function: FuncId, args: &[Value]) -> cranelift_codegen::ir::Inst {
         let function = self
             .module
             .declare_func_in_func(function, self.builder.func);
-        let call = self.builder.ins().call(function, args);
+        self.builder.ins().call(function, args)
+    }
+
+    fn runtime_call(&mut self, function: FuncId, args: &[Value]) -> Value {
+        let call = self.emit_call(function, args);
         self.builder.inst_results(call)[0]
+    }
+
+    fn open_file(&mut self, path: Value, write: bool) -> Value {
+        let fs = self.filesystem.unwrap();
+        let mode = self.data_address(if write { fs.write_mode } else { fs.read_mode });
+        let file = self.runtime_call(fs.open, &[path, mode]);
+        self.builder.ins().trapz(file, IO_TRAP);
+        file
     }
 
     fn checked_arithmetic(&mut self, op: Kind, a: Value, b: Value) -> Value {

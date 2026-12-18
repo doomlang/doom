@@ -19,6 +19,27 @@ fn doom_parser_and_rust_parser_agree_on_bootstrap_grammar() {
         .unwrap();
     assert!(emit.status.success(), "{emit:?}");
 
+    let native = if cfg!(all(
+        feature = "native",
+        any(
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(target_os = "linux", target_arch = "x86_64"),
+        )
+    )) {
+        let path = directory.join("parser");
+        let build = Command::new(cli)
+            .arg("build")
+            .arg(&compiler)
+            .arg("-o")
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(build.status.success(), "{build:?}");
+        Some(path)
+    } else {
+        None
+    };
+
     let inputs = [
         include_str!("../../../examples/fibonacci.dm"),
         include_str!("../../../examples/structs.dm"),
@@ -65,6 +86,16 @@ function f(): i32 { return 0; }",
             "case {index}: {result:?}"
         );
         let offset = i32::from_le_bytes(std::fs::read(report).unwrap().try_into().unwrap());
+        if let Some(native) = &native {
+            let native_report = directory.join(format!("native-{index}"));
+            let native = Command::new(native)
+                .arg(&source_path)
+                .arg(&native_report)
+                .output()
+                .unwrap();
+            assert_eq!(native.status.code(), result.status.code(), "{native:?}");
+            assert_eq!(std::fs::read(native_report).unwrap(), offset.to_le_bytes());
+        }
         match expected {
             Ok(_) => assert_eq!(offset, input.len() as i32, "case {index}"),
             Err(errors) => assert_eq!(offset, -(errors[0].span.start as i32) - 1, "case {index}"),
