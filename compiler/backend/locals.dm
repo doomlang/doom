@@ -1,4 +1,4 @@
-import { byteAt, byteLength, newBuffer, pushByte, pushI32LE } from "std/bytes";
+import { byteAt, byteLength, newBuffer, pushByte, pushI32LE, setI32LE, truncateBytes } from "std/bytes";
 import { SyntaxNode, readNode, readWord } from "../frontend/arena.dm";
 import { Token, nextToken } from "../frontend/tokens.dm";
 import { integer, literal, scalarType } from "../semantic/types.dm";
@@ -70,6 +70,24 @@ function load(code: &mut ByteBuffer, registers: &mut ByteBuffer, node: SyntaxNod
     else if (type == 2) { pushI32LE(code, value as i32); }
     else { word(&mut code, value); }
     return dest;
+}
+
+function branch(code: &mut ByteBuffer, node: SyntaxNode, test: i32, when: bool): i32 {
+    span(&mut code, node.start, node.end);
+    pushByte(code, 6);
+    if (when) { pushByte(code, 1); } else { pushByte(code, 0); }
+    pushI32LE(code, test);
+    const patch = byteLength(code);
+    pushI32LE(code, 0);
+    return patch;
+}
+
+function jump(code: &mut ByteBuffer, node: SyntaxNode, target: i32): i32 {
+    span(&mut code, node.start, node.end);
+    pushByte(code, 7);
+    const patch = byteLength(code);
+    pushI32LE(code, target);
+    return patch;
 }
 
 function operator(kind: i32): i32 {
@@ -229,6 +247,21 @@ function expression(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBuffe
         appendBytes(&arguments, &mut code);
         return emitted(dest, signature.result, current + 1);
     }
+    if (node.kind == 532 || node.kind == 533) {
+        const leftIndex = previous(&arena, index - 1);
+        const left = expression(&source, &arena, &symbols, &functions, &signatures, &mut code, &mut registers,
+            leftIndex, count, 1, depth + 1);
+        if (left.value < 0 || left.type != 1) { return invalid(); }
+        const dest = allocate(&mut registers, 1);
+        copy(&mut code, node, dest, left.value);
+        const skip = branch(&mut code, node, left.value, node.kind == 533);
+        const right = expression(&source, &arena, &symbols, &functions, &signatures, &mut code, &mut registers,
+            index - 1, left.instructions + 2, 1, depth + 1);
+        if (right.value < 0 || right.type != 1) { return invalid(); }
+        copy(&mut code, node, dest, right.value);
+        setI32LE(code, skip, right.instructions + 1);
+        return emitted(dest, 1, right.instructions + 1);
+    }
     const op = operator(node.kind);
     if (node.kind != 461 && op < 0) { return invalid(); }
     const leftIndex = previous(&arena, index - 1);
@@ -274,11 +307,112 @@ function appendBytes(input: &ByteBuffer, output: &mut ByteBuffer): void {
     }
 }
 
+struct Flow {
+    instructions: i32;
+    fallsThrough: bool;
+}
+
+function flow(instructions: i32, fallsThrough: bool): Flow {
+    return Flow { instructions: instructions, fallsThrough: fallsThrough };
+}
+
+function block(source: &ByteBuffer, arena: &ByteBuffer, functions: &ByteBuffer, signatures: &ByteBuffer,
+               symbols: &mut ByteBuffer, code: &mut ByteBuffer, registers: &mut ByteBuffer,
+               index: i32, count: i32, result: i32, floor: i32, depth: i32): Flow {
+    const saved = byteLength(symbols);
+    const statements = newBuffer();
+    reverseChildren(&arena, index, &mut statements);
+    let remaining = byteLength(statements) / 4;
+    let state = flow(count, true);
+    while (remaining > 0 && state.fallsThrough) {
+        remaining = remaining - 1;
+        state = statement(&source, &arena, &functions, &signatures, &mut symbols, &mut code, &mut registers,
+            readWord(&statements, remaining * 4), state.instructions, result, floor, depth);
+        if (state.instructions < 0) { return state; }
+    }
+    truncateBytes(symbols, saved);
+    return state;
+}
+
+function statement(source: &ByteBuffer, arena: &ByteBuffer, functions: &ByteBuffer, signatures: &ByteBuffer,
+                   symbols: &mut ByteBuffer, code: &mut ByteBuffer, registers: &mut ByteBuffer,
+                   index: i32, count: i32, result: i32, floor: i32, depth: i32): Flow {
+    if (depth >= 48) { return flow(-1, false); }
+    const node = readNode(&arena, index);
+    if (node.kind == 302) {
+        return block(&source, &arena, &functions, &signatures, &mut symbols, &mut code, &mut registers,
+            index, count, result, byteLength(symbols), depth + 1);
+    }
+    if (node.kind == 203 || node.kind == 204) {
+        const keyword = nextToken(&source, node.start);
+        const name = nextToken(&source, keyword.end);
+        if (binding(&source, &symbols, name) >= floor) { return flow(-1, false); }
+        let expected = -1;
+        if (node.children == 2) {
+            const type = readNode(&arena, previous(&arena, index - 1));
+            expected = scalarType(&source, type.start, type.end);
+            if (expected <= 0) { return flow(-1, false); }
+        }
+        const value = expression(&source, &arena, &symbols, &functions, &signatures, &mut code, &mut registers,
+            index - 1, count, expected, 0);
+        if (value.value < 0 || (expected >= 0 && value.type != expected)) { return flow(-1, false); }
+        const local = allocate(&mut registers, value.type);
+        copy(&mut code, node, local, value.value);
+        addBinding(&mut symbols, name, local, value.type, node.kind == 203);
+        return flow(value.instructions + 1, true);
+    }
+    if (node.kind == 303 || node.kind == 202) {
+        let value = emitted(-2, 0, count);
+        if (node.children == 1) {
+            let expected = -1;
+            if (node.kind == 202) { expected = result; }
+            value = expression(&source, &arena, &symbols, &functions, &signatures, &mut code, &mut registers,
+                index - 1, count, expected, 0);
+            if (value.value == -1) { return flow(-1, false); }
+        }
+        if (node.kind == 303) { return flow(value.instructions, true); }
+        if (value.type != result || (result == 0 && node.children != 0)) { return flow(-1, false); }
+        span(&mut code, node.start, node.end);
+        pushByte(code, 8);
+        if (value.value == -2) { pushI32LE(code, -1); } else { pushI32LE(code, value.value); }
+        return flow(value.instructions + 1, false);
+    }
+    if (node.kind == 205 || node.kind == 207) {
+        let yes = index - 1;
+        if (node.children == 3) { yes = previous(&arena, yes); }
+        const condition = expression(&source, &arena, &symbols, &functions, &signatures, &mut code, &mut registers,
+            previous(&arena, yes), count, 1, 0);
+        if (condition.value < 0 || condition.type != 1) { return flow(-1, false); }
+        const otherwise = branch(&mut code, node, condition.value, false);
+        const passed = statement(&source, &arena, &functions, &signatures, &mut symbols, &mut code, &mut registers,
+            yes, condition.instructions + 1, result, floor, depth + 1);
+        if (passed.instructions < 0) { return passed; }
+        let next = passed.instructions;
+        if (node.kind == 207 && passed.fallsThrough) {
+            jump(&mut code, node, count);
+            next = next + 1;
+        }
+        if (node.children != 3) {
+            setI32LE(code, otherwise, next);
+            return flow(next, true);
+        }
+        let finish = -1;
+        if (passed.fallsThrough) {
+            finish = jump(&mut code, node, 0);
+            next = next + 1;
+        }
+        setI32LE(code, otherwise, next);
+        const alternate = statement(&source, &arena, &functions, &signatures, &mut symbols, &mut code, &mut registers,
+            index - 1, next, result, floor, depth + 1);
+        if (alternate.instructions < 0) { return alternate; }
+        if (finish >= 0) { setI32LE(code, finish, alternate.instructions); }
+        return flow(alternate.instructions, passed.fallsThrough || alternate.fallsThrough);
+    }
+    return flow(-1, false);
+}
+
 function encodeFunction(source: &ByteBuffer, arena: &ByteBuffer, functions: &ByteBuffer,
                         signatures: &ByteBuffer, definition: FunctionSymbol, artifact: &mut ByteBuffer): bool {
-    const statements = newBuffer();
-    reverseChildren(&arena, definition.node - 1, &mut statements);
-    let remaining = byteLength(statements) / 4;
     const symbols = newBuffer();
     const registers = newBuffer();
     const parameters = newBuffer();
@@ -293,50 +427,11 @@ function encodeFunction(source: &ByteBuffer, arena: &ByteBuffer, functions: &Byt
         parameter = parameter + 1;
     }
     const code = newBuffer();
-    let instructions = 0;
-    let returned = false;
-    while (remaining > 0) {
-        remaining = remaining - 1;
-        const index = readWord(&statements, remaining * 4);
-        const node = readNode(&arena, index);
-        if (node.kind == 203 || node.kind == 204) {
-            const keyword = nextToken(&source, node.start);
-            const name = nextToken(&source, keyword.end);
-            if (binding(&source, &symbols, name) >= 0) { return false; }
-            let expected = -1;
-            if (node.children == 2) {
-                const type = readNode(&arena, previous(&arena, index - 1));
-                expected = scalarType(&source, type.start, type.end);
-                if (expected <= 0) { return false; }
-            }
-            const value = expression(&source, &arena, &symbols, &functions, &signatures, &mut code, &mut registers,
-                index - 1, instructions, expected, 0);
-            if (value.value < 0 || (expected >= 0 && value.type != expected)) { return false; }
-            const local = allocate(&mut registers, value.type);
-            copy(&mut code, node, local, value.value);
-            addBinding(&mut symbols, name, local, value.type, node.kind == 203);
-            instructions = value.instructions + 1;
-        } else if (node.kind == 303 || node.kind == 202) {
-            let value = emitted(-2, 0, instructions);
-            if (node.children == 1) {
-                value = expression(&source, &arena, &symbols, &functions, &signatures, &mut code, &mut registers,
-                    index - 1, instructions, definition.result, 0);
-                if (value.value == -1) { return false; }
-            }
-            instructions = value.instructions;
-            if (node.kind == 202) {
-                if (value.type != definition.result || remaining != 0 || (definition.result == 0 && node.children != 0)) { return false; }
-                span(&mut code, node.start, node.end);
-                pushByte(code, 8);
-                if (value.value == -2) { pushI32LE(code, -1); } else { pushI32LE(code, value.value); }
-                instructions = instructions + 1;
-                returned = true;
-            }
-        } else {
-            return false;
-        }
-    }
-    if (!returned) {
+    const lowered = block(&source, &arena, &functions, &signatures, &mut symbols, &mut code, &mut registers,
+        definition.node - 1, 0, definition.result, 0, 0);
+    if (lowered.instructions < 0) { return false; }
+    let instructions = lowered.instructions;
+    if (lowered.fallsThrough) {
         if (definition.result != 0) { return false; }
         const body = readNode(&arena, definition.node - 1);
         span(&mut code, body.start, body.end);
@@ -365,8 +460,11 @@ export function encodeLocals(source: &ByteBuffer, arena: &ByteBuffer, artifact: 
     const signatures = newBuffer();
     const entry = collectFunctions(&source, &arena, &mut functions, &mut signatures);
     if (entry < 0) { return false; }
-    if (byteLength(functions) == 24 && readNode(&arena, functionAt(&functions, 0).node - 1).children < 2) {
-        return false;
+    if (byteLength(functions) == 24) {
+        const body = functionAt(&functions, 0).node - 1;
+        if (readNode(&arena, body).children == 1 && readNode(&arena, body - 1).kind == 202) {
+            return false;
+        }
     }
     pushByte(artifact, 68);
     pushByte(artifact, 86);

@@ -295,6 +295,12 @@ fn doom_written_compiler_emits_executable_bytecode_for_scalar_programs() {
     }
     for (index, (text, status)) in [
         ("function main(): i32 { return combine(4, 2); } function combine(a: i32, b: i32): i32 { return a * 10 + b; }", 0),
+        ("function main(): i32 { return fib(9) + 8; } function fib(n: i64): i32 { if (n <= 1) { return n as i32; } return fib(n - 1) + fib(n - 2); }", 0),
+        ("function main(): i32 { let n = 0; while (n < 42) { n = n + 1; } return n; }", 0),
+        ("function main(): i32 { let n = 40; { let n = 1; n = 99; } if (false && (1 / 0 == 0)) { return 0; } else if (true || (1 / 0 == 0)) { return n + 2; } else { return 0; } }", 0),
+        ("function main(): i32 { if (1) { return 42; } return 0; }", 3),
+        ("function main(): i32 { if (true) { return 42; } }", 3),
+        ("function main(): i32 { { let private = 42; } return private; }", 3),
         ("function helper(x: i32): i32 { return x; } function main(): i32 { return helper(42); }", 0),
         ("function noop(): void {} function wide(x: i64): i64 { return x + 1; } function main(): i32 { noop(); return (wide(4294967337) - 4294967296) as i32; }", 0),
         ("function flag(x: i64): bool { return x > 1; } function main(): i32 { const ok: bool = !flag(0); flag(9) == ok; return 42; }", 0),
