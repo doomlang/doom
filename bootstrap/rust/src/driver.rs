@@ -197,7 +197,9 @@ fn emit_llvm_ir(tool: &str, file: &Path, options: &[OsString]) -> Result<i32, St
     #[cfg(feature = "native")]
     {
         let checked = check(&mut Sources::default(), file)?;
-        let listing = crate::llvm::optimized_ir(&ir::lower(&checked))?;
+        let mut program = ir::lower(&checked);
+        crate::ssa::optimize(&mut program)?;
+        let listing = crate::llvm::optimized_ir(&program)?;
         match options {
             [] => print_output(listing.trim_end())?,
             [flag, out] if flag == "-o" => {
@@ -272,7 +274,10 @@ fn build(tool: &str, path: &Path, mut options: &[OsString]) -> Result<i32, Strin
     }
     let output = output.unwrap_or_else(|| path.with_extension(if object { "o" } else { "" }));
     let mut sources = Sources::default();
-    let program = ir::lower(&check(&mut sources, path)?);
+    let mut program = ir::lower(&check(&mut sources, path)?);
+    if optimized {
+        crate::ssa::optimize(&mut program)?;
+    }
     let llvm = backend.unwrap_or(optimized);
     if lto && (!llvm || object) {
         return Err("error: --lto requires LLVM executable linking".into());

@@ -552,6 +552,53 @@ impl Lower<'_> {
     }
 }
 
+pub(crate) fn unary(op: Kind, value: Value) -> Result<Value, &'static str> {
+    match (op, value) {
+        (Bang, Value::Bool(value)) => Ok(Value::Bool(!value)),
+        (Minus, Value::I32(value)) => value
+            .checked_neg()
+            .map(Value::I32)
+            .ok_or("integer arithmetic overflow"),
+        (Minus, Value::I64(value)) => value
+            .checked_neg()
+            .map(Value::I64)
+            .ok_or("integer arithmetic overflow"),
+        _ => unreachable!(),
+    }
+}
+
+pub(crate) fn binary(op: Kind, lhs: Value, rhs: Value) -> Result<Value, &'static str> {
+    macro_rules! integer {
+        ($lhs:ident, $rhs:ident, $variant:ident) => {
+            match op {
+                Less => Ok(Value::Bool($lhs < $rhs)),
+                LessEqual => Ok(Value::Bool($lhs <= $rhs)),
+                Greater => Ok(Value::Bool($lhs > $rhs)),
+                GreaterEqual => Ok(Value::Bool($lhs >= $rhs)),
+                Slash | Percent if $rhs == 0 => Err("division by zero"),
+                _ => match op {
+                    Plus => $lhs.checked_add($rhs),
+                    Minus => $lhs.checked_sub($rhs),
+                    Star => $lhs.checked_mul($rhs),
+                    Slash => $lhs.checked_div($rhs),
+                    Percent => $lhs.checked_rem($rhs),
+                    _ => unreachable!(),
+                }
+                .map(Value::$variant)
+                .ok_or("integer arithmetic overflow"),
+            }
+        };
+    }
+
+    match (op, lhs, rhs) {
+        (EqualEqual, lhs, rhs) => Ok(Value::Bool(lhs == rhs)),
+        (BangEqual, lhs, rhs) => Ok(Value::Bool(lhs != rhs)),
+        (_, Value::I32(lhs), Value::I32(rhs)) => integer!(lhs, rhs, I32),
+        (_, Value::I64(lhs), Value::I64(rhs)) => integer!(lhs, rhs, I64),
+        _ => unreachable!(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

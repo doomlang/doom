@@ -13,6 +13,7 @@ pub mod parser;
 pub mod project;
 pub mod semantic;
 pub mod source;
+mod ssa;
 pub mod syntax;
 pub mod verify;
 pub mod vm;
