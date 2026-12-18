@@ -2,5 +2,6 @@
 
 pub mod lexer;
 pub mod parser;
+pub mod semantic;
 pub mod source;
 pub mod syntax;
