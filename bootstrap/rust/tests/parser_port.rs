@@ -293,5 +293,24 @@ fn doom_written_compiler_emits_executable_bytecode_for_scalar_programs() {
         assert_eq!(emit.status.code(), Some(status), "{emit:?}");
         assert!(!artifact.exists());
     }
+    for (index, (text, status)) in [
+        ("function main(): i32 { return combine(4, 2); } function combine(a: i32, b: i32): i32 { return a * 10 + b; }", 0),
+        ("function helper(x: i32): i32 { return x; } function main(): i32 { return helper(42); }", 0),
+        ("function main(): i32 { return helper(); } function helper(x: i32): i32 { return x; }", 3),
+        ("function main(): i32 { const helper = 0; return helper(); } function helper(): i32 { return 42; }", 3),
+        ("function main(): i32 { return 42; } function main(): i32 { return 0; }", 3),
+    ].into_iter().enumerate() {
+        let artifact = directory.join(format!("functions-{index}.dvm"));
+        std::fs::write(&source, text).unwrap();
+        let emit = Command::new(cli).arg("run").arg(&compiler_artifact)
+            .arg("--").arg(&source).arg(&artifact).output().unwrap();
+        assert_eq!(emit.status.code(), Some(status), "{text}: {emit:?}");
+        if status == 0 {
+            let program = bytecode::decode(&std::fs::read(artifact).unwrap()).unwrap();
+            assert_eq!(vm::run(&program).unwrap(), 42);
+        } else {
+            assert!(!artifact.exists());
+        }
+    }
     std::fs::remove_dir_all(directory).unwrap();
 }
