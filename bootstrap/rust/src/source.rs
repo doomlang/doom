@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 const MAX_SOURCE_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FileId(u32);
+pub struct FileId(pub(crate) u32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Span {
