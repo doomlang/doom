@@ -10,7 +10,7 @@ use crate::{
 };
 
 const MAGIC: &[u8] = b"DVM\0";
-const VERSION: u32 = 6;
+const VERSION: u32 = 7;
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 const ABSENT: u32 = u32::MAX;
 const OPERATORS: &[Kind] = &[
@@ -170,6 +170,20 @@ fn encode_op(bytes: &mut Vec<u8>, op: &Op) {
         }
         Op::BufferLen(dest, buffer) => {
             bytes.push(18);
+            word(bytes, dest);
+            word(bytes, buffer);
+        }
+        Op::Argument(dest, index) => {
+            bytes.push(19);
+            word(bytes, dest);
+            word(bytes, index);
+        }
+        Op::RuntimePath {
+            dest,
+            buffer,
+            write,
+        } => {
+            bytes.extend([20, u8::from(write)]);
             word(bytes, dest);
             word(bytes, buffer);
         }
@@ -399,6 +413,15 @@ impl<'a> Reader<'a> {
             16 if version >= 6 => Op::PushByte(self.word()?, self.word()?),
             17 if version >= 6 => Op::BufferByte(self.word()?, self.word()?, self.word()?),
             18 if version >= 6 => Op::BufferLen(self.word()?, self.word()?),
+            19 if version >= 7 => Op::Argument(self.word()?, self.word()?),
+            20 if version >= 7 => {
+                let write = self.boolean()?;
+                Op::RuntimePath {
+                    dest: self.word()?,
+                    buffer: self.word()?,
+                    write,
+                }
+            }
             _ => return Err("unknown bytecode opcode"),
         })
     }
@@ -446,7 +469,7 @@ mod tests {
         with_trailer.push(0);
         assert!(decode(&with_trailer).is_err());
         let mut bad_version = bytes;
-        bad_version[4] = 7;
+        bad_version[4] = 8;
         assert!(decode(&bad_version).is_err());
     }
 }

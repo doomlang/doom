@@ -1,5 +1,6 @@
 use std::{
     collections::HashMap,
+    ffi::OsString,
     fs::{File, OpenOptions},
     io::{Read, Write},
 };
@@ -54,6 +55,10 @@ impl Frame {
 }
 
 pub fn run(program: &Program) -> Result<i32, RunError> {
+    run_with_args(program, &[])
+}
+
+pub fn run_with_args(program: &Program, args: &[OsString]) -> Result<i32, RunError> {
     verify_portable(program).map_err(RunError::InvalidProgram)?;
     let main = program
         .entry
@@ -125,18 +130,42 @@ pub fn run(program: &Program) -> Result<i32, RunError> {
                 frame.write(*dest, frame.read(*base + offset));
             }
             Op::OpenFile { dest, path, write } => {
-                let opened = if *write {
-                    OpenOptions::new().write(true).create_new(true).open(path)
-                } else {
-                    File::open(path)
-                };
-                let file = opened.map_err(|error| {
-                    RunError::Trap(Diagnostic::new(
-                        instruction.span,
-                        format!("cannot open '{path}': {error}"),
-                    ))
-                })?;
+                let file = open_file(path, *write, instruction.span)?;
                 frame.files.insert(*dest, file);
+            }
+            Op::RuntimePath {
+                dest,
+                buffer,
+                write,
+            } => {
+                let bytes = &frame.buffers[buffer];
+                let path = std::str::from_utf8(bytes)
+                    .ok()
+                    .filter(|path| {
+                        !path.is_empty() && path.len() <= 4096 && !path.as_bytes().contains(&0)
+                    })
+                    .ok_or_else(|| trap("file path must be 1 to 4096 UTF-8 bytes without NUL"))?;
+                let file = open_file(path, *write, instruction.span)?;
+                frame.files.insert(*dest, file);
+            }
+            Op::Argument(dest, index) => {
+                let Value::I32(index) = frame.read(*index) else {
+                    unreachable!()
+                };
+                let bytes = usize::try_from(index)
+                    .ok()
+                    .and_then(|index| args.get(index))
+                    .ok_or_else(|| trap("program argument index out of bounds"))?
+                    .to_str()
+                    .ok_or_else(|| trap("program argument is not UTF-8"))?
+                    .as_bytes();
+                if bytes.len() > MAX_BUFFER {
+                    return Err(trap("byte buffer size limit exceeded"));
+                }
+                fuel = fuel
+                    .checked_sub(bytes.len())
+                    .ok_or_else(|| trap("VM instruction budget exceeded"))?;
+                frame.buffers.insert(*dest, bytes.to_vec());
             }
             Op::MoveOwner(dest, source) => {
                 if let Some(file) = frame.files.remove(source) {
@@ -264,6 +293,20 @@ pub fn run(program: &Program) -> Result<i32, RunError> {
             }
         }
     }
+}
+
+fn open_file(path: &str, write: bool, span: crate::source::Span) -> Result<File, RunError> {
+    let opened = if write {
+        OpenOptions::new().write(true).create_new(true).open(path)
+    } else {
+        File::open(path)
+    };
+    opened.map_err(|error| {
+        RunError::Trap(Diagnostic::new(
+            span,
+            format!("cannot open '{path}': {error}"),
+        ))
+    })
 }
 
 fn unary(op: Kind, value: Value) -> Result<Value, &'static str> {

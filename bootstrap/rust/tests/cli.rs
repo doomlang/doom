@@ -460,3 +460,43 @@ fn growable_buffers_move_and_check_indices() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn runtime_paths_are_forwarded_to_source_and_bytecode() {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/runtime_paths.dm");
+    let dir = std::env::temp_dir().join(format!("doom-runtime-paths-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let artifact = dir.join("program.dvm");
+    let input = dir.join("input data");
+    let expected = [0, 42, 255];
+    std::fs::write(&input, expected).unwrap();
+    let cli = env!("CARGO_BIN_EXE_doom");
+    let emitted = Command::new(cli)
+        .args(["emit", "--kind", "bytecode"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&artifact)
+        .output()
+        .unwrap();
+    assert!(emitted.status.success(), "{emitted:?}");
+    for (program, name) in [(&source, "first"), (&artifact, "second")] {
+        let run = Command::new(cli)
+            .current_dir(&dir)
+            .arg("run")
+            .arg(program)
+            .arg("--")
+            .arg(&input)
+            .arg(name)
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{run:?}");
+        assert_eq!(
+            std::fs::read(dir.join(format!("{name}.o"))).unwrap(),
+            expected
+        );
+    }
+    let missing = doom("run", &artifact);
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("argument index out of bounds"));
+    std::fs::remove_dir_all(dir).unwrap();
+}

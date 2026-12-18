@@ -217,6 +217,22 @@ pub fn verify(program: &Program) -> Result<(), String> {
                     consumed = Some(*file);
                     None
                 }
+                Op::Argument(dest, index) => {
+                    require(
+                        ty(*dest)? == Type::Buffer
+                            && !state[*dest as usize]
+                            && read(*index)? == Type::I32,
+                    )?;
+                    Some(*dest)
+                }
+                Op::RuntimePath { dest, buffer, .. } => {
+                    require(
+                        ty(*dest)? == Type::File
+                            && !state[*dest as usize]
+                            && read(*buffer)? == Type::Buffer,
+                    )?;
+                    Some(*dest)
+                }
                 Op::NewBuffer(dest) => {
                     require(ty(*dest)? == Type::Buffer && !state[*dest as usize])?;
                     Some(*dest)

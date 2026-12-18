@@ -58,6 +58,8 @@ pub(crate) enum Resolution {
     WriteFile(u32),
     MoveOwner(u32),
     NewBuffer,
+    Argument,
+    RuntimePath { buffer: u32, write: bool },
     PushByte(u32),
     BufferByte(u32),
     BufferLen(u32),
@@ -155,6 +157,7 @@ enum Builtin {
     ReadByte,
     WriteByte,
     NewBuffer,
+    Argument,
     PushByte,
     BufferByte,
     BufferLen,
@@ -167,6 +170,7 @@ impl Builtin {
             (ImportTarget::Filesystem, "openWrite") => Some(Self::OpenWrite),
             (ImportTarget::Filesystem, "readByte") => Some(Self::ReadByte),
             (ImportTarget::Filesystem, "writeByte") => Some(Self::WriteByte),
+            (ImportTarget::Bytes, "argBytes") => Some(Self::Argument),
             (ImportTarget::Bytes, "newBuffer") => Some(Self::NewBuffer),
             (ImportTarget::Bytes, "pushByte") => Some(Self::PushByte),
             (ImportTarget::Bytes, "byteAt") => Some(Self::BufferByte),
@@ -815,7 +819,13 @@ impl Checker<'_> {
             (Builtin::OpenRead | Builtin::OpenWrite, [path]) => {
                 let node = self.tree.node(*path);
                 if !matches!(node.kind, NodeKind::StringLiteral) {
-                    return Err(self.error(*path, "opening a file requires a string literal path"));
+                    return Ok((
+                        Type::File,
+                        Resolution::RuntimePath {
+                            buffer: self.buffer(*path)?,
+                            write: matches!(builtin, Builtin::OpenWrite),
+                        },
+                    ));
                 }
                 let quoted = self.source.slice(node.span).unwrap();
                 let path = &quoted[1..quoted.len() - 1];
@@ -842,6 +852,10 @@ impl Checker<'_> {
                 let slot = self.file(*owner)?;
                 self.expression(*value, Some(Type::I32))?;
                 Ok((Type::Void, Resolution::WriteFile(slot)))
+            }
+            (Builtin::Argument, [index]) => {
+                self.expression(*index, Some(Type::I32))?;
+                Ok((Type::Buffer, Resolution::Argument))
             }
             (Builtin::NewBuffer, []) => Ok((Type::Buffer, Resolution::NewBuffer)),
             (Builtin::PushByte | Builtin::BufferByte, [owner, operand]) => {

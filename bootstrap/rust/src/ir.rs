@@ -49,6 +49,12 @@ pub(crate) enum Op {
     WriteFile(Register, Register),
     DropOwner(Register),
     NewBuffer(Register),
+    Argument(Register, Register),
+    RuntimePath {
+        dest: Register,
+        buffer: Register,
+        write: bool,
+    },
     PushByte(Register, Register),
     BufferByte(Register, Register, Register),
     BufferLen(Register, Register),
@@ -250,6 +256,17 @@ impl Lower<'_> {
                             write,
                         },
                         Resolution::NewBuffer => Op::NewBuffer(slot),
+                        Resolution::Argument => {
+                            let NodeKind::Call(_, args) = &tree.node(*init).kind else {
+                                unreachable!()
+                            };
+                            Op::Argument(slot, self.value(tree.children(args)[0]))
+                        }
+                        Resolution::RuntimePath { buffer, write } => Op::RuntimePath {
+                            dest: slot,
+                            buffer,
+                            write,
+                        },
                         Resolution::MoveOwner(source) => Op::MoveOwner(slot, source),
                         _ => unreachable!(),
                     };

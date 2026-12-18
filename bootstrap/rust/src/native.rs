@@ -432,7 +432,12 @@ impl Lower<'_, '_> {
                     .load(types::I32, MemFlags::new(), address, 0);
                 (dest, value)
             }
-            Op::NewBuffer(_) | Op::PushByte(..) | Op::BufferByte(..) | Op::BufferLen(..) => {
+            Op::Argument(..)
+            | Op::RuntimePath { .. }
+            | Op::NewBuffer(_)
+            | Op::PushByte(..)
+            | Op::BufferByte(..)
+            | Op::BufferLen(..) => {
                 unreachable!("checked backend support")
             }
             Op::OpenFile { dest, write, .. } => {

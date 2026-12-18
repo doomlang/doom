@@ -16,7 +16,11 @@ use crate::{
 
 const COMMANDS: &[(&str, &str, &str)] = &[
     ("check", "FILE.dm", "Check a source project"),
-    ("run", "FILE.dm|FILE.dvm", "Execute with the DOOM VM"),
+    (
+        "run",
+        "FILE.dm|FILE.dvm [-- ARG...]",
+        "Execute with the DOOM VM",
+    ),
     (
         "build",
         "FILE.dm [-o OUTPUT] [--object] [--release] [--link FILE]...",
@@ -82,7 +86,10 @@ fn dispatch(tool: &str, args: &[OsString]) -> Result<i32, String> {
             check(&mut sources, path)?;
             Ok(0)
         }
-        [command, file] if command == "run" => run_path(Path::new(file)),
+        [command, file] if command == "run" => run_path(Path::new(file), &[]),
+        [command, file, separator, args @ ..] if command == "run" && separator == "--" => {
+            run_path(Path::new(file), args)
+        }
         #[cfg(feature = "native")]
         [command, file, options @ ..] if command == "build" => {
             build(tool, Path::new(file), options)
@@ -231,7 +238,7 @@ fn check(sources: &mut Sources, path: &Path) -> Result<semantic::Checked, String
     project::check_path(sources, path).map_err(|error| error.render(sources))
 }
 
-fn run_path(path: &Path) -> Result<i32, String> {
+fn run_path(path: &Path, args: &[OsString]) -> Result<i32, String> {
     if path.extension().is_some_and(|ext| ext == "dvm") {
         let mut bytes = Vec::new();
         File::open(path)
@@ -241,16 +248,21 @@ fn run_path(path: &Path) -> Result<i32, String> {
             })
             .map_err(|error| path_error(path, error))?;
         let program = bytecode::decode(&bytes).map_err(|error| path_error(path, error))?;
-        run(&program, path, None)
+        run(&program, path, None, args)
     } else {
         let mut sources = Sources::default();
         let program = ir::lower(&check(&mut sources, path)?);
-        run(&program, path, Some(&sources))
+        run(&program, path, Some(&sources), args)
     }
 }
 
-fn run(program: &Program, path: &Path, sources: Option<&Sources>) -> Result<i32, String> {
-    vm::run(program).map_err(|error| match error {
+fn run(
+    program: &Program,
+    path: &Path,
+    sources: Option<&Sources>,
+    args: &[OsString],
+) -> Result<i32, String> {
+    vm::run_with_args(program, args).map_err(|error| match error {
         RunError::InvalidProgram(message) => path_error(path, message),
         RunError::Trap(diagnostic) => match sources {
             Some(sources) => sources.render(&diagnostic),
