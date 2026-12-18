@@ -9,6 +9,8 @@ pub enum Kind {
     StringLiteral,
     Extern,
     Export,
+    Import,
+    From,
     Unsafe,
     Function,
     Let,
@@ -98,9 +100,12 @@ pub fn lex(source: &Source) -> Result<Vec<Token>, Diagnostic> {
                     "export" => Export,
                     "extern" => Extern,
                     "unsafe" => Unsafe,
-                    "import" | "from" | "struct" | "enum" | "interface" | "implements"
-                    | "extends" | "while" | "for" | "of" | "break" | "continue" | "match"
-                    | "null" | "comptime" => Reserved,
+                    "import" => Import,
+                    "from" => From,
+                    "struct" | "enum" | "interface" | "implements" | "extends" | "while"
+                    | "for" | "of" | "break" | "continue" | "match" | "null" | "comptime" => {
+                        Reserved
+                    }
                     _ => Ident,
                 }
             }

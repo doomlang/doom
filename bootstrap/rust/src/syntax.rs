@@ -27,6 +27,7 @@ pub enum NodeKind {
         body: Option<NodeId>,
         abi: Abi,
         is_unsafe: bool,
+        exported: bool,
     },
     Parameter {
         name: Span,
@@ -55,11 +56,18 @@ pub enum NodeKind {
     Call(NodeId, Range<u32>),
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct ImportDecl {
+    pub names: Vec<Span>,
+    pub path: Span,
+}
+
 #[derive(Debug, Default)]
 pub struct Tree {
     pub(crate) nodes: Vec<Node>,
     pub(crate) children: Vec<NodeId>,
     pub(crate) functions: Vec<NodeId>,
+    pub(crate) imports: Vec<ImportDecl>,
 }
 
 impl Tree {
@@ -76,7 +84,7 @@ impl Tree {
     }
 
     pub(crate) fn push(&mut self, span: Span, kind: NodeKind) -> NodeId {
-        // The source cap bounds the number of tokens and nodes below u32::MAX.
+        // The project source cap bounds the number of tokens and nodes below u32::MAX.
         let id = NodeId(self.nodes.len() as u32);
         self.nodes.push(Node { span, kind });
         id

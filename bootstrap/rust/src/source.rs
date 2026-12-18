@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 const MAX_SOURCE_BYTES: usize = 1024 * 1024;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FileId(pub(crate) u32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +35,17 @@ pub struct Source {
 pub struct Sources(Vec<Source>);
 
 impl Sources {
+    pub fn get(&self, id: FileId) -> Option<&Source> {
+        self.0.get(id.0 as usize)
+    }
+
+    pub fn render(&self, diagnostic: &Diagnostic) -> String {
+        self.get(diagnostic.span.file).map_or_else(
+            || format!("error: {}", diagnostic.message),
+            |source| source.render(diagnostic),
+        )
+    }
+
     pub fn load(&mut self, path: &Path) -> io::Result<&Source> {
         let mut bytes = Vec::new();
         File::open(path)?

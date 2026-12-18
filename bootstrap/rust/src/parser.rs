@@ -1,18 +1,24 @@
 use crate::{
     lexer::{Kind, Kind::*, Token, lex},
     source::{Diagnostic, Source, Span},
-    syntax::{Abi, NodeId, NodeKind, Tree},
+    syntax::{Abi, ImportDecl, NodeId, NodeKind, Tree},
 };
 
 const MAX_DEPTH: u16 = 128;
 
 pub fn parse(source: &Source) -> Result<Tree, Vec<Diagnostic>> {
+    let mut tree = Tree::default();
+    parse_into(source, &mut tree)?;
+    Ok(tree)
+}
+
+pub(crate) fn parse_into(source: &Source, tree: &mut Tree) -> Result<(), Vec<Diagnostic>> {
     let tokens = lex(source).map_err(|error| vec![error])?;
     let mut parser = Parser {
         source,
         tokens,
         cursor: 0,
-        tree: Tree::default(),
+        tree,
     };
     let mut errors = Vec::new();
     while parser.current().kind != Eof {
@@ -29,7 +35,7 @@ pub fn parse(source: &Source) -> Result<Tree, Vec<Diagnostic>> {
                 }
                 while !matches!(
                     parser.current().kind,
-                    Export | Extern | Unsafe | Function | Eof
+                    Import | Export | Extern | Unsafe | Function | Eof
                 ) {
                     parser.bump();
                 }
@@ -37,7 +43,7 @@ pub fn parse(source: &Source) -> Result<Tree, Vec<Diagnostic>> {
         }
     }
     if errors.is_empty() {
-        Ok(parser.tree)
+        Ok(())
     } else {
         Err(errors)
     }
@@ -47,7 +53,7 @@ struct Parser<'s> {
     source: &'s Source,
     tokens: Vec<Token>,
     cursor: usize,
-    tree: Tree,
+    tree: &'s mut Tree,
 }
 
 type ResultNode = Result<NodeId, Diagnostic>;
@@ -91,6 +97,9 @@ impl Parser<'_> {
     }
 
     fn declaration(&mut self) -> Result<(), Diagnostic> {
+        if self.take(Import).is_some() {
+            return self.import();
+        }
         let start = self.current().span;
         let exported = self.take(Export).is_some();
         let extern_c = self.take(Extern).is_some();
@@ -102,7 +111,7 @@ impl Parser<'_> {
             if !exported {
                 self.expect(OpenBrace, "'{'")?;
                 while self.current().kind != CloseBrace {
-                    let function = self.function(self.current().span, Abi::CImport, true)?;
+                    let function = self.function(self.current().span, Abi::CImport, true, false)?;
                     self.tree.functions.push(function);
                 }
                 self.bump();
@@ -111,15 +120,26 @@ impl Parser<'_> {
         }
         let is_unsafe = self.take(Unsafe).is_some();
         let abi = if extern_c { Abi::CExport } else { Abi::Doom };
-        if exported && abi == Abi::Doom {
-            return Err(self.error("'export' currently requires 'extern \"C\"'"));
-        }
-        let function = self.function(start, abi, is_unsafe)?;
+        let function = self.function(start, abi, is_unsafe, exported)?;
         self.tree.functions.push(function);
         Ok(())
     }
 
-    fn function(&mut self, start: Span, abi: Abi, is_unsafe: bool) -> ResultNode {
+    fn import(&mut self) -> Result<(), Diagnostic> {
+        self.expect(OpenBrace, "'{'")?;
+        let mut names = vec![self.expect(Ident, "imported function name")?];
+        while self.take(Comma).is_some() {
+            names.push(self.expect(Ident, "imported function name")?);
+        }
+        self.expect(CloseBrace, "'}'")?;
+        self.expect(From, "'from'")?;
+        let path = self.expect(StringLiteral, "quoted module path")?;
+        self.expect(Semicolon, "';'")?;
+        self.tree.imports.push(ImportDecl { names, path });
+        Ok(())
+    }
+
+    fn function(&mut self, start: Span, abi: Abi, is_unsafe: bool, exported: bool) -> ResultNode {
         self.expect(Function, "'function'")?;
         let name = self.expect(Ident, "function name")?;
         self.expect(OpenParen, "'('")?;
@@ -157,6 +177,7 @@ impl Parser<'_> {
                 body,
                 abi,
                 is_unsafe,
+                exported,
             },
         ))
     }

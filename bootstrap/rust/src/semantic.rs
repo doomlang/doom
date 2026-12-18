@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use crate::{
     lexer::Kind::{self, *},
     parser::parse,
-    source::{Diagnostic, Source, Span},
+    source::{Diagnostic, FileId, Source, Span},
     syntax::{Abi, NodeId, NodeKind, Tree},
 };
 
@@ -67,12 +67,31 @@ pub struct Checked {
 
 pub fn check(source: &Source) -> Result<Checked, Vec<Diagnostic>> {
     let tree = parse(source)?;
-    analyze(source, tree).map_err(|error| vec![error])
+    if let Some(import) = tree.imports.first() {
+        return Err(vec![Diagnostic::new(
+            import.path,
+            "file imports require project checking",
+        )]);
+    }
+    analyze(source.id, |_| source, tree, &[]).map_err(|error| vec![error])
 }
 
-fn analyze(source: &Source, tree: Tree) -> Result<Checked, Diagnostic> {
-    let mut names = HashMap::new();
-    let mut functions = Vec::new();
+pub(crate) struct LinkedImport {
+    pub from: FileId,
+    pub target: FileId,
+    pub names: Vec<Span>,
+}
+
+pub(crate) fn analyze<'s>(
+    root: FileId,
+    source_for: impl Fn(FileId) -> &'s Source,
+    tree: Tree,
+    imports: &[LinkedImport],
+) -> Result<Checked, Diagnostic> {
+    let mut names = HashMap::<FileId, HashMap<&str, u32>>::new();
+    let mut exports = HashMap::new();
+    let mut c_symbols = HashMap::<&str, (usize, bool)>::new();
+    let mut functions: Vec<Function> = Vec::new();
     for &id in tree.functions() {
         let NodeKind::Function {
             name,
@@ -81,12 +100,20 @@ fn analyze(source: &Source, tree: Tree) -> Result<Checked, Diagnostic> {
             body,
             abi,
             is_unsafe,
+            exported,
         } = &tree.node(id).kind
         else {
             unreachable!()
         };
+        let source = source_for(name.file);
         let spelling = source.slice(*name).unwrap();
-        if names.insert(spelling, functions.len() as u32).is_some() {
+        let index = functions.len();
+        if names
+            .entry(name.file)
+            .or_default()
+            .insert(spelling, index as u32)
+            .is_some()
+        {
             return Err(Diagnostic::new(
                 *name,
                 format!("duplicate function '{spelling}'"),
@@ -99,19 +126,63 @@ fn analyze(source: &Source, tree: Tree) -> Result<Checked, Diagnostic> {
                 let NodeKind::Parameter { ty, .. } = tree.node(id).kind else {
                     unreachable!()
                 };
-                let ty_kind = value_type(source, ty)?;
-                check_abi_type(*abi, ty_kind, ty)
+                check_abi_type(*abi, value_type(source, ty)?, ty)
             })
             .collect::<Result<Vec<_>, _>>()?;
+        let result = check_abi_type(*abi, read_type(source, *result)?, *result)?;
+        if *abi != Abi::Doom {
+            if spelling == "main" && (*abi == Abi::CImport || name.file != root) {
+                return Err(Diagnostic::new(
+                    *name,
+                    "C symbol 'main' is reserved for the root entry point",
+                ));
+            }
+            let definition = *abi == Abi::CExport;
+            let (first, defined) = c_symbols.entry(spelling).or_insert((index, false));
+            if (*defined && definition)
+                || (*first != index
+                    && (functions[*first].params != params || functions[*first].result != result))
+            {
+                return Err(Diagnostic::new(
+                    *name,
+                    format!("conflicting C symbol '{spelling}'"),
+                ));
+            }
+            *defined |= definition;
+        }
+        if *exported {
+            exports.insert((name.file, spelling), index as u32);
+        }
         functions.push(Function {
             body: *body,
             abi: *abi,
             is_unsafe: *is_unsafe,
             name: spelling.into(),
             params,
-            result: check_abi_type(*abi, read_type(source, *result)?, *result)?,
+            result,
             locals: Vec::new(),
         });
+    }
+
+    let entry = names
+        .get(&root)
+        .and_then(|scope| scope.get("main"))
+        .copied();
+    for import in imports {
+        let source = source_for(import.from);
+        let scope = names.entry(import.from).or_default();
+        for &name in &import.names {
+            let spelling = source.slice(name).unwrap();
+            let index = exports.get(&(import.target, spelling)).ok_or_else(|| {
+                Diagnostic::new(name, format!("module does not export '{spelling}'"))
+            })?;
+            if scope.insert(spelling, *index).is_some() {
+                return Err(Diagnostic::new(
+                    name,
+                    format!("duplicate module binding '{spelling}'"),
+                ));
+            }
+        }
     }
 
     let mut info = vec![
@@ -125,12 +196,14 @@ fn analyze(source: &Source, tree: Tree) -> Result<Checked, Diagnostic> {
         let NodeKind::Function { params, body, .. } = &tree.node(id).kind else {
             unreachable!()
         };
+        let file = tree.node(id).span.file;
+        let source = source_for(file);
         let function = &functions[index];
         let mut checker = Checker {
             source,
             tree: &tree,
             info: &mut info,
-            names: &names,
+            names: &names[&file],
             functions: &functions,
             scopes: vec![HashMap::new()],
             locals: Vec::new(),
@@ -154,10 +227,6 @@ fn analyze(source: &Source, tree: Tree) -> Result<Checked, Diagnostic> {
         }
         functions[index].locals = checker.locals;
     }
-    let entry = names
-        .get("main")
-        .copied()
-        .filter(|&index| functions[index as usize].abi != Abi::CImport);
     Ok(Checked {
         tree,
         info,

@@ -8,8 +8,8 @@ use std::{
 use crate::{
     bytecode,
     ir::{self, Program},
-    semantic,
-    source::{Source, Sources},
+    project, semantic,
+    source::Sources,
     verify,
     vm::{self, RunError},
 };
@@ -35,7 +35,7 @@ fn dispatch(args: &[OsString]) -> Result<i32, String> {
         [command, file] if command == "check" => {
             let path = Path::new(file);
             let mut sources = Sources::default();
-            check(load(&mut sources, path)?)?;
+            check(&mut sources, path)?;
             Ok(0)
         }
         [command, file] if command == "run" => run_path(Path::new(file)),
@@ -47,8 +47,7 @@ fn dispatch(args: &[OsString]) -> Result<i32, String> {
         }
         [command, flag, kind, file, options @ ..] if command == "emit" && flag == "--kind" => {
             let mut sources = Sources::default();
-            let source = load(&mut sources, Path::new(file))?;
-            let program = ir::lower(&check(source)?);
+            let program = ir::lower(&check(&mut sources, Path::new(file))?);
             match options {
                 [] if kind == "ir" || kind == "bytecode" => {
                     if kind == "bytecode" {
@@ -104,26 +103,14 @@ fn build(path: &Path, mut options: &[OsString]) -> Result<i32, String> {
     }
     let output = output.unwrap_or_else(|| path.with_extension(if object { "o" } else { "" }));
     let mut sources = Sources::default();
-    let source = load(&mut sources, path)?;
-    let program = ir::lower(&check(source)?);
+    let program = ir::lower(&check(&mut sources, path)?);
     crate::native::build(&program, &output, object, optimized, &libraries)
         .map_err(|error| path_error(&output, error))?;
     Ok(0)
 }
 
-fn check(source: &Source) -> Result<semantic::Checked, String> {
-    semantic::check(source).map_err(|errors| {
-        errors
-            .iter()
-            .map(|error| source.render(error))
-            .collect::<Vec<_>>()
-            .join("\n")
-    })
-}
-
-fn load<'a>(sources: &'a mut Sources, path: &Path) -> Result<&'a Source, String> {
-    require_extension(path, "dm")?;
-    sources.load(path).map_err(|error| path_error(path, error))
+fn check(sources: &mut Sources, path: &Path) -> Result<semantic::Checked, String> {
+    project::check_path(sources, path).map_err(|error| error.render(sources))
 }
 
 fn run_path(path: &Path) -> Result<i32, String> {
@@ -139,19 +126,20 @@ fn run_path(path: &Path) -> Result<i32, String> {
         run(&program, path, None)
     } else {
         let mut sources = Sources::default();
-        let source = load(&mut sources, path)?;
-        run(&ir::lower(&check(source)?), path, Some(source))
+        let program = ir::lower(&check(&mut sources, path)?);
+        run(&program, path, Some(&sources))
     }
 }
 
-fn run(program: &Program, path: &Path, source: Option<&Source>) -> Result<i32, String> {
+fn run(program: &Program, path: &Path, sources: Option<&Sources>) -> Result<i32, String> {
     vm::run(program).map_err(|error| match error {
         RunError::InvalidProgram(message) => path_error(path, message),
-        RunError::Trap(diagnostic) => match source {
-            Some(source) => source.render(&diagnostic),
+        RunError::Trap(diagnostic) => match sources {
+            Some(sources) => sources.render(&diagnostic),
             None => format!(
-                "{}: source byte {}: error: {}",
+                "{}: source file {} byte {}: error: {}",
                 path.display(),
+                diagnostic.span.file.0,
                 diagnostic.span.start,
                 diagnostic.message
             ),

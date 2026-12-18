@@ -7,6 +7,7 @@ pub mod lexer;
 #[cfg(feature = "native")]
 pub mod native;
 pub mod parser;
+pub mod project;
 pub mod semantic;
 pub mod source;
 pub mod syntax;

@@ -133,3 +133,87 @@ fn foreign_calls_are_native_only_and_require_unsafe() {
     assert_eq!(result.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&result.stderr).contains("requires native compilation"));
 }
+
+#[test]
+fn modules_have_scoped_exports_across_source_and_bytecode() {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/modules/main.dm");
+    let directory = std::env::temp_dir().join(format!("doom-modules-{}", std::process::id()));
+    std::fs::create_dir(&directory).unwrap();
+    let artifact = directory.join("modules.dvm");
+    assert!(doom("check", &source).status.success());
+    assert_eq!(doom("run", &source).status.code(), Some(42));
+    let emitted = Command::new(env!("CARGO_BIN_EXE_doom"))
+        .args(["emit", "--kind", "bytecode"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&artifact)
+        .output()
+        .unwrap();
+    assert!(emitted.status.success(), "{emitted:?}");
+    assert_eq!(doom("run", &artifact).status.code(), Some(42));
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn modules_report_loading_visibility_cycles_and_dependency_errors() {
+    let directory = std::env::temp_dir().join(format!("doom-module-errors-{}", std::process::id()));
+    std::fs::create_dir(&directory).unwrap();
+    let main = directory.join("main.dm");
+    let helper = directory.join("helper.dm");
+
+    for (root, dependency, expected) in [
+        (
+            r#"import { f } from "./missing.dm";"#,
+            "",
+            "main.dm:1:19: error: cannot import",
+        ),
+        (
+            r#"import { f } from "./helper.dm";"#,
+            "function f(): i32 { return 1; }",
+            "module does not export 'f'",
+        ),
+        (
+            r#"import { f } from "./helper.dm"; function f(): void {}"#,
+            "export function f(): void {}",
+            "duplicate module binding 'f'",
+        ),
+        (
+            r#"import { f } from "./helper.dm";"#,
+            r#"import { f } from "./main.dm";"#,
+            "cyclic module import",
+        ),
+        (
+            r#"import { f } from "./helper.dm";"#,
+            "export function f(): i32 { return true; }",
+            "helper.dm:1:35: error: expected i32, found bool",
+        ),
+        (
+            r#"import { f } from "std/io";"#,
+            "",
+            "expected a relative module path",
+        ),
+    ] {
+        std::fs::write(&main, root).unwrap();
+        std::fs::write(&helper, dependency).unwrap();
+        let result = doom("check", &main);
+        assert_eq!(result.status.code(), Some(1));
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(expected),
+            "{result:?}"
+        );
+    }
+
+    std::fs::write(
+        &main,
+        r#"import { f } from "./helper.dm"; function main(): i32 { return f(); }"#,
+    )
+    .unwrap();
+    std::fs::write(&helper, "export function f(): i32 { return 1 / 0; }").unwrap();
+    let result = doom("run", &main);
+    assert_eq!(result.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("helper.dm:1:35: error: division by zero")
+    );
+
+    std::fs::remove_dir_all(directory).unwrap();
+}
