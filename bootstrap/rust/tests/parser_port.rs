@@ -383,5 +383,22 @@ fn doom_compiler_resolves_named_exports_and_deduplicates_modules() {
         assert_eq!(result.status.code(), Some(3), "{text}: {result:?}");
         assert!(!artifact.exists());
     }
+    for name in ["structs.dm", "struct_modules/main.dm"] {
+        let example = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples")
+            .join(name);
+        let result = Command::new(cli)
+            .arg("run")
+            .arg(&compiler)
+            .arg("--")
+            .arg(example)
+            .arg(&artifact)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{name}: {result:?}");
+        let program = bytecode::decode(&std::fs::read(&artifact).unwrap()).unwrap();
+        assert_eq!(vm::run(&program).unwrap(), 42);
+        std::fs::remove_file(&artifact).unwrap();
+    }
     std::fs::remove_dir_all(directory).unwrap();
 }

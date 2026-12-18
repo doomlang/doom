@@ -29,3 +29,14 @@ export function readNode(arena: &ByteBuffer, index: i32): SyntaxNode {
         children: readWord(&arena, offset + 12),
     };
 }
+
+export function previous(arena: &ByteBuffer, last: i32): i32 {
+    let count = 1;
+    let index = last;
+    while (count > 0) {
+        const node = readNode(&arena, index);
+        count = count - 1 + node.children;
+        index = index - 1;
+    }
+    return index;
+}
