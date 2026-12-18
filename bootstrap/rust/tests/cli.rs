@@ -614,3 +614,21 @@ fn vm_fuel_override_is_explicit_and_bounded() {
     assert_eq!(run("1000").status.code(), Some(42));
     assert_eq!(run("0").status.code(), Some(1));
 }
+
+#[test]
+fn simd_round_trips_through_portable_bytecode() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let source = root.join("examples/simd.dm");
+    let output = std::env::temp_dir().join(format!("doom-simd-{}.dvm", std::process::id()));
+    let compiled = Command::new(env!("CARGO_BIN_EXE_doom"))
+        .args(["emit", "--kind", "bytecode"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(compiled.status.success(), "{compiled:?}");
+    let result = doom("run", &output);
+    std::fs::remove_file(output).unwrap();
+    assert_eq!(result.status.code(), Some(42), "{result:?}");
+}

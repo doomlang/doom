@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::{
+    ir::SimdOp,
     lexer::Kind::{self, *},
     parser::parse,
     source::{Diagnostic, FileId, Source, Span},
@@ -10,6 +11,7 @@ use crate::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Type {
     I32,
+    I32x4,
     I64,
     Bool,
     Void,
@@ -26,6 +28,7 @@ impl std::fmt::Display for Type {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
             Self::I32 => "i32",
+            Self::I32x4 => "i32x4",
             Self::I64 => "i64",
             Self::Bool => "bool",
             Self::Void => "void",
@@ -85,6 +88,9 @@ pub(crate) enum Resolution {
     ByteOrEof(u32),
     BufferByte(u32),
     BufferLen(u32),
+    SimdMake,
+    SimdLane,
+    SimdBinary(SimdOp),
     Index { base: u32, length: u32 },
 }
 
@@ -171,6 +177,7 @@ pub(crate) enum ImportTarget {
     Filesystem,
     Bytes,
     Io,
+    Simd,
 }
 
 #[derive(Clone, Copy)]
@@ -191,11 +198,20 @@ enum Builtin {
     ByteOrEof,
     BufferByte,
     BufferLen,
+    SimdMake,
+    SimdLane,
+    SimdBinary(SimdOp),
 }
 
 impl Builtin {
     fn named(module: &ImportTarget, name: &str) -> Option<Self> {
         match (module, name) {
+            (ImportTarget::Simd, "i32x4") => Some(Self::SimdMake),
+            (ImportTarget::Simd, "lane") => Some(Self::SimdLane),
+            (ImportTarget::Simd, "addWrap") => Some(Self::SimdBinary(SimdOp::Add)),
+            (ImportTarget::Simd, "bitAnd") => Some(Self::SimdBinary(SimdOp::And)),
+            (ImportTarget::Simd, "bitOr") => Some(Self::SimdBinary(SimdOp::Or)),
+            (ImportTarget::Simd, "bitXor") => Some(Self::SimdBinary(SimdOp::Xor)),
             (ImportTarget::Filesystem, "canonicalPath") => Some(Self::CanonicalPath),
             (ImportTarget::Filesystem, "openRead") => Some(Self::OpenRead),
             (ImportTarget::Filesystem, "openWrite") => Some(Self::OpenWrite),
@@ -307,8 +323,10 @@ pub(crate) fn analyze<'s>(
                     format!("duplicate struct field '{field_name}'"),
                 ));
             }
-            let field_type = value_type(source, ty)
-                .map_err(|_| Diagnostic::new(ty, "struct field must be i32, i64, or bool"))?;
+            let field_type = read_type(source, ty)
+                .ok()
+                .filter(|field| matches!(field, Type::I32 | Type::I64 | Type::Bool))
+                .ok_or_else(|| Diagnostic::new(ty, "struct field must be i32, i64, or bool"))?;
             layout.push((field_name.into(), field_type));
         }
         if *exported {
@@ -534,7 +552,10 @@ pub(crate) fn analyze<'s>(
                         return Err(missing());
                     }
                 }
-                ImportTarget::Filesystem | ImportTarget::Bytes | ImportTarget::Io => {
+                ImportTarget::Filesystem
+                | ImportTarget::Bytes
+                | ImportTarget::Io
+                | ImportTarget::Simd => {
                     let builtin = Builtin::named(&import.target, spelling).ok_or_else(missing)?;
                     std.insert(spelling, builtin);
                 }
@@ -621,6 +642,7 @@ fn read_type(source: &Source, span: Span) -> Result<Type, Diagnostic> {
     match source.slice(span).unwrap() {
         "i32" | "c_int" => Ok(Type::I32),
         "i64" => Ok(Type::I64),
+        "i32x4" => Ok(Type::I32x4),
         "bool" => Ok(Type::Bool),
         "void" => Ok(Type::Void),
         name => Err(Diagnostic::new(
@@ -688,6 +710,8 @@ impl Checker<'_, '_> {
                     .iter()
                     .map(|(_, ty)| *ty),
             );
+        } else if ty == Type::I32x4 {
+            self.locals.extend([Type::I32; 4]);
         } else if let Type::Array(length) = ty {
             self.locals
                 .extend(std::iter::repeat_n(Type::I32, length as usize));
@@ -1002,6 +1026,22 @@ impl Checker<'_, '_> {
         args: &[NodeId],
     ) -> Result<(Type, Resolution), Diagnostic> {
         match (builtin, args) {
+            (Builtin::SimdMake, [_, _, _, _]) => {
+                for &lane in args {
+                    self.expression(lane, Some(Type::I32))?;
+                }
+                Ok((Type::I32x4, Resolution::SimdMake))
+            }
+            (Builtin::SimdLane, [vector, index]) => {
+                self.expression(*vector, Some(Type::I32x4))?;
+                self.expression(*index, Some(Type::I32))?;
+                Ok((Type::I32, Resolution::SimdLane))
+            }
+            (Builtin::SimdBinary(op), [lhs, rhs]) => {
+                self.expression(*lhs, Some(Type::I32x4))?;
+                self.expression(*rhs, Some(Type::I32x4))?;
+                Ok((Type::I32x4, Resolution::SimdBinary(op)))
+            }
             (Builtin::OpenRead | Builtin::OpenWrite, [path]) => {
                 let node = self.tree.node(*path);
                 if !matches!(node.kind, NodeKind::StringLiteral) {

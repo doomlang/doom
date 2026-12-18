@@ -563,6 +563,29 @@ impl Lower<'_, '_> {
                 };
                 (dest, value)
             }
+            Op::SimdBinary(dest, op, lhs, rhs) => {
+                use crate::ir::SimdOp;
+                let [lhs, rhs] = [lhs, rhs].map(|base| {
+                    let first = self.builder.use_var(var(base));
+                    let mut vector = self.builder.ins().splat(types::I32X4, first);
+                    for lane in 1..4u8 {
+                        let value = self.builder.use_var(var(base + u32::from(lane)));
+                        vector = self.builder.ins().insertlane(vector, value, lane);
+                    }
+                    vector
+                });
+                let result = match op {
+                    SimdOp::Add => self.builder.ins().iadd(lhs, rhs),
+                    SimdOp::And => self.builder.ins().band(lhs, rhs),
+                    SimdOp::Or => self.builder.ins().bor(lhs, rhs),
+                    SimdOp::Xor => self.builder.ins().bxor(lhs, rhs),
+                };
+                for lane in 0..4u8 {
+                    let value = self.builder.ins().extractlane(result, lane);
+                    self.assign(dest + u32::from(lane), value);
+                }
+                return false;
+            }
             Op::Index {
                 dest,
                 base,

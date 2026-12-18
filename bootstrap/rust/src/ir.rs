@@ -26,6 +26,14 @@ impl Value {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SimdOp {
+    Add,
+    And,
+    Or,
+    Xor,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) enum Op {
     Load(Register, Value),
@@ -33,6 +41,7 @@ pub(crate) enum Op {
     Unary(Register, Kind, Register),
     Binary(Register, Kind, Register, Register),
     Cast(Register, Register),
+    SimdBinary(Register, SimdOp, Register, Register),
     Index {
         dest: Register,
         base: Register,
@@ -157,6 +166,7 @@ pub fn lower(checked: &Checked) -> Program {
                         .sum(),
                     results: match function.result {
                         Type::Void => Vec::new(),
+                        Type::I32x4 => vec![Type::I32; 4],
                         Type::Struct(index) => checked.structs[index as usize]
                             .fields
                             .iter()
@@ -185,6 +195,7 @@ fn width(checked: &Checked, ty: Type) -> u32 {
     match ty {
         Type::Struct(index) => checked.structs[index as usize].fields.len() as u32,
         Type::Void => 0,
+        Type::I32x4 => 4,
         _ => 1,
     }
 }
@@ -211,6 +222,11 @@ impl Lower<'_> {
     fn slots(&mut self, ty: Type) -> Option<Register> {
         match ty {
             Type::Void => None,
+            Type::I32x4 => {
+                let start = self.function.registers.len() as Register;
+                self.function.registers.extend([Type::I32; 4]);
+                Some(start)
+            }
             Type::Struct(index) => {
                 let start = self.function.registers.len() as Register;
                 self.function.registers.extend(
@@ -265,7 +281,7 @@ impl Lower<'_> {
                     unreachable!()
                 };
                 if info.ty.owned() {
-                    let op = match self.checked_function.info[&init].resolution {
+                    let op = match self.checked_function.info[init].resolution {
                         Resolution::OpenFile { path, write } => Op::OpenFile {
                             dest: slot,
                             path: self.checked.literals[path as usize].clone(),
@@ -468,6 +484,35 @@ impl Lower<'_> {
             NodeKind::Cast(child, _) => Op::Cast(dest.unwrap(), self.value(*child)),
             NodeKind::Call(_, args) => {
                 match info.resolution {
+                    Resolution::SimdMake => {
+                        for (lane, &arg) in tree.children(args).iter().enumerate() {
+                            let value = self.value(arg);
+                            self.emit(arg, Op::Copy(dest.unwrap() + lane as u32, value));
+                        }
+                        return dest;
+                    }
+                    Resolution::SimdLane => {
+                        let args = tree.children(args);
+                        let base = self.value(args[0]);
+                        let index = self.value(args[1]);
+                        self.emit(
+                            id,
+                            Op::Index {
+                                dest: dest.unwrap(),
+                                base,
+                                length: 4,
+                                index,
+                            },
+                        );
+                        return dest;
+                    }
+                    Resolution::SimdBinary(op) => {
+                        let args = tree.children(args);
+                        let lhs = self.value(args[0]);
+                        let rhs = self.value(args[1]);
+                        self.emit(id, Op::SimdBinary(dest.unwrap(), op, lhs, rhs));
+                        return dest;
+                    }
                     Resolution::SetWord(slot) => {
                         let args = tree.children(args);
                         let offset = self.value(args[1]);

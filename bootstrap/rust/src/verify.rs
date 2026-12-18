@@ -150,6 +150,21 @@ pub fn verify(program: &Program) -> Result<(), String> {
                     )?;
                     Some(*dest)
                 }
+                Op::SimdBinary(dest, _, lhs, rhs) => {
+                    let range = |base: u32| {
+                        base.checked_add(4)
+                            .map(|end| base..end)
+                            .ok_or_else(|| error("register out of bounds"))
+                    };
+                    for slot in range(*dest)? {
+                        require(ty(slot)? == Type::I32)?;
+                    }
+                    for slot in range(*lhs)?.chain(range(*rhs)?) {
+                        require(read(slot)? == Type::I32)?;
+                    }
+                    dest_width = 4;
+                    Some(*dest)
+                }
                 Op::Unary(dest, op, src) => {
                     let source = read(*src)?;
                     require(

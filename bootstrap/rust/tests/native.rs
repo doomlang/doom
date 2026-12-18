@@ -387,3 +387,25 @@ fn rejects_c_exports_that_shadow_terminal_runtime_symbols() {
         assert!(!output.exists());
     }
 }
+
+#[test]
+fn simd_wraps_and_checks_lane_bounds_on_both_backends() {
+    let directory = tempfile::tempdir().unwrap();
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/simd.dm");
+    let bounds = directory.path().join("bounds.dm");
+    std::fs::write(
+        &bounds,
+        r#"import { i32x4, lane } from "std/simd";
+           function main(): i32 { return lane(i32x4(1, 2, 3, 4), -1); }"#,
+    )
+    .unwrap();
+    for backend in ["cranelift", "llvm"] {
+        let output = directory.path().join(backend);
+        build(&example, &output, &["--backend", backend, "--release"]);
+        let result = Command::new(output).output().unwrap();
+        assert_eq!(result.status.code(), Some(42), "{result:?}");
+        let output = directory.path().join(format!("{backend}-bounds"));
+        build(&bounds, &output, &["--backend", backend, "--release"]);
+        assert!(!Command::new(output).status().unwrap().success());
+    }
+}

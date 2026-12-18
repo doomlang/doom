@@ -10,7 +10,7 @@ use crate::{
 };
 
 const MAGIC: &[u8] = b"DVM\0";
-const VERSION: u32 = 13;
+const VERSION: u32 = 14;
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 const ABSENT: u32 = u32::MAX;
 const OPERATORS: &[Kind] = &[
@@ -85,6 +85,21 @@ fn encode_op(bytes: &mut Vec<u8>, op: &Op) {
                 Value::Bool(value) => bytes.push(u8::from(value)),
                 Value::I32(value) => bytes.extend(value.to_le_bytes()),
                 Value::I64(value) => bytes.extend(value.to_le_bytes()),
+            }
+        }
+        Op::SimdBinary(dest, op, lhs, rhs) => {
+            use crate::ir::SimdOp;
+            bytes.extend([
+                28,
+                match op {
+                    SimdOp::Add => 0,
+                    SimdOp::And => 1,
+                    SimdOp::Or => 2,
+                    SimdOp::Xor => 3,
+                },
+            ]);
+            for register in [dest, lhs, rhs] {
+                word(bytes, register);
             }
         }
         Op::Copy(dest, src) | Op::Cast(dest, src) => {
@@ -476,6 +491,17 @@ impl<'a> Reader<'a> {
                 let text =
                     std::str::from_utf8(self.take(len)?).map_err(|_| "invalid println encoding")?;
                 Op::PrintLine(text.into())
+            }
+            28 if version >= 14 => {
+                use crate::ir::SimdOp;
+                let op = match self.byte()? {
+                    0 => SimdOp::Add,
+                    1 => SimdOp::And,
+                    2 => SimdOp::Or,
+                    3 => SimdOp::Xor,
+                    _ => return Err("unknown SIMD operation"),
+                };
+                Op::SimdBinary(self.word()?, op, self.word()?, self.word()?)
             }
             _ => return Err("unknown bytecode opcode"),
         })

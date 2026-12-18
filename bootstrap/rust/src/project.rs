@@ -118,13 +118,14 @@ impl Loader<'_> {
                 });
                 continue;
             }
-            if matches!(specifier, "std/fs" | "std/bytes" | "std/io") {
+            if matches!(specifier, "std/fs" | "std/bytes" | "std/io" | "std/simd") {
                 self.imports.push(LinkedImport {
                     from: id,
                     target: match specifier {
                         "std/fs" => ImportTarget::Filesystem,
                         "std/bytes" => ImportTarget::Bytes,
-                        _ => ImportTarget::Io,
+                        "std/io" => ImportTarget::Io,
+                        _ => ImportTarget::Simd,
                     },
                     names: import.names,
                 });

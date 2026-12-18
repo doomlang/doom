@@ -123,6 +123,26 @@ pub fn run_with_fuel(program: &Program, args: &[OsString], budget: usize) -> Res
                 };
                 frame.write(*dest, value);
             }
+            Op::SimdBinary(dest, op, lhs, rhs) => {
+                use crate::ir::SimdOp;
+                let values = std::array::from_fn::<_, 4, _>(|lane| {
+                    let (Value::I32(a), Value::I32(b)) = (
+                        frame.read(*lhs + lane as u32),
+                        frame.read(*rhs + lane as u32),
+                    ) else {
+                        unreachable!()
+                    };
+                    Value::I32(match op {
+                        SimdOp::Add => a.wrapping_add(b),
+                        SimdOp::And => a & b,
+                        SimdOp::Or => a | b,
+                        SimdOp::Xor => a ^ b,
+                    })
+                });
+                for (lane, value) in values.into_iter().enumerate() {
+                    frame.write(*dest + lane as u32, value);
+                }
+            }
             Op::Index {
                 dest,
                 base,

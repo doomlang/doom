@@ -115,6 +115,8 @@ const PREAMBLE: &str = r#"
 #include <stdio.h>
 #include <stddef.h>
 
+typedef uint32_t doom_u32x4 __attribute__((vector_size(16)));
+
 struct doom_buffer;
 extern void doom_m5_set_args(int32_t, char **);
 extern struct doom_buffer *doom_m5_arg(int32_t);
@@ -286,6 +288,39 @@ fn lower_instruction(
                 c_type(function.registers[dest as usize])
             )
             .unwrap();
+        }
+        Op::SimdBinary(dest, op, lhs, rhs) => {
+            use crate::ir::SimdOp;
+            let operator = match op {
+                SimdOp::Add => "+",
+                SimdOp::And => "&",
+                SimdOp::Or => "|",
+                SimdOp::Xor => "^",
+            };
+            let pack = |base| {
+                format!(
+                    "(doom_u32x4){{(uint32_t)r{base}, (uint32_t)r{}, (uint32_t)r{}, (uint32_t)r{}}}",
+                    base + 1,
+                    base + 2,
+                    base + 3
+                )
+            };
+            writeln!(
+                out,
+                "  doom_u32x4 vector_{pc} = {} {operator} {};",
+                pack(lhs),
+                pack(rhs)
+            )
+            .unwrap();
+            writeln!(out, "  int32_t lanes_{pc}[4];").unwrap();
+            writeln!(
+                out,
+                "  __builtin_memcpy(lanes_{pc}, &vector_{pc}, sizeof lanes_{pc});"
+            )
+            .unwrap();
+            for lane in 0..4 {
+                writeln!(out, "  r{} = lanes_{pc}[{lane}];", dest + lane).unwrap();
+            }
         }
         Op::Index {
             dest,
