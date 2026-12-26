@@ -109,18 +109,18 @@ fn dispatch(tool: &str, args: &[OsString]) -> Result<i32, String> {
                 .map_err(|error| format!("error: {error}"))?;
             Ok(0)
         }
-        [command, file, flag, mode] if command == "check" && flag == "--compiler-device" => {
-            let mode = mode.to_str().ok_or("invalid compiler device")?;
+        [command, file, options @ ..] if command == "check" => {
+            let mode = match options {
+                [] => "auto",
+                [flag, mode] if flag == "--compiler-device" => {
+                    mode.to_str().ok_or("invalid compiler device")?
+                }
+                _ => return Err(help(tool, Some("check"))?),
+            };
             let device = crate::lexer::Device::new(mode)?;
             let mut sources = Sources::default();
             project::check_on(&mut sources, Path::new(file), device)
                 .map_err(|error| error.render(&sources))?;
-            Ok(0)
-        }
-        [command, file] if command == "check" => {
-            let path = Path::new(file);
-            let mut sources = Sources::default();
-            check(&mut sources, path)?;
             Ok(0)
         }
         [command, file, options @ ..] if command == "run" => run_path(Path::new(file), options),
@@ -146,7 +146,7 @@ fn dispatch(tool: &str, args: &[OsString]) -> Result<i32, String> {
                     let mode = mode.to_str().ok_or("invalid compiler device")?;
                     (crate::lexer::Device::new(mode)?, rest)
                 }
-                _ => (crate::lexer::Device::Cpu, options),
+                _ => (crate::lexer::Device::new("auto")?, options),
             };
             let tokens = device.lex(source).map_err(|error| source.render(&error))?;
             let mut listing = String::new();

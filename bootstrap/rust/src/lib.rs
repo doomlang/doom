@@ -6,6 +6,8 @@ mod cache;
 pub mod driver;
 #[cfg(feature = "gpu")]
 mod gpu;
+#[cfg(feature = "gpu")]
+mod gpu_schedule;
 pub mod ir;
 pub mod lexer;
 #[cfg(feature = "native")]

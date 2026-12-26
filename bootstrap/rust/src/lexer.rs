@@ -80,12 +80,18 @@ pub(crate) enum Device {
     Cpu,
     #[cfg(feature = "gpu")]
     Gpu(crate::gpu::Classifier),
+    #[cfg(feature = "gpu")]
+    Auto(crate::gpu_schedule::Adaptive),
 }
 
 impl Device {
     pub(crate) fn new(mode: &str) -> Result<Self, String> {
         match mode {
-            "cpu" | "auto" => Ok(Self::Cpu),
+            "cpu" => Ok(Self::Cpu),
+            #[cfg(feature = "gpu")]
+            "auto" => Ok(crate::gpu_schedule::Adaptive::new()?.map_or(Self::Cpu, Self::Auto)),
+            #[cfg(not(feature = "gpu"))]
+            "auto" => Ok(Self::Cpu),
             #[cfg(feature = "gpu")]
             "gpu" => crate::gpu::Classifier::new().map(Self::Gpu),
             #[cfg(not(feature = "gpu"))]
@@ -98,11 +104,13 @@ impl Device {
         match self {
             Self::Cpu => lex(source),
             #[cfg(feature = "gpu")]
+            Self::Auto(scheduler) => scheduler.lex(source),
+            #[cfg(feature = "gpu")]
             Self::Gpu(device) => {
                 let flags = device
                     .classify(source.text().as_bytes())
                     .map_err(|error| Diagnostic::new(source.span(0, 0), error))?;
-                lex_with::<true>(source, Some(&flags))
+                lex_classified(source, &flags)
             }
         }
     }
@@ -110,6 +118,17 @@ impl Device {
 
 pub fn lex(source: &Source) -> Result<Vec<Token>, Diagnostic> {
     lex_with::<{ !cfg!(feature = "scalar-lexer") }>(source, None)
+}
+
+#[cfg(feature = "gpu")]
+pub(crate) fn lex_classified(source: &Source, flags: &[u8]) -> Result<Vec<Token>, Diagnostic> {
+    if flags.len() != source.text().len() {
+        return Err(Diagnostic::new(
+            source.span(0, 0),
+            "invalid GPU classification length",
+        ));
+    }
+    lex_with::<true>(source, Some(flags))
 }
 
 fn lex_with<const FAST: bool>(

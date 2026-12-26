@@ -209,6 +209,15 @@ mod tests {
             error.contains("lost") || error.contains("destroy"),
             "{error}"
         );
+        let automatic = crate::gpu_schedule::Adaptive::calibrated(classifier);
+        let mut sources = Sources::default();
+        for text in [
+            "/* lost */ function main(): i32 { return 42; }",
+            "/* unterminated",
+        ] {
+            let source = sources.add(Path::new("recover.dm"), text.into()).unwrap();
+            assert_eq!(automatic.lex(source), lexer::lex(source));
+        }
     }
 
     #[test]
