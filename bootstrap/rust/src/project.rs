@@ -59,6 +59,32 @@ pub fn check_path(sources: &mut Sources, path: &Path) -> Result<Checked, Project
     check_on(sources, path, crate::lexer::Device::Cpu)
 }
 
+pub(crate) fn overlay_path(path: &Path) -> io::Result<PathBuf> {
+    path.canonicalize().or_else(|error| {
+        let parent = path
+            .parent()
+            .ok_or_else(|| io::Error::other("expected a file path"))?;
+        let name = path
+            .file_name()
+            .ok_or_else(|| io::Error::other("expected a file name"))?;
+        parent
+            .canonicalize()
+            .map(|directory| directory.join(name))
+            .map_err(|_| error)
+    })
+}
+
+pub(crate) fn check_with_overlays(
+    sources: &mut Sources,
+    root: &Path,
+    overlays: &HashMap<PathBuf, String>,
+) -> Result<Checked, ProjectError> {
+    let mut loader = Loader::new(sources);
+    loader.overlays = Some(overlays);
+    let (root, _) = loader.visit(root, None, 0)?;
+    check(root, loader.tree, &loader.imports, sources)
+}
+
 pub(crate) fn check_on(
     sources: &mut Sources,
     path: &Path,
@@ -174,6 +200,7 @@ struct Loader<'a> {
     dependencies: Vec<Dependency>,
     device: crate::lexer::Device,
     packages: Option<&'a crate::package::Graph>,
+    overlays: Option<&'a HashMap<PathBuf, String>>,
     token_cache: Option<&'a Path>,
 }
 
@@ -189,6 +216,7 @@ impl<'a> Loader<'a> {
             dependencies: Vec::new(),
             device: crate::lexer::Device::Cpu,
             packages: None,
+            overlays: None,
             token_cache: None,
         }
     }
@@ -215,7 +243,12 @@ impl<'a> Loader<'a> {
         if path.extension().is_none_or(|ext| ext != "dm") {
             return Err(file_error(io::Error::other("expected a .dm file")));
         }
-        let canonical = path.canonicalize().map_err(file_error)?;
+        let canonical = match self.overlays {
+            Some(_) => overlay_path(path),
+            None => path.canonicalize(),
+        }
+        .map_err(file_error)?;
+        let overlay = self.overlays.and_then(|overlays| overlays.get(&canonical));
         if self
             .packages
             .is_some_and(|graph| !graph.permits_source(&canonical))
@@ -235,13 +268,17 @@ impl<'a> Loader<'a> {
                 "project module or import depth limit exceeded",
             )));
         }
-        if !canonical.is_file() {
+        if overlay.is_none() && !canonical.is_file() {
             return Err(file_error(io::Error::other(
                 "expected a regular source file",
             )));
         }
         self.files.insert(canonical.clone(), None);
-        let source = self.sources.load(path).map_err(file_error)?;
+        let source = match overlay {
+            Some(text) => self.sources.add(&canonical, text.clone()),
+            None => self.sources.load(path),
+        }
+        .map_err(file_error)?;
         self.bytes += source.text().len();
         if self.bytes > MAX_PROJECT_BYTES {
             return Err(file_error(io::Error::other(

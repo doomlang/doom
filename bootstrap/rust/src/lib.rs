@@ -10,6 +10,7 @@ mod gpu;
 #[cfg(feature = "gpu")]
 mod gpu_schedule;
 pub mod ir;
+mod language_server;
 pub mod lexer;
 #[cfg(feature = "native")]
 mod llvm;

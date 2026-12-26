@@ -32,6 +32,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
         "FILE.dm [--check|--write]",
         "Format source indentation",
     ),
+    ("lsp", "", "Start the stdio language server"),
     ("deps", "FILE.dm", "List resolved project imports"),
     (
         "check",
@@ -149,6 +150,7 @@ fn dispatch(tool: &str, args: &[OsString]) -> Result<i32, String> {
             };
             package(action, directory)
         }
+        [command] if command == "lsp" => crate::language_server::run(),
         [command, file, options @ ..] if command == "fmt" => {
             format_file(tool, Path::new(file), options)
         }
