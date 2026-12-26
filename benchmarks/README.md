@@ -30,3 +30,32 @@ produced a smaller compiler that completed stage 2 faster than either
 Cranelift mode. The measurements include process startup, linking where
 applicable, and filesystem I/O. Broader performance comparisons need other
 workloads and hosts.
+
+## Lexer comment scanning
+
+Run from the repository root with the workspace toolchain.
+
+```sh
+cargo run --locked --release --example lexer_bench --no-default-features
+cargo run --locked --release --example lexer_bench --no-default-features --features scalar-lexer
+```
+
+The example warms up each workload and reports the median per-operation time
+across 11 timed batches. The lexer workloads use preloaded source. The full
+compiler workload includes source loading, parsing, semantic checks, register
+lowering, and encoding, with the cache disabled.
+
+A local Apple M5 run measured the following medians in microseconds.
+
+| Workload | SIMD dispatch | Scalar |
+|---|---:|---:|
+| Synthetic source with 1,024 line and 1,024 block comments | 61.11 | 229.51 |
+| Lex the DOOM parser source | 17.03 | 28.38 |
+| Compile the DOOM compiler project to bytecode | 1,866.89 | 2,900.93 |
+
+Six additional runs per mode with alternating order produced medians of
+124.35 and 265.28 microseconds on the comment-heavy workload. Other local
+activity caused substantial timing variation in that run. Earlier trials
+also showed little change on the full compiler workload. Treat the results
+as evidence for the comment-scanning fast path on this host. A stable
+end-to-end speedup still needs controlled measurements.
