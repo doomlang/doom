@@ -226,6 +226,9 @@ fn doom_written_compiler_emits_executable_bytecode_for_scalar_programs() {
         "let x: i32 = 1; const left = x + (x = 2); return 10 * left + x;",
         "let x = 33; let y = 9; x = y = x + y; return x;",
         "const x = -2147483648; return x;",
+        "return 2147483647 + 1;",
+        "return -2147483648 % -1;",
+        "return 1 / 0;",
         "let x = 0; return 1 / x;",
         "let x = 2147483647; return x + 1;",
     ]
@@ -268,11 +271,7 @@ fn doom_written_compiler_emits_executable_bytecode_for_scalar_programs() {
     }
 
     for (text, status) in [
-        ("function main(): i32 { return 2147483647 + 1; }", 3),
-        ("function main(): i32 { return -2147483648 % -1; }", 3),
-        ("function main(): i32 { return 1 / 0; }", 3),
         ("function main(): i32 { return call(); }", 3),
-        ("export function main(): i32 { return 1; }", 3),
         ("function main(): i32 { const x = 1; x = 2; return x; }", 3),
         ("function main(): i32 { let x = 1; return noSuchLocal; }", 3),
         (
@@ -296,6 +295,7 @@ fn doom_written_compiler_emits_executable_bytecode_for_scalar_programs() {
         assert!(!artifact.exists());
     }
     for (index, (text, status)) in [
+        ("export function main(): i32 { return 42; }", 0),
         ("function main(): i32 { return combine(4, 2); } function combine(a: i32, b: i32): i32 { return a * 10 + b; }", 0),
         ("function main(): i32 { return fib(9) + 8; } function fib(n: i64): i32 { if (n <= 1) { return n as i32; } return fib(n - 1) + fib(n - 2); }", 0),
         ("function main(): i32 { let n = 0; while (n < 42) { n = n + 1; } return n; }", 0),

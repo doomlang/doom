@@ -3,7 +3,6 @@ import { SyntaxNode, readNode, readWord, previous } from "../frontend/arena.dm";
 import { Token, nextToken } from "../frontend/tokens.dm";
 import { integer, literal, knownType, typeWidth, fieldType, fieldIndex, collectLayouts, aggregate, ownerType, bufferType, writableBuffer, borrowType } from "../semantic/types.dm";
 import { span } from "./constant_bytecode.dm";
-import { moduleCount } from "../frontend/modules.dm";
 import { FunctionSymbol, collectFunctions, functionAt, functionCount, resolveImports, reverseChildren, equalName } from "../semantic/symbols.dm";
 
 struct Emission {
@@ -852,12 +851,6 @@ export function encodeLocals(source: &ByteBuffer, arena: &ByteBuffer, modules: &
     if (!collectLayouts(&source, &arena, &modules, &edges, &mut layouts)) { return false; }
     const entry = collectFunctions(&source, &arena, &modules, &layouts, &mut functions, &mut signatures);
     if (entry < -1 || !resolveImports(&source, &arena, &functions, &edges, &layouts, &mut imports)) { return false; }
-    if (entry >= 0 && moduleCount(&modules) == 1 && functionCount(&functions) == 1) {
-        const body = functionAt(&functions, 0).node - 1;
-        if (readNode(&arena, body).children == 1 && readNode(&arena, body - 1).kind == 202) {
-            return false;
-        }
-    }
     pushByte(artifact, 68);
     pushByte(artifact, 86);
     pushByte(artifact, 77);
