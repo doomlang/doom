@@ -44,6 +44,19 @@ The first command prints a register-instruction listing. Use `--kind ir` for
 the same listing before serialization. The binary output command requires a
 new `.dvm` path. Running the artifact also returns 55.
 
+## Reuse emitted bytecode
+
+```sh
+./target/debug/doom emit --kind bytecode examples/fibonacci.dm -o fibonacci.dvm --cache-dir target/doom-cache
+```
+
+With `--cache-dir`, the Rust bootstrap resolves and parses the project and
+looks for bytecode from the same compiler, target, source contents, and
+resolved imports. A hit skips semantic analysis and lowering. The output
+must still be a new path. Unreadable or corrupt entries are rebuilt when
+possible. Use a cache directory controlled by your build user. Deleting the
+directory clears the cache.
+
 ## Compile a native executable
 
 ```sh

@@ -43,6 +43,10 @@ nominal structs, and buffer borrows and produce the same results. The
 default VM instruction budget remains 10 million. The larger budget above
 is explicit and applies only to the selected run.
 
+The VM-only integration test builds stage 1 with a cold cache, a warm cache,
+and a clean emit. It compares all three stage 1 artifacts before running the
+cached compiler to reproduce stages 2 and 3.
+
 ## Supported compiler subset
 
 The DOOM emitter resolves relative named imports and exports. It deduplicates
@@ -53,6 +57,9 @@ borrows used by the bootstrap. It lowers blocks, guards, short-circuit
 operators, loops with `break` and `continue`, and returns. It emits buffer
 and file operations used by its own source, plus `std/simd` operations for
 copyable `i32x4` values.
+
+The CLI can check library modules and emit portable bytecode without an entry
+point. Executable programs use `function main(): i32`.
 
 The Rust compiler remains the reference for features outside this subset,
 including generic specialization, C interoperability, and array and slice

@@ -32,6 +32,14 @@ See the [roadmap](ROADMAP.md) for milestone checkpoints and progress.
 - The [native benchmark](benchmarks/README.md) records measured stage 1 build
   and rebuild times.
 
+- M7 caches portable bytecode across Rust compiler invocations. Cache tests
+  compare clean output after transitive edits and symlink retargeting and
+  cover corrupted entries and stale diagnostic prevention.
+- The VM-only bootstrap compares cold, warm, and clean stage 1 bytecode
+  before using the cached compiler to regenerate later stages.
+- The DOOM-written compiler checks and emits library modules without a
+  `main` entry point.
+
 ## Limits
 
 The DOOM-written compiler emits bytecode for its bootstrap subset. C
@@ -45,8 +53,8 @@ remain open.
 
 ## Validation
 
-- Debug and release each passed 64 tests. The VM-only configuration passed
-  53, including its own reproducible compiler bootstrap.
+- Debug and release each passed 68 tests. The VM-only configuration passed
+  57, including its own reproducible compiler bootstrap.
 - The reproducibility test compares complete stage 2 and stage 3 artifacts
   and runs both generations' output on the same fixtures. A separate local
   run rebuilt stage 4, matched it byte-for-byte against stages 2 and 3,
