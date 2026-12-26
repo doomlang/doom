@@ -147,48 +147,84 @@ impl Program {
 }
 
 pub fn lower(checked: &Checked) -> Program {
-    let functions = checked
-        .functions
-        .iter()
-        .map(|function| {
-            let mut lower = Lower {
-                checked,
-                checked_function: function,
-                loops: Vec::new(),
-                function: Function {
-                    name: function.name.clone(),
-                    abi: function.abi,
-                    registers: function.locals.clone(),
-                    params: function
-                        .params
-                        .iter()
-                        .map(|&ty| width(checked, ty) as usize)
-                        .sum(),
-                    results: match function.result {
-                        Type::Void => Vec::new(),
-                        Type::I32x4 => vec![Type::I32; 4],
-                        Type::Struct(index) => checked.structs[index as usize]
-                            .fields
-                            .iter()
-                            .map(|(_, ty)| *ty)
-                            .collect(),
-                        ty => vec![ty],
-                    },
-                    code: Vec::new(),
-                },
-            };
-            if let Some(body) = function.body
-                && !lower.statement(body)
-            {
-                lower.emit(body, Op::Return(None));
+    // Use serial lowering for small projects and cap worker memory for large ones.
+    let available = std::thread::available_parallelism().map_or(1, |count| count.get());
+    let workers = available
+        .min(8)
+        .min(checked.functions.len().div_ceil(32))
+        .max(1);
+    lower_with_workers(checked, workers)
+}
+
+fn lower_with_workers(checked: &Checked, workers: usize) -> Program {
+    let lower_chunk = |chunk: &[crate::semantic::Function]| {
+        chunk
+            .iter()
+            .map(|function| lower_function(checked, function))
+            .collect::<Vec<_>>()
+    };
+    let functions = if workers <= 1 || checked.functions.len() <= 1 {
+        lower_chunk(&checked.functions)
+    } else {
+        std::thread::scope(|scope| {
+            let chunk_size = checked.functions.len().div_ceil(workers);
+            let mut chunks = Vec::new();
+            for chunk in checked.functions.chunks(chunk_size) {
+                let worker =
+                    std::thread::Builder::new().spawn_scoped(scope, move || lower_chunk(chunk));
+                chunks.push(match worker {
+                    Ok(worker) => Ok(worker),
+                    Err(_) => Err(lower_chunk(chunk)),
+                });
             }
-            lower.function
+            chunks
+                .into_iter()
+                .flat_map(|chunk| match chunk {
+                    Ok(worker) => worker.join().expect("function lowering worker panicked"),
+                    Err(functions) => functions,
+                })
+                .collect()
         })
-        .collect();
+    };
     Program {
         functions,
         entry: checked.entry,
     }
+}
+
+fn lower_function(checked: &Checked, function: &crate::semantic::Function) -> Function {
+    let mut lower = Lower {
+        checked,
+        checked_function: function,
+        loops: Vec::new(),
+        function: Function {
+            name: function.name.clone(),
+            abi: function.abi,
+            registers: function.locals.clone(),
+            params: function
+                .params
+                .iter()
+                .map(|&ty| width(checked, ty) as usize)
+                .sum(),
+            results: match function.result {
+                Type::Void => Vec::new(),
+                Type::I32x4 => vec![Type::I32; 4],
+                Type::Struct(index) => checked.structs[index as usize]
+                    .fields
+                    .iter()
+                    .map(|(_, ty)| *ty)
+                    .collect(),
+                ty => vec![ty],
+            },
+            code: Vec::new(),
+        },
+    };
+    if let Some(body) = function.body
+        && !lower.statement(body)
+    {
+        lower.emit(body, Op::Return(None));
+    }
+    lower.function
 }
 
 fn width(checked: &Checked, ty: Type) -> u32 {
@@ -651,6 +687,30 @@ mod tests {
     use super::*;
     use crate::{semantic::check, source::Sources};
     use std::path::Path;
+
+    #[test]
+    fn parallel_lowering_preserves_function_indices_and_bytecode() {
+        let mut sources = Sources::default();
+        let mut input = String::new();
+        for index in 0..96 {
+            use std::fmt::Write as _;
+            writeln!(
+                input,
+                "function f{index}(x: i32): i32 {{ return x + {index}; }}"
+            )
+            .unwrap();
+        }
+        input.push_str("function main(): i32 { return f0(0) + f42(0); }");
+        let source = sources.add(Path::new("parallel.dm"), input).unwrap();
+        let checked = check(source).unwrap();
+        let serial = lower_with_workers(&checked, 1);
+        let parallel = lower_with_workers(&checked, 4);
+        assert_eq!(
+            crate::bytecode::encode(&serial).unwrap(),
+            crate::bytecode::encode(&parallel).unwrap()
+        );
+        assert_eq!(crate::vm::run(&parallel).unwrap(), 42);
+    }
 
     #[test]
     fn lowers_fibonacci_to_typed_calls_and_branches() {
