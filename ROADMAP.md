@@ -17,7 +17,7 @@ Milestone scope follows the
 | M4 Systems and core library | 4/6 (67%) | Scalar structs, read-only local slices, scoped ownership, byte file I/O | General allocator APIs, broader core library |
 | M5 Initial self-hosting | 4/4 (100%) | Compile own sources, stage 1 builds stage 2, stage 2 reproduces stage 3, fixture parity | Further feature parity and native emission are ongoing compiler-port work |
 | M6 Optimized native | 8/8 (100%) | LLVM release backend, optimized LLVM SSA inspection, ThinLTO on macOS, backend semantic parity tests, reproducible bootstrap benchmark, block-local SSA passes, explicit generic functions, portable four-lane integer SIMD | Further SSA, generics, and SIMD work is listed below |
-| M7 Parallel and incremental | 1/5 (20%) | File-level module dependency resolution | Persistent cache, correct invalidation, multicore pipeline, measured SIMD compiler stages |
+| M7 Parallel and incremental | 1/5 (20%) | File-level module dependency resolution and `doom deps` inspection | Persistent cache, correct invalidation, multicore pipeline, measured SIMD compiler stages |
 | M8 GPU compiler research | 0/4 (0%) | | GPU scanning prototype, CPU equivalence, crossover measurements, fallback scheduler |
 | M9 Ecosystem | 0/5 (0%) | | Packages and lockfiles, language server, formatter, debugger, wider libraries |
 | M10 Advanced language | 0/5 (0%) | | Async, reflection, native GPU kernels, wider targets, freestanding builds |

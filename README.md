@@ -88,6 +88,12 @@ Relative paths resolve from the importing file. A path without an extension
 gets `.dm`. Check, VM run, bytecode emit, and native build all resolve the
 same imports. The [module example](examples/modules/main.dm) returns 42.
 
+Run `doom deps FILE.dm` to list direct and transitive import edges in
+deterministic order. Each tab-separated row contains the quoted canonical
+importer path, quoted source specifier, and either a quoted canonical target
+path or `bundled`. This command resolves and parses imports. Use `doom check`
+for semantic validation.
+
 ## Use the scalar C ABI
 
 Declare foreign functions inside `extern "C" { ... }` and call them from an
