@@ -48,39 +48,39 @@ function wordKind(word: i64, size: i32): i32 {
 // use the shared punctuation table. 254 is reserved and 255 is malformed input.
 export function nextToken(source: &ByteBuffer, offset: i32): Token {
     let position = offset;
-    let skipping = true;
-    while (skipping) {
-        const first = byteOrEof(source, position);
-        const second = byteOrEof(source, position + 1);
+    let first = byteOrEof(source, position);
+    while (true) {
         if (isSpace(first)) {
             position = position + 1;
-        } else if (first == 47 && second == 47) {
+        } else if (first == 47) {
+            const second = byteOrEof(source, position + 1);
+            if (second == 47) {
+                position = position + 2;
+                let byte = byteOrEof(source, position);
+                while (byte != -1 && byte != 10) {
+                    position = position + 1;
+                    byte = byteOrEof(source, position);
+                }
+                first = byte;
+                continue;
+            }
+            if (second != 42) { break; }
+            const start = position;
             position = position + 2;
             let byte = byteOrEof(source, position);
-            while (byte != -1 && byte != 10) {
+            while (byte != -1 && !(byte == 42 && byteOrEof(source, position + 1) == 47)) {
                 position = position + 1;
                 byte = byteOrEof(source, position);
             }
-        } else if (first == 47 && second == 42) {
-            const start = position;
+            if (byte == -1) { return token(255, start, position); }
             position = position + 2;
-            let closed = false;
-            while (byteOrEof(source, position) != -1 && !closed) {
-                if (byteOrEof(source, position) == 42 && byteOrEof(source, position + 1) == 47) {
-                    closed = true;
-                    position = position + 2;
-                } else {
-                    position = position + 1;
-                }
-            }
-            if (!closed) { return token(255, start, position); }
         } else {
-            skipping = false;
+            break;
         }
+        first = byteOrEof(source, position);
     }
 
     const start = position;
-    const first = byteOrEof(source, position);
     if (first == -1) { return token(0, start, start); }
     if (isIdentifierStart(first)) {
         let word: i64 = 0;
