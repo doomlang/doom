@@ -7,7 +7,7 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
-use crate::{bytecode, ir, project, source::Sources, verify};
+use crate::{bytecode, ir, project, source::Sources};
 
 const DIGEST_BYTES: usize = 32;
 
@@ -46,7 +46,8 @@ fn read_entry(entry: &Path, key: &str) -> Option<Vec<u8>> {
     if checksum(key, &bytes)[..] != contents {
         return None;
     }
-    verify::verify_portable(&bytecode::decode(&bytes).ok()?).ok()?;
+    // The portable decoder verifies the register program before returning it.
+    bytecode::decode(&bytes).ok()?;
     Some(bytes)
 }
 
