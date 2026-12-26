@@ -632,3 +632,36 @@ fn simd_round_trips_through_portable_bytecode() {
     std::fs::remove_file(output).unwrap();
     assert_eq!(result.status.code(), Some(42), "{result:?}");
 }
+
+#[test]
+fn concurrent_emit_publishes_one_complete_artifact() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/fibonacci.dm");
+    let artifact = directory.path().join("fibonacci.dvm");
+    let emit = || {
+        Command::new(env!("CARGO_BIN_EXE_doom"))
+            .args(["emit", "--kind", "bytecode"])
+            .arg(&source)
+            .arg("-o")
+            .arg(&artifact)
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let first = emit();
+    let second = emit();
+    let results = [
+        first.wait_with_output().unwrap(),
+        second.wait_with_output().unwrap(),
+    ];
+    assert_eq!(
+        results
+            .iter()
+            .filter(|output| output.status.success())
+            .count(),
+        1
+    );
+    let run = doom("run", &artifact);
+    assert_eq!(run.status.code(), Some(55), "{run:?}");
+    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+}

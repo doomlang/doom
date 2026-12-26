@@ -1,6 +1,6 @@
 use std::{
     ffi::OsString,
-    fs::{self, File},
+    fs::File,
     io::{self, Read, Write},
     path::Path,
 };
@@ -367,17 +367,15 @@ fn print_output(output: &str) -> Result<(), String> {
 }
 
 fn write_artifact(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let mut file = File::create_new(path).map_err(|error| path_error(path, error))?;
-    if let Err(error) = file.write_all(bytes) {
-        drop(file);
-        let cleanup = fs::remove_file(path);
-        return Err(match cleanup {
-            Ok(()) => path_error(path, error),
-            Err(cleanup) => path_error(
-                path,
-                format!("{error}; could not remove partial artifact: {cleanup}"),
-            ),
-        });
-    }
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut file =
+        tempfile::NamedTempFile::new_in(parent).map_err(|error| path_error(path, error))?;
+    file.write_all(bytes)
+        .map_err(|error| path_error(path, error))?;
+    file.persist_noclobber(path)
+        .map_err(|error| path_error(path, error))?;
     Ok(())
 }
