@@ -1,6 +1,6 @@
 import { argBytes, byteAt, byteLength, newBuffer, pushByte, pushI32LE, setI32LE } from "std/bytes";
 import { canonicalPath } from "std/fs";
-import { readNode, appendNode, readWord } from "./arena.dm";
+import { readNode, readWord } from "./arena.dm";
 import { parseModule } from "./parser.dm";
 import { readSource } from "./source.dm";
 import { standardModule } from "../semantic/intrinsics.dm";
@@ -81,10 +81,10 @@ function visit(path: &ByteBuffer, paths: &mut ByteBuffer, sources: &mut ByteBuff
 
     const input = newBuffer();
     readSource(&canonical, &mut input);
-    const parsed = newBuffer();
-    if (parseModule(&input, &mut parsed) < 0) { return -2; }
     const sourceStart = byteLength(sources);
     const nodeStart = byteLength(arena) / 16;
+    if (parseModule(&input, &mut arena) < 0) { return -2; }
+    const nodeEnd = byteLength(arena) / 16;
     pushI32LE(modules, byteLength(paths));
     pushI32LE(modules, byteLength(canonical));
     pushI32LE(modules, 0);
@@ -93,23 +93,24 @@ function visit(path: &ByteBuffer, paths: &mut ByteBuffer, sources: &mut ByteBuff
     appendRange(&input, 0, byteLength(input), &mut sources);
     pushByte(sources, 10); // Separate trailing tokens of adjacent modules.
 
-    const nodeCount = byteLength(parsed) / 16;
-    let index = 0;
-    while (index < nodeCount) {
-        const node = readNode(&parsed, index);
-        appendNode(&mut arena, node.kind, node.start + sourceStart, node.end + sourceStart, node.children);
+    // Rebase the newly appended spans into the combined project source.
+    let index = nodeStart;
+    while (sourceStart != 0 && index < nodeEnd) {
+        const node = readNode(&arena, index);
+        setI32LE(arena, index * 16 + 4, node.start + sourceStart);
+        setI32LE(arena, index * 16 + 8, node.end + sourceStart);
         index = index + 1;
     }
 
     // Imports are declaration roots, so visit them in declaration order.
     const declarationIndices = newBuffer();
-    let remaining = readNode(&parsed, nodeCount - 1).children;
-    index = nodeCount - 2;
+    let remaining = readNode(&arena, nodeEnd - 1).children;
+    index = nodeEnd - 2;
     while (remaining > 0) {
         pushI32LE(declarationIndices, index);
         let pending = 1;
         while (pending > 0) {
-            pending = pending - 1 + readNode(&parsed, index).children;
+            pending = pending - 1 + readNode(&arena, index).children;
             index = index - 1;
         }
         remaining = remaining - 1;
@@ -118,10 +119,12 @@ function visit(path: &ByteBuffer, paths: &mut ByteBuffer, sources: &mut ByteBuff
     while (remaining > 0) {
         remaining = remaining - 1;
         index = readWord(&declarationIndices, remaining * 4);
-        const node = readNode(&parsed, index);
+        const node = readNode(&arena, index);
         if (node.kind == 211) {
-            const literal = readNode(&parsed, index - 1);
-            const standard = standardModule(&input, literal.start + 1, literal.end - 1);
+            const literal = readNode(&arena, index - 1);
+            const pathStart = literal.start - sourceStart + 1;
+            const pathEnd = literal.end - sourceStart - 1;
+            const standard = standardModule(&input, pathStart, pathEnd);
             let target = -3;
             if (standard == 3) {
                 if (asciiIndex < 0) { return -3; }
@@ -131,16 +134,16 @@ function visit(path: &ByteBuffer, paths: &mut ByteBuffer, sources: &mut ByteBuff
                 target = 256 + standard;
             } else {
                 const childPath = newBuffer();
-                if (!relativePath(&canonical, &input, literal.start + 1, literal.end - 1, &mut childPath)) { return -3; }
+                if (!relativePath(&canonical, &input, pathStart, pathEnd, &mut childPath)) { return -3; }
                 target = visit(&childPath, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, asciiIndex, depth + 1);
             }
             if (target < 0) { return target; }
             pushI32LE(edges, id);
             pushI32LE(edges, target);
-            pushI32LE(edges, nodeStart + index);
+            pushI32LE(edges, index);
         }
     }
-    setI32LE(modules, id * 16 + 8, nodeStart + nodeCount);
+    setI32LE(modules, id * 16 + 8, nodeEnd);
     return id;
 }
 
