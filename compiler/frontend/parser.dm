@@ -327,9 +327,9 @@ function structDeclaration(source: &ByteBuffer, output: &mut ByteBuffer, start: 
     return field.end;
 }
 
-function declaration(source: &ByteBuffer, output: &mut ByteBuffer, start: i32): i32 {
-    let position = start;
-    let first = nextToken(&source, position);
+function declaration(source: &ByteBuffer, output: &mut ByteBuffer, initial: Token): i32 {
+    let first = initial;
+    let position = first.start;
     const origin = first.start;
     if (first.kind == 211) { return importDeclaration(&source, &mut output, first); }
     const exported = first.kind == 212;
@@ -349,7 +349,7 @@ function declaration(source: &ByteBuffer, output: &mut ByteBuffer, start: i32): 
             let member = nextToken(&source, position);
             let count = 0;
             while (member.kind != 125) {
-                position = functionDeclaration(&source, &mut output, position, member.start, true);
+                position = functionDeclaration(&source, &mut output, member.start, member.start, true);
                 if (position < 0) { return position; }
                 count = count + 1;
                 member = nextToken(&source, position);
@@ -359,6 +359,7 @@ function declaration(source: &ByteBuffer, output: &mut ByteBuffer, start: i32): 
         }
         first = nextToken(&source, position);
     }
+    position = first.start;
     if (first.kind == 214) { position = first.end; }
     return functionDeclaration(&source, &mut output, position, origin, false);
 }
@@ -370,7 +371,7 @@ export function parseModule(source: &ByteBuffer, output: &mut ByteBuffer): i32 {
     let count = 0;
     let first = nextToken(&source, position);
     while (first.kind != 0) {
-        position = declaration(&source, &mut output, position);
+        position = declaration(&source, &mut output, first);
         if (position < 0) { return position; }
         count = count + 1;
         first = nextToken(&source, position);
