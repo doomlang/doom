@@ -28,7 +28,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "build",
-        "FILE.dm [-o OUTPUT] [--object] [--release] [--backend cranelift|llvm] [--lto] [--link FILE]...",
+        "FILE.dm [-o OUTPUT] [--object] [--release] [--backend cranelift|llvm] [--lto] [--compiler-device auto|cpu|gpu] [--link FILE]...",
         "Build a native executable or object",
     ),
     (
@@ -294,6 +294,7 @@ fn build(tool: &str, path: &Path, mut options: &[OsString]) -> Result<i32, Strin
     let mut optimized = false;
     let mut backend = None;
     let mut lto = false;
+    let mut device_mode = None;
     let mut output = None;
     let mut libraries = Vec::new();
     while let Some((flag, rest)) = options.split_first() {
@@ -304,6 +305,10 @@ fn build(tool: &str, path: &Path, mut options: &[OsString]) -> Result<i32, Strin
             }
             (Some("--link"), [value, rest @ ..]) => {
                 libraries.push(std::path::PathBuf::from(value));
+                rest
+            }
+            (Some("--compiler-device"), [value, rest @ ..]) if device_mode.is_none() => {
+                device_mode = Some(value.to_str().ok_or("invalid compiler device")?);
                 rest
             }
             (Some("--backend"), [value, rest @ ..]) if backend.is_none() => {
@@ -339,7 +344,10 @@ fn build(tool: &str, path: &Path, mut options: &[OsString]) -> Result<i32, Strin
     }
     let output = output.unwrap_or_else(|| path.with_extension(if object { "o" } else { "" }));
     let mut sources = Sources::default();
-    let mut program = ir::lower(&check(&mut sources, path)?);
+    let device = crate::lexer::Device::new(device_mode.unwrap_or("auto"))?;
+    let checked =
+        project::check_on(&mut sources, path, device).map_err(|error| error.render(&sources))?;
+    let mut program = ir::lower(&checked);
     if optimized {
         crate::ssa::optimize(&mut program)?;
     }
