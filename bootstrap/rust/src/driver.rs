@@ -24,7 +24,7 @@ enum PackageAction<'a> {
 const COMMANDS: &[(&str, &str, &str)] = &[
     (
         "pkg",
-        "lock|check|run [DIRECTORY] | emit [DIRECTORY] -o FILE.dvm | build [DIRECTORY] [BUILD OPTIONS]",
+        "lock|check|run|publish [DIRECTORY] | emit [DIRECTORY] -o FILE.dvm | build [DIRECTORY] [BUILD OPTIONS]",
         "Resolve and use local packages",
     ),
     ("deps", "FILE.dm", "List resolved project imports"),
@@ -131,6 +131,11 @@ fn dispatch(tool: &str, args: &[OsString]) -> Result<i32, String> {
                 [directory] => Path::new(directory),
                 _ => return Err(help(tool, Some("pkg"))?),
             };
+            if action == "publish" {
+                let release = crate::registry::publish(directory)?;
+                print_output(&format!("published {}", release.display()))?;
+                return Ok(0);
+            }
             let action = match action.to_str() {
                 Some("lock") => PackageAction::Lock,
                 Some("check") => PackageAction::Check,

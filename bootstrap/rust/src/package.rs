@@ -385,6 +385,26 @@ impl Graph {
     }
 }
 
+pub(crate) fn release_identity(contents: &[u8]) -> Result<(String, Version), String> {
+    let source = std::str::from_utf8(contents).map_err(|error| error.to_string())?;
+    let manifest: Manifest = toml::from_str(source).map_err(|error| error.to_string())?;
+    if !valid_name(&manifest.package.name) {
+        return Err("invalid package name".into());
+    }
+    if manifest
+        .dependencies
+        .values()
+        .any(|dep| !matches!(dep, Dependency::Registry(_)))
+    {
+        return Err("published packages require registry-only dependencies".into());
+    }
+    let version = manifest
+        .package
+        .version
+        .ok_or("published packages require [package].version")?;
+    Ok((manifest.package.name, version))
+}
+
 fn local_path(manifest: &Path, root: &Path, path: &Path) -> Result<PathBuf, String> {
     if path.as_os_str().is_empty() || path.is_absolute() {
         return Err(at(manifest, "local dependency path must be relative"));

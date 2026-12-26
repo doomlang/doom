@@ -337,3 +337,60 @@ fn locks_registry_versions_and_rejects_modified_release_sources() {
     assert!(String::from_utf8_lossy(&rejected.stderr).contains("stale or invalid lockfile"));
     assert_eq!(fs::read_to_string(app.join("doom.lock")).unwrap(), lock);
 }
+
+#[test]
+fn publishes_checked_snapshots_and_preserves_existing_versions() {
+    let directory = tempfile::tempdir().unwrap();
+    let registry = directory.path().join("registry");
+    fs::create_dir(&registry).unwrap();
+    let source = directory.path().join("math");
+    versioned(&source, "1.2.0", 42);
+    fs::write(source.join("private.txt"), "not part of the release").unwrap();
+    let published = registry_command(&registry, "publish", &source);
+    assert!(published.status.success(), "{published:?}");
+    let release = registry.join("math/1.2.0");
+    assert!(!release.join("private.txt").exists());
+    let original = fs::read(release.join("main.dm")).unwrap();
+    fs::write(
+        source.join("main.dm"),
+        "export function answer(): i32 { return 7; }",
+    )
+    .unwrap();
+    let duplicate = registry_command(&registry, "publish", &source);
+    assert!(
+        String::from_utf8_lossy(&duplicate.stderr).contains("already published"),
+        "{duplicate:?}"
+    );
+    assert_eq!(fs::read(release.join("main.dm")).unwrap(), original);
+
+    let consumer = directory.path().join("consumer");
+    package(
+        &consumer,
+        "consumer",
+        "lib = { registry = \"math\", version = \"^1\" }",
+        r#"import { answer } from "pkg/lib"; function main(): i32 { return answer(); }"#,
+    );
+    assert!(
+        registry_command(&registry, "lock", &consumer)
+            .status
+            .success()
+    );
+    assert_eq!(
+        registry_command(&registry, "run", &consumer).status.code(),
+        Some(42)
+    );
+
+    versioned(&source, "1.3.0", 43);
+    fs::write(
+        source.join("main.dm"),
+        "export function answer(): i32 { return false; }",
+    )
+    .unwrap();
+    let invalid = registry_command(&registry, "publish", &source);
+    assert!(
+        String::from_utf8_lossy(&invalid.stderr).contains("expected i32"),
+        "{invalid:?}"
+    );
+    assert!(!registry.join("math/1.3.0").exists());
+    assert_eq!(fs::read_dir(registry.join("math")).unwrap().count(), 1);
+}

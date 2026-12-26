@@ -93,3 +93,52 @@ impl Release {
 fn at(path: &Path, error: impl std::fmt::Display) -> String {
     format!("{}: error: {error}", path.display())
 }
+
+pub(crate) fn publish(source: &Path) -> Result<PathBuf, String> {
+    let release = Release::read(source)?;
+    let manifest = release
+        .files
+        .iter()
+        .find(|(path, _)| path == Path::new("doom.toml"))
+        .ok_or_else(|| at(source, "expected a regular doom.toml manifest"))?;
+    let (name, version) = crate::package::release_identity(&manifest.1)
+        .map_err(|error| at(&source.join("doom.toml"), error))?;
+    let namespace = configured()?.join(name);
+    match fs::create_dir(&namespace) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(at(&namespace, error)),
+    }
+    if !fs::symlink_metadata(&namespace).is_ok_and(|metadata| metadata.is_dir()) {
+        return Err(at(&namespace, "expected a registry directory"));
+    }
+    let destination = namespace.join(version.to_string());
+    if destination.symlink_metadata().is_ok() {
+        return Err(at(&destination, "version already published"));
+    }
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".publish-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // The filesystem and publisher's umask control registry reader access.
+        builder.permissions(fs::Permissions::from_mode(0o755));
+    }
+    let stage = builder
+        .tempdir_in(&namespace)
+        .map_err(|error| at(&namespace, error))?;
+    for (relative, bytes) in release.files {
+        let path = stage.path().join(relative);
+        fs::create_dir_all(path.parent().unwrap()).map_err(|error| at(&path, error))?;
+        fs::write(&path, bytes).map_err(|error| at(&path, error))?;
+    }
+
+    let graph = crate::package::Graph::resolve(stage.path())?;
+    let mut sources = crate::source::Sources::default();
+    crate::project::check_package(&mut sources, &graph, crate::lexer::Device::Cpu)
+        .map_err(|error| error.render(&sources))?;
+    // A competing publication always installs a nonempty directory. A
+    // directory rename cannot replace it, so only one publication wins.
+    fs::rename(stage.path(), &destination).map_err(|error| at(&destination, error))?;
+    Ok(destination)
+}
