@@ -47,6 +47,10 @@ See the [roadmap](ROADMAP.md) for milestone checkpoints and progress.
 - The DOOM-written compiler checks and emits library modules without a
   `main` entry point and parses modules directly into its shared syntax arena.
 
+- M8 adds optional wgpu/WGSL source trivia classification for the Rust
+  bootstrap. On macOS ARM64, GPU and CPU checks of the compiler project
+  produced identical bytecode. Auto mode still uses CPU.
+
 ## Limits
 
 The DOOM-written compiler emits bytecode for its bootstrap subset. C

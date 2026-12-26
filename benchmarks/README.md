@@ -59,3 +59,30 @@ activity caused substantial timing variation in that run. Earlier trials
 also showed little change on the full compiler workload. Treat the results
 as evidence for the comment-scanning fast path on this host. A stable
 end-to-end speedup still needs controlled measurements.
+
+## GPU trivia classification
+
+Run on a machine with a supported hardware adapter.
+
+```sh
+cargo test --locked --release --no-default-features --features gpu \
+    gpu_trivia_matches_cpu -- --ignored --nocapture
+```
+
+The test measures adapter and pipeline initialization separately. Classification
+includes buffer allocation, input upload, command submission, synchronization,
+and readback as one wall-clock interval. The GPU-assisted lexer additionally
+consumes the returned flags on the CPU. Results below are warm medians of
+11 operations from one Apple M5 run. Times are milliseconds.
+
+| Source bytes | CPU lex | GPU classification with transfers | GPU-assisted lex |
+|---:|---:|---:|---:|
+| 4,088 | 0.002 | 1.303 | 1.304 |
+| 65,534 | 0.025 | 1.339 | 1.357 |
+| 524,286 | 0.193 | 1.525 | 1.694 |
+
+Adapter and pipeline initialization took 10.388 ms in this run. A separate
+single-sample check of the compiler's own project took 1.732 ms on CPU and
+20.746 ms with an initialized GPU. Both produced identical bytecode.
+No crossover was observed. Auto mode stays on CPU while the GPU pipeline
+still needs work on batching, transfer overhead, and scheduling.

@@ -91,6 +91,20 @@ The native backend supports macOS ARM64 and Linux x86-64 hosts. Build with
 `cargo build --locked --workspace --no-default-features` for the frontend and
 VM without native backends.
 
+## Experimental GPU preprocessing
+
+```sh
+cargo build --locked --workspace --features gpu
+./target/debug/doom check compiler/emit.dm --compiler-device gpu
+```
+
+With the optional feature enabled, `check`, native `build`, and
+`emit --kind tokens` can use a GPU to classify whitespace and comment
+delimiters. The CPU lexer still handles grammar and diagnostics. Ordinary
+builds and `--compiler-device auto` use the CPU. Forced GPU mode reports
+an error if a hardware adapter is unavailable. See the
+[GPU benchmark](benchmarks/README.md#gpu-trivia-classification).
+
 ## Import functions from another file
 
 ```typescript
