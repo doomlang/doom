@@ -1,10 +1,15 @@
 //! Optional GPU classification. The CPU lexer owns grammar and diagnostics.
-use wgpu::util::DeviceExt;
+use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::{Arc, Mutex, mpsc},
+    time::{Duration, Instant},
+};
 
 pub(crate) struct Classifier {
     device: wgpu::Device,
     queue: wgpu::Queue,
     pipeline: wgpu::ComputePipeline,
+    failure: Arc<Mutex<Option<String>>>,
 }
 
 impl Classifier {
@@ -24,6 +29,15 @@ impl Classifier {
             None,
         ))
         .map_err(|error| error.to_string())?;
+        let failure = Arc::new(Mutex::new(None));
+        let lost = Arc::clone(&failure);
+        device.set_device_lost_callback(move |reason, message| {
+            record_failure(&lost, format!("GPU device lost ({reason:?}): {message}"));
+        });
+        let uncaptured = Arc::clone(&failure);
+        device.on_uncaptured_error(Box::new(move |error: wgpu::Error| {
+            record_failure(&uncaptured, error.to_string());
+        }));
         device.push_error_scope(wgpu::ErrorFilter::Validation);
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("DOOM trivia classifier"),
@@ -44,10 +58,26 @@ impl Classifier {
             device,
             queue,
             pipeline,
+            failure,
         })
     }
 
     pub(crate) fn classify(&self, bytes: &[u8]) -> Result<Vec<u8>, String> {
+        self.check_health()?;
+        // Some wgpu 24 backend failures unwind instead of reaching a callback.
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            self.device.poll(wgpu::Maintain::Poll);
+            self.check_health()?;
+            self.dispatch(bytes)
+        }))
+        .unwrap_or_else(|_| Err("GPU backend failed during classification".into()));
+        if let Err(error) = &result {
+            record_failure(&self.failure, error.clone());
+        }
+        result
+    }
+
+    fn dispatch(&self, bytes: &[u8]) -> Result<Vec<u8>, String> {
         if bytes.is_empty() {
             return Ok(Vec::new());
         }
@@ -62,13 +92,15 @@ impl Classifier {
         }
         let mut input = bytes.to_vec();
         input.resize(size as usize + 4, 0);
-        let source = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("DOOM packed source"),
-                contents: &input,
-                usage: wgpu::BufferUsages::STORAGE,
-            });
+        let source = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("DOOM packed source"),
+            size: size + 4,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        self.check_health()?;
+        self.queue.write_buffer(&source, 0, &input);
+        self.check_health()?;
         let buffer = |label, usage| {
             self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -107,17 +139,32 @@ impl Classifier {
             pass.dispatch_workgroups(workgroups, 1, 1);
         }
         encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, size);
-        let submission = self.queue.submit([encoder.finish()]);
+        self.queue.submit([encoder.finish()]);
+        self.check_health()?;
         let slice = readback.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
+        let (tx, rx) = mpsc::channel();
         slice.map_async(wgpu::MapMode::Read, move |result| {
             let _ = tx.send(result);
         });
-        self.device
-            .poll(wgpu::Maintain::WaitForSubmissionIndex(submission));
-        rx.recv()
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())?;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            self.check_health()?;
+            self.device.poll(wgpu::Maintain::Poll);
+            self.check_health()?;
+            match rx.try_recv() {
+                Ok(result) => {
+                    result.map_err(|error| error.to_string())?;
+                    break;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    return Err("GPU readback callback disconnected".into());
+                }
+                Err(mpsc::TryRecvError::Empty) if Instant::now() >= deadline => {
+                    return Err("GPU readback timed out".into());
+                }
+                Err(mpsc::TryRecvError::Empty) => std::thread::sleep(Duration::from_micros(100)),
+            }
+        }
         let flags = slice.get_mapped_range()[..bytes.len()].to_vec();
         readback.unmap();
         if flags.iter().any(|&tag| !matches!(tag, 0 | 1 | 3 | 4)) {
@@ -125,6 +172,24 @@ impl Classifier {
         }
         Ok(flags)
     }
+    fn check_health(&self) -> Result<(), String> {
+        match self
+            .failure
+            .lock()
+            .expect("GPU failure lock poisoned")
+            .as_ref()
+        {
+            Some(error) => Err(error.clone()),
+            None => Ok(()),
+        }
+    }
+}
+
+fn record_failure(failure: &Mutex<Option<String>>, message: String) {
+    failure
+        .lock()
+        .expect("GPU failure lock poisoned")
+        .get_or_insert(message);
 }
 
 #[cfg(test)]
@@ -132,6 +197,19 @@ mod tests {
     use super::*;
     use crate::{lexer, source::Sources};
     use std::{hint::black_box, path::Path, time::Instant};
+
+    #[test]
+    #[ignore = "requires a hardware GPU adapter"]
+    fn destroyed_gpu_reports_device_failure() {
+        let classifier = Classifier::new().unwrap();
+        assert_eq!(classifier.classify(b"/* */").unwrap(), [0, 0, 1, 4, 0]);
+        classifier.device.destroy();
+        let error = classifier.classify(b"// lost").unwrap_err();
+        assert!(
+            error.contains("lost") || error.contains("destroy"),
+            "{error}"
+        );
+    }
 
     #[test]
     #[ignore = "requires a hardware GPU adapter"]
