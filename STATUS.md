@@ -49,7 +49,9 @@ See the [roadmap](ROADMAP.md) for milestone checkpoints and progress.
 
 - M8 adds optional wgpu/WGSL source trivia classification for the Rust
   bootstrap. On macOS ARM64, GPU and CPU checks of the compiler project
-  produced identical bytecode. Auto mode still uses CPU.
+  produced identical bytecode. Auto mode defaults to CPU and supports opt-in
+  per-invocation calibration with `DOOM_GPU_MIN_BYTES`. GPU failures in
+  automatic mode retry on CPU for the remainder of the invocation.
 
 ## Limits
 

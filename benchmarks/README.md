@@ -84,5 +84,6 @@ consumes the returned flags on the CPU. Results below are warm medians of
 Adapter and pipeline initialization took 10.388 ms in this run. A separate
 single-sample check of the compiler's own project took 1.732 ms on CPU and
 20.746 ms with an initialized GPU. Both produced identical bytecode.
-No crossover was observed. Auto mode stays on CPU while the GPU pipeline
-still needs work on batching, transfer overhead, and scheduling.
+No crossover was observed. Auto mode defaults to CPU. The opt-in scheduler
+can calibrate on a local workload using `DOOM_GPU_MIN_BYTES`. These results
+predate the bounded polling and device-loss recovery changes.

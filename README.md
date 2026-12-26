@@ -101,8 +101,12 @@ cargo build --locked --workspace --features gpu
 With the optional feature enabled, `check`, native `build`, and
 `emit --kind tokens` can use a GPU to classify whitespace and comment
 delimiters. The CPU lexer still handles grammar and diagnostics. Ordinary
-builds and `--compiler-device auto` use the CPU. Forced GPU mode reports
-an error if a hardware adapter is unavailable. See the
+builds use the CPU by default. To try automatic calibration on this host,
+set `DOOM_GPU_MIN_BYTES` to a positive source-size threshold and use
+`--compiler-device auto`. The first eligible source is checked against the
+CPU lexer, and GPU results must match and be faster before it is selected
+for later sources. Automatic mode falls back to CPU if the device fails.
+Forced GPU mode reports the failure. See the
 [GPU benchmark](benchmarks/README.md#gpu-trivia-classification).
 
 ## Import functions from another file
