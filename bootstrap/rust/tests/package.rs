@@ -394,3 +394,38 @@ fn publishes_checked_snapshots_and_preserves_existing_versions() {
     assert!(!registry.join("math/1.3.0").exists());
     assert_eq!(fs::read_dir(registry.join("math")).unwrap().count(), 1);
 }
+
+#[test]
+fn concurrent_publishers_install_one_complete_release() {
+    let dir = tempfile::tempdir().unwrap();
+    let registry = dir.path().join("registry");
+    fs::create_dir(&registry).unwrap();
+    let left = dir.path().join("left");
+    let right = dir.path().join("right");
+    versioned(&left, "1.0.0", 42);
+    versioned(&right, "1.0.0", 43);
+    let publish = |source: &Path| {
+        Command::new(env!("CARGO_BIN_EXE_doom"))
+            .env("DOOM_REGISTRY", &registry)
+            .args(["pkg", "publish"])
+            .arg(source)
+            .stderr(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let a = publish(&left);
+    let b = publish(&right);
+    let a = a.wait_with_output().unwrap();
+    let b = b.wait_with_output().unwrap();
+    assert_ne!(a.status.success(), b.status.success(), "{a:?} {b:?}");
+    assert_eq!(fs::read_dir(registry.join("math")).unwrap().count(), 1);
+    let source = if a.status.success() { left } else { right };
+    let release = registry.join("math/1.0.0");
+    for name in ["doom.toml", "main.dm"] {
+        assert_eq!(
+            fs::read(release.join(name)).unwrap(),
+            fs::read(source.join(name)).unwrap()
+        );
+    }
+}
