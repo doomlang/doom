@@ -55,10 +55,13 @@ See the [roadmap](ROADMAP.md) for milestone checkpoints and progress.
 
 - M9 supports local path packages and locked SemVer selection from local
   directories. Locked packages can be checked, run in the VM, emitted as
-  portable bytecode, or built using either native backend.
+  portable bytecode, or built using either native backend. The Rust driver
+  publishes validated releases to a shared-filesystem registry and locks
+  their source checksums.
 - The DOOM-written compiler now reports oversized project sources before
   overflowing its combined source buffer. It preserves runtime traps for
-  arithmetic in constant return expressions.
+  arithmetic in constant return expressions and retains only import roots
+  during module discovery.
 
 ## Limits
 
@@ -73,8 +76,8 @@ remain open.
 
 ## Validation
 
-- Debug and release each passed 76 tests. The VM-only configuration passed
-  64, including its own reproducible compiler bootstrap.
+- Debug and release each passed 79 tests. The VM-only configuration passed
+  67, including its own reproducible compiler bootstrap.
 - The reproducibility test compares complete stage 2 and stage 3 artifacts
   and runs both generations' output on the same fixtures. A separate local
   run rebuilt stage 4, matched it byte-for-byte against stages 2 and 3,

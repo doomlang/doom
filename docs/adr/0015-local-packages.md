@@ -32,5 +32,26 @@ Older unversioned local manifests and lockfiles remain valid.
 
 Each command accepts the package directory, defaulting to the current
 directory. `pkg build` accepts the same native options as source builds,
-including backend, release, link inputs, and output path. Registry access,
-publishing, and a DOOM-written manifest resolver remain future work.
+including backend, release, link inputs, and output path. A DOOM-written manifest resolver remains future work.
+
+## Shared-filesystem registry and publication
+
+`DOOM_REGISTRY` points to an existing filesystem directory that readers and
+publishers may share. Registry dependencies name a package and a SemVer
+requirement independently of the import alias. Their version directories use
+the same selection order as local version directories.
+
+`doom pkg publish` stages the root manifest and regular `.dm` files.
+Hidden entries and `target` are skipped. The publisher checks the staged
+project, requires a package version, and accepts only registry dependencies
+in a published manifest. A directory rename publishes the checked snapshot
+in one step. Concurrent publishers of a version leave one complete release.
+The consumer resolves transitive version requirements when generating its
+own lockfile.
+
+Registry lock records carry a release checksum in addition to the manifest
+checksum. The checksum covers sorted relative paths and file contents.
+Locked builds verify it before compilation and load sources only from the
+release file set. Local dependencies retain their editable-source behavior.
+The registry filesystem is administered by trusted publishers. Network
+transport, server authentication, and remote publishing are unimplemented.

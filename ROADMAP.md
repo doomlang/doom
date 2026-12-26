@@ -19,7 +19,7 @@ Milestone scope follows the
 | M6 Optimized native | 8/8 (100%) | LLVM release backend, optimized LLVM SSA inspection, ThinLTO on macOS, backend semantic parity tests, reproducible bootstrap benchmark, block-local SSA passes, explicit generic functions, portable four-lane integer SIMD | Further SSA, generics, and SIMD work is listed below |
 | M7 Parallel and incremental | 5/5 (100%) | File-level dependency resolution, persistent bytecode and per-source token caches, invalidation tested against clean builds, deterministic multicore function lowering, measured SIMD lexer comment scanning | |
 | M8 GPU compiler research | 4/4 (100%) | Optional WGSL trivia classification, CPU parity on Apple GPU, crossover measurements on one host, opt-in adaptive scheduling with CPU recovery | |
-| M9 Ecosystem | 1/5 (20%) | Local packages, locked SemVer resolution, portable and native package builds | Language server, formatter, debugger, wider libraries |
+| M9 Ecosystem | 1/5 (20%) | Local packages, locked SemVer resolution, portable and native builds, filesystem registry and publishing | Language server, formatter, debugger, wider libraries |
 | M10 Advanced language | 0/5 (0%) | | Async, reflection, native GPU kernels, wider targets, freestanding builds |
 
 The [DOOM-written compiler](compiler/README.md) exposes a CLI and produces

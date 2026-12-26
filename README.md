@@ -171,6 +171,27 @@ available versions. Local source edits do not require a lock update.
 See the [package ADR](docs/adr/0015-local-packages.md) for the full rules.
 
 
+## Publish to a filesystem registry
+
+Create a registry directory and set `DOOM_REGISTRY` to its path. To publish,
+add a SemVer `version` to the package's `[package]` table, then run
+`doom pkg publish DIRECTORY`. The directory argument defaults to the current
+directory. The driver validates a staged copy and installs it at
+`<registry>/<package>/<version>`. Publishing the same version twice fails.
+
+Consumers declare a registry package by name and can choose their own alias.
+
+```toml
+[dependencies]
+math = { registry = "doom-math", version = "^1.2" }
+```
+
+With the same registry configured, run `doom pkg lock` and import from
+`pkg/math`. The lock pins the selected version and source checksum.
+Use a registry directory managed by trusted publishers. Hosting and
+authentication are outside the filesystem workflow.
+See the [package ADR](docs/adr/0015-local-packages.md) for publication rules.
+
 ## Use the scalar C ABI
 
 Declare foreign functions inside `extern "C" { ... }` and call them from an
