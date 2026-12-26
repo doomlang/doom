@@ -1,0 +1,129 @@
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+
+fn pkg(action: &str, root: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_doom"))
+        .args(["pkg", action])
+        .arg(root)
+        .output()
+        .unwrap()
+}
+
+fn package(root: &Path, name: &str, dependencies: &str, source: &str) {
+    fs::create_dir_all(root).unwrap();
+    fs::write(
+        root.join("doom.toml"),
+        format!(
+            "[package]\nname = \"{name}\"\nentry = \"main.dm\"\n[dependencies]\n{dependencies}"
+        ),
+    )
+    .unwrap();
+    fs::write(root.join("main.dm"), source).unwrap();
+}
+
+#[test]
+fn locks_and_runs_transitive_packages_from_their_own_alias_tables() {
+    let directory = tempfile::tempdir().unwrap();
+    let app = directory.path().join("app");
+    let math = directory.path().join("math");
+    let base = directory.path().join("base");
+    package(
+        &app,
+        "app",
+        "math = { path = \"../math\" }\n",
+        r#"import { answer } from "pkg/math"; function main(): i32 { return answer(); }"#,
+    );
+    package(
+        &math,
+        "math",
+        "base = { path = \"../base\" }\n",
+        r#"import { base } from "pkg/base"; export function answer(): i32 { return base() + 2; }"#,
+    );
+    package(
+        &base,
+        "base",
+        "",
+        "export function base(): i32 { return 40; }",
+    );
+    let missing = pkg("check", &app);
+    assert!(!missing.status.success(), "{missing:?}");
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("doom pkg lock"));
+
+    let lock = app.join("doom.lock");
+    let result = pkg("lock", &app);
+    assert!(result.status.success(), "{result:?}");
+    let locked = fs::read_to_string(&lock).unwrap();
+    let metadata: toml::Value = locked.parse().unwrap();
+    assert_eq!(metadata["package"].as_array().unwrap().len(), 3);
+    assert!(!locked.contains(directory.path().to_str().unwrap()));
+    assert!(pkg("lock", &app).status.success());
+    assert_eq!(fs::read_to_string(&lock).unwrap(), locked);
+    assert!(pkg("check", &app).status.success());
+    assert_eq!(pkg("run", &app).status.code(), Some(42));
+
+    fs::write(
+        base.join("main.dm"),
+        "export function base(): i32 { return 41; }",
+    )
+    .unwrap();
+    assert_eq!(pkg("run", &app).status.code(), Some(43));
+    let manifest = base.join("doom.toml");
+    let edited = fs::read_to_string(&manifest)
+        .unwrap()
+        .replace("\"base\"", "\"foundation\"");
+    fs::write(manifest, edited).unwrap();
+    let stale = pkg("check", &app);
+    assert!(
+        String::from_utf8_lossy(&stale.stderr).contains("stale or invalid lockfile"),
+        "{stale:?}"
+    );
+    assert_eq!(fs::read_to_string(&lock).unwrap(), locked);
+    assert!(pkg("lock", &app).status.success());
+    assert_eq!(pkg("run", &app).status.code(), Some(43));
+
+    fs::write(
+        app.join("main.dm"),
+        r#"import { base } from "pkg/base"; function main(): i32 { return base(); }"#,
+    )
+    .unwrap();
+    let private = pkg("check", &app);
+    assert!(
+        String::from_utf8_lossy(&private.stderr).contains("not declared"),
+        "{private:?}"
+    );
+}
+
+#[test]
+fn rejects_package_cycles_and_relative_imports_across_packages() {
+    let directory = tempfile::tempdir().unwrap();
+    let app = directory.path().join("app");
+    let lib = directory.path().join("lib");
+    package(
+        &app,
+        "app",
+        "lib = { path = \"../lib\" }\n",
+        r#"import { f } from "../lib/main.dm"; function main(): i32 { return f(); }"#,
+    );
+    package(
+        &lib,
+        "lib",
+        "app = { path = \"../app\" }\n",
+        "export function f(): i32 { return 1; }",
+    );
+    let cycle = pkg("lock", &app);
+    assert!(
+        String::from_utf8_lossy(&cycle.stderr).contains("cyclic package dependency"),
+        "{cycle:?}"
+    );
+    assert!(!app.join("doom.lock").exists());
+    package(&lib, "lib", "", "export function f(): i32 { return 1; }");
+    assert!(pkg("lock", &app).status.success());
+    let escaped = pkg("check", &app);
+    assert!(
+        String::from_utf8_lossy(&escaped.stderr).contains("crosses a package boundary"),
+        "{escaped:?}"
+    );
+}

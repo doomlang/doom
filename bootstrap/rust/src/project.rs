@@ -70,6 +70,16 @@ pub(crate) fn check_on(
     check(root, loader.tree, &loader.imports, sources)
 }
 
+pub(crate) fn check_package(
+    sources: &mut Sources,
+    graph: &crate::package::Graph,
+) -> Result<Checked, ProjectError> {
+    let mut loader = Loader::new(sources);
+    loader.packages = Some(graph);
+    let (root, _) = loader.visit(graph.entry(), None, 0)?;
+    check(root, loader.tree, &loader.imports, sources)
+}
+
 pub(crate) struct Snapshot {
     root: FileId,
     tree: Tree,
@@ -161,6 +171,7 @@ struct Loader<'a> {
     ascii: Option<FileId>,
     dependencies: Vec<Dependency>,
     device: crate::lexer::Device,
+    packages: Option<&'a crate::package::Graph>,
     token_cache: Option<&'a Path>,
 }
 
@@ -175,6 +186,7 @@ impl<'a> Loader<'a> {
             ascii: None,
             dependencies: Vec::new(),
             device: crate::lexer::Device::Cpu,
+            packages: None,
             token_cache: None,
         }
     }
@@ -260,19 +272,51 @@ impl<'a> Loader<'a> {
                 self.record_dependency(&canonical, specifier, DependencyTarget::Bundled);
                 continue;
             }
-            if !(specifier.starts_with("./") || specifier.starts_with("../")) {
-                return Err(at(
-                    import.path,
-                    "expected a relative module path starting with './' or '../'",
-                ));
-            }
-            if specifier.ends_with('/') {
-                return Err(at(import.path, "module path must name a source file"));
-            }
-            let mut dependency = canonical.parent().unwrap().join(&specifier);
-            if dependency.extension().is_none() {
-                dependency.set_extension("dm");
-            }
+            let dependency = if let Some(alias) = specifier.strip_prefix("pkg/")
+                && let Some(graph) = self.packages
+            {
+                graph
+                    .dependency(&canonical, alias)
+                    .ok_or_else(|| {
+                        at(
+                            import.path,
+                            format!("package dependency '{alias}' is not declared"),
+                        )
+                    })?
+                    .to_path_buf()
+            } else {
+                if !(specifier.starts_with("./") || specifier.starts_with("../")) {
+                    return Err(at(
+                        import.path,
+                        "expected a relative module path starting with './' or '../'",
+                    ));
+                }
+                if specifier.ends_with('/') {
+                    return Err(at(import.path, "module path must name a source file"));
+                }
+                let mut dependency = canonical.parent().unwrap().join(&specifier);
+                if dependency.extension().is_none() {
+                    dependency.set_extension("dm");
+                }
+                if let Some(graph) = self.packages {
+                    // Resolve relative imports before entering the loader, so
+                    // symlinks cannot cross package boundaries.
+                    let resolved = dependency.canonicalize().map_err(|error| {
+                        at(
+                            import.path,
+                            format!("cannot import '{}': {error}", dependency.display()),
+                        )
+                    })?;
+                    if graph.owner(&resolved) != graph.owner(&canonical) {
+                        return Err(at(
+                            import.path,
+                            "relative import crosses a package boundary",
+                        ));
+                    }
+                    dependency = resolved;
+                }
+                dependency
+            };
             let (target, resolved) = self.visit(&dependency, Some(import.path), depth + 1)?;
             self.record_dependency(&canonical, specifier, DependencyTarget::File(resolved));
             self.imports.push(LinkedImport {

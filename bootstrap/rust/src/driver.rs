@@ -15,6 +15,11 @@ use crate::{
 };
 
 const COMMANDS: &[(&str, &str, &str)] = &[
+    (
+        "pkg",
+        "lock|check|run [DIRECTORY]",
+        "Resolve and use local packages",
+    ),
     ("deps", "FILE.dm", "List resolved project imports"),
     (
         "check",
@@ -84,6 +89,17 @@ fn dispatch(tool: &str, args: &[OsString]) -> Result<i32, String> {
             let command = if first == "help" { second } else { first };
             print_output(&help(tool, Some(&command.to_string_lossy()))?)?;
             Ok(0)
+        }
+        [command, action, options @ ..] if command == "pkg" => {
+            let directory = match options {
+                [] => Path::new("."),
+                [directory] => Path::new(directory),
+                _ => return Err(help(tool, Some("pkg"))?),
+            };
+            match action.to_str() {
+                Some(action @ ("lock" | "check" | "run")) => package(action, directory),
+                _ => Err(help(tool, Some("pkg"))?),
+            }
         }
         [command, file] if command == "deps" => {
             use std::fmt::Write as _;
@@ -366,6 +382,28 @@ fn build(tool: &str, path: &Path, mut options: &[OsString]) -> Result<i32, Strin
 
 fn check(sources: &mut Sources, path: &Path) -> Result<semantic::Checked, String> {
     project::check_path(sources, path).map_err(|error| error.render(sources))
+}
+
+fn package(action: &str, directory: &Path) -> Result<i32, String> {
+    let graph = crate::package::Graph::resolve(directory)?;
+    if action == "lock" {
+        graph.write_lock()?;
+        return Ok(0);
+    }
+    graph.require_lock()?;
+    let mut sources = Sources::default();
+    let checked =
+        project::check_package(&mut sources, &graph).map_err(|error| error.render(&sources))?;
+    if action == "check" {
+        return Ok(0);
+    }
+    run(
+        &ir::lower(&checked),
+        graph.entry(),
+        Some(&sources),
+        &[],
+        vm::DEFAULT_FUEL,
+    )
 }
 
 fn run_path(path: &Path, options: &[OsString]) -> Result<i32, String> {

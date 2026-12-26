@@ -22,8 +22,10 @@ cranelift-native = { version = "=0.125.4", optional = true }
 cranelift-object = { version = "=0.125.4", optional = true }
 memchr = "=2.8.4"
 pollster = { version = "=0.4.0", optional = true }
+serde = { version = "=1.0.230", features = ["derive"] }
 sha2 = "=0.10.9"
 tempfile = "=3.27.0"
+toml = "=0.8.2"
 wgpu = { version = "=24.0.5", optional = true }
 
 [build-dependencies]
