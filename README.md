@@ -17,6 +17,9 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 ```
 
+See the [release checklist](docs/release-checklist.md) for host and
+self-host verification.
+
 ## Check and run a program
 
 ```sh
