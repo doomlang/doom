@@ -58,7 +58,8 @@ operators, loops with `break` and `continue`, and returns. It emits buffer
 and file operations used by its own source, plus `std/simd` operations for
 copyable `i32x4` values.
 
-The CLI can check library modules and emit portable bytecode without an entry
+The module loader parses directly into the shared syntax arena and rebases
+spans for each imported file. The CLI can check library modules and emit portable bytecode without an entry
 point. Executable programs use `function main(): i32`.
 
 The Rust compiler remains the reference for features outside this subset,

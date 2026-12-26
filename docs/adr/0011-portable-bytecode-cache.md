@@ -18,6 +18,15 @@ This first cache operates at whole-project granularity. Native artifacts,
 diagnostics, and self-hosted emission have their own paths. The implementation
 retains old entries until the caller clears the cache directory.
 
+## Per-source token reuse
+
+Each source has a token entry keyed by its contents and compiler identity.
+The records carry token kinds and byte offsets. Loading validates the record
+structure and reconstructs source spans using the current snapshot's file ID.
+An edit causes a miss for its source while unrelated files retain their token
+entries. The project still reparses the token streams and resolves imports.
+Token storage shares the bytecode cache's checksum and atomic write behavior.
+
 ## Initial measurement
 
 A local Apple M5 run measured 12 invocations per mode using the release

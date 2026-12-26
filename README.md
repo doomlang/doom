@@ -52,10 +52,15 @@ new `.dvm` path. Running the artifact also returns 55.
 
 With `--cache-dir`, the Rust bootstrap resolves and parses the project and
 looks for bytecode from the same compiler, target, source contents, and
-resolved imports. A hit skips semantic analysis and lowering. The output
+resolved imports. A bytecode hit skips semantic analysis and lowering.
+Unchanged files also reuse cached tokens across project edits. The output
 must still be a new path. Unreadable or corrupt entries are rebuilt when
 possible. Use a cache directory controlled by your build user. Deleting the
 directory clears the cache.
+
+The Rust bootstrap can lower independent checked functions on multiple CPU
+workers. Small projects use serial lowering. Both modes preserve function
+order and emit identical portable bytecode.
 
 ## Compile a native executable
 

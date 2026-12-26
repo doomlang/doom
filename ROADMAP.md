@@ -1,6 +1,6 @@
 # DOOM roadmap
 
-**36 of 54 tracked checkpoints complete (67%). M6 is 8 of 8 complete (100%) within the initial scope.**
+**37 of 54 tracked checkpoints complete (69%). M6 is 8 of 8 complete (100%) within the initial scope.**
 
 Percentages count the checkpoints listed here equally and are rounded to the
 nearest whole percent. A checkpoint counts after implementation and validation
@@ -17,7 +17,7 @@ Milestone scope follows the
 | M4 Systems and core library | 4/6 (67%) | Scalar structs, read-only local slices, scoped ownership, byte file I/O | General allocator APIs, broader core library |
 | M5 Initial self-hosting | 4/4 (100%) | Compile own sources, stage 1 builds stage 2, stage 2 reproduces stage 3, fixture parity | Further feature parity and native emission are ongoing compiler-port work |
 | M6 Optimized native | 8/8 (100%) | LLVM release backend, optimized LLVM SSA inspection, ThinLTO on macOS, backend semantic parity tests, reproducible bootstrap benchmark, block-local SSA passes, explicit generic functions, portable four-lane integer SIMD | Further SSA, generics, and SIMD work is listed below |
-| M7 Parallel and incremental | 3/5 (60%) | File-level dependency resolution, persistent portable bytecode cache, whole-project invalidation tested against clean builds | Multicore pipeline, measured SIMD compiler stages |
+| M7 Parallel and incremental | 4/5 (80%) | File-level dependency resolution, persistent bytecode and per-source token caches, invalidation tested against clean builds, deterministic multicore function lowering | Measured SIMD compiler stages |
 | M8 GPU compiler research | 0/4 (0%) | | GPU scanning prototype, CPU equivalence, crossover measurements, fallback scheduler |
 | M9 Ecosystem | 0/5 (0%) | | Packages and lockfiles, language server, formatter, debugger, wider libraries |
 | M10 Advanced language | 0/5 (0%) | | Async, reflection, native GPU kernels, wider targets, freestanding builds |
@@ -31,7 +31,7 @@ backend comparison on one workload.
 
 ## Next checkpoints
 
-- Measure cold and warm bytecode emission and extend cache granularity.
+- Measure multicore scaling and extend caching beyond token streams to checked declarations.
 
 - Extend SSA optimization across basic blocks with explicit merge values.
 - Port generic specialization to the DOOM compiler. Extend the initial
