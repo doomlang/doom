@@ -20,13 +20,15 @@ function main(): i32 {
     if (parseModule(&source, &mut arena) < 0) { return 2; }
 
     const file = openWrite(output);
-    const header = [68, 65, 83, 84, 1, 0, 0, 0];
+    writeByte(file, 68); // D
+    writeByte(file, 65); // A
+    writeByte(file, 83); // S
+    writeByte(file, 84); // T
+    writeByte(file, 1);  // Format version, little-endian u32.
+    writeByte(file, 0);
+    writeByte(file, 0);
+    writeByte(file, 0);
     let index = 0;
-    while (index < header.length) {
-        writeByte(file, header[index]);
-        index = index + 1;
-    }
-    index = 0;
     const length = byteLength(arena);
     while (index < length) {
         writeByte(file, byteAt(arena, index));

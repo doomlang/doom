@@ -174,6 +174,32 @@ fn doom_parser_emits_a_flat_tree_in_pratt_order() {
         roots.push(row);
     }
     assert_eq!(roots, [[300, 0, text.len() as u32, 1]]);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let cli = env!("CARGO_BIN_EXE_doom");
+    let self_hosted = directory.join("tree.dvm");
+    let build = Command::new(cli)
+        .arg("run")
+        .arg(root.join("compiler/emit.dm"))
+        .args(["--fuel", "250000000", "--", "emit"])
+        .arg(&compiler)
+        .arg("-o")
+        .arg(&self_hosted)
+        .arg("--std-ascii")
+        .arg(root.join("std/ascii.dm"))
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    let self_hosted_output = directory.join("self-hosted.dast");
+    let run = Command::new(cli)
+        .arg("run")
+        .arg(self_hosted)
+        .arg("--")
+        .arg(&source)
+        .arg(&self_hosted_output)
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(std::fs::read(self_hosted_output).unwrap(), bytes);
     std::fs::remove_dir_all(directory).unwrap();
 }
 
