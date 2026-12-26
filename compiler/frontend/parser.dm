@@ -184,7 +184,7 @@ function block(source: &ByteBuffer, output: &mut ByteBuffer, start: i32, depth: 
     let count = 0;
     let next = nextToken(&source, position);
     while (next.kind != 125) {
-        position = statement(&source, &mut output, position, depth);
+        position = statement(&source, &mut output, next, depth);
         if (position < 0) { return position; }
         count = count + 1;
         next = nextToken(&source, position);
@@ -193,8 +193,8 @@ function block(source: &ByteBuffer, output: &mut ByteBuffer, start: i32, depth: 
     return next.end;
 }
 
-function statement(source: &ByteBuffer, output: &mut ByteBuffer, start: i32, depth: i32): i32 {
-    const first = nextToken(&source, start);
+function statement(source: &ByteBuffer, output: &mut ByteBuffer, first: Token, depth: i32): i32 {
+    const start = first.start;
     if (depth >= 48) { return fail(first); }
     if (first.kind == 123) { return block(&source, &mut output, start, depth + 1); }
     if (first.kind == 203 || first.kind == 204) { return variable(&source, &mut output, first); }
@@ -225,7 +225,7 @@ function statement(source: &ByteBuffer, output: &mut ByteBuffer, start: i32, dep
         if (first.kind == 205 && next.kind == 206) {
             const alternative = nextToken(&source, next.end);
             if (alternative.kind == 205) {
-                position = statement(&source, &mut output, next.end, depth + 1);
+                position = statement(&source, &mut output, alternative, depth + 1);
             } else {
                 position = block(&source, &mut output, next.end, depth + 1);
             }
