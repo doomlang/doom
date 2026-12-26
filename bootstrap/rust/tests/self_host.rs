@@ -31,13 +31,35 @@ fn successive_doom_compiler_generations_are_reproducible() {
             .output()
             .unwrap()
     } else {
-        Command::new(doom)
+        let cache = directory.join("cache");
+        let cold = directory.join("cold.dvm");
+        let warm = stage1.with_extension("dvm");
+        for output in [&cold, &warm] {
+            let build = Command::new(doom)
+                .args(["emit", "--kind", "bytecode"])
+                .arg(&source)
+                .arg("-o")
+                .arg(output)
+                .arg("--cache-dir")
+                .arg(&cache)
+                .output()
+                .unwrap();
+            assert!(build.status.success(), "{build:?}");
+        }
+        let clean = directory.join("clean.dvm");
+        let built = Command::new(doom)
             .args(["emit", "--kind", "bytecode"])
             .arg(&source)
             .arg("-o")
-            .arg(stage1.with_extension("dvm"))
+            .arg(&clean)
             .output()
-            .unwrap()
+            .unwrap();
+        assert!(built.status.success(), "{built:?}");
+        let bytes = std::fs::read(warm).unwrap();
+        assert_eq!(bytes, std::fs::read(cold).unwrap());
+        assert_eq!(bytes, std::fs::read(clean).unwrap());
+        assert_eq!(std::fs::read_dir(cache).unwrap().count(), 1);
+        built
     };
     assert!(bootstrap.status.success(), "{bootstrap:?}");
 
