@@ -73,9 +73,11 @@ pub(crate) fn check_on(
 pub(crate) fn check_package(
     sources: &mut Sources,
     graph: &crate::package::Graph,
+    device: crate::lexer::Device,
 ) -> Result<Checked, ProjectError> {
     let mut loader = Loader::new(sources);
     loader.packages = Some(graph);
+    loader.device = device;
     let (root, _) = loader.visit(graph.entry(), None, 0)?;
     check(root, loader.tree, &loader.imports, sources)
 }

@@ -24,7 +24,7 @@ enum PackageAction<'a> {
 const COMMANDS: &[(&str, &str, &str)] = &[
     (
         "pkg",
-        "lock|check|run [DIRECTORY] | emit [DIRECTORY] -o FILE.dvm",
+        "lock|check|run [DIRECTORY] | emit [DIRECTORY] -o FILE.dvm | build [DIRECTORY] [BUILD OPTIONS]",
         "Resolve and use local packages",
     ),
     ("deps", "FILE.dm", "List resolved project imports"),
@@ -98,6 +98,24 @@ fn dispatch(tool: &str, args: &[OsString]) -> Result<i32, String> {
             Ok(0)
         }
         [command, action, options @ ..] if command == "pkg" => {
+            if action == "build" {
+                #[cfg(feature = "native")]
+                {
+                    let (directory, flags) = match options {
+                        [directory, flags @ ..]
+                            if !directory.as_encoded_bytes().starts_with(b"-") =>
+                        {
+                            (Path::new(directory), flags)
+                        }
+                        _ => (Path::new("."), options),
+                    };
+                    let graph = crate::package::Graph::resolve(directory)?;
+                    graph.require_lock()?;
+                    return build(tool, graph.entry(), flags, Some(&graph));
+                }
+                #[cfg(not(feature = "native"))]
+                return Err("error: native backend was disabled at build time".into());
+            }
             if action == "emit" {
                 let (directory, output) = match options {
                     [flag, output] if flag == "-o" => (Path::new("."), Path::new(output)),
@@ -163,7 +181,7 @@ fn dispatch(tool: &str, args: &[OsString]) -> Result<i32, String> {
         [command, file, options @ ..] if command == "run" => run_path(Path::new(file), options),
         #[cfg(feature = "native")]
         [command, file, options @ ..] if command == "build" => {
-            build(tool, Path::new(file), options)
+            build(tool, Path::new(file), options, None)
         }
         #[cfg(not(feature = "native"))]
         [command, ..] if command == "build" => {
@@ -326,7 +344,12 @@ fn emit_llvm_ir(tool: &str, file: &Path, options: &[OsString]) -> Result<i32, St
 }
 
 #[cfg(feature = "native")]
-fn build(tool: &str, path: &Path, mut options: &[OsString]) -> Result<i32, String> {
+fn build(
+    tool: &str,
+    path: &Path,
+    mut options: &[OsString],
+    graph: Option<&crate::package::Graph>,
+) -> Result<i32, String> {
     let mut object = false;
     let mut optimized = false;
     let mut backend = None;
@@ -382,8 +405,11 @@ fn build(tool: &str, path: &Path, mut options: &[OsString]) -> Result<i32, Strin
     let output = output.unwrap_or_else(|| path.with_extension(if object { "o" } else { "" }));
     let mut sources = Sources::default();
     let device = crate::lexer::Device::new(device_mode.unwrap_or("auto"))?;
-    let checked =
-        project::check_on(&mut sources, path, device).map_err(|error| error.render(&sources))?;
+    let checked = match graph {
+        Some(graph) => project::check_package(&mut sources, graph, device),
+        None => project::check_on(&mut sources, path, device),
+    }
+    .map_err(|error| error.render(&sources))?;
     let mut program = ir::lower(&checked);
     if optimized {
         crate::ssa::optimize(&mut program)?;
@@ -413,8 +439,8 @@ fn package(action: PackageAction<'_>, directory: &Path) -> Result<i32, String> {
     }
     graph.require_lock()?;
     let mut sources = Sources::default();
-    let checked =
-        project::check_package(&mut sources, &graph).map_err(|error| error.render(&sources))?;
+    let checked = project::check_package(&mut sources, &graph, crate::lexer::Device::Cpu)
+        .map_err(|error| error.render(&sources))?;
     match action {
         PackageAction::Check => Ok(0),
         PackageAction::Run => run(

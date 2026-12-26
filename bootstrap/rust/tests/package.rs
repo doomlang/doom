@@ -158,3 +158,48 @@ fn emits_portable_bytecode_from_a_locked_package() {
         .unwrap();
     assert_eq!(result.status.code(), Some(42), "{result:?}");
 }
+
+#[cfg(all(
+    feature = "native",
+    any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "linux", target_arch = "x86_64")
+    )
+))]
+#[test]
+fn builds_locked_packages_with_both_native_backends() {
+    let directory = tempfile::tempdir().unwrap();
+    let app = directory.path().join("app");
+    let lib = directory.path().join("lib");
+    package(
+        &app,
+        "app",
+        "math = { path = \"../lib\" }\n",
+        r#"import { answer } from "pkg/math"; function main(): i32 { return answer(); }"#,
+    );
+    package(
+        &lib,
+        "math",
+        "",
+        "export function answer(): i32 { return 42; }",
+    );
+
+    let build = |backend: &str, output: &Path| {
+        Command::new(env!("CARGO_BIN_EXE_doom"))
+            .current_dir(&app)
+            .args(["pkg", "build", "--release", "--backend", backend, "-o"])
+            .arg(output)
+            .output()
+            .unwrap()
+    };
+    let output = directory.path().join("early");
+    assert!(!build("cranelift", &output).status.success());
+    assert!(!output.exists());
+    assert!(pkg("lock", &app).status.success());
+    for backend in ["cranelift", "llvm"] {
+        let output = directory.path().join(backend);
+        let result = build(backend, &output);
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(Command::new(output).status().unwrap().code(), Some(42));
+    }
+}
