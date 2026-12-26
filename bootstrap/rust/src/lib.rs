@@ -4,6 +4,7 @@ pub mod bytecode;
 mod c_abi;
 mod cache;
 pub mod driver;
+mod formatter;
 #[cfg(feature = "gpu")]
 mod gpu;
 #[cfg(feature = "gpu")]

@@ -688,3 +688,29 @@ fn deps_lists_transitive_edges_and_reports_removed_dependencies() {
     assert!(result.stdout.is_empty());
     assert!(String::from_utf8_lossy(&result.stderr).contains("cannot import"));
 }
+
+#[test]
+fn formatter_preserves_comments_and_is_idempotent() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("style.dm");
+    let source = "function main(): i32 {\r\n/* {\r\n   original comment }\r\n*/\r\n\tif (true) {\r\nreturn 42; // }\r\n}\r\n return 0;\r\n   }";
+    let expected = "function main(): i32 {\r\n/* {\r\n   original comment }\r\n*/\r\n    if (true) {\r\n        return 42; // }\r\n    }\r\n    return 0;\r\n}\r\n";
+    std::fs::write(&path, source).unwrap();
+    let format = |flags: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_doom"))
+            .arg("fmt")
+            .arg(&path)
+            .args(flags)
+            .output()
+            .unwrap()
+    };
+    assert!(!format(&["--check"]).status.success());
+    assert_eq!(format(&[]).stdout, expected.as_bytes());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+    assert!(format(&["--write"]).status.success());
+    assert!(format(&["--check"]).status.success());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+    std::fs::write(&path, "function broken(").unwrap();
+    assert!(!format(&["--write"]).status.success());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "function broken(");
+}

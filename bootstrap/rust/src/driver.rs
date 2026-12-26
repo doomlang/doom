@@ -27,6 +27,11 @@ const COMMANDS: &[(&str, &str, &str)] = &[
         "lock|check|run|publish [DIRECTORY] | emit [DIRECTORY] -o FILE.dvm | build [DIRECTORY] [BUILD OPTIONS]",
         "Resolve and use local packages",
     ),
+    (
+        "fmt",
+        "FILE.dm [--check|--write]",
+        "Format source indentation",
+    ),
     ("deps", "FILE.dm", "List resolved project imports"),
     (
         "check",
@@ -143,6 +148,9 @@ fn dispatch(tool: &str, args: &[OsString]) -> Result<i32, String> {
                 _ => return Err(help(tool, Some("pkg"))?),
             };
             package(action, directory)
+        }
+        [command, file, options @ ..] if command == "fmt" => {
+            format_file(tool, Path::new(file), options)
         }
         [command, file] if command == "deps" => {
             use std::fmt::Write as _;
@@ -526,6 +534,60 @@ fn require_extension(path: &Path, expected: &str) -> Result<(), String> {
 
 fn path_error(path: &Path, message: impl std::fmt::Display) -> String {
     format!("{}: error: {message}", path.display())
+}
+
+fn format_file(tool: &str, path: &Path, options: &[OsString]) -> Result<i32, String> {
+    let mode = match options {
+        [] => "",
+        [mode] if mode == "--check" => "--check",
+        [mode] if mode == "--write" => "--write",
+        _ => return Err(help(tool, Some("fmt"))?),
+    };
+    require_extension(path, "dm")?;
+    let path = path
+        .canonicalize()
+        .map_err(|error| path_error(path, error))?;
+    if !path.is_file() {
+        return Err(path_error(&path, "expected a regular source file"));
+    }
+    let mut sources = Sources::default();
+    let source = sources
+        .load(&path)
+        .map_err(|error| path_error(&path, error))?;
+    let formatted = crate::formatter::format(source, "    ").map_err(|errors| {
+        errors
+            .iter()
+            .map(|error| source.render(error))
+            .collect::<Vec<_>>()
+            .join("\n")
+    })?;
+    match mode {
+        "--check" if formatted != source.text() => Err(path_error(&path, "file needs formatting")),
+        "--write" if formatted != source.text() => {
+            let mut temp = tempfile::NamedTempFile::new_in(path.parent().unwrap())
+                .map_err(|error| path_error(&path, error))?;
+            temp.write_all(formatted.as_bytes())
+                .map_err(|error| path_error(&path, error))?;
+            let permissions = path
+                .metadata()
+                .map_err(|error| path_error(&path, error))?
+                .permissions();
+            temp.as_file()
+                .set_permissions(permissions)
+                .map_err(|error| path_error(&path, error))?;
+            temp.persist(&path)
+                .map_err(|error| path_error(&path, error))?;
+            Ok(0)
+        }
+        "" => {
+            io::stdout()
+                .lock()
+                .write_all(formatted.as_bytes())
+                .map_err(|error| error.to_string())?;
+            Ok(0)
+        }
+        _ => Ok(0),
+    }
 }
 
 fn print_output(output: &str) -> Result<(), String> {
