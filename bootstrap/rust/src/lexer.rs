@@ -75,6 +75,10 @@ pub struct Token {
 }
 
 pub fn lex(source: &Source) -> Result<Vec<Token>, Diagnostic> {
+    lex_with::<{ !cfg!(feature = "scalar-lexer") }>(source)
+}
+
+fn lex_with<const FAST: bool>(source: &Source) -> Result<Vec<Token>, Diagnostic> {
     use Kind::*;
     let text = source.text();
     let bytes = text.as_bytes();
@@ -87,12 +91,23 @@ pub fn lex(source: &Source) -> Result<Vec<Token>, Diagnostic> {
         let kind = match (byte, next) {
             (b' ', _) | (b'\t', _) | (b'\r', _) | (b'\n', _) => continue,
             (b'/', Some(b'/')) => {
-                cursor += bytes[cursor..].iter().take_while(|&&b| b != b'\n').count();
+                let rest = &bytes[cursor..];
+                cursor += if FAST {
+                    memchr::memchr(b'\n', rest).unwrap_or(rest.len())
+                } else {
+                    rest.iter().take_while(|&&byte| byte != b'\n').count()
+                };
                 continue;
             }
             (b'/', Some(b'*')) => {
                 cursor += 1;
-                let Some(end) = bytes[cursor..].windows(2).position(|pair| pair == b"*/") else {
+                let rest = &bytes[cursor..];
+                let end = if FAST {
+                    memchr::memmem::find(rest, b"*/")
+                } else {
+                    rest.windows(2).position(|pair| pair == b"*/")
+                };
+                let Some(end) = end else {
                     return Err(Diagnostic::new(
                         source.span(start, bytes.len()),
                         "unterminated block comment",
@@ -257,6 +272,31 @@ mod tests {
         lex(Sources::default()
             .add(Path::new("lexer.dm"), text.into())
             .unwrap())
+    }
+
+    #[test]
+    fn comment_search_matches_scalar_tokens_and_diagnostics() {
+        for length in 0..=160 {
+            let filler = "x".repeat(length);
+            for input in [
+                format!("//{filler}雪\nfunction main(): i32 {{ return 42; }}"),
+                format!("/*{filler}雪****/const sample = 17;"),
+                format!("/*{filler}雪**"),
+                format!("//{filler}雪"),
+                format!("/*{filler}*/ @"),
+            ] {
+                let mut sources = Sources::default();
+                let source = sources.add(Path::new("comments.dm"), input).unwrap();
+                match (lex_with::<true>(source), lex_with::<false>(source)) {
+                    (Ok(fast), Ok(scalar)) => assert_eq!(fast, scalar),
+                    (Err(fast), Err(scalar)) => {
+                        assert_eq!(fast.span, scalar.span);
+                        assert_eq!(fast.message, scalar.message);
+                    }
+                    pair => panic!("scanner disagreement: {pair:?}"),
+                }
+            }
+        }
     }
 
     #[test]

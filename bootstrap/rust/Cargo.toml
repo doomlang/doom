@@ -7,6 +7,7 @@ default-run = "doom-bootstrap"
 
 [features]
 default = ["native"]
+scalar-lexer = []
 native = [
     "dep:cranelift-codegen", "dep:cranelift-frontend", "dep:cranelift-module",
     "dep:cranelift-native", "dep:cranelift-object",
@@ -18,6 +19,7 @@ cranelift-frontend = { version = "=0.125.4", optional = true }
 cranelift-module = { version = "=0.125.4", optional = true }
 cranelift-native = { version = "=0.125.4", optional = true }
 cranelift-object = { version = "=0.125.4", optional = true }
+memchr = "=2.8.4"
 sha2 = "=0.10.9"
 tempfile = "=3.27.0"
 

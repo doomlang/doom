@@ -253,6 +253,7 @@ dependencies = [
  "cranelift-module",
  "cranelift-native",
  "cranelift-object",
+ "memchr",
  "sha2",
  "tempfile",
 ]
