@@ -62,6 +62,10 @@ The module loader parses directly into the shared syntax arena and rebases
 spans for each imported file. The CLI can check library modules and emit portable bytecode without an entry
 point. Executable programs use `function main(): i32`.
 
+Package manifests and lockfiles are currently handled by the Rust driver.
+The DOOM-written CLI reports a diagnostic when project sources exceed its
+1 MiB bootstrap buffer, including internal module separators.
+
 The Rust compiler remains the reference for features outside this subset,
 including generic specialization, C interoperability, and array and slice
 lowering. The DOOM compiler

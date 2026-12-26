@@ -53,6 +53,11 @@ See the [roadmap](ROADMAP.md) for milestone checkpoints and progress.
   per-invocation calibration with `DOOM_GPU_MIN_BYTES`. GPU failures in
   automatic mode retry on CPU for the remainder of the invocation.
 
+- M9 starts with local path packages, deterministic lockfiles, checking,
+  VM execution, and portable bytecode emission in the Rust driver.
+- The DOOM-written compiler now reports oversized project sources before
+  overflowing its combined source buffer.
+
 ## Limits
 
 The DOOM-written compiler emits bytecode for its bootstrap subset. C
@@ -66,8 +71,8 @@ remain open.
 
 ## Validation
 
-- Debug and release each passed 70 tests. The VM-only configuration passed
-  59, including its own reproducible compiler bootstrap.
+- Debug and release each passed 73 tests. The VM-only configuration passed
+  62, including its own reproducible compiler bootstrap.
 - The reproducibility test compares complete stage 2 and stage 3 artifacts
   and runs both generations' output on the same fixtures. A separate local
   run rebuilt stage 4, matched it byte-for-byte against stages 2 and 3,

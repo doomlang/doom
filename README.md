@@ -130,6 +130,34 @@ importer path, quoted source specifier, and either a quoted canonical target
 path or `bundled`. This command resolves and parses imports. Use `doom check`
 for semantic validation.
 
+## Use local packages
+
+Put a `doom.toml` in your application directory and another in its dependency
+directory. Each manifest names an entry module relative to that directory.
+
+```toml
+[package]
+name = "app"
+entry = "main.dm"
+
+[dependencies]
+math = { path = "../math" }
+```
+
+If `../math` exports `answer` from its entry module, the application can use it
+with `import { answer } from "pkg/math";`.
+
+```sh
+doom pkg lock
+doom pkg check
+doom pkg run
+doom pkg emit -o app.dvm
+```
+
+Regenerate and commit `doom.lock` when manifests change. Local source edits
+do not require a lock update. See the [package ADR](docs/adr/0015-local-packages.md)
+for resolution and lockfile rules.
+
 ## Use the scalar C ABI
 
 Declare foreign functions inside `extern "C" { ... }` and call them from an
