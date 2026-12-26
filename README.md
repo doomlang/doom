@@ -152,11 +152,24 @@ doom pkg lock
 doom pkg check
 doom pkg run
 doom pkg emit -o app.dvm
+doom pkg build --release -o app
 ```
 
-Regenerate and commit `doom.lock` when manifests change. Local source edits
-do not require a lock update. See the [package ADR](docs/adr/0015-local-packages.md)
-for resolution and lockfile rules.
+A dependency can require a version on a fixed path or select from a local
+directory of versioned packages.
+
+```toml
+[dependencies]
+math = { versions = "../vendor/math", version = "^1.2" }
+```
+
+For example, `../vendor/math/1.2.0/doom.toml` declares
+`version = "1.2.0"` in its `[package]` table. `doom pkg lock` selects the
+highest matching local version. Builds and runs use the locked selection.
+Regenerate and commit `doom.lock` after manifest changes or to select newly
+available versions. Local source edits do not require a lock update.
+See the [package ADR](docs/adr/0015-local-packages.md) for the full rules.
+
 
 ## Use the scalar C ABI
 
