@@ -127,3 +127,34 @@ fn rejects_package_cycles_and_relative_imports_across_packages() {
         "{escaped:?}"
     );
 }
+
+#[test]
+fn emits_portable_bytecode_from_a_locked_package() {
+    let directory = tempfile::tempdir().unwrap();
+    let app = directory.path();
+    package(app, "app", "", "function main(): i32 { return 42; }");
+    let output = app.join("app.dvm");
+    let emit = || {
+        Command::new(env!("CARGO_BIN_EXE_doom"))
+            .args(["pkg", "emit"])
+            .arg(app)
+            .arg("-o")
+            .arg(&output)
+            .output()
+            .unwrap()
+    };
+    assert!(!emit().status.success());
+    assert!(!output.exists());
+    assert!(pkg("lock", app).status.success());
+    let emitted = emit();
+    assert!(emitted.status.success(), "{emitted:?}");
+    let original = fs::read(&output).unwrap();
+    assert!(!emit().status.success());
+    assert_eq!(fs::read(&output).unwrap(), original);
+    let result = Command::new(env!("CARGO_BIN_EXE_doom"))
+        .arg("run")
+        .arg(output)
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(42), "{result:?}");
+}

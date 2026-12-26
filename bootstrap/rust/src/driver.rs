@@ -14,10 +14,17 @@ use crate::{
     vm::{self, RunError},
 };
 
+enum PackageAction<'a> {
+    Lock,
+    Check,
+    Run,
+    Emit(&'a Path),
+}
+
 const COMMANDS: &[(&str, &str, &str)] = &[
     (
         "pkg",
-        "lock|check|run [DIRECTORY]",
+        "lock|check|run [DIRECTORY] | emit [DIRECTORY] -o FILE.dvm",
         "Resolve and use local packages",
     ),
     ("deps", "FILE.dm", "List resolved project imports"),
@@ -91,15 +98,29 @@ fn dispatch(tool: &str, args: &[OsString]) -> Result<i32, String> {
             Ok(0)
         }
         [command, action, options @ ..] if command == "pkg" => {
+            if action == "emit" {
+                let (directory, output) = match options {
+                    [flag, output] if flag == "-o" => (Path::new("."), Path::new(output)),
+                    [directory, flag, output] if flag == "-o" => {
+                        (Path::new(directory), Path::new(output))
+                    }
+                    _ => return Err(help(tool, Some("pkg"))?),
+                };
+                require_extension(output, "dvm")?;
+                return package(PackageAction::Emit(output), directory);
+            }
             let directory = match options {
                 [] => Path::new("."),
                 [directory] => Path::new(directory),
                 _ => return Err(help(tool, Some("pkg"))?),
             };
-            match action.to_str() {
-                Some(action @ ("lock" | "check" | "run")) => package(action, directory),
-                _ => Err(help(tool, Some("pkg"))?),
-            }
+            let action = match action.to_str() {
+                Some("lock") => PackageAction::Lock,
+                Some("check") => PackageAction::Check,
+                Some("run") => PackageAction::Run,
+                _ => return Err(help(tool, Some("pkg"))?),
+            };
+            package(action, directory)
         }
         [command, file] if command == "deps" => {
             use std::fmt::Write as _;
@@ -384,9 +405,9 @@ fn check(sources: &mut Sources, path: &Path) -> Result<semantic::Checked, String
     project::check_path(sources, path).map_err(|error| error.render(sources))
 }
 
-fn package(action: &str, directory: &Path) -> Result<i32, String> {
+fn package(action: PackageAction<'_>, directory: &Path) -> Result<i32, String> {
     let graph = crate::package::Graph::resolve(directory)?;
-    if action == "lock" {
+    if matches!(action, PackageAction::Lock) {
         graph.write_lock()?;
         return Ok(0);
     }
@@ -394,16 +415,21 @@ fn package(action: &str, directory: &Path) -> Result<i32, String> {
     let mut sources = Sources::default();
     let checked =
         project::check_package(&mut sources, &graph).map_err(|error| error.render(&sources))?;
-    if action == "check" {
-        return Ok(0);
+    match action {
+        PackageAction::Check => Ok(0),
+        PackageAction::Run => run(
+            &ir::lower(&checked),
+            graph.entry(),
+            Some(&sources),
+            &[],
+            vm::DEFAULT_FUEL,
+        ),
+        PackageAction::Emit(output) => {
+            write_artifact(output, &bytecode::encode(&ir::lower(&checked))?)?;
+            Ok(0)
+        }
+        PackageAction::Lock => unreachable!(),
     }
-    run(
-        &ir::lower(&checked),
-        graph.entry(),
-        Some(&sources),
-        &[],
-        vm::DEFAULT_FUEL,
-    )
 }
 
 fn run_path(path: &Path, options: &[OsString]) -> Result<i32, String> {
