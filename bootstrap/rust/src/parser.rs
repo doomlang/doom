@@ -14,6 +14,14 @@ pub fn parse(source: &Source) -> Result<Tree, Vec<Diagnostic>> {
 
 pub(crate) fn parse_into(source: &Source, tree: &mut Tree) -> Result<(), Vec<Diagnostic>> {
     let tokens = lex(source).map_err(|error| vec![error])?;
+    parse_tokens(source, tree, tokens)
+}
+
+pub(crate) fn parse_tokens(
+    source: &Source,
+    tree: &mut Tree,
+    tokens: Vec<Token>,
+) -> Result<(), Vec<Diagnostic>> {
     let mut parser = Parser {
         source,
         tokens,

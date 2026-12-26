@@ -58,7 +58,13 @@ fn successive_doom_compiler_generations_are_reproducible() {
         let bytes = std::fs::read(warm).unwrap();
         assert_eq!(bytes, std::fs::read(cold).unwrap());
         assert_eq!(bytes, std::fs::read(clean).unwrap());
-        assert_eq!(std::fs::read_dir(cache).unwrap().count(), 1);
+        assert_eq!(
+            std::fs::read_dir(cache)
+                .unwrap()
+                .filter(|entry| entry.as_ref().unwrap().path().is_file())
+                .count(),
+            1
+        );
         built
     };
     assert!(bootstrap.status.success(), "{bootstrap:?}");

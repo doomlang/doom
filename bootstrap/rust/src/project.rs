@@ -69,8 +69,13 @@ pub(crate) struct Snapshot {
     files: Vec<(PathBuf, FileId)>,
 }
 
-pub(crate) fn load(sources: &mut Sources, path: &Path) -> Result<Snapshot, ProjectError> {
+pub(crate) fn load(
+    sources: &mut Sources,
+    path: &Path,
+    cache: &Path,
+) -> Result<Snapshot, ProjectError> {
     let mut loader = Loader::new(sources);
+    loader.token_cache = Some(cache);
     let (root, _) = loader.visit(path, None, 0)?;
     let mut files: Vec<_> = loader
         .files
@@ -147,6 +152,7 @@ struct Loader<'a> {
     bytes: usize,
     ascii: Option<FileId>,
     dependencies: Vec<Dependency>,
+    token_cache: Option<&'a Path>,
 }
 
 impl<'a> Loader<'a> {
@@ -159,6 +165,7 @@ impl<'a> Loader<'a> {
             bytes: 0,
             ascii: None,
             dependencies: Vec::new(),
+            token_cache: None,
         }
     }
 
@@ -210,7 +217,7 @@ impl<'a> Loader<'a> {
             )));
         }
         let id = source.id;
-        parse_into(source, &mut self.tree).map_err(ProjectError::Diagnostics)?;
+        parse_module(source, &mut self.tree, self.token_cache)?;
         let imports = std::mem::take(&mut self.tree.imports);
         for import in imports {
             let source = self.sources.get(id).unwrap();
@@ -287,13 +294,29 @@ impl<'a> Loader<'a> {
             .map_err(|error| at(origin, format!("cannot load std/ascii: {error}")))?;
         let id = source.id;
         let import_count = self.tree.imports.len();
-        parse_into(source, &mut self.tree).map_err(ProjectError::Diagnostics)?;
+        parse_module(source, &mut self.tree, self.token_cache)?;
         if let Some(import) = self.tree.imports.get(import_count) {
             return Err(at(import.path, "bundled std/ascii must be self-contained"));
         }
         self.ascii = Some(id);
         Ok(id)
     }
+}
+
+fn parse_module(
+    source: &crate::source::Source,
+    tree: &mut Tree,
+    cache: Option<&Path>,
+) -> Result<(), ProjectError> {
+    match cache {
+        Some(directory) => {
+            let tokens = crate::cache::tokens(source, directory)
+                .map_err(|error| ProjectError::Diagnostics(vec![error]))?;
+            crate::parser::parse_tokens(source, tree, tokens)
+        }
+        None => parse_into(source, tree),
+    }
+    .map_err(ProjectError::Diagnostics)
 }
 
 fn at(span: Span, message: impl Into<String>) -> ProjectError {

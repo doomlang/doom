@@ -1,8 +1,21 @@
 use crate::source::{Diagnostic, Source, Span};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u8)]
-pub enum Kind {
+macro_rules! token_kinds {
+    ($($kind:ident),+ $(,)?) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        #[repr(u8)]
+        pub enum Kind { $($kind),+ }
+
+        impl Kind {
+            pub(crate) fn from_cache(code: u8) -> Option<Self> {
+                const KINDS: &[Kind] = &[$(Kind::$kind),+];
+                KINDS.get(usize::from(code)).copied()
+            }
+        }
+    };
+}
+
+token_kinds! {
     Eof,
     Ident,
     Int,

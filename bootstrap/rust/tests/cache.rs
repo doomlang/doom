@@ -52,10 +52,9 @@ fn persists_hits_invalidates_transitive_edits_and_rebuilds_corruption() {
     assert_eq!(original, build(&clean, None));
     let entry = fs::read_dir(&cache)
         .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.is_file())
+        .unwrap();
     let old = UNIX_EPOCH + Duration::from_secs(3600);
     fs::File::options()
         .write(true)
@@ -71,10 +70,33 @@ fn persists_hits_invalidates_transitive_edits_and_rebuilds_corruption() {
     assert!(fs::metadata(entry).unwrap().len() > 7);
 
     fs::write(&leaf, "export function g(): i32 { return 22; }").unwrap();
+    let old_tokens: Vec<_> = fs::read_dir(cache.join("tokens"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(old_tokens.len(), 3);
+    for path in &old_tokens {
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(old))
+            .unwrap();
+    }
     let edited = build(&output, Some(cache.as_path()));
+    assert_eq!(fs::read_dir(cache.join("tokens")).unwrap().count(), 4);
+    for path in old_tokens {
+        assert_eq!(fs::metadata(path).unwrap().modified().unwrap(), old);
+    }
     assert_ne!(original, edited);
     assert_eq!(edited, build(&clean, None));
-    assert_eq!(fs::read_dir(&cache).unwrap().count(), 2);
+    assert_eq!(
+        fs::read_dir(&cache)
+            .unwrap()
+            .filter(|entry| entry.as_ref().unwrap().path().is_file())
+            .count(),
+        2
+    );
 
     fs::write(&leaf, "export function g(): i32 { return true; }").unwrap();
     let invalid = emit(&main, &output, Some(&cache));
