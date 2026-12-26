@@ -59,13 +59,84 @@ pub fn dependencies(sources: &mut Sources, path: &Path) -> Result<Vec<Dependency
 pub fn check_path(sources: &mut Sources, path: &Path) -> Result<Checked, ProjectError> {
     let mut loader = Loader::new(sources);
     let (root, _) = loader.visit(path, None, 0)?;
-    semantic::analyze(
+    check(root, loader.tree, &loader.imports, sources)
+}
+
+pub(crate) struct Snapshot {
+    root: FileId,
+    tree: Tree,
+    imports: Vec<LinkedImport>,
+    files: Vec<(PathBuf, FileId)>,
+}
+
+pub(crate) fn load(sources: &mut Sources, path: &Path) -> Result<Snapshot, ProjectError> {
+    let mut loader = Loader::new(sources);
+    let (root, _) = loader.visit(path, None, 0)?;
+    let mut files: Vec<_> = loader
+        .files
+        .into_iter()
+        .map(|(path, id)| (path, id.expect("resolved module")))
+        .collect();
+    if let Some(id) = loader.ascii {
+        files.push((PathBuf::from("std/ascii"), id));
+    }
+    files.sort_unstable_by_key(|(_, id)| id.0);
+    Ok(Snapshot {
         root,
-        |file| loader.sources.get(file).unwrap(),
-        loader.tree,
-        &loader.imports,
-    )
-    .map_err(|error| ProjectError::Diagnostics(vec![error]))
+        tree: loader.tree,
+        imports: loader.imports,
+        files,
+    })
+}
+
+impl Snapshot {
+    pub(crate) fn check(self, sources: &Sources) -> Result<Checked, ProjectError> {
+        check(self.root, self.tree, &self.imports, sources)
+    }
+
+    pub(crate) fn cache_key(&self, sources: &Sources) -> String {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        hash.update(b"doom-portable-bytecode-cache-v1");
+        hash.update(env!("DOOM_CACHE_COMPILER").as_bytes());
+        hash.update(self.root.0.to_le_bytes());
+        hash.update((self.files.len() as u64).to_le_bytes());
+        for (path, id) in &self.files {
+            hash.update(id.0.to_le_bytes());
+            for bytes in [
+                path.as_os_str().as_encoded_bytes(),
+                sources.get(*id).unwrap().text().as_bytes(),
+            ] {
+                hash.update((bytes.len() as u64).to_le_bytes());
+                hash.update(bytes);
+            }
+        }
+        // Identical file sets can resolve to different edges through symlink aliases.
+        for import in &self.imports {
+            hash.update(import.from.0.to_le_bytes());
+            match import.target {
+                ImportTarget::Source(id) => {
+                    hash.update([0]);
+                    hash.update(id.0.to_le_bytes());
+                }
+                ImportTarget::Filesystem => hash.update([1]),
+                ImportTarget::Bytes => hash.update([2]),
+                ImportTarget::Io => hash.update([3]),
+                ImportTarget::Simd => hash.update([4]),
+            }
+        }
+        format!("{:x}", hash.finalize())
+    }
+}
+
+fn check(
+    root: FileId,
+    tree: Tree,
+    imports: &[LinkedImport],
+    sources: &Sources,
+) -> Result<Checked, ProjectError> {
+    semantic::analyze(root, |file| sources.get(file).unwrap(), tree, imports)
+        .map_err(|error| ProjectError::Diagnostics(vec![error]))
 }
 
 struct Loader<'a> {

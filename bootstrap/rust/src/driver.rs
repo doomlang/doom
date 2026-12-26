@@ -29,7 +29,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "emit",
-        "--kind bytecode|ir|llvm-ir|tokens|c-header FILE.dm [-o FILE]",
+        "--kind bytecode|ir|llvm-ir|tokens|c-header FILE.dm [-o FILE] [--cache-dir DIR]",
         "Write a compiler artifact",
     ),
 ];
@@ -180,6 +180,27 @@ fn dispatch(tool: &str, args: &[OsString]) -> Result<i32, String> {
             if command == "emit" && flag == "--kind" && kind == "llvm-ir" =>
         {
             emit_llvm_ir(tool, Path::new(file), options)
+        }
+        [
+            command,
+            flag,
+            kind,
+            file,
+            output_flag,
+            out,
+            cache_flag,
+            directory,
+        ] if command == "emit"
+            && flag == "--kind"
+            && kind == "bytecode"
+            && output_flag == "-o"
+            && cache_flag == "--cache-dir" =>
+        {
+            let path = Path::new(out);
+            require_extension(path, "dvm")?;
+            let bytes = crate::cache::emit(Path::new(file), Path::new(directory))?;
+            write_artifact(path, &bytes)?;
+            Ok(0)
         }
         [command, flag, kind, file, options @ ..] if command == "emit" && flag == "--kind" => {
             let mut sources = Sources::default();

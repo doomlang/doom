@@ -2,6 +2,7 @@
 
 pub mod bytecode;
 mod c_abi;
+mod cache;
 pub mod driver;
 pub mod ir;
 pub mod lexer;
