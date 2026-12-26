@@ -74,25 +74,71 @@ pub struct Token {
     pub span: Span,
 }
 
-pub fn lex(source: &Source) -> Result<Vec<Token>, Diagnostic> {
-    lex_with::<{ !cfg!(feature = "scalar-lexer") }>(source)
+#[derive(Default)]
+pub(crate) enum Device {
+    #[default]
+    Cpu,
+    #[cfg(feature = "gpu")]
+    Gpu(crate::gpu::Classifier),
 }
 
-fn lex_with<const FAST: bool>(source: &Source) -> Result<Vec<Token>, Diagnostic> {
+impl Device {
+    pub(crate) fn new(mode: &str) -> Result<Self, String> {
+        match mode {
+            "cpu" | "auto" => Ok(Self::Cpu),
+            #[cfg(feature = "gpu")]
+            "gpu" => crate::gpu::Classifier::new().map(Self::Gpu),
+            #[cfg(not(feature = "gpu"))]
+            "gpu" => Err("GPU compiler mode requires building with --features gpu".into()),
+            _ => Err("expected compiler device auto, cpu, or gpu".into()),
+        }
+    }
+
+    pub(crate) fn lex(&self, source: &Source) -> Result<Vec<Token>, Diagnostic> {
+        match self {
+            Self::Cpu => lex(source),
+            #[cfg(feature = "gpu")]
+            Self::Gpu(device) => {
+                let flags = device
+                    .classify(source.text().as_bytes())
+                    .map_err(|error| Diagnostic::new(source.span(0, 0), error))?;
+                lex_with::<true>(source, Some(&flags))
+            }
+        }
+    }
+}
+
+pub fn lex(source: &Source) -> Result<Vec<Token>, Diagnostic> {
+    lex_with::<{ !cfg!(feature = "scalar-lexer") }>(source, None)
+}
+
+fn lex_with<const FAST: bool>(
+    source: &Source,
+    flags: Option<&[u8]>,
+) -> Result<Vec<Token>, Diagnostic> {
     use Kind::*;
     let text = source.text();
     let bytes = text.as_bytes();
     let mut tokens = Vec::new();
     let mut cursor = 0;
     while let Some(&byte) = bytes.get(cursor) {
+        if flags.is_some_and(|flags| flags[cursor] & 1 != 0) {
+            cursor += 1;
+            continue;
+        }
         let start = cursor;
         cursor += 1;
         let next = bytes.get(cursor).copied();
         let kind = match (byte, next) {
-            (b' ', _) | (b'\t', _) | (b'\r', _) | (b'\n', _) => continue,
+            (b' ', _) | (b'\t', _) | (b'\r', _) | (b'\n', _) if flags.is_none() => continue,
             (b'/', Some(b'/')) => {
                 let rest = &bytes[cursor..];
-                cursor += if FAST {
+                cursor += if let Some(flags) = flags {
+                    flags[cursor..]
+                        .iter()
+                        .take_while(|&&tag| tag & 2 == 0)
+                        .count()
+                } else if FAST {
                     let prefix = rest.len().min(64);
                     rest[..prefix]
                         .iter()
@@ -109,7 +155,9 @@ fn lex_with<const FAST: bool>(source: &Source) -> Result<Vec<Token>, Diagnostic>
             (b'/', Some(b'*')) => {
                 cursor += 1;
                 let rest = &bytes[cursor..];
-                let end = if FAST {
+                let end = if let Some(flags) = flags {
+                    flags[cursor..].iter().position(|&tag| tag & 4 != 0)
+                } else if FAST {
                     // Preserve a candidate beginning at the prefix boundary.
                     let prefix = rest.len().min(65);
                     rest[..prefix]
@@ -302,7 +350,10 @@ mod tests {
             ] {
                 let mut sources = Sources::default();
                 let source = sources.add(Path::new("comments.dm"), input).unwrap();
-                match (lex_with::<true>(source), lex_with::<false>(source)) {
+                match (
+                    lex_with::<true>(source, None),
+                    lex_with::<false>(source, None),
+                ) {
                     (Ok(fast), Ok(scalar)) => assert_eq!(fast, scalar),
                     (Err(fast), Err(scalar)) => {
                         assert_eq!(fast.span, scalar.span);

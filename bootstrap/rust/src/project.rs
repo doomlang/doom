@@ -7,7 +7,6 @@ use std::{
 };
 
 use crate::{
-    parser::parse_into,
     semantic::{self, Checked, ImportTarget, LinkedImport},
     source::{Diagnostic, FileId, Sources, Span},
     syntax::Tree,
@@ -57,7 +56,16 @@ pub fn dependencies(sources: &mut Sources, path: &Path) -> Result<Vec<Dependency
 }
 
 pub fn check_path(sources: &mut Sources, path: &Path) -> Result<Checked, ProjectError> {
+    check_on(sources, path, crate::lexer::Device::Cpu)
+}
+
+pub(crate) fn check_on(
+    sources: &mut Sources,
+    path: &Path,
+    device: crate::lexer::Device,
+) -> Result<Checked, ProjectError> {
     let mut loader = Loader::new(sources);
+    loader.device = device;
     let (root, _) = loader.visit(path, None, 0)?;
     check(root, loader.tree, &loader.imports, sources)
 }
@@ -152,6 +160,7 @@ struct Loader<'a> {
     bytes: usize,
     ascii: Option<FileId>,
     dependencies: Vec<Dependency>,
+    device: crate::lexer::Device,
     token_cache: Option<&'a Path>,
 }
 
@@ -165,6 +174,7 @@ impl<'a> Loader<'a> {
             bytes: 0,
             ascii: None,
             dependencies: Vec::new(),
+            device: crate::lexer::Device::Cpu,
             token_cache: None,
         }
     }
@@ -217,7 +227,7 @@ impl<'a> Loader<'a> {
             )));
         }
         let id = source.id;
-        parse_module(source, &mut self.tree, self.token_cache)?;
+        parse_module(source, &mut self.tree, self.token_cache, &self.device)?;
         let imports = std::mem::take(&mut self.tree.imports);
         for import in imports {
             let source = self.sources.get(id).unwrap();
@@ -294,7 +304,7 @@ impl<'a> Loader<'a> {
             .map_err(|error| at(origin, format!("cannot load std/ascii: {error}")))?;
         let id = source.id;
         let import_count = self.tree.imports.len();
-        parse_module(source, &mut self.tree, self.token_cache)?;
+        parse_module(source, &mut self.tree, self.token_cache, &self.device)?;
         if let Some(import) = self.tree.imports.get(import_count) {
             return Err(at(import.path, "bundled std/ascii must be self-contained"));
         }
@@ -307,6 +317,7 @@ fn parse_module(
     source: &crate::source::Source,
     tree: &mut Tree,
     cache: Option<&Path>,
+    device: &crate::lexer::Device,
 ) -> Result<(), ProjectError> {
     match cache {
         Some(directory) => {
@@ -314,7 +325,12 @@ fn parse_module(
                 .map_err(|error| ProjectError::Diagnostics(vec![error]))?;
             crate::parser::parse_tokens(source, tree, tokens)
         }
-        None => parse_into(source, tree),
+        None => {
+            let tokens = device
+                .lex(source)
+                .map_err(|error| ProjectError::Diagnostics(vec![error]))?;
+            crate::parser::parse_tokens(source, tree, tokens)
+        }
     }
     .map_err(ProjectError::Diagnostics)
 }

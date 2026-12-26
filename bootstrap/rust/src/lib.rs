@@ -4,6 +4,8 @@ pub mod bytecode;
 mod c_abi;
 mod cache;
 pub mod driver;
+#[cfg(feature = "gpu")]
+mod gpu;
 pub mod ir;
 pub mod lexer;
 #[cfg(feature = "native")]

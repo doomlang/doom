@@ -16,7 +16,11 @@ use crate::{
 
 const COMMANDS: &[(&str, &str, &str)] = &[
     ("deps", "FILE.dm", "List resolved project imports"),
-    ("check", "FILE.dm", "Check a source project"),
+    (
+        "check",
+        "FILE.dm [--compiler-device auto|cpu|gpu]",
+        "Check a source project",
+    ),
     (
         "run",
         "FILE.dm|FILE.dvm [--fuel COUNT] [-- ARG...]",
@@ -29,7 +33,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "emit",
-        "--kind bytecode|ir|llvm-ir|tokens|c-header FILE.dm [-o FILE] [--cache-dir DIR]",
+        "--kind bytecode|ir|llvm-ir|tokens|c-header FILE.dm [-o FILE] [--cache-dir DIR] [--compiler-device auto|cpu|gpu]",
         "Write a compiler artifact",
     ),
 ];
@@ -105,6 +109,14 @@ fn dispatch(tool: &str, args: &[OsString]) -> Result<i32, String> {
                 .map_err(|error| format!("error: {error}"))?;
             Ok(0)
         }
+        [command, file, flag, mode] if command == "check" && flag == "--compiler-device" => {
+            let mode = mode.to_str().ok_or("invalid compiler device")?;
+            let device = crate::lexer::Device::new(mode)?;
+            let mut sources = Sources::default();
+            project::check_on(&mut sources, Path::new(file), device)
+                .map_err(|error| error.render(&sources))?;
+            Ok(0)
+        }
         [command, file] if command == "check" => {
             let path = Path::new(file);
             let mut sources = Sources::default();
@@ -129,7 +141,14 @@ fn dispatch(tool: &str, args: &[OsString]) -> Result<i32, String> {
             let source = sources
                 .load(path)
                 .map_err(|error| path_error(path, error))?;
-            let tokens = crate::lexer::lex(source).map_err(|error| source.render(&error))?;
+            let (device, options) = match options {
+                [flag, mode, rest @ ..] if flag == "--compiler-device" => {
+                    let mode = mode.to_str().ok_or("invalid compiler device")?;
+                    (crate::lexer::Device::new(mode)?, rest)
+                }
+                _ => (crate::lexer::Device::Cpu, options),
+            };
+            let tokens = device.lex(source).map_err(|error| source.render(&error))?;
             let mut listing = String::new();
             for token in tokens {
                 use std::fmt::Write as _;
