@@ -203,3 +203,89 @@ fn builds_locked_packages_with_both_native_backends() {
         assert_eq!(Command::new(output).status().unwrap().code(), Some(42));
     }
 }
+
+fn versioned(root: &Path, version: &str, value: u8) {
+    package(
+        root,
+        "math",
+        "",
+        &format!("export function answer(): i32 {{ return {value}; }}"),
+    );
+    let path = root.join("doom.toml");
+    let manifest = fs::read_to_string(&path).unwrap();
+    fs::write(
+        path,
+        manifest.replace("[package]", &format!("[package]\nversion = \"{version}\"")),
+    )
+    .unwrap();
+}
+
+#[test]
+fn selects_matching_local_versions_and_honors_the_lock() {
+    let directory = tempfile::tempdir().unwrap();
+    let app = directory.path().join("app");
+    let versions = directory.path().join("versions");
+    package(
+        &app,
+        "app",
+        "math = { versions = \"../versions\", version = \"^1.0\" }\n",
+        r#"import { answer } from "pkg/math"; function main(): i32 { return answer(); }"#,
+    );
+    versioned(&versions.join("1.2.0"), "1.2.0", 42);
+    versioned(&versions.join("1.1.0"), "1.1.0", 41);
+    versioned(&versions.join("2.0.0"), "2.0.0", 90);
+    versioned(&versions.join("1.9.0-beta.1"), "1.9.0-beta.1", 88);
+    let result = pkg("lock", &app);
+    assert!(result.status.success(), "{result:?}");
+    let lock = app.join("doom.lock");
+    let pinned = fs::read_to_string(&lock).unwrap();
+    assert!(pinned.contains("version = \"1.2.0\""), "{pinned}");
+    assert_eq!(pkg("run", &app).status.code(), Some(42));
+    versioned(&versions.join("1.3.0"), "1.3.0", 43);
+    assert_eq!(pkg("run", &app).status.code(), Some(42));
+    assert_eq!(fs::read_to_string(&lock).unwrap(), pinned);
+    fs::remove_dir_all(versions.join("1.2.0")).unwrap();
+    assert!(!pkg("run", &app).status.success());
+    assert_eq!(fs::read_to_string(&lock).unwrap(), pinned);
+    assert!(pkg("lock", &app).status.success());
+    assert_eq!(pkg("run", &app).status.code(), Some(43));
+}
+
+#[test]
+fn checks_exact_path_requirements_and_reports_unsatisfied_ranges() {
+    let directory = tempfile::tempdir().unwrap();
+    let app = directory.path().join("app");
+    let versions = directory.path().join("versions");
+    versioned(&versions.join("1.2.0"), "1.2.0", 42);
+    for (dependency, diagnostic) in [
+        (
+            "math = { path = \"../versions/1.2.0\", version = \"=1.1.0\" }",
+            "expected =1.1.0",
+        ),
+        (
+            "math = { versions = \"../versions\", version = \"^2\" }",
+            "no local package version matches",
+        ),
+    ] {
+        package(
+            &app,
+            "app",
+            dependency,
+            "function main(): i32 { return 0; }",
+        );
+        let failure = pkg("lock", &app);
+        assert!(
+            String::from_utf8_lossy(&failure.stderr).contains(diagnostic),
+            "{failure:?}"
+        );
+        assert!(!app.join("doom.lock").exists());
+    }
+    package(
+        &app,
+        "app",
+        "math = { path = \"../versions/1.2.0\", version = \"=1.2.0\" }",
+        r#"import { answer } from "pkg/math"; function main(): i32 { return answer(); }"#,
+    );
+    assert!(pkg("lock", &app).status.success());
+    assert_eq!(pkg("run", &app).status.code(), Some(42));
+}

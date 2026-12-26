@@ -109,8 +109,7 @@ fn dispatch(tool: &str, args: &[OsString]) -> Result<i32, String> {
                         }
                         _ => (Path::new("."), options),
                     };
-                    let graph = crate::package::Graph::resolve(directory)?;
-                    graph.require_lock()?;
+                    let graph = crate::package::Graph::resolve_locked(directory)?;
                     return build(tool, graph.entry(), flags, Some(&graph));
                 }
                 #[cfg(not(feature = "native"))]
@@ -432,12 +431,11 @@ fn check(sources: &mut Sources, path: &Path) -> Result<semantic::Checked, String
 }
 
 fn package(action: PackageAction<'_>, directory: &Path) -> Result<i32, String> {
-    let graph = crate::package::Graph::resolve(directory)?;
     if matches!(action, PackageAction::Lock) {
-        graph.write_lock()?;
+        crate::package::Graph::resolve(directory)?.write_lock()?;
         return Ok(0);
     }
-    graph.require_lock()?;
+    let graph = crate::package::Graph::resolve_locked(directory)?;
     let mut sources = Sources::default();
     let checked = project::check_package(&mut sources, &graph, crate::lexer::Device::Cpu)
         .map_err(|error| error.render(&sources))?;
