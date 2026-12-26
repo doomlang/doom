@@ -83,6 +83,9 @@ impl Graph {
         self.seen.insert(root.clone(), None);
         let text = read(&path)?;
         let manifest: Manifest = toml::from_str(&text).map_err(|error| at(&path, error))?;
+        if manifest.dependencies.len() > MAX_PACKAGES {
+            return Err(at(&path, "manifest exceeds 128 dependency aliases"));
+        }
         if !valid_name(&manifest.package.name) {
             return Err(at(&path, "invalid package name"));
         }
@@ -158,7 +161,7 @@ impl Graph {
             version: u32,
             package: Vec<&'a LockPackage>,
         }
-        toml::to_string(&Snapshot {
+        let text = toml::to_string(&Snapshot {
             version: 1,
             package: self
                 .packages
@@ -166,7 +169,14 @@ impl Graph {
                 .map(|package| &package.locked)
                 .collect(),
         })
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+        if text.len() > MAX_METADATA {
+            return Err(at(
+                &self.packages[0].root.join("doom.lock"),
+                "generated lockfile exceeds 1 MiB",
+            ));
+        }
+        Ok(text)
     }
 
     pub(crate) fn write_lock(&self) -> Result<(), String> {
