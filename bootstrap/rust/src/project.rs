@@ -216,6 +216,14 @@ impl<'a> Loader<'a> {
             return Err(file_error(io::Error::other("expected a .dm file")));
         }
         let canonical = path.canonicalize().map_err(file_error)?;
+        if self
+            .packages
+            .is_some_and(|graph| !graph.permits_source(&canonical))
+        {
+            return Err(file_error(io::Error::other(
+                "source is outside the package snapshot",
+            )));
+        }
         if let Some(state) = self.files.get(&canonical) {
             return state
                 .map(|id| (id, canonical))

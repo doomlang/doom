@@ -289,3 +289,51 @@ fn checks_exact_path_requirements_and_reports_unsatisfied_ranges() {
     assert!(pkg("lock", &app).status.success());
     assert_eq!(pkg("run", &app).status.code(), Some(42));
 }
+
+fn registry_command(registry: &Path, action: &str, root: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_doom"))
+        .env("DOOM_REGISTRY", registry)
+        .args(["pkg", action])
+        .arg(root)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn locks_registry_versions_and_rejects_modified_release_sources() {
+    let directory = tempfile::tempdir().unwrap();
+    let app = directory.path().join("app");
+    let registry = directory.path().join("registry");
+    let math = registry.join("math/1.2.0");
+    versioned(&math, "1.2.0", 42);
+    package(
+        &app,
+        "app",
+        "math = { registry = \"math\", version = \"^1\" }",
+        r#"import { answer } from "pkg/math"; function main(): i32 { return answer(); }"#,
+    );
+
+    let result = registry_command(&registry, "lock", &app);
+    assert!(result.status.success(), "{result:?}");
+    let lock = fs::read_to_string(app.join("doom.lock")).unwrap();
+    assert!(lock.contains("release_sha256"));
+    assert_eq!(
+        registry_command(&registry, "run", &app).status.code(),
+        Some(42)
+    );
+    versioned(&registry.join("math/1.3.0"), "1.3.0", 43);
+    assert_eq!(
+        registry_command(&registry, "run", &app).status.code(),
+        Some(42)
+    );
+
+    fs::write(
+        math.join("main.dm"),
+        "export function answer(): i32 { return 7; }",
+    )
+    .unwrap();
+    let rejected = registry_command(&registry, "run", &app);
+    assert!(!rejected.status.success(), "{rejected:?}");
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("stale or invalid lockfile"));
+    assert_eq!(fs::read_to_string(app.join("doom.lock")).unwrap(), lock);
+}

@@ -17,6 +17,7 @@ pub mod native;
 mod package;
 pub mod parser;
 pub mod project;
+mod registry;
 pub mod semantic;
 pub mod source;
 #[cfg(any(feature = "native", test))]

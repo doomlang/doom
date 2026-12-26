@@ -44,10 +44,18 @@ struct VersionDependency {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RegistryDependency {
+    registry: String,
+    version: VersionReq,
+}
+
+#[derive(Deserialize)]
 #[serde(untagged)]
 enum Dependency {
     Path(PathDependency),
     Versions(VersionDependency),
+    Registry(RegistryDependency),
 }
 
 #[derive(Deserialize, Serialize)]
@@ -57,6 +65,8 @@ struct LockPackage {
     manifest_sha256: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     version: Option<Version>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    release_sha256: Option<String>,
     dependencies: BTreeMap<String, usize>,
 }
 
@@ -71,6 +81,7 @@ struct Package {
     root: PathBuf,
     entry: PathBuf,
     locked: LockPackage,
+    release_files: Option<Vec<PathBuf>>,
 }
 
 #[derive(Default)]
@@ -101,7 +112,7 @@ impl Graph {
 
     fn resolve_with(directory: &Path, lock: Option<&Lock>) -> Result<Self, String> {
         let mut graph = Self::default();
-        graph.visit(directory, lock)?;
+        graph.visit(directory, lock, None)?;
         for (index, package) in graph.packages.iter().enumerate() {
             if graph.owner(&package.entry) != Some(index) {
                 return Err(at(
@@ -113,13 +124,29 @@ impl Graph {
         Ok(graph)
     }
 
-    fn visit(&mut self, directory: &Path, lock: Option<&Lock>) -> Result<usize, String> {
+    fn visit(
+        &mut self,
+        directory: &Path,
+        lock: Option<&Lock>,
+        registry_name: Option<&str>,
+    ) -> Result<usize, String> {
         let root = directory
             .canonicalize()
             .map_err(|error| at(directory, error))?;
         let path = root.join("doom.toml");
         match self.seen.get(&root) {
-            Some(Some(id)) => return Ok(*id),
+            Some(Some(id))
+                if self.packages[*id].locked.release_sha256.is_some()
+                    == registry_name.is_some() =>
+            {
+                return Ok(*id);
+            }
+            Some(Some(_)) => {
+                return Err(at(
+                    &path,
+                    "package appears as both local and registry dependency",
+                ));
+            }
             Some(None) => return Err(at(&path, "cyclic package dependency")),
             None => {}
         }
@@ -135,6 +162,23 @@ impl Graph {
         if !valid_name(&manifest.package.name) {
             return Err(at(&path, "invalid package name"));
         }
+        let release = if let Some(name) = registry_name {
+            if manifest.package.name != name
+                || manifest.package.version.is_none()
+                || manifest
+                    .dependencies
+                    .values()
+                    .any(|dep| !matches!(dep, Dependency::Registry(_)))
+            {
+                return Err(at(
+                    &path,
+                    "registry release must declare its name, version and registry-only dependencies",
+                ));
+            }
+            Some(crate::registry::Release::read(&root)?)
+        } else {
+            None
+        };
         if manifest.package.entry.is_absolute()
             || manifest
                 .package
@@ -155,13 +199,13 @@ impl Graph {
                 "package entry must resolve to a .dm file inside the package",
             ));
         }
+        let release_sha256 = release.as_ref().map(crate::registry::Release::digest);
         let index = self.packages.len();
         let digest = format!("{:x}", Sha256::digest(text.as_bytes()));
         if let Some(lock) = lock
-            && lock
-                .package
-                .get(index)
-                .is_none_or(|record| record.manifest_sha256 != digest)
+            && lock.package.get(index).is_none_or(|record| {
+                record.manifest_sha256 != digest || record.release_sha256 != release_sha256
+            })
         {
             return Err(stale(
                 &self
@@ -174,44 +218,76 @@ impl Graph {
         self.packages.push(Package {
             root: root.clone(),
             entry,
+            release_files: release
+                .map(|release| release.files.into_iter().map(|(path, _)| path).collect()),
             locked: LockPackage {
                 name: manifest.package.name,
                 manifest_sha256: digest,
                 version: manifest.package.version,
+                release_sha256,
                 dependencies: BTreeMap::new(),
             },
         });
 
         let mut dependencies = BTreeMap::new();
         for (alias, dependency) in manifest.dependencies {
-            let (location, requirement) = match &dependency {
-                Dependency::Path(dep) => (&dep.path, dep.version.as_ref()),
-                Dependency::Versions(dep) => (&dep.versions, Some(&dep.version)),
-            };
-            if !valid_name(&alias) || location.as_os_str().is_empty() || location.is_absolute() {
-                return Err(at(&path, format!("invalid local dependency '{alias}'")));
+            if !valid_name(&alias) {
+                return Err(at(&path, format!("invalid dependency alias '{alias}'")));
             }
-            let mut location = root.join(location);
-            let selected = match &dependency {
-                Dependency::Path(_) => None,
-                Dependency::Versions(dep) => {
-                    let version = if let Some(lock) = lock {
-                        lock.package[index]
-                            .dependencies
-                            .get(&alias)
-                            .and_then(|&target| lock.package.get(target))
-                            .and_then(|record| record.version.as_ref())
-                            .filter(|version| dep.version.matches(version))
-                            .cloned()
-                            .ok_or_else(|| stale(&self.packages[0].root.join("doom.lock")))?
-                    } else {
-                        select_version(&location, &dep.version)?
-                    };
-                    location.push(version.to_string());
-                    Some(version)
+            let (mut location, requirement, indexed, registry_name) = match &dependency {
+                Dependency::Path(dep) => (
+                    local_path(&path, &root, &dep.path)?,
+                    dep.version.as_ref(),
+                    false,
+                    None,
+                ),
+                Dependency::Versions(dep) => (
+                    local_path(&path, &root, &dep.versions)?,
+                    Some(&dep.version),
+                    true,
+                    None,
+                ),
+                Dependency::Registry(dep) => {
+                    if !valid_name(&dep.registry) {
+                        return Err(at(&path, "invalid registry package name"));
+                    }
+                    (
+                        crate::registry::configured()?.join(&dep.registry),
+                        Some(&dep.version),
+                        true,
+                        Some(dep.registry.as_str()),
+                    )
                 }
             };
-            let target = self.visit(&location, lock)?;
+            let selected = if indexed {
+                let requirement = requirement.expect("indexed dependency requires a version");
+                let version = if let Some(lock) = lock {
+                    lock.package[index]
+                        .dependencies
+                        .get(&alias)
+                        .and_then(|&target| lock.package.get(target))
+                        .and_then(|record| record.version.as_ref())
+                        .filter(|version| requirement.matches(version))
+                        .cloned()
+                        .ok_or_else(|| stale(&self.packages[0].root.join("doom.lock")))?
+                } else {
+                    select_version(&location, requirement)?
+                };
+                location.push(version.to_string());
+                if registry_name.is_some() {
+                    // Registry version and name directories are real directories.
+                    for directory in [&location, location.parent().unwrap()] {
+                        if !fs::symlink_metadata(directory).is_ok_and(|metadata| metadata.is_dir())
+                        {
+                            return Err(at(directory, "expected a registry directory"));
+                        }
+                    }
+                }
+                Some(version)
+            } else {
+                None
+            };
+            let target = self.visit(&location, lock, registry_name)?;
             let actual = self.packages[target].locked.version.as_ref();
             if let Some(selected) = selected.as_ref()
                 && actual != Some(selected)
@@ -250,6 +326,20 @@ impl Graph {
             .filter(|(_, package)| source.starts_with(&package.root))
             .max_by_key(|(_, package)| package.root.components().count())
             .map(|(index, _)| index)
+    }
+
+    pub(crate) fn permits_source(&self, source: &Path) -> bool {
+        self.owner(source).is_some_and(|owner| {
+            let package = &self.packages[owner];
+            package.release_files.as_ref().is_none_or(|files| {
+                let relative = source
+                    .strip_prefix(&package.root)
+                    .expect("source in package");
+                files
+                    .binary_search_by(|path| path.as_path().cmp(relative))
+                    .is_ok()
+            })
+        })
     }
 
     pub(crate) fn dependency(&self, importer: &Path, alias: &str) -> Option<&Path> {
@@ -293,6 +383,13 @@ impl Graph {
         temp.persist(&path).map_err(|error| at(&path, error))?;
         Ok(())
     }
+}
+
+fn local_path(manifest: &Path, root: &Path, path: &Path) -> Result<PathBuf, String> {
+    if path.as_os_str().is_empty() || path.is_absolute() {
+        return Err(at(manifest, "local dependency path must be relative"));
+    }
+    Ok(root.join(path))
 }
 
 fn select_version(directory: &Path, requirement: &VersionReq) -> Result<Version, String> {
