@@ -104,46 +104,46 @@ function visit(path: &ByteBuffer, paths: &mut ByteBuffer, sources: &mut ByteBuff
         index = index + 1;
     }
 
-    // Imports are declaration roots, so visit them in declaration order.
-    const declarationIndices = newBuffer();
+    // Keep only import roots for the forward pass. Later visits append to
+    // the same arena, so the recorded indices remain valid across recursion.
+    const imports = newBuffer();
     let remaining = readNode(&arena, nodeEnd - 1).children;
     index = nodeEnd - 2;
     while (remaining > 0) {
-        pushI32LE(declarationIndices, index);
-        let pending = 1;
+        const declaration = readNode(&arena, index);
+        if (declaration.kind == 211) { pushI32LE(imports, index); }
+        let pending = declaration.children;
+        index = index - 1;
         while (pending > 0) {
             pending = pending - 1 + readNode(&arena, index).children;
             index = index - 1;
         }
         remaining = remaining - 1;
     }
-    remaining = byteLength(declarationIndices) / 4;
+    remaining = byteLength(imports) / 4;
     while (remaining > 0) {
         remaining = remaining - 1;
-        index = readWord(&declarationIndices, remaining * 4);
-        const node = readNode(&arena, index);
-        if (node.kind == 211) {
-            const literal = readNode(&arena, index - 1);
-            const pathStart = literal.start - sourceStart + 1;
-            const pathEnd = literal.end - sourceStart - 1;
-            const standard = standardModule(&input, pathStart, pathEnd);
-            let target = -3;
-            if (standard == 3) {
-                if (asciiIndex < 0) { return -3; }
-                const ascii = argBytes(asciiIndex);
-                target = visit(&ascii, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, asciiIndex, depth + 1);
-            } else if (standard > 0) {
-                target = 256 + standard;
-            } else {
-                const childPath = newBuffer();
-                if (!relativePath(&canonical, &input, pathStart, pathEnd, &mut childPath)) { return -3; }
-                target = visit(&childPath, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, asciiIndex, depth + 1);
-            }
-            if (target < 0) { return target; }
-            pushI32LE(edges, id);
-            pushI32LE(edges, target);
-            pushI32LE(edges, index);
+        index = readWord(&imports, remaining * 4);
+        const literal = readNode(&arena, index - 1);
+        const pathStart = literal.start - sourceStart + 1;
+        const pathEnd = literal.end - sourceStart - 1;
+        const standard = standardModule(&input, pathStart, pathEnd);
+        let target = -3;
+        if (standard == 3) {
+            if (asciiIndex < 0) { return -3; }
+            const ascii = argBytes(asciiIndex);
+            target = visit(&ascii, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, asciiIndex, depth + 1);
+        } else if (standard > 0) {
+            target = 256 + standard;
+        } else {
+            const childPath = newBuffer();
+            if (!relativePath(&canonical, &input, pathStart, pathEnd, &mut childPath)) { return -3; }
+            target = visit(&childPath, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, asciiIndex, depth + 1);
         }
+        if (target < 0) { return target; }
+        pushI32LE(edges, id);
+        pushI32LE(edges, target);
+        pushI32LE(edges, index);
     }
     setI32LE(modules, id * 16 + 8, nodeEnd);
     return id;
