@@ -15,6 +15,7 @@ use crate::{
 };
 
 const COMMANDS: &[(&str, &str, &str)] = &[
+    ("deps", "FILE.dm", "List resolved project imports"),
     ("check", "FILE.dm", "Check a source project"),
     (
         "run",
@@ -78,6 +79,30 @@ fn dispatch(tool: &str, args: &[OsString]) -> Result<i32, String> {
         [first, second] if first == "help" || second == "--help" || second == "-h" => {
             let command = if first == "help" { second } else { first };
             print_output(&help(tool, Some(&command.to_string_lossy()))?)?;
+            Ok(0)
+        }
+        [command, file] if command == "deps" => {
+            use std::fmt::Write as _;
+            let mut sources = Sources::default();
+            let dependencies = project::dependencies(&mut sources, Path::new(file))
+                .map_err(|error| error.render(&sources))?;
+            let mut listing = String::new();
+            for dependency in dependencies {
+                write!(
+                    listing,
+                    "{:?}\t{:?}\t",
+                    dependency.importer, dependency.specifier
+                )
+                .unwrap();
+                match dependency.target {
+                    project::DependencyTarget::File(path) => writeln!(listing, "{path:?}").unwrap(),
+                    project::DependencyTarget::Bundled => writeln!(listing, "bundled").unwrap(),
+                }
+            }
+            io::stdout()
+                .lock()
+                .write_all(listing.as_bytes())
+                .map_err(|error| format!("error: {error}"))?;
             Ok(0)
         }
         [command, file] if command == "check" => {

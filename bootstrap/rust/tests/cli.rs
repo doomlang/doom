@@ -665,3 +665,26 @@ fn concurrent_emit_publishes_one_complete_artifact() {
     assert_eq!(run.status.code(), Some(55), "{run:?}");
     assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
 }
+
+#[test]
+fn deps_lists_transitive_edges_and_reports_removed_dependencies() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main.dm");
+    let helper = dir.path().join("helper.dm");
+    std::fs::write(&main, r#"import { f } from "./helper";"#).unwrap();
+    std::fs::write(&helper, r#"import { isDigit } from "std/ascii";"#).unwrap();
+
+    let result = doom("deps", &main);
+    assert!(result.status.success(), "{result:?}");
+    let listing = String::from_utf8(result.stdout).unwrap();
+    assert_eq!(listing.lines().count(), 2);
+    assert!(listing.contains("\"std/ascii\"\tbundled"));
+    assert!(listing.contains("\"./helper\"\t"));
+    assert_eq!(doom("deps", &main).stdout, listing.as_bytes());
+
+    std::fs::remove_file(helper).unwrap();
+    let result = doom("deps", &main);
+    assert!(!result.status.success(), "{result:?}");
+    assert!(result.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("cannot import"));
+}

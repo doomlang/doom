@@ -36,16 +36,29 @@ impl ProjectError {
     }
 }
 
+/// A direct import and its resolved identity in the project snapshot.
+#[derive(Debug)]
+pub struct Dependency {
+    pub importer: PathBuf,
+    pub specifier: String,
+    pub target: DependencyTarget,
+}
+
+#[derive(Debug)]
+pub enum DependencyTarget {
+    File(PathBuf),
+    Bundled,
+}
+
+pub fn dependencies(sources: &mut Sources, path: &Path) -> Result<Vec<Dependency>, ProjectError> {
+    let mut loader = Loader::new(sources);
+    loader.visit(path, None, 0)?;
+    Ok(loader.dependencies)
+}
+
 pub fn check_path(sources: &mut Sources, path: &Path) -> Result<Checked, ProjectError> {
-    let mut loader = Loader {
-        sources,
-        files: HashMap::new(),
-        tree: Tree::default(),
-        imports: Vec::new(),
-        bytes: 0,
-        ascii: None,
-    };
-    let root = loader.visit(path, None, 0)?;
+    let mut loader = Loader::new(sources);
+    let (root, _) = loader.visit(path, None, 0)?;
     semantic::analyze(
         root,
         |file| loader.sources.get(file).unwrap(),
@@ -62,15 +75,36 @@ struct Loader<'a> {
     imports: Vec<LinkedImport>,
     bytes: usize,
     ascii: Option<FileId>,
+    dependencies: Vec<Dependency>,
 }
 
-impl Loader<'_> {
+impl<'a> Loader<'a> {
+    fn new(sources: &'a mut Sources) -> Self {
+        Self {
+            sources,
+            files: HashMap::new(),
+            tree: Tree::default(),
+            imports: Vec::new(),
+            bytes: 0,
+            ascii: None,
+            dependencies: Vec::new(),
+        }
+    }
+
+    fn record_dependency(&mut self, importer: &Path, specifier: String, target: DependencyTarget) {
+        self.dependencies.push(Dependency {
+            importer: importer.into(),
+            specifier,
+            target,
+        });
+    }
+
     fn visit(
         &mut self,
         path: &Path,
         origin: Option<Span>,
         depth: usize,
-    ) -> Result<FileId, ProjectError> {
+    ) -> Result<(FileId, PathBuf), ProjectError> {
         let file_error = |error: io::Error| match origin {
             Some(span) => at(span, format!("cannot import '{}': {error}", path.display())),
             None => ProjectError::File(path.into(), error),
@@ -81,7 +115,9 @@ impl Loader<'_> {
         }
         let canonical = path.canonicalize().map_err(file_error)?;
         if let Some(state) = self.files.get(&canonical) {
-            return state.ok_or_else(|| file_error(io::Error::other("cyclic module import")));
+            return state
+                .map(|id| (id, canonical))
+                .ok_or_else(|| file_error(io::Error::other("cyclic module import")));
         }
         if depth >= MAX_DEPTH || self.files.len() + usize::from(self.ascii.is_some()) >= MAX_MODULES
         {
@@ -108,9 +144,10 @@ impl Loader<'_> {
         for import in imports {
             let source = self.sources.get(id).unwrap();
             let literal = source.slice(import.path).unwrap();
-            let specifier = &literal[1..literal.len() - 1];
+            let specifier = literal[1..literal.len() - 1].to_owned();
             if specifier == "std/ascii" {
                 let target = self.load_ascii(import.path)?;
+                self.record_dependency(&canonical, specifier, DependencyTarget::Bundled);
                 self.imports.push(LinkedImport {
                     from: id,
                     target: ImportTarget::Source(target),
@@ -118,10 +155,13 @@ impl Loader<'_> {
                 });
                 continue;
             }
-            if matches!(specifier, "std/fs" | "std/bytes" | "std/io" | "std/simd") {
+            if matches!(
+                specifier.as_str(),
+                "std/fs" | "std/bytes" | "std/io" | "std/simd"
+            ) {
                 self.imports.push(LinkedImport {
                     from: id,
-                    target: match specifier {
+                    target: match specifier.as_str() {
                         "std/fs" => ImportTarget::Filesystem,
                         "std/bytes" => ImportTarget::Bytes,
                         "std/io" => ImportTarget::Io,
@@ -129,6 +169,7 @@ impl Loader<'_> {
                     },
                     names: import.names,
                 });
+                self.record_dependency(&canonical, specifier, DependencyTarget::Bundled);
                 continue;
             }
             if !(specifier.starts_with("./") || specifier.starts_with("../")) {
@@ -140,19 +181,20 @@ impl Loader<'_> {
             if specifier.ends_with('/') {
                 return Err(at(import.path, "module path must name a source file"));
             }
-            let mut dependency = canonical.parent().unwrap().join(specifier);
+            let mut dependency = canonical.parent().unwrap().join(&specifier);
             if dependency.extension().is_none() {
                 dependency.set_extension("dm");
             }
-            let target = self.visit(&dependency, Some(import.path), depth + 1)?;
+            let (target, resolved) = self.visit(&dependency, Some(import.path), depth + 1)?;
+            self.record_dependency(&canonical, specifier, DependencyTarget::File(resolved));
             self.imports.push(LinkedImport {
                 from: id,
                 target: ImportTarget::Source(target),
                 names: import.names,
             });
         }
-        self.files.insert(canonical, Some(id));
-        Ok(id)
+        self.files.insert(canonical.clone(), Some(id));
+        Ok((id, canonical))
     }
     fn load_ascii(&mut self, origin: Span) -> Result<FileId, ProjectError> {
         if let Some(id) = self.ascii {
