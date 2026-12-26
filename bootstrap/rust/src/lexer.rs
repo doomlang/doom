@@ -93,7 +93,14 @@ fn lex_with<const FAST: bool>(source: &Source) -> Result<Vec<Token>, Diagnostic>
             (b'/', Some(b'/')) => {
                 let rest = &bytes[cursor..];
                 cursor += if FAST {
-                    memchr::memchr(b'\n', rest).unwrap_or(rest.len())
+                    let prefix = rest.len().min(64);
+                    rest[..prefix]
+                        .iter()
+                        .position(|&byte| byte == b'\n')
+                        .or_else(|| {
+                            memchr::memchr(b'\n', &rest[prefix..]).map(|offset| prefix + offset)
+                        })
+                        .unwrap_or(rest.len())
                 } else {
                     rest.iter().take_while(|&&byte| byte != b'\n').count()
                 };
@@ -103,7 +110,15 @@ fn lex_with<const FAST: bool>(source: &Source) -> Result<Vec<Token>, Diagnostic>
                 cursor += 1;
                 let rest = &bytes[cursor..];
                 let end = if FAST {
-                    memchr::memmem::find(rest, b"*/")
+                    // Preserve a candidate beginning at the prefix boundary.
+                    let prefix = rest.len().min(65);
+                    rest[..prefix]
+                        .windows(2)
+                        .position(|pair| pair == b"*/")
+                        .or_else(|| {
+                            let start = prefix.saturating_sub(1);
+                            memchr::memmem::find(&rest[start..], b"*/").map(|offset| start + offset)
+                        })
                 } else {
                     rest.windows(2).position(|pair| pair == b"*/")
                 };
