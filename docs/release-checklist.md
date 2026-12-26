@@ -25,9 +25,9 @@ cargo build --locked --workspace --release
 out=$(mktemp -d)
 ./target/release/doom --version
 ./target/release/doom build examples/fibonacci.dm --release -o "$out/fibonacci"
-status=0
-"$out/fibonacci" || status=$?
-test "$status" -eq 55
+exit_code=0
+"$out/fibonacci" || exit_code=$?
+test "$exit_code" -eq 55
 ```
 
 Record the tested hosts, toolchain versions, and known limitations with each
