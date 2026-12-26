@@ -851,8 +851,8 @@ export function encodeLocals(source: &ByteBuffer, arena: &ByteBuffer, modules: &
     const layouts = newBuffer();
     if (!collectLayouts(&source, &arena, &modules, &edges, &mut layouts)) { return false; }
     const entry = collectFunctions(&source, &arena, &modules, &layouts, &mut functions, &mut signatures);
-    if (entry < 0 || !resolveImports(&source, &arena, &functions, &edges, &layouts, &mut imports)) { return false; }
-    if (moduleCount(&modules) == 1 && functionCount(&functions) == 1) {
+    if (entry < -1 || !resolveImports(&source, &arena, &functions, &edges, &layouts, &mut imports)) { return false; }
+    if (entry >= 0 && moduleCount(&modules) == 1 && functionCount(&functions) == 1) {
         const body = functionAt(&functions, 0).node - 1;
         if (readNode(&arena, body).children == 1 && readNode(&arena, body - 1).kind == 202) {
             return false;

@@ -85,6 +85,24 @@ fn self_hosted_frontend_accepts_command_line_subcommands() {
     assert!(emitted.status.success(), "{emitted:?}");
     let evaluated = Command::new(doom).arg("run").arg(output).output().unwrap();
     assert_eq!(evaluated.status.code(), Some(55), "{evaluated:?}");
+    let library = directory.join("library.dm");
+    let library_output = directory.join("library.dvm");
+    std::fs::write(&library, "export function answer(): i32 { return 42; }").unwrap();
+    let checked = command().arg("check").arg(&library).output().unwrap();
+    assert!(checked.status.success(), "{checked:?}");
+    let emitted = command()
+        .arg("emit")
+        .arg(&library)
+        .arg("-o")
+        .arg(&library_output)
+        .output()
+        .unwrap();
+    assert!(emitted.status.success(), "{emitted:?}");
+    assert!(doom_bootstrap::bytecode::decode(&std::fs::read(library_output).unwrap()).is_ok());
+
+    std::fs::write(&library, "export function answer(): i32 { return false; }").unwrap();
+    let checked = command().arg("check").arg(&library).output().unwrap();
+    assert_eq!(checked.status.code(), Some(3), "{checked:?}");
     std::fs::remove_dir_all(directory).unwrap();
 }
 

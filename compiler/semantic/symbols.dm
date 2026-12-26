@@ -74,16 +74,16 @@ export function collectFunctions(source: &ByteBuffer, arena: &ByteBuffer, module
             const index = readWord(&declarations, remaining * 4);
             const info = readNode(&arena, index);
             if (info.kind != 211 && info.kind != 216) {
-                if (info.kind != 201 || info.children < 2) { return -1; }
+                if (info.kind != 201 || info.children < 2) { return -2; }
                 let start = nextToken(&source, info.start);
                 const exported = start.kind == 212;
                 if (exported) { start = nextToken(&source, start.end); }
-                if (start.kind != 201) { return -1; }
+                if (start.kind != 201) { return -2; }
                 const name = nextToken(&source, start.end);
-                if (resolveFunction(&source, &symbols, module, name) >= 0) { return -1; }
+                if (resolveFunction(&source, &symbols, module, name) >= 0) { return -2; }
                 const type = readNode(&arena, previous(&arena, index - 1));
                 const result = knownType(&source, &layouts, module, type.start, type.end);
-                if (result < 0 || ownerType(result) || borrowType(result)) { return -1; }
+                if (result < 0 || ownerType(result) || borrowType(result)) { return -2; }
                 const parameters = info.children - 2;
                 const reversed = newBuffer();
                 let param = previous(&arena, previous(&arena, index - 1));
@@ -91,7 +91,7 @@ export function collectFunctions(source: &ByteBuffer, arena: &ByteBuffer, module
                 while (p < parameters) {
                     const type = readNode(&arena, param - 1);
                     const tag = knownType(&source, &layouts, module, type.start, type.end);
-                    if (tag <= 0 || ownerType(tag)) { return -1; }
+                    if (tag <= 0 || ownerType(tag)) { return -2; }
                     pushI32LE(reversed, tag);
                     param = previous(&arena, param);
                     p = p + 1;
@@ -103,7 +103,8 @@ export function collectFunctions(source: &ByteBuffer, arena: &ByteBuffer, module
                 }
                 if (module == 0 && name.end - name.start == 4 && byteAt(source, name.start) == 109
                     && byteAt(source, name.start + 1) == 97 && byteAt(source, name.start + 2) == 105
-                    && byteAt(source, name.start + 3) == 110 && parameters == 0 && result == 2) {
+                    && byteAt(source, name.start + 3) == 110) {
+                    if (parameters != 0 || result != 2) { return -2; }
                     entry = functionCount(&symbols);
                 }
                 pushI32LE(symbols, index);
