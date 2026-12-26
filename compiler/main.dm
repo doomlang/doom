@@ -11,7 +11,10 @@ function main(): i32 {
     }
     const path = argBytes(0);
     const source = newBuffer();
-    readSource(&path, &mut source);
+    if (!readSource(&path, &mut source)) {
+        println("source exceeds 1 MiB");
+        return 3;
+    }
     const arena = newBuffer();
     const position = parseModule(&source, &mut arena);
     const reportPath = argBytes(1);

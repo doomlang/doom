@@ -80,8 +80,10 @@ function visit(path: &ByteBuffer, paths: &mut ByteBuffer, sources: &mut ByteBuff
     if (depth >= 48 || existing >= 256) { return -3; }
 
     const input = newBuffer();
-    readSource(&canonical, &mut input);
+    if (!readSource(&canonical, &mut input)) { return -4; }
     const sourceStart = byteLength(sources);
+    // Reserve the module separator as well as its source bytes.
+    if (sourceStart + byteLength(input) >= 1048576) { return -4; }
     const nodeStart = byteLength(arena) / 16;
     if (parseModule(&input, &mut arena) < 0) { return -2; }
     const nodeEnd = byteLength(arena) / 16;

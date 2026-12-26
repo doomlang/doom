@@ -37,6 +37,17 @@ fn self_hosted_frontend_accepts_command_line_subcommands() {
     }
     let missing = command().arg("emit").output().unwrap();
     assert_eq!(missing.status.code(), Some(1));
+    let oversized = directory.join("oversized.dm");
+    std::fs::write(&oversized, vec![b' '; 1024 * 1024 + 1]).unwrap();
+    let rejected = Command::new(doom)
+        .arg("run")
+        .arg(&compiler)
+        .args(["--fuel", "100000000", "--", "check"])
+        .arg(&oversized)
+        .output()
+        .unwrap();
+    assert_eq!(rejected.status.code(), Some(3), "{rejected:?}");
+    assert!(String::from_utf8_lossy(&rejected.stdout).contains("exceeds the 1 MiB"));
     let invalid_kind = command()
         .args(["emit", "--kind", "llvm-ir"])
         .arg(&example)

@@ -12,7 +12,10 @@ function main(): i32 {
     const input = argBytes(0);
     const output = argBytes(1);
     const source = newBuffer();
-    readSource(&input, &mut source);
+    if (!readSource(&input, &mut source)) {
+        println("source exceeds 1 MiB");
+        return 3;
+    }
     const arena = newBuffer();
     if (parseModule(&source, &mut arena) < 0) { return 2; }
 

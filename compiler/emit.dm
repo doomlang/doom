@@ -13,6 +13,10 @@ function compile(inputIndex: i32, outputIndex: i32, asciiIndex: i32): i32 {
     const modules = newBuffer();
     const edges = newBuffer();
     const loaded = loadProject(&input, &mut source, &mut arena, &mut modules, &mut edges, asciiIndex);
+    if (loaded == -4) {
+        println("doomc: project source exceeds the 1 MiB bootstrap buffer");
+        return 3;
+    }
     if (loaded == -2) {
         println("doomc: syntax error");
         return 2;
