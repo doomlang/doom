@@ -617,6 +617,32 @@ mod tests {
     }
 
     #[test]
+    fn rejects_invalid_native_link_signatures_and_abi_tags() {
+        let mut sources = Sources::default();
+        let source = sources
+            .add(
+                std::path::Path::new("foreign.dm"),
+                r#"extern "C" { function f(n: i32): i32; }"#.into(),
+            )
+            .unwrap();
+        let mut program = lower(&check(source).unwrap());
+        let mut bytes = encode_link_ir(&program).unwrap();
+        assert!(decode_link_ir(&bytes).is_ok());
+        bytes[21] = 255; // Header, name length, and the one-byte name precede the ABI.
+        assert_eq!(
+            decode_link_ir(&bytes).unwrap_err(),
+            "unknown link IR calling convention"
+        );
+        program.functions[0].registers[0] = Type::Bool;
+        let malformed = encode_stream(&program, true).unwrap();
+        assert!(
+            decode_link_ir(&malformed)
+                .unwrap_err()
+                .contains("invalid C signature")
+        );
+    }
+
+    #[test]
     fn round_trips_and_rejects_malformed_artifacts() {
         let mut sources = Sources::default();
         let source = sources

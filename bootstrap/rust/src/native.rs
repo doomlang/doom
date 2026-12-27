@@ -159,6 +159,37 @@ pub(crate) fn validate_host(program: &Program, executable: bool) -> Result<(), S
             }
         }
     }
+    if needs_runtime(program)
+        && let Some(function) = program.functions.iter().find(|f| {
+            f.abi == Abi::CExport
+                && [
+                    "calloc",
+                    "free",
+                    "realloc",
+                    "memchr",
+                    "memcpy",
+                    "strlen",
+                    "realpath",
+                    "open",
+                    "read",
+                    "write",
+                    "close",
+                    "__error",
+                    "__errno_location",
+                    "puts",
+                    "fwrite",
+                    "fflush",
+                    "stdout",
+                    "__stdoutp",
+                ]
+                .contains(&f.name.as_str())
+        })
+    {
+        return Err(format!(
+            "C export '{}' conflicts with the DOOM runtime",
+            function.name
+        ));
+    }
     Ok(())
 }
 

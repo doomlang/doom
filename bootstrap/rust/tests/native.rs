@@ -449,6 +449,43 @@ fn rejects_c_exports_that_shadow_terminal_runtime_symbols() {
 }
 
 #[test]
+fn rejects_link_ir_exports_that_conflict_with_runtime_services() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("input.dm");
+    let artifact = directory.path().join("input.dli");
+    let output = directory.path().join("program");
+    std::fs::write(
+        &source,
+        r#"import { newBuffer } from "std/bytes";
+           export extern "C" function close(value: i32): i32 { return value; }
+           function main(): i32 { const bytes = newBuffer(); return 0; }"#,
+    )
+    .unwrap();
+    let emitted = Command::new(env!("CARGO_BIN_EXE_doom"))
+        .args(["emit", "--kind", "link-ir"])
+        .arg(source)
+        .arg("-o")
+        .arg(&artifact)
+        .output()
+        .unwrap();
+    assert!(emitted.status.success(), "{emitted:?}");
+    for backend in ["cranelift", "llvm"] {
+        let rejected = Command::new(env!("CARGO_BIN_EXE_doom"))
+            .arg("build")
+            .arg(&artifact)
+            .args(["--backend", backend, "-o"])
+            .arg(&output)
+            .output()
+            .unwrap();
+        assert!(!rejected.status.success(), "{rejected:?}");
+        assert!(
+            String::from_utf8_lossy(&rejected.stderr).contains("conflicts with the DOOM runtime")
+        );
+        assert!(!output.exists());
+    }
+}
+
+#[test]
 fn simd_wraps_and_checks_lane_bounds_on_both_backends() {
     let directory = tempfile::tempdir().unwrap();
     let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/simd.dm");
