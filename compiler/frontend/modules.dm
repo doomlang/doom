@@ -5,6 +5,7 @@ import { tryCanonicalPath } from "std/fs";
 import { readNode, readWord } from "./arena.dm";
 import { parseModule } from "./parser.dm";
 import { readSource } from "./source.dm";
+import { packageSpecifier, packageTarget, appendPackageEntry, packageAllows } from "./package_plan.dm";
 import { standardModule } from "../semantic/intrinsics.dm";
 
 export struct Module {
@@ -101,11 +102,17 @@ function standardPath(location: &ByteBuffer, directory: bool, source: &ByteBuffe
 }
 
 function visit(path: &ByteBuffer, paths: &mut ByteBuffer, sources: &mut ByteBuffer, arena: &mut ByteBuffer,
-               modules: &mut ByteBuffer, edges: &mut ByteBuffer, standardLibrary: StdLocation, depth: i32): i32 {
+               modules: &mut ByteBuffer, edges: &mut ByteBuffer, standardLibrary: StdLocation,
+               plan: &ByteBuffer, owner: i32, depth: i32): i32 {
     const canonical = newBuffer();
     if (tryCanonicalPath(path, canonical) != 0) {
         printBytes(path);
         println(": error: could not resolve source path");
+        return -5;
+    }
+    if (!packageAllows(&plan, &canonical, owner)) {
+        printBytes(canonical);
+        println(": error: source is outside the importing package or its release file set");
         return -5;
     }
     let id = 0;
@@ -186,18 +193,31 @@ function visit(path: &ByteBuffer, paths: &mut ByteBuffer, sources: &mut ByteBuff
             const location = argBytes(standardLibrary.argument);
             if (byteLength(location) == 0) { return -3; }
             if (standard == 3 && !standardLibrary.directory) {
-                target = visit(&location, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, standardLibrary, depth + 1);
+                target = visit(&location, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, standardLibrary, &plan, -1, depth + 1);
             } else {
                 const childPath = newBuffer();
                 standardPath(&location, standardLibrary.directory, &input, pathStart, pathEnd, &mut childPath);
-                target = visit(&childPath, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, standardLibrary, depth + 1);
+                target = visit(&childPath, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, standardLibrary, &plan, -1, depth + 1);
             }
         } else if (standard > 0) {
             target = 256 + standard;
+        } else if (packageSpecifier(&input, pathStart, pathEnd)) {
+            const package = packageTarget(&plan, owner, &input, pathStart + 4, pathEnd);
+            if (package < 0) {
+                diagnosticLocation(&canonical, pathStart);
+                println(": error: package dependency is not declared in this scope or no package plan was supplied");
+                return -5;
+            }
+            const childPath = newBuffer();
+            if (!appendPackageEntry(&plan, package, &mut childPath)) { return -3; }
+            target = visit(&childPath, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges,
+                standardLibrary, &plan, package, depth + 1);
         } else {
             const childPath = newBuffer();
+            if (owner < 0 && byteLength(plan) > 0) { return -3; }
             if (!relativePath(&canonical, &input, pathStart, pathEnd, &mut childPath)) { return -3; }
-            target = visit(&childPath, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, standardLibrary, depth + 1);
+            target = visit(&childPath, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges,
+                standardLibrary, &plan, owner, depth + 1);
         }
         if (target < 0) { return target; }
         pushI32LE(edges, id);
@@ -210,6 +230,9 @@ function visit(path: &ByteBuffer, paths: &mut ByteBuffer, sources: &mut ByteBuff
 
 export function loadProject(input: &ByteBuffer, sources: &mut ByteBuffer, arena: &mut ByteBuffer,
                             modules: &mut ByteBuffer, edges: &mut ByteBuffer, paths: &mut ByteBuffer,
-                            standardLibrary: StdLocation): i32 {
-    return visit(&input, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, standardLibrary, 0);
+                            standardLibrary: StdLocation, plan: &ByteBuffer): i32 {
+    let owner = -1;
+    if (byteLength(plan) > 0) { owner = 0; }
+    return visit(&input, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges,
+        standardLibrary, &plan, owner, 0);
 }

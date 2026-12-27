@@ -12,6 +12,30 @@ fn pkg(action: &str, root: &Path) -> Output {
         .unwrap()
 }
 
+fn self_hosted_package(plan: &Path) -> Command {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../compiler/emit.dm");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_doom"));
+    command
+        .arg("run")
+        .arg(source)
+        .args(["--", "check", "--package-plan"])
+        .arg(plan);
+    command
+}
+
+fn emit_self_hosted_package(plan: &Path, output: &Path) -> Output {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../compiler/emit.dm");
+    Command::new(env!("CARGO_BIN_EXE_doom"))
+        .arg("run")
+        .arg(source)
+        .args(["--", "emit", "--package-plan"])
+        .arg(plan)
+        .arg("-o")
+        .arg(output)
+        .output()
+        .unwrap()
+}
+
 fn package(root: &Path, name: &str, dependencies: &str, source: &str) {
     fs::create_dir_all(root).unwrap();
     fs::write(
@@ -84,6 +108,25 @@ fn locks_and_runs_transitive_packages_from_their_own_alias_tables() {
     let first_bytes = fs::read(&first).unwrap();
     assert_eq!(&first_bytes[..12], b"DPM\0\x01\0\0\0\x03\0\0\0");
     assert_eq!(first_bytes, fs::read(&second).unwrap());
+    let portable = directory.path().join("self-hosted.dvm");
+    let emitted = emit_self_hosted_package(&first, &portable);
+    assert!(emitted.status.success(), "{emitted:?}");
+    let evaluated = Command::new(env!("CARGO_BIN_EXE_doom"))
+        .arg("run")
+        .arg(portable)
+        .output()
+        .unwrap();
+    assert_eq!(evaluated.status.code(), Some(42), "{evaluated:?}");
+
+    let invalid_plan = directory.path().join("invalid.dpm");
+    let mut invalid = first_bytes;
+    invalid[12..16].copy_from_slice(&u32::MAX.to_le_bytes());
+    fs::write(&invalid_plan, invalid).unwrap();
+    let rejected = self_hosted_package(&invalid_plan).output().unwrap();
+    assert_eq!(rejected.status.code(), Some(3), "{rejected:?}");
+    assert!(
+        String::from_utf8_lossy(&rejected.stdout).contains("invalid or unreadable package plan")
+    );
 
     fs::write(
         base.join("main.dm"),
@@ -122,6 +165,31 @@ fn locks_and_runs_transitive_packages_from_their_own_alias_tables() {
         String::from_utf8_lossy(&private.stderr).contains("not declared"),
         "{private:?}"
     );
+    let scoped = self_hosted_package(&first).output().unwrap();
+    assert_eq!(scoped.status.code(), Some(3), "{scoped:?}");
+    assert!(String::from_utf8_lossy(&scoped.stdout).contains("not declared in this scope"));
+
+    fs::write(
+        app.join("main.dm"),
+        r#"import { answer } from "../math/main"; function main(): i32 { return answer(); }"#,
+    )
+    .unwrap();
+    let crossed = self_hosted_package(&first).output().unwrap();
+    assert_eq!(crossed.status.code(), Some(3), "{crossed:?}");
+    assert!(String::from_utf8_lossy(&crossed.stdout).contains("outside the importing package"));
+
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(math.join("main.dm"), app.join("shortcut.dm")).unwrap();
+        fs::write(
+            app.join("main.dm"),
+            r#"import { answer } from "./shortcut"; function main(): i32 { return answer(); }"#,
+        )
+        .unwrap();
+        let crossed = self_hosted_package(&first).output().unwrap();
+        assert_eq!(crossed.status.code(), Some(3), "{crossed:?}");
+        assert!(String::from_utf8_lossy(&crossed.stdout).contains("outside the importing package"));
+    }
 }
 
 #[test]
@@ -355,6 +423,39 @@ fn locks_registry_versions_and_rejects_modified_release_sources() {
         Some(42)
     );
 
+    let plan = directory.path().join("registry.dpm");
+    let generated = Command::new(env!("CARGO_BIN_EXE_doom"))
+        .env("DOOM_REGISTRY", &registry)
+        .args(["pkg", "plan"])
+        .arg(&app)
+        .arg("-o")
+        .arg(&plan)
+        .output()
+        .unwrap();
+    assert!(generated.status.success(), "{generated:?}");
+    let portable = directory.path().join("registry.dvm");
+    let emitted = emit_self_hosted_package(&plan, &portable);
+    assert!(emitted.status.success(), "{emitted:?}");
+    let result = Command::new(env!("CARGO_BIN_EXE_doom"))
+        .arg("run")
+        .arg(portable)
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(42), "{result:?}");
+
+    fs::write(
+        math.join("injected.dm"),
+        "export function f(): i32 { return 7; }",
+    )
+    .unwrap();
+    fs::write(
+        math.join("main.dm"),
+        r#"import { f } from "./injected"; export function answer(): i32 { return f(); }"#,
+    )
+    .unwrap();
+    let rejected = self_hosted_package(&plan).output().unwrap();
+    assert_eq!(rejected.status.code(), Some(3), "{rejected:?}");
+    assert!(String::from_utf8_lossy(&rejected.stdout).contains("release file set"));
     fs::write(
         math.join("main.dm"),
         "export function answer(): i32 { return 7; }",

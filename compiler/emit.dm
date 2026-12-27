@@ -1,19 +1,20 @@
 import { argBytes, argCount, newBuffer, byteAt, byteLength } from "std/bytes";
 import { printBytes, println } from "std/io";
-import { tryWriteFile } from "std/fs";
+import { tryReadFile, tryWriteFile } from "std/fs";
 import { StdLocation, loadProject, moduleCount, printModuleLocation } from "./frontend/modules.dm";
+import { validPackagePlan, appendPackageEntry } from "./frontend/package_plan.dm";
 import { analyzeConstant } from "./semantic/constant.dm";
 import { encodeLocals } from "./backend/locals.dm";
 import { encodeConstant } from "./backend/constant_bytecode.dm";
 
-function compile(inputIndex: i32, outputIndex: i32, standardLibrary: StdLocation, native: bool): i32 {
-    const input = argBytes(inputIndex);
+function compileSource(input: &ByteBuffer, plan: &ByteBuffer, outputIndex: i32,
+                       standardLibrary: StdLocation, native: bool): i32 {
     const source = newBuffer();
     const arena = newBuffer();
     const modules = newBuffer();
     const edges = newBuffer();
     const paths = newBuffer();
-    const loaded = loadProject(&input, &mut source, &mut arena, &mut modules, &mut edges, &mut paths, standardLibrary);
+    const loaded = loadProject(&input, &mut source, &mut arena, &mut modules, &mut edges, &mut paths, standardLibrary, &plan);
     if (loaded == -4) {
         println("doomc: project source exceeds the 1 MiB bootstrap buffer");
         return 3;
@@ -58,6 +59,20 @@ function compile(inputIndex: i32, outputIndex: i32, standardLibrary: StdLocation
     return 0;
 }
 
+function compile(inputIndex: i32, outputIndex: i32, standardLibrary: StdLocation, native: bool, packagePlan: bool): i32 {
+    const path = argBytes(inputIndex);
+    const plan = newBuffer();
+    if (!packagePlan) { return compileSource(&path, &plan, outputIndex, standardLibrary, native); }
+    if (tryReadFile(path, 1048576, plan) != 0 || !validPackagePlan(&plan)) {
+        printBytes(path);
+        println(": error: invalid or unreadable package plan");
+        return 3;
+    }
+    const entry = newBuffer();
+    if (!appendPackageEntry(&plan, 0, &mut entry)) { return 3; }
+    return compileSource(&entry, &plan, outputIndex, standardLibrary, native);
+}
+
 function packed(arg: &ByteBuffer, start: i32, end: i32): i64 {
     let value: i64 = 0;
     let offset = start;
@@ -80,8 +95,8 @@ function named(index: i32, length: i32, prefix: i64, suffix: i64): bool {
 
 function usage(): void {
     println("DOOM self-hosted compiler");
-    println("  doomc check INPUT [--std-dir DIR]");
-    println("  doomc emit [--kind bytecode|link-ir] INPUT -o OUTPUT [--std-dir DIR]");
+    println("  doomc check (INPUT | --package-plan FILE.dpm) [--std-dir DIR]");
+    println("  doomc emit [--kind bytecode|link-ir] (INPUT | --package-plan FILE.dpm) -o OUTPUT [--std-dir DIR]");
     println("  doomc --help");
     println("  doomc --version");
 }
@@ -103,6 +118,10 @@ function stdOption(next: i32, count: i32): StdLocation {
         }
     }
     return StdLocation { argument: -2, directory: false };
+}
+
+function packageFlag(index: i32): bool {
+    return named(index, 14, 25534534535278823, 3482649833710); // --package-plan
 }
 
 function helpFlag(index: i32): bool {
@@ -127,9 +146,13 @@ function main(): i32 {
     }
     if (checking) {
         if (count < 2) { return badArguments(); }
-        const stdLocation = stdOption(2, count);
+        let input = 1;
+        const package = packageFlag(input);
+        if (package) { input = input + 1; }
+        if (input >= count) { return badArguments(); }
+        const stdLocation = stdOption(input + 1, count);
         if (stdLocation.argument < -1) { return badArguments(); }
-        return compile(1, -1, stdLocation, true);
+        return compile(input, -1, stdLocation, true, package);
     }
     if (emitting) {
         if (count < 4) { return badArguments(); }
@@ -141,14 +164,18 @@ function main(): i32 {
             if (!native && !named(2, 8, 55705272114213477, 0)) { return badArguments(); }
             input = 3;
         }
+        if (input >= count) { return badArguments(); }
+        const package = packageFlag(input);
+        if (package) { input = input + 1; }
+        if (input + 2 >= count) { return badArguments(); }
         if (!(named(input + 1, 2, 5871, 0) || named(input + 1, 8, 25534505579985652, 0))) { return badArguments(); }
         const stdLocation = stdOption(input + 3, count);
         if (stdLocation.argument < -1) { return badArguments(); }
-        return compile(input, input + 2, stdLocation, native);
+        return compile(input, input + 2, stdLocation, native, package);
     }
 
     // Keep the positional invocation used by earlier bootstrap generations.
-    if (count == 2) { return compile(0, 1, StdLocation { argument: -1, directory: false }, false); }
-    if (count == 3) { return compile(0, 1, StdLocation { argument: 2, directory: false }, false); }
+    if (count == 2) { return compile(0, 1, StdLocation { argument: -1, directory: false }, false, false); }
+    if (count == 3) { return compile(0, 1, StdLocation { argument: 2, directory: false }, false, false); }
     return badArguments();
 }
