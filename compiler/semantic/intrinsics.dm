@@ -49,6 +49,7 @@ export function intrinsic(source: &ByteBuffer, name: Token, module: i32): Intrin
         if (named(&source, name, 9, 67496060883352820, 101)) { return descriptor(13, 2, 0); } // writeByte
         if (named(&source, name, 13, 56162465500262881, 29160405608)) { return descriptor(25, 1, 2000002); } // canonicalPath
     }
+    if (module == 260 && named(&source, name, 10, 63555409630248180, 13043)) { return descriptor(29, 1, 0); } // printBytes
     if (module == 260 && named(&source, name, 7, 496526637741678, 0)) { return descriptor(27, 1, 0); } // println
     if (module == 258) {
         if (named(&source, name, 8, 55111080057075572, 0)) { return descriptor(26, 0, 2); } // argCount

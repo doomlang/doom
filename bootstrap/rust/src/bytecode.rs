@@ -10,7 +10,7 @@ use crate::{
 };
 
 const MAGIC: &[u8] = b"DVM\0";
-const VERSION: u32 = 14;
+const VERSION: u32 = 15;
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 const ABSENT: u32 = u32::MAX;
 const OPERATORS: &[Kind] = &[
@@ -193,6 +193,10 @@ fn encode_op(bytes: &mut Vec<u8>, op: &Op) {
         Op::ArgumentCount(dest) => {
             bytes.push(26);
             word(bytes, dest);
+        }
+        Op::PrintBytes(buffer) => {
+            bytes.push(29);
+            word(bytes, buffer);
         }
         Op::PrintLine(ref text) => {
             bytes.push(27);
@@ -492,6 +496,7 @@ impl<'a> Reader<'a> {
                     std::str::from_utf8(self.take(len)?).map_err(|_| "invalid println encoding")?;
                 Op::PrintLine(text.into())
             }
+            29 if version >= 15 => Op::PrintBytes(self.word()?),
             28 if version >= 14 => {
                 use crate::ir::SimdOp;
                 let op = match self.byte()? {

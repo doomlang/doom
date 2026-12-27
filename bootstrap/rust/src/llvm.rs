@@ -122,6 +122,7 @@ extern void doom_m5_set_args(int32_t, char **);
 extern struct doom_buffer *doom_m5_arg(int32_t);
 extern int32_t doom_m5_arg_count(void);
 extern int32_t doom_m5_println(const char *);
+extern int32_t doom_m5_print_bytes(const struct doom_buffer *);
 extern struct doom_buffer *doom_m5_new(void);
 extern void doom_m5_drop(struct doom_buffer *);
 extern int32_t doom_m5_push(struct doom_buffer *, int32_t);
@@ -367,6 +368,9 @@ fn lower_instruction(
         }
         Op::NewBuffer(dest) => emit_buffer(out, dest, "doom_m5_new()"),
         Op::ArgumentCount(dest) => writeln!(out, "  r{dest} = doom_m5_arg_count();").unwrap(),
+        Op::PrintBytes(buffer) => {
+            writeln!(out, "  DOOM_CHECK(doom_m5_print_bytes(r{buffer}) == 0);").unwrap()
+        }
         Op::PrintLine(ref text) => writeln!(
             out,
             "  DOOM_CHECK(doom_m5_println({}) == 0);",

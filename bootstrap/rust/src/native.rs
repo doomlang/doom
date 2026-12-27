@@ -144,12 +144,13 @@ pub(crate) fn validate_host(program: &Program, executable: bool) -> Result<(), S
         function
             .code
             .iter()
-            .any(|instruction| matches!(instruction.op, Op::PrintLine(_)))
+            .any(|instruction| matches!(instruction.op, Op::PrintLine(_) | Op::PrintBytes(_)))
     });
     if prints {
         for function in &program.functions {
             if function.abi == Abi::CExport
-                && ["puts", "fflush", "stdout", "__stdoutp"].contains(&function.name.as_str())
+                && ["puts", "fwrite", "fflush", "stdout", "__stdoutp"]
+                    .contains(&function.name.as_str())
             {
                 return Err(format!(
                     "C export '{}' conflicts with std/io",
@@ -296,6 +297,7 @@ struct BufferRuntime {
     argument: FuncId,
     arg_count: FuncId,
     print_line: FuncId,
+    print_bytes: FuncId,
     new: FuncId,
     drop: FuncId,
     push: FuncId,
@@ -328,6 +330,7 @@ impl BufferRuntime {
             set_args: symbol("doom_m5_set_args", &[int, ptr], None)?,
             arg_count: symbol("doom_m5_arg_count", &[], Some(int))?,
             print_line: symbol("doom_m5_println", &[ptr], Some(int))?,
+            print_bytes: symbol("doom_m5_print_bytes", &[ptr], Some(int))?,
             argument: symbol("doom_m5_arg", &[int], Some(ptr))?,
             new: symbol("doom_m5_new", &[], Some(ptr))?,
             drop: symbol("doom_m5_drop", &[ptr], None)?,
@@ -627,6 +630,12 @@ impl Lower<'_, '_> {
                 dest,
                 self.runtime_call(self.buffers.unwrap().arg_count, &[]),
             ),
+            Op::PrintBytes(buffer) => {
+                let buffer = self.builder.use_var(var(buffer));
+                let status = self.runtime_call(self.buffers.unwrap().print_bytes, &[buffer]);
+                self.builder.ins().trapnz(status, IO_TRAP);
+                return false;
+            }
             Op::PrintLine(_) => {
                 let text = self.data_address(self.paths[&pc]);
                 let status = self.runtime_call(self.buffers.unwrap().print_line, &[text]);

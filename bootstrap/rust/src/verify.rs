@@ -264,6 +264,10 @@ pub fn verify(program: &Program) -> Result<(), String> {
                     require(ty(*dest)? == Type::I32)?;
                     Some(*dest)
                 }
+                Op::PrintBytes(buffer) => {
+                    require(read(*buffer)?.readable_buffer())?;
+                    None
+                }
                 Op::PrintLine(text) => {
                     if text.len() > 4096 || text.as_bytes().contains(&0) {
                         return Err("invalid println literal".into());

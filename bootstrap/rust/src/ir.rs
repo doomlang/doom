@@ -61,6 +61,7 @@ pub(crate) enum Op {
     Argument(Register, Register),
     ArgumentCount(Register),
     PrintLine(String),
+    PrintBytes(Register),
     CanonicalPath(Register, Register),
     RuntimePath {
         dest: Register,
@@ -592,6 +593,10 @@ impl Lower<'_> {
                     Resolution::ArgumentCount => {
                         self.emit(id, Op::ArgumentCount(dest.unwrap()));
                         return dest;
+                    }
+                    Resolution::PrintBytes(slot) => {
+                        self.emit(id, Op::PrintBytes(slot));
+                        return None;
                     }
                     Resolution::PrintLine(index) => {
                         self.emit(

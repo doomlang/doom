@@ -203,10 +203,26 @@ pub fn run_with_fuel(program: &Program, args: &[OsString], budget: usize) -> Res
                 let count = i32::try_from(args.len()).map_err(|_| trap("too many arguments"))?;
                 frame.registers[*dest as usize] = Some(Value::I32(count));
             }
-            Op::PrintLine(text) => {
+            Op::PrintLine(_) | Op::PrintBytes(_) => {
                 use std::io::Write;
+                let (bytes, newline) = match &instruction.op {
+                    Op::PrintLine(text) => (text.as_bytes(), true),
+                    Op::PrintBytes(buffer) => {
+                        let bytes = frame.buffers[buffer].as_slice();
+                        fuel = fuel
+                            .checked_sub(bytes.len())
+                            .ok_or_else(|| trap("VM instruction budget exceeded"))?;
+                        (bytes, false)
+                    }
+                    _ => unreachable!(),
+                };
                 let mut out = std::io::stdout().lock();
-                writeln!(out, "{text}").map_err(|_| trap("could not write to stdout"))?;
+                out.write_all(bytes)
+                    .map_err(|_| trap("could not write to stdout"))?;
+                if newline {
+                    out.write_all(b"\n")
+                        .map_err(|_| trap("could not write to stdout"))?;
+                }
                 out.flush().map_err(|_| trap("could not flush stdout"))?;
             }
             Op::Argument(dest, index) => {

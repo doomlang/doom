@@ -855,7 +855,7 @@ export function encodeLocals(source: &ByteBuffer, arena: &ByteBuffer, modules: &
     pushByte(artifact, 86);
     pushByte(artifact, 77);
     pushByte(artifact, 0);
-    pushI32LE(artifact, 14);
+    pushI32LE(artifact, 15);
     pushI32LE(artifact, entry);
     const count = functionCount(&functions);
     pushI32LE(artifact, count);

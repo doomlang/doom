@@ -161,10 +161,19 @@ fn cli_intrinsics_work_in_bootstrap_and_doom_emitted_bytecode() {
     std::fs::write(
         &source,
         r#"
-        import { argCount } from "std/bytes";
-        import { println } from "std/io";
+        import { argCount, newBuffer, pushByte } from "std/bytes";
+        import { printBytes, println } from "std/io";
+        function write(buffer: &ByteBuffer): void {
+            printBytes(buffer);
+        }
         function main(): i32 {
             println("hello DOOM");
+            const buffer = newBuffer();
+            printBytes(buffer);
+            pushByte(buffer, 65);
+            pushByte(buffer, 0);
+            pushByte(buffer, 255);
+            write(&buffer);
             println("");
             return argCount();
         }
@@ -189,7 +198,32 @@ fn cli_intrinsics_work_in_bootstrap_and_doom_emitted_bytecode() {
             .output()
             .unwrap();
         assert_eq!(run.status.code(), Some(2), "{run:?}");
-        assert_eq!(run.stdout, b"hello DOOM\n\n");
+        assert_eq!(run.stdout, b"hello DOOM\nA\0\xff\n");
+    }
+    if cfg!(all(
+        feature = "native",
+        any(
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(target_os = "linux", target_arch = "x86_64")
+        )
+    )) {
+        for backend in ["cranelift", "llvm"] {
+            let executable = directory.join(backend);
+            let built = Command::new(doom)
+                .arg("build")
+                .arg(&source)
+                .args(["--backend", backend, "-o"])
+                .arg(&executable)
+                .output()
+                .unwrap();
+            assert!(built.status.success(), "{built:?}");
+            let run = Command::new(executable)
+                .args(["one", "two"])
+                .output()
+                .unwrap();
+            assert_eq!(run.status.code(), Some(2), "{run:?}");
+            assert_eq!(run.stdout, b"hello DOOM\nA\0\xff\n");
+        }
     }
     std::fs::remove_dir_all(directory).unwrap();
 }

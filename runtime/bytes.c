@@ -28,6 +28,13 @@ int32_t doom_m5_println(const char *text) {
     return puts(text) == EOF || fflush(stdout) == EOF ? -1 : 0;
 }
 
+int32_t doom_m5_print_bytes(const struct doom_buffer *buffer) {
+    if (buffer->length && fwrite(buffer->data, 1, buffer->length, stdout) != buffer->length) {
+        return -1;
+    }
+    return fflush(stdout) == EOF ? -1 : 0;
+}
+
 static int valid_utf8(const unsigned char *bytes, size_t length) {
     size_t pos = 0;
     while (pos < length) {

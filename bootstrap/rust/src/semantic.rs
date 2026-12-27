@@ -75,6 +75,7 @@ pub(crate) enum Resolution {
     ReadFile(u32),
     WriteFile(u32),
     PrintLine(u32),
+    PrintBytes(u32),
     ArgumentCount,
     MoveOwner(u32),
     NewBuffer,
@@ -198,6 +199,7 @@ enum Builtin {
     Argument,
     ArgumentCount,
     PrintLine,
+    PrintBytes,
     PushByte,
     PushWord,
     SetWord,
@@ -225,6 +227,7 @@ impl Builtin {
             (ImportTarget::Filesystem, "readByte") => Some(Self::ReadByte),
             (ImportTarget::Filesystem, "writeByte") => Some(Self::WriteByte),
             (ImportTarget::Io, "println") => Some(Self::PrintLine),
+            (ImportTarget::Io, "printBytes") => Some(Self::PrintBytes),
             (ImportTarget::Bytes, "argCount") => Some(Self::ArgumentCount),
             (ImportTarget::Bytes, "argBytes") => Some(Self::Argument),
             (ImportTarget::Bytes, "newBuffer") => Some(Self::NewBuffer),
@@ -1109,6 +1112,9 @@ impl Checker<'_, '_> {
                 Ok((Type::Buffer, Resolution::CanonicalPath(self.buffer(*path)?)))
             }
             (Builtin::ArgumentCount, []) => Ok((Type::I32, Resolution::ArgumentCount)),
+            (Builtin::PrintBytes, [buffer]) => {
+                Ok((Type::Void, Resolution::PrintBytes(self.buffer(*buffer)?)))
+            }
             (Builtin::PrintLine, [literal]) => {
                 let node = self.tree.node(*literal);
                 if !matches!(node.kind, NodeKind::StringLiteral) {
