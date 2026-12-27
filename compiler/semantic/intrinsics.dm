@@ -16,6 +16,7 @@ export function standardModule(source: &ByteBuffer, start: i32, end: i32): i32 {
     if (length == 8 && pack(&source, start + 4, end) == 244939892) { return 9; } // text
     if (length == 8 && pack(&source, start + 4, end) == 236485224) { return 8; } // path
     if (length == 9 && pack(&source, start + 4, end) == 27602399987) { return 10; } // files
+    if (length == 10 && pack(&source, start + 4, end) == 3621569540835) { return 11; } // i32vec
     return 0;
 }
 

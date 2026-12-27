@@ -128,6 +128,12 @@ fn successive_doom_compiler_generations_are_reproducible() {
             ][..],
             &b""[..],
         ),
+        (
+            "bootstrap/rust/tests/fixtures/std_i32vec.dm",
+            42,
+            &[][..],
+            &b""[..],
+        ),
         ("examples/slices.dm", 42, &[][..], &b""[..]),
         (
             "bootstrap/rust/tests/fixtures/loop_control.dm",
