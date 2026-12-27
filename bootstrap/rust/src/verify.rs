@@ -262,6 +262,15 @@ pub fn verify(program: &Program) -> Result<(), String> {
                     )?;
                     Some(*dest)
                 }
+                Op::TryCanonicalPath { dest, path, output } => {
+                    require(
+                        ty(*dest)? == Type::I32
+                            && read(*path)?.readable_buffer()
+                            && read(*output)?.writable_buffer()
+                            && path != output,
+                    )?;
+                    Some(*dest)
+                }
                 Op::TryWriteFile { dest, path, input } => {
                     require(
                         ty(*dest)? == Type::I32

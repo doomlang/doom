@@ -308,6 +308,7 @@ struct BufferRuntime {
     len: FuncId,
     path: FuncId,
     canonical: FuncId,
+    try_canonical_path: FuncId,
     try_read_file: FuncId,
     try_write_file: FuncId,
 }
@@ -344,6 +345,7 @@ impl BufferRuntime {
             len: symbol("doom_m5_len", &[ptr], Some(int))?,
             path: symbol("doom_m5_path", &[ptr], Some(ptr))?,
             canonical: symbol("doom_m5_canonical", &[ptr], Some(ptr))?,
+            try_canonical_path: symbol("doom_m5_try_canonical_path", &[ptr, ptr], Some(int))?,
             try_read_file: symbol("doom_m5_try_read_file", &[ptr, int, ptr], Some(int))?,
             try_write_file: symbol("doom_m5_try_write_file", &[ptr, ptr], Some(int))?,
         })
@@ -623,6 +625,14 @@ impl Lower<'_, '_> {
                 let buffer = self.runtime_call(self.buffers.unwrap().new, &[]);
                 self.builder.ins().trapz(buffer, IO_TRAP);
                 (dest, buffer)
+            }
+            Op::TryCanonicalPath { dest, path, output } => {
+                let path = self.builder.use_var(var(path));
+                let output = self.builder.use_var(var(output));
+                (
+                    dest,
+                    self.runtime_call(self.buffers.unwrap().try_canonical_path, &[path, output]),
+                )
             }
             Op::TryReadFile {
                 dest,

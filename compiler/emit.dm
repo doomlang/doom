@@ -1,6 +1,6 @@
 import { argBytes, argCount, newBuffer, byteAt, byteLength } from "std/bytes";
-import { println } from "std/io";
-import { openWrite, writeByte } from "std/fs";
+import { printBytes, println } from "std/io";
+import { tryWriteFile } from "std/fs";
 import { StdLocation, loadProject, moduleCount, printModuleLocation } from "./frontend/modules.dm";
 import { analyzeConstant } from "./semantic/constant.dm";
 import { encodeLocals } from "./backend/locals.dm";
@@ -19,6 +19,7 @@ function compile(inputIndex: i32, outputIndex: i32, standardLibrary: StdLocation
         return 3;
     }
     if (loaded == -2) { return 2; }
+    if (loaded == -5) { return 3; }
     if (loaded < 0) {
         println("doomc: could not resolve imports; pass --std-dir DIR for standard modules");
         return 3;
@@ -46,12 +47,12 @@ function compile(inputIndex: i32, outputIndex: i32, standardLibrary: StdLocation
     }
     if (outputIndex < 0) { return 0; }
     const output = argBytes(outputIndex);
-    const file = openWrite(output);
-    let offset = 0;
-    const length = byteLength(artifact);
-    while (offset < length) {
-        writeByte(file, byteAt(artifact, offset));
-        offset = offset + 1;
+    const written = tryWriteFile(output, artifact);
+    if (written != 0) {
+        printBytes(output);
+        if (written == 2) { println(": error: output file already exists"); }
+        else { println(": error: could not write bytecode"); }
+        return 3;
     }
     return 0;
 }

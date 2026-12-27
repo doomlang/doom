@@ -1,7 +1,7 @@
 import { argBytes, byteAt, byteLength, newBuffer, pushByte, pushI32LE, setI32LE } from "std/bytes";
 import { printBytes, println } from "std/io";
 import { appendI32 } from "std/num";
-import { canonicalPath } from "std/fs";
+import { tryCanonicalPath } from "std/fs";
 import { readNode, readWord } from "./arena.dm";
 import { parseModule } from "./parser.dm";
 import { readSource } from "./source.dm";
@@ -102,7 +102,12 @@ function standardPath(location: &ByteBuffer, directory: bool, source: &ByteBuffe
 
 function visit(path: &ByteBuffer, paths: &mut ByteBuffer, sources: &mut ByteBuffer, arena: &mut ByteBuffer,
                modules: &mut ByteBuffer, edges: &mut ByteBuffer, standardLibrary: StdLocation, depth: i32): i32 {
-    const canonical = canonicalPath(path);
+    const canonical = newBuffer();
+    if (tryCanonicalPath(path, canonical) != 0) {
+        printBytes(path);
+        println(": error: could not resolve source path");
+        return -5;
+    }
     let id = 0;
     const existing = moduleCount(&modules);
     while (id < existing) {
@@ -116,7 +121,13 @@ function visit(path: &ByteBuffer, paths: &mut ByteBuffer, sources: &mut ByteBuff
     if (depth >= 48 || existing >= 256) { return -3; }
 
     const input = newBuffer();
-    if (!readSource(&canonical, &mut input)) { return -4; }
+    const read = readSource(&canonical, &mut input);
+    if (read == 5) { return -4; }
+    if (read != 0) {
+        printBytes(canonical);
+        println(": error: could not read source");
+        return -5;
+    }
     const sourceStart = byteLength(sources);
     // Reserve the module separator as well as its source bytes.
     if (sourceStart + byteLength(input) >= 1048576) { return -4; }

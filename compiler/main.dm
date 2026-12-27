@@ -11,8 +11,10 @@ function main(): i32 {
     }
     const path = argBytes(0);
     const source = newBuffer();
-    if (!readSource(&path, &mut source)) {
-        println("source exceeds 1 MiB");
+    const read = readSource(&path, &mut source);
+    if (read != 0) {
+        if (read == 5) { println("source exceeds 1 MiB"); }
+        else { println("could not read source"); }
         return 3;
     }
     const arena = newBuffer();

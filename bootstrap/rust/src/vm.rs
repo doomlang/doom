@@ -172,6 +172,20 @@ pub fn run_with_fuel(program: &Program, args: &[OsString], budget: usize) -> Res
                 let file = open_file(path, *write, instruction.span)?;
                 frame.files.insert(*dest, file);
             }
+            Op::TryCanonicalPath { dest, path, output } => {
+                let path = runtime_path(&frame.buffers[path])
+                    .ok_or(FileStatus::InvalidInput)
+                    .and_then(|path| std::fs::canonicalize(path).map_err(FileStatus::from));
+                let status = match path {
+                    Ok(path) => {
+                        let output = Rc::get_mut(frame.buffers.get_mut(output).unwrap())
+                            .expect("verified unique owner");
+                        append_canonical_path(&path, output)
+                    }
+                    Err(status) => status,
+                };
+                frame.write(*dest, Value::I32(status as i32));
+            }
             Op::TryReadFile {
                 dest,
                 path,
@@ -188,15 +202,15 @@ pub fn run_with_fuel(program: &Program, args: &[OsString], budget: usize) -> Res
                     .ok()
                     .filter(|&limit| limit <= MAX_BUFFER - output.len());
                 let status = if let (Some(limit), Some(path)) = (limit, runtime_path(&path)) {
-                    fuel = fuel
-                        .checked_sub(limit)
-                        .ok_or_else(|| trap("VM instruction budget exceeded"))?;
                     let start = output.len();
-                    match read_bounded_file(path, limit, output) {
+                    match read_bounded_file(path, limit, output, &mut fuel) {
                         Ok(()) => FileStatus::Ok,
-                        Err(status) => {
+                        Err(BoundedReadError::Status(status)) => {
                             output.truncate(start);
                             status
+                        }
+                        Err(BoundedReadError::Budget) => {
+                            return Err(trap("VM instruction budget exceeded"));
                         }
                     }
                 } else {
@@ -490,20 +504,55 @@ fn runtime_path(bytes: &[u8]) -> Option<&str> {
         .filter(|path| !path.is_empty() && path.len() <= 4096 && !path.as_bytes().contains(&0))
 }
 
-fn read_bounded_file(path: &str, limit: usize, output: &mut Vec<u8>) -> Result<(), FileStatus> {
-    let mut file = File::open(path)?;
+fn append_canonical_path(path: &std::path::Path, output: &mut Vec<u8>) -> FileStatus {
+    let Some(path) = path.to_str().filter(|path| path.len() <= 4096) else {
+        return FileStatus::InvalidInput;
+    };
+    if path.len() > MAX_BUFFER - output.len() {
+        return FileStatus::LimitExceeded;
+    }
+    if output.try_reserve(path.len()).is_err() {
+        return FileStatus::Io;
+    }
+    output.extend_from_slice(path.as_bytes());
+    FileStatus::Ok
+}
+
+enum BoundedReadError {
+    Status(FileStatus),
+    Budget,
+}
+
+impl From<FileStatus> for BoundedReadError {
+    fn from(status: FileStatus) -> Self {
+        Self::Status(status)
+    }
+}
+
+fn read_bounded_file(
+    path: &str,
+    limit: usize,
+    output: &mut Vec<u8>,
+    fuel: &mut usize,
+) -> Result<(), BoundedReadError> {
+    let mut file = File::open(path).map_err(FileStatus::from)?;
     let end = output.len() + limit;
     let mut bytes = [0; 8192];
     loop {
-        let request = bytes.len().min(end - output.len() + 1);
+        // Read one byte past the smaller bound to distinguish EOF from a limit.
+        let request = bytes
+            .len()
+            .min(end - output.len() + 1)
+            .min(fuel.saturating_add(1));
         let count = match file.read(&mut bytes[..request]) {
             Ok(0) => return Ok(()),
             Ok(count) => count,
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(error.into()),
+            Err(error) => return Err(FileStatus::from(error).into()),
         };
+        *fuel = fuel.checked_sub(count).ok_or(BoundedReadError::Budget)?;
         if count > end - output.len() {
-            return Err(FileStatus::LimitExceeded);
+            return Err(FileStatus::LimitExceeded.into());
         }
         output.try_reserve(count).map_err(|_| FileStatus::Io)?;
         output.extend_from_slice(&bytes[..count]);

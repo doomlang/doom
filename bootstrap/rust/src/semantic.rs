@@ -75,6 +75,7 @@ pub(crate) enum Resolution {
     ReadFile(u32),
     WriteFile(u32),
     TryReadFile { path: u32, output: u32 },
+    TryCanonicalPath { path: u32, output: u32 },
     TryWriteFile { path: u32, input: u32 },
     PrintLine(u32),
     PrintBytes(u32),
@@ -197,6 +198,7 @@ enum Builtin {
     OpenWrite,
     ReadByte,
     WriteByte,
+    TryCanonicalPath,
     TryReadFile,
     TryWriteFile,
     NewBuffer,
@@ -230,6 +232,7 @@ impl Builtin {
             (ImportTarget::Filesystem, "openWrite") => Some(Self::OpenWrite),
             (ImportTarget::Filesystem, "readByte") => Some(Self::ReadByte),
             (ImportTarget::Filesystem, "writeByte") => Some(Self::WriteByte),
+            (ImportTarget::Filesystem, "tryCanonicalPath") => Some(Self::TryCanonicalPath),
             (ImportTarget::Filesystem, "tryReadFile") => Some(Self::TryReadFile),
             (ImportTarget::Filesystem, "tryWriteFile") => Some(Self::TryWriteFile),
             (ImportTarget::Io, "println") => Some(Self::PrintLine),
@@ -1113,6 +1116,22 @@ impl Checker<'_, '_> {
                 let slot = self.file(*owner)?;
                 self.expression(*value, Some(Type::I32))?;
                 Ok((Type::Void, Resolution::WriteFile(slot)))
+            }
+            (Builtin::TryCanonicalPath, [path, output]) => {
+                let path_slot = self.buffer(*path)?;
+                let output_slot = self.writable_buffer(*output)?;
+                if path_slot == output_slot {
+                    return Err(
+                        self.error(*output, "file path and canonical output must be distinct")
+                    );
+                }
+                Ok((
+                    Type::I32,
+                    Resolution::TryCanonicalPath {
+                        path: path_slot,
+                        output: output_slot,
+                    },
+                ))
             }
             (Builtin::TryReadFile, [path, limit, output]) => {
                 let path_slot = self.buffer(*path)?;

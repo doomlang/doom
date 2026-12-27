@@ -123,6 +123,7 @@ extern struct doom_buffer *doom_m5_arg(int32_t);
 extern int32_t doom_m5_arg_count(void);
 extern int32_t doom_m5_println(const char *);
 extern int32_t doom_m5_print_bytes(const struct doom_buffer *);
+extern int32_t doom_m5_try_canonical_path(const struct doom_buffer *, struct doom_buffer *);
 extern int32_t doom_m5_try_read_file(const struct doom_buffer *, int32_t, struct doom_buffer *);
 extern int32_t doom_m5_try_write_file(const struct doom_buffer *, const struct doom_buffer *);
 extern struct doom_buffer *doom_m5_new(void);
@@ -359,6 +360,11 @@ fn lower_instruction(
         Op::WriteFile(file, src) => writeln!(
             out,
             "  DOOM_CHECK((uint32_t)r{src} <= 255);\n  DOOM_CHECK(fputc(r{src}, r{file}) >= 0);"
+        )
+        .unwrap(),
+        Op::TryCanonicalPath { dest, path, output } => writeln!(
+            out,
+            "  r{dest} = doom_m5_try_canonical_path(r{path}, r{output});"
         )
         .unwrap(),
         Op::TryReadFile {

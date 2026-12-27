@@ -61,6 +61,44 @@ fn self_hosted_frontend_accepts_command_line_subcommands() {
     let checked = command().arg("check").arg(&example).output().unwrap();
     assert!(checked.status.success(), "{checked:?}");
 
+    let absent = directory.join("absent.dm");
+    let checked = command().arg("check").arg(&absent).output().unwrap();
+    assert_eq!(checked.status.code(), Some(3), "{checked:?}");
+    assert!(
+        String::from_utf8_lossy(&checked.stdout)
+            .contains("absent.dm: error: could not resolve source path"),
+        "{checked:?}"
+    );
+    let missing_import = directory.join("missing-import.dm");
+    std::fs::write(
+        &missing_import,
+        r#"import { f } from "./missing-dependency";"#,
+    )
+    .unwrap();
+    let checked = command().arg("check").arg(missing_import).output().unwrap();
+    assert_eq!(checked.status.code(), Some(3), "{checked:?}");
+    assert!(
+        String::from_utf8_lossy(&checked.stdout)
+            .contains("missing-dependency.dm: error: could not resolve source path"),
+        "{checked:?}"
+    );
+
+    std::fs::write(&output, "existing output").unwrap();
+    let checked = command()
+        .arg("emit")
+        .arg(&example)
+        .arg("-o")
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert_eq!(checked.status.code(), Some(3), "{checked:?}");
+    assert!(
+        String::from_utf8_lossy(&checked.stdout).contains("output file already exists"),
+        "{checked:?}"
+    );
+    assert_eq!(std::fs::read(&output).unwrap(), b"existing output");
+    std::fs::remove_file(&output).unwrap();
+
     let imported = directory.join("malformed-module.dm");
     let importing = directory.join("importing.dm");
     std::fs::write(&imported, "@").unwrap();

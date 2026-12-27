@@ -270,3 +270,26 @@ int32_t doom_m5_try_write_file(const struct doom_buffer *path,
     if (close(fd) < 0 && status == file_ok) status = file_error(errno);
     return status;
 }
+
+int32_t doom_m5_try_canonical_path(const struct doom_buffer *path,
+                                  struct doom_buffer *output) {
+    const char *name = doom_m5_path(path);
+    if (!name) return file_invalid;
+    unsigned char *resolved = (unsigned char *)realpath(name, NULL);
+    if (!resolved) return file_error(errno);
+
+    size_t length = strlen((const char *)resolved);
+    enum file_status status = file_ok;
+    if (length > 4096 || !valid_utf8(resolved, length)) {
+        status = file_invalid;
+    } else if (length > max_bytes - output->length) {
+        status = file_limit;
+    } else if (!reserve(output, output->length + length)) {
+        status = file_io;
+    } else {
+        memcpy(output->data + output->length, resolved, length + 1);
+        output->length += length;
+    }
+    free(resolved);
+    return status;
+}
