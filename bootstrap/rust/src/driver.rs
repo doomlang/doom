@@ -252,8 +252,13 @@ fn dispatch(tool: &str, args: &[OsString]) -> Result<i32, String> {
         [command, flag, kind, file, options @ ..]
             if command == "emit" && flag == "--kind" && kind == "c-header" =>
         {
-            let checked = check(&mut Sources::default(), Path::new(file))?;
-            let header = crate::c_abi::header(&checked);
+            let path = Path::new(file);
+            let header = if path.extension().is_some_and(|ext| ext == "dli") {
+                crate::c_abi::link_header(&load_link_ir(path)?)
+            } else {
+                let checked = check(&mut Sources::default(), path)?;
+                crate::c_abi::header(&checked)
+            };
             match options {
                 [] => print_output(header.trim_end())?,
                 [flag, out] if flag == "-o" => {
@@ -438,7 +443,7 @@ fn build(
             return Err("error: --compiler-device applies only to source builds".into());
         }
         if path.extension().is_some_and(|ext| ext == "dli") {
-            bytecode::decode_link_ir(&read_ir(path)?).map_err(|error| path_error(path, error))?
+            load_link_ir(path)?
         } else {
             load_bytecode(path)?
         }
@@ -530,6 +535,10 @@ fn run_path(path: &Path, options: &[OsString]) -> Result<i32, String> {
 
 fn load_bytecode(path: &Path) -> Result<Program, String> {
     bytecode::decode(&read_ir(path)?).map_err(|error| path_error(path, error))
+}
+
+fn load_link_ir(path: &Path) -> Result<Program, String> {
+    bytecode::decode_link_ir(&read_ir(path)?).map_err(|error| path_error(path, error))
 }
 
 fn read_ir(path: &Path) -> Result<Vec<u8>, String> {

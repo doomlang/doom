@@ -176,6 +176,21 @@ fn links_c_imports_and_exports_with_host_c_compiler() {
         .output()
         .unwrap();
     assert!(emitted.status.success(), "{emitted:?}");
+    let self_header = directory.path().join("self-exports.h");
+    let emitted = Command::new(env!("CARGO_BIN_EXE_doom"))
+        .args(["emit", "--kind", "c-header"])
+        .arg(&self_hosted)
+        .arg("-o")
+        .arg(&self_header)
+        .output()
+        .unwrap();
+    assert!(emitted.status.success(), "{emitted:?}");
+    assert_eq!(
+        std::fs::read(&header).unwrap(),
+        std::fs::read(&self_header).unwrap()
+    );
+    std::fs::rename(self_header, &header).unwrap();
+
     let rejected = Command::new(env!("CARGO_BIN_EXE_doom"))
         .arg("run")
         .arg(&link_ir)

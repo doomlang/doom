@@ -3,30 +3,50 @@
 use std::fmt::Write;
 
 use crate::{
+    ir::Program,
     semantic::{Checked, Type},
     syntax::Abi,
 };
 
 pub(crate) fn header(checked: &Checked) -> String {
+    declarations(
+        checked
+            .functions
+            .iter()
+            .filter(|f| f.abi == Abi::CExport)
+            .map(|f| (f.name.as_str(), f.params.as_slice(), f.result)),
+    )
+}
+
+pub(crate) fn link_header(program: &Program) -> String {
+    declarations(
+        program
+            .functions
+            .iter()
+            .filter(|f| f.abi == Abi::CExport)
+            .map(|f| {
+                (
+                    f.name.as_str(),
+                    &f.registers[..f.params],
+                    f.results.first().copied().unwrap_or(Type::Void),
+                )
+            }),
+    )
+}
+
+fn declarations<'a>(exports: impl Iterator<Item = (&'a str, &'a [Type], Type)>) -> String {
     let mut output = String::from("#include <stdint.h>\n\n");
-    for function in checked.functions.iter().filter(|f| f.abi == Abi::CExport) {
-        let params = if function.params.is_empty() {
+    for (name, params, result) in exports {
+        let params = if params.is_empty() {
             "void".into()
         } else {
-            function
-                .params
+            params
                 .iter()
                 .map(|&ty| c_type(ty))
                 .collect::<Vec<_>>()
                 .join(", ")
         };
-        writeln!(
-            output,
-            "{} {}({params});",
-            c_type(function.result),
-            function.name
-        )
-        .unwrap();
+        writeln!(output, "{} {name}({params});", c_type(result)).unwrap();
     }
     output
 }

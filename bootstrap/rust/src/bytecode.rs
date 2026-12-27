@@ -295,7 +295,6 @@ pub fn decode(bytes: &[u8]) -> Result<Program, String> {
     decode_stream(bytes, false)
 }
 
-#[cfg(feature = "native")]
 pub(crate) fn decode_link_ir(bytes: &[u8]) -> Result<Program, String> {
     decode_stream(bytes, true)
 }
