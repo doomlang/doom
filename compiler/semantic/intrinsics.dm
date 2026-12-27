@@ -21,6 +21,7 @@ export function standardModule(source: &ByteBuffer, start: i32, end: i32): i32 {
     if (length == 8 && pack(&source, start + 4, end) == 247280440) { return 13; } // utf8
     if (length == 7 && pack(&source, start + 4, end) == 1636854) { return 14; } // csv
     if (length == 10 && pack(&source, start + 4, end) == 3395672373625) { return 15; } // binary
+    if (length == 10 && pack(&source, start + 4, end) == 3978712429298) { return 16; } // semver
     return 0;
 }
 

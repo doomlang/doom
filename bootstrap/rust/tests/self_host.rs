@@ -198,6 +198,18 @@ fn successive_doom_compiler_generations_are_reproducible() {
             &[][..],
             &b""[..],
         ),
+        (
+            "bootstrap/rust/tests/fixtures/std_semver.dm",
+            42,
+            &[
+                "--",
+                "18446744073709551615.0.1-rc.2+001",
+                "1.0.0-01",
+                "18446744073709551616.0.0",
+                "1.2.3+",
+            ][..],
+            &b""[..],
+        ),
         ("examples/slices.dm", 42, &[][..], &b""[..]),
         (
             "bootstrap/rust/tests/fixtures/loop_control.dm",
