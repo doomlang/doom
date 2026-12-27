@@ -73,6 +73,19 @@ fn self_hosted_frontend_accepts_command_line_subcommands() {
         "{rejected:?}"
     );
 
+    std::fs::write(&imported, "\nexport function f(): i32 { return false; }").unwrap();
+    let rejected = command()
+        .arg("check")
+        .arg(directory.join("importing.dm"))
+        .output()
+        .unwrap();
+    assert_eq!(rejected.status.code(), Some(3), "{rejected:?}");
+    assert!(
+        String::from_utf8_lossy(&rejected.stdout)
+            .contains("malformed-module.dm:17: error: type checking or bytecode lowering failed"),
+        "{rejected:?}"
+    );
+
     let invalid = directory.join("invalid.dm");
     std::fs::write(&invalid, "function main(): i32 { return true; }").unwrap();
     let rejected = command().arg("check").arg(invalid).output().unwrap();

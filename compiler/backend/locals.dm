@@ -924,15 +924,24 @@ function encodeFunction(source: &ByteBuffer, arena: &ByteBuffer, functions: &Byt
     return true;
 }
 
+export struct EncodingResult {
+    valid: bool;
+    module: i32;
+    offset: i32;
+}
+
 export function encodeLocals(source: &ByteBuffer, arena: &ByteBuffer, modules: &ByteBuffer,
-                             edges: &ByteBuffer, artifact: &mut ByteBuffer): bool {
+                             edges: &ByteBuffer, artifact: &mut ByteBuffer): EncodingResult {
     const functions = newBuffer();
     const signatures = newBuffer();
     const imports = newBuffer();
     const layouts = newBuffer();
-    if (!collectLayouts(&source, &arena, &modules, &edges, &mut layouts)) { return false; }
+    const invalidProject = EncodingResult { valid: false, module: -1, offset: 0 };
+    if (!collectLayouts(&source, &arena, &modules, &edges, &mut layouts)) { return invalidProject; }
     const entry = collectFunctions(&source, &arena, &modules, &layouts, &mut functions, &mut signatures);
-    if (entry < -1 || !resolveImports(&source, &arena, &functions, &edges, &layouts, &mut imports)) { return false; }
+    if (entry < -1 || !resolveImports(&source, &arena, &functions, &edges, &layouts, &mut imports)) {
+        return invalidProject;
+    }
     pushByte(artifact, 68);
     pushByte(artifact, 86);
     pushByte(artifact, 77);
@@ -943,10 +952,11 @@ export function encodeLocals(source: &ByteBuffer, arena: &ByteBuffer, modules: &
     pushI32LE(artifact, count);
     let index = 0;
     while (index < count) {
-        if (!encodeFunction(&source, &arena, &functions, &signatures, &layouts, &imports, functionAt(&functions, index), &mut artifact)) {
-            return false;
+        const definition = functionAt(&functions, index);
+        if (!encodeFunction(&source, &arena, &functions, &signatures, &layouts, &imports, definition, &mut artifact)) {
+            return EncodingResult { valid: false, module: definition.module, offset: definition.name };
         }
         index = index + 1;
     }
-    return true;
+    return EncodingResult { valid: true, module: -1, offset: 0 };
 }

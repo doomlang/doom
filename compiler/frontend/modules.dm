@@ -32,6 +32,21 @@ function appendRange(source: &ByteBuffer, begin: i32, end: i32, target: &mut Byt
     }
 }
 
+function diagnosticLocation(path: &ByteBuffer, offset: i32): void {
+    const suffix = newBuffer();
+    pushByte(suffix, 58); // Colon before the zero-based byte offset.
+    appendI32(offset, &mut suffix);
+    printBytes(path);
+    printBytes(suffix);
+}
+
+export function printModuleLocation(paths: &ByteBuffer, modules: &ByteBuffer, id: i32, offset: i32): void {
+    const module = moduleAt(&modules, id);
+    const path = newBuffer();
+    appendRange(&paths, module.path, module.path + module.length, &mut path);
+    diagnosticLocation(&path, offset - module.source);
+}
+
 function samePath(paths: &ByteBuffer, module: Module, path: &ByteBuffer): bool {
     if (module.length != byteLength(path)) { return false; }
     let i = 0;
@@ -108,11 +123,7 @@ function visit(path: &ByteBuffer, paths: &mut ByteBuffer, sources: &mut ByteBuff
     const nodeStart = byteLength(arena) / 16;
     const parsed = parseModule(&input, &mut arena);
     if (parsed < 0) {
-        const offset = newBuffer();
-        pushByte(offset, 58); // Colon before the zero-based byte offset.
-        appendI32(-parsed - 1, &mut offset);
-        printBytes(canonical);
-        printBytes(offset);
+        diagnosticLocation(&canonical, -parsed - 1);
         println(": error: invalid syntax");
         return -2;
     }
@@ -187,7 +198,7 @@ function visit(path: &ByteBuffer, paths: &mut ByteBuffer, sources: &mut ByteBuff
 }
 
 export function loadProject(input: &ByteBuffer, sources: &mut ByteBuffer, arena: &mut ByteBuffer,
-                            modules: &mut ByteBuffer, edges: &mut ByteBuffer, standardLibrary: StdLocation): i32 {
-    const paths = newBuffer();
+                            modules: &mut ByteBuffer, edges: &mut ByteBuffer, paths: &mut ByteBuffer,
+                            standardLibrary: StdLocation): i32 {
     return visit(&input, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, standardLibrary, 0);
 }

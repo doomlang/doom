@@ -1,7 +1,7 @@
 import { argBytes, argCount, newBuffer, byteAt, byteLength } from "std/bytes";
 import { println } from "std/io";
 import { openWrite, writeByte } from "std/fs";
-import { StdLocation, loadProject, moduleCount } from "./frontend/modules.dm";
+import { StdLocation, loadProject, moduleCount, printModuleLocation } from "./frontend/modules.dm";
 import { analyzeConstant } from "./semantic/constant.dm";
 import { encodeLocals } from "./backend/locals.dm";
 import { encodeConstant } from "./backend/constant_bytecode.dm";
@@ -12,7 +12,8 @@ function compile(inputIndex: i32, outputIndex: i32, standardLibrary: StdLocation
     const arena = newBuffer();
     const modules = newBuffer();
     const edges = newBuffer();
-    const loaded = loadProject(&input, &mut source, &mut arena, &mut modules, &mut edges, standardLibrary);
+    const paths = newBuffer();
+    const loaded = loadProject(&input, &mut source, &mut arena, &mut modules, &mut edges, &mut paths, standardLibrary);
     if (loaded == -4) {
         println("doomc: project source exceeds the 1 MiB bootstrap buffer");
         return 3;
@@ -31,9 +32,17 @@ function compile(inputIndex: i32, outputIndex: i32, standardLibrary: StdLocation
             constant = true;
         }
     }
-    if (!constant && !encodeLocals(&source, &arena, &modules, &edges, &mut artifact)) {
-        println("doomc: type checking or bytecode lowering failed");
-        return 3;
+    if (!constant) {
+        const encoding = encodeLocals(&source, &arena, &modules, &edges, &mut artifact);
+        if (!encoding.valid) {
+            if (encoding.module >= 0) {
+                printModuleLocation(&paths, &modules, encoding.module, encoding.offset);
+                println(": error: type checking or bytecode lowering failed in this function");
+            } else {
+                println("doomc: type checking or bytecode lowering failed during declaration or import resolution");
+            }
+            return 3;
+        }
     }
     if (outputIndex < 0) { return 0; }
     const output = argBytes(outputIndex);
