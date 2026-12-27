@@ -277,7 +277,7 @@ fn builds_locked_packages_with_both_native_backends() {
         &lib,
         "math",
         "",
-        "export function answer(): i32 { return 42; }",
+        r#"export extern "C" function answer(): i32 { return 42; }"#,
     );
 
     let build = |backend: &str, output: &Path| {
@@ -292,9 +292,41 @@ fn builds_locked_packages_with_both_native_backends() {
     assert!(!build("cranelift", &output).status.success());
     assert!(!output.exists());
     assert!(pkg("lock", &app).status.success());
+    let plan = directory.path().join("app.dpm");
+    let result = Command::new(env!("CARGO_BIN_EXE_doom"))
+        .args(["pkg", "plan"])
+        .arg(&app)
+        .arg("-o")
+        .arg(&plan)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let link_ir = directory.path().join("app.dli");
+    let compiler = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../compiler/emit.dm");
+    let result = Command::new(env!("CARGO_BIN_EXE_doom"))
+        .arg("run")
+        .arg(compiler)
+        .args(["--", "emit", "--kind", "link-ir", "--package-plan"])
+        .arg(&plan)
+        .arg("-o")
+        .arg(&link_ir)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
     for backend in ["cranelift", "llvm"] {
         let output = directory.path().join(backend);
         let result = build(backend, &output);
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(Command::new(output).status().unwrap().code(), Some(42));
+
+        let output = directory.path().join(format!("{backend}-self-hosted"));
+        let result = Command::new(env!("CARGO_BIN_EXE_doom"))
+            .arg("build")
+            .arg(&link_ir)
+            .args(["--release", "--backend", backend, "-o"])
+            .arg(&output)
+            .output()
+            .unwrap();
         assert!(result.status.success(), "{result:?}");
         assert_eq!(Command::new(output).status().unwrap().code(), Some(42));
     }
