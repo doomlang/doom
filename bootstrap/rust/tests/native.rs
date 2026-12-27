@@ -155,6 +155,32 @@ fn links_c_imports_and_exports_with_host_c_compiler() {
         .unwrap();
     assert!(emitted.status.success(), "{emitted:?}");
 
+    let link_ir = directory.path().join("bridge.dli");
+    let emitted = Command::new(env!("CARGO_BIN_EXE_doom"))
+        .args(["emit", "--kind", "link-ir"])
+        .arg(&doom)
+        .arg("-o")
+        .arg(&link_ir)
+        .output()
+        .unwrap();
+    assert!(emitted.status.success(), "{emitted:?}");
+    let rejected = Command::new(env!("CARGO_BIN_EXE_doom"))
+        .arg("run")
+        .arg(&link_ir)
+        .output()
+        .unwrap();
+    assert!(!rejected.status.success(), "{rejected:?}");
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("requires native compilation"));
+    let disguised = directory.path().join("bridge.dvm");
+    std::fs::copy(&link_ir, &disguised).unwrap();
+    let rejected = Command::new(env!("CARGO_BIN_EXE_doom"))
+        .arg("run")
+        .arg(disguised)
+        .output()
+        .unwrap();
+    assert!(!rejected.status.success(), "{rejected:?}");
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("invalid bytecode magic"));
+
     std::fs::write(
         &c,
         r#"
@@ -188,9 +214,14 @@ fn links_c_imports_and_exports_with_host_c_compiler() {
         &["-std=c11", "-Wall", "-Wextra", "-Werror", "-c"],
         &c_object,
     );
-    for backend in ["cranelift", "llvm"] {
+    for (input, backend) in [
+        (&doom, "cranelift"),
+        (&doom, "llvm"),
+        (&link_ir, "cranelift"),
+        (&link_ir, "llvm"),
+    ] {
         build(
-            &doom,
+            input,
             &doom_executable,
             &[
                 "--backend",
@@ -206,7 +237,7 @@ fn links_c_imports_and_exports_with_host_c_compiler() {
         );
 
         build(
-            &doom,
+            input,
             &doom_object,
             &["--backend", backend, "--release", "--object"],
         );

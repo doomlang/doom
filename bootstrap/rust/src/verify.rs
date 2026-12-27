@@ -1,6 +1,6 @@
 //! Validate register types and definite initialization before execution.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::{
     ir::{Op, Program, Register},
@@ -29,6 +29,7 @@ pub fn verify(program: &Program) -> Result<(), String> {
     {
         return Err("invalid program entry point".into());
     }
+    let mut c_symbols = HashMap::new();
     for function in &program.functions {
         if function.params > function.registers.len()
             || function.registers.iter().any(|ty| {
@@ -54,6 +55,25 @@ pub fn verify(program: &Program) -> Result<(), String> {
                 "invalid register layout or empty code in {}",
                 function.name
             ));
+        }
+        if function.abi != Abi::Doom {
+            let params = &function.registers[..function.params];
+            let results = function.results.as_slice();
+            let definition = function.abi == Abi::CExport;
+            if params.iter().chain(results).any(|ty| !ty.integer())
+                || crate::c_abi::reserved_name(&function.name)
+                || (function.name == "main"
+                    && (!definition || !params.is_empty() || results != [Type::I32]))
+            {
+                return Err(format!("invalid C signature for '{}'", function.name));
+            }
+            let (prior_params, prior_results, defined) = c_symbols
+                .entry(&function.name)
+                .or_insert((params, results, false));
+            if (*defined && definition) || *prior_params != params || *prior_results != results {
+                return Err(format!("conflicting C symbol '{}'", function.name));
+            }
+            *defined |= definition;
         }
         if function.registers[function.params..]
             .iter()

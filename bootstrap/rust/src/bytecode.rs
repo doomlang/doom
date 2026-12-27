@@ -10,6 +10,7 @@ use crate::{
 };
 
 const MAGIC: &[u8] = b"DVM\0";
+const LINK_MAGIC: &[u8] = b"DLI\0";
 const VERSION: u32 = 17;
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 const ABSENT: u32 = u32::MAX;
@@ -48,13 +49,29 @@ fn word(bytes: &mut Vec<u8>, value: u32) {
 
 pub fn encode(program: &Program) -> Result<Vec<u8>, String> {
     verify_portable(program)?;
-    let mut bytes = MAGIC.to_vec();
+    encode_stream(program, false)
+}
+
+pub(crate) fn encode_link_ir(program: &Program) -> Result<Vec<u8>, String> {
+    verify(program)?;
+    encode_stream(program, true)
+}
+
+fn encode_stream(program: &Program, native: bool) -> Result<Vec<u8>, String> {
+    let mut bytes = if native { LINK_MAGIC } else { MAGIC }.to_vec();
     word(&mut bytes, VERSION);
     word(&mut bytes, program.entry.unwrap_or(ABSENT));
     word(&mut bytes, program.functions.len() as u32);
     for function in &program.functions {
         word(&mut bytes, function.name.len() as u32);
         bytes.extend(function.name.as_bytes());
+        if native {
+            bytes.push(match function.abi {
+                Abi::Doom => 0,
+                Abi::CImport => 1,
+                Abi::CExport => 2,
+            });
+        }
         word(&mut bytes, function.params as u32);
         word(&mut bytes, function.results.len() as u32);
         bytes.extend(function.results.iter().map(|&ty| type_tag(ty)));
@@ -275,12 +292,30 @@ fn encode_op(bytes: &mut Vec<u8>, op: &Op) {
 }
 
 pub fn decode(bytes: &[u8]) -> Result<Program, String> {
+    decode_stream(bytes, false)
+}
+
+#[cfg(feature = "native")]
+pub(crate) fn decode_link_ir(bytes: &[u8]) -> Result<Program, String> {
+    decode_stream(bytes, true)
+}
+
+fn decode_stream(bytes: &[u8], native: bool) -> Result<Program, String> {
     if bytes.len() > MAX_BYTES {
         return Err("bytecode exceeds 32 MiB".into());
     }
-    let bytes = bytes.strip_prefix(MAGIC).ok_or("invalid bytecode magic")?;
+    let bytes = if native {
+        bytes
+            .strip_prefix(LINK_MAGIC)
+            .ok_or("invalid link IR magic")?
+    } else {
+        bytes.strip_prefix(MAGIC).ok_or("invalid bytecode magic")?
+    };
     let mut reader = Reader(bytes);
     let version = reader.word()?;
+    if native && !(17..=VERSION).contains(&version) {
+        return Err("unsupported link IR version".into());
+    }
     let mut entry = match version {
         1 => None,
         2..=VERSION => reader.optional_register()?,
@@ -300,6 +335,16 @@ pub fn decode(bytes: &[u8]) -> Result<Program, String> {
         {
             return Err("invalid bytecode function name".into());
         }
+        let abi = if native {
+            match reader.byte()? {
+                0 => Abi::Doom,
+                1 => Abi::CImport,
+                2 => Abi::CExport,
+                _ => return Err("unknown link IR calling convention".into()),
+            }
+        } else {
+            Abi::Doom
+        };
         let params = reader.word()? as usize;
         let results = if version >= 5 {
             let count = reader.count(1)?;
@@ -340,7 +385,7 @@ pub fn decode(bytes: &[u8]) -> Result<Program, String> {
         }
         functions.push(Function {
             name: name.into(),
-            abi: Abi::Doom,
+            abi,
             registers,
             params,
             results,

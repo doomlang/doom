@@ -46,12 +46,12 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "build",
-        "FILE.dm|FILE.dvm [-o OUTPUT] [--object] [--release] [--backend cranelift|llvm] [--lto] [--compiler-device auto|cpu|gpu] [--link FILE]...",
+        "FILE.dm|FILE.dvm|FILE.dli [-o OUTPUT] [--object] [--release] [--backend cranelift|llvm] [--lto] [--compiler-device auto|cpu|gpu] [--link FILE]...",
         "Build a native executable or object",
     ),
     (
         "emit",
-        "--kind bytecode|ir|llvm-ir|tokens|c-header FILE.dm [-o FILE] [--cache-dir DIR] [--compiler-device auto|cpu|gpu]",
+        "--kind bytecode|link-ir|ir|llvm-ir|tokens|c-header FILE.dm [-o FILE] [--cache-dir DIR] [--compiler-device auto|cpu|gpu]",
         "Write a compiler artifact",
     ),
 ];
@@ -308,6 +308,12 @@ fn dispatch(tool: &str, args: &[OsString]) -> Result<i32, String> {
                     let bytes = bytecode::encode(&program)?;
                     write_artifact(path, &bytes)?;
                 }
+                [flag, out] if flag == "-o" && kind == "link-ir" => {
+                    let path = Path::new(out);
+                    require_extension(path, "dli")?;
+                    let bytes = bytecode::encode_link_ir(&program)?;
+                    write_artifact(path, &bytes)?;
+                }
                 [flag, out] if flag == "-o" && kind == "ir" => {
                     verify::verify(&program)?;
                     write_artifact(Path::new(out), program.dump().as_bytes())?;
@@ -417,11 +423,19 @@ fn build(
         return Err("error: --link requires an executable build".into());
     }
     let output = output.unwrap_or_else(|| path.with_extension(if object { "o" } else { "" }));
-    let mut program = if graph.is_none() && path.extension().is_some_and(|ext| ext == "dvm") {
+    let mut program = if graph.is_none()
+        && path
+            .extension()
+            .is_some_and(|ext| ext == "dvm" || ext == "dli")
+    {
         if device_mode.is_some() {
             return Err("error: --compiler-device applies only to source builds".into());
         }
-        load_bytecode(path)?
+        if path.extension().is_some_and(|ext| ext == "dli") {
+            bytecode::decode_link_ir(&read_ir(path)?).map_err(|error| path_error(path, error))?
+        } else {
+            load_bytecode(path)?
+        }
     } else {
         let mut sources = Sources::default();
         let device = crate::lexer::Device::new(device_mode.unwrap_or("auto"))?;
@@ -495,6 +509,9 @@ fn run_path(path: &Path, options: &[OsString]) -> Result<i32, String> {
         [separator, args @ ..] if separator == "--" => args,
         _ => return Err("error: expected --fuel COUNT or -- before program arguments".into()),
     };
+    if path.extension().is_some_and(|ext| ext == "dli") {
+        return Err(path_error(path, "link IR requires native compilation"));
+    }
     if path.extension().is_some_and(|ext| ext == "dvm") {
         let program = load_bytecode(path)?;
         run(&program, path, None, args, fuel)
@@ -506,6 +523,10 @@ fn run_path(path: &Path, options: &[OsString]) -> Result<i32, String> {
 }
 
 fn load_bytecode(path: &Path) -> Result<Program, String> {
+    bytecode::decode(&read_ir(path)?).map_err(|error| path_error(path, error))
+}
+
+fn read_ir(path: &Path) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     File::open(path)
         .and_then(|file| {
@@ -513,7 +534,7 @@ fn load_bytecode(path: &Path) -> Result<Program, String> {
                 .read_to_end(&mut bytes)
         })
         .map_err(|error| path_error(path, error))?;
-    bytecode::decode(&bytes).map_err(|error| path_error(path, error))
+    Ok(bytes)
 }
 
 fn run(
