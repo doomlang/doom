@@ -15,7 +15,7 @@ backends. Import either kind using its `std/...` name.
 | `std/i32vec` | Push, pop, index, update, and swap signed integers in a growable buffer | [DOOM source](i32vec.dm) |
 | `std/hex` | Encode and decode binary buffers as ASCII hex | [DOOM source](hex.dm) |
 | `std/bytes` | Program arguments and owned, growable byte buffers | Compiler intrinsics with [native buffer support](../runtime/bytes.c) |
-| `std/fs` | `openRead`, `openWrite`, `readByte`, `writeByte`, `canonicalPath` | Compiler intrinsics for owned file handles and paths |
+| `std/fs` | `openRead`, `openWrite`, `readByte`, `writeByte`, `canonicalPath`, `tryReadFile`, `tryWriteFile` | Compiler intrinsics for owned file handles and paths |
 | `std/io` | `println`, `printBytes` | Standard output intrinsics |
 | `std/simd` | `i32x4`, `addWrap`, `bitAnd`, `bitOr`, `bitXor`, `lane` | Four-lane integer operations with native lowering and a scalar VM implementation |
 
@@ -42,9 +42,12 @@ supported bytecode versions.
 - The decimal parsers accept an optional sign followed by one or more
   digits. Trim surrounding whitespace separately. Check the returned
   `ok` field before reading the parsed value.
-- `readBounded` appends to a caller-owned buffer. If the file exceeds the
-  requested limit, it returns false and restores the original length.
-  File open and I/O failures trap. `writeNew` requires a fresh path.
+- Use `readFile(path, limit, output)` for a recoverable bounded read. It
+  reports a status and the number of appended bytes. On failure it leaves
+  the output unchanged. `writeFileNew(path, input)` returns a status and
+  requires a fresh path. A write failure after creation can leave a partial
+  file. The older `readBounded` and `writeNew` helpers trap on I/O errors.
+  See the [status codes and I/O contract](../docs/adr/0018-recoverable-file-operations.md).
 - Hex encoding emits lowercase digits. Decoding accepts either case and
   preserves the destination buffer on malformed input.
 - Start an integer vector with an empty `ByteBuffer`. Initialize and mutate

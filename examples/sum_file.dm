@@ -1,7 +1,7 @@
 import { argBytes, argCount, byteLength, newBuffer, truncateBytes } from "std/bytes";
 import { printBytes, println } from "std/io";
 import { appendRange } from "std/buffer";
-import { readBounded } from "std/files";
+import { readFile } from "std/files";
 import { appendI64, parseI64 } from "std/num";
 import { fieldRange, trimAscii } from "std/text";
 
@@ -12,8 +12,15 @@ function main(): i32 {
     }
     const path = argBytes(0);
     const input = newBuffer();
-    if (!readBounded(&path, 65536, &mut input)) {
-        println("sum-file: input exceeds 64 KiB");
+    const read = readFile(&path, 65536, &mut input);
+    if (read.status != 0) {
+        if (read.status == 1) {
+            println("sum-file: input file not found");
+        } else if (read.status == 5) {
+            println("sum-file: input exceeds 64 KiB");
+        } else {
+            println("sum-file: could not read input");
+        }
         return 2;
     }
 

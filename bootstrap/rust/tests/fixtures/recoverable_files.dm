@@ -1,5 +1,6 @@
 import { argBytes, byteAt, byteLength, newBuffer, pushByte } from "std/bytes";
 import { tryReadFile, tryWriteFile } from "std/fs";
+import { readFile, writeFileNew } from "std/files";
 
 function main(): i32 {
     const source = argBytes(0);
@@ -19,9 +20,10 @@ function main(): i32 {
     pushByte(invalid, 0);
     if (tryWriteFile(invalid, output) != 4 || byteLength(output) != 1) { return 6; }
 
-    if (tryReadFile(source, 4, output) != 0 || byteLength(output) != 5) { return 7; }
+    const read = readFile(&source, 4, &mut output);
+    if (read.status != 0 || read.appended != 4 || byteLength(output) != 5) { return 7; }
     if (byteAt(output, 0) != 58 || byteAt(output, 1) != 0 || byteAt(output, 4) != 255) { return 8; }
-    if (tryWriteFile(destination, output) != 0) { return 9; }
+    if (writeFileNew(&destination, &output) != 0) { return 9; }
     if (tryWriteFile(destination, source) != 2) { return 10; }
     return 42;
 }

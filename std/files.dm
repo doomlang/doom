@@ -1,5 +1,5 @@
 import { byteAt, byteLength, pushByte, truncateBytes } from "std/bytes";
-import { openRead, openWrite, readByte, writeByte } from "std/fs";
+import { openRead, openWrite, readByte, writeByte, tryReadFile, tryWriteFile } from "std/fs";
 
 // Append up to limit bytes. If the file exceeds the limit, restore output.
 export function readBounded(path: &ByteBuffer, limit: i32, output: &mut ByteBuffer): bool {
@@ -30,4 +30,22 @@ export function writeNew(path: &ByteBuffer, bytes: &ByteBuffer): void {
         writeByte(file, byteAt(bytes, i));
         i = i + 1;
     }
+}
+
+
+export struct FileRead {
+    status: i32;
+    appended: i32;
+}
+
+// Return the portable status and the number of bytes appended.
+export function readFile(path: &ByteBuffer, limit: i32, output: &mut ByteBuffer): FileRead {
+    const start = byteLength(output);
+    const status = tryReadFile(path, limit, output);
+    return FileRead { status: status, appended: byteLength(output) - start };
+}
+
+// Return the portable status for exclusive creation and writing.
+export function writeFileNew(path: &ByteBuffer, input: &ByteBuffer): i32 {
+    return tryWriteFile(path, input);
 }

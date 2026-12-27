@@ -101,6 +101,19 @@ fn sum_file_handles_integer_bounds_and_reports_bad_input() {
     let invalid = run("42w\n");
     assert_eq!(invalid.status.code(), Some(2), "{invalid:?}");
     assert!(String::from_utf8_lossy(&invalid.stdout).contains("signed decimal integer"));
+    let oversized = run(&" ".repeat(65537));
+    assert_eq!(oversized.status.code(), Some(2), "{oversized:?}");
+    assert!(String::from_utf8_lossy(&oversized.stdout).contains("exceeds 64 KiB"));
+    std::fs::remove_file(&input).unwrap();
+    let missing = Command::new(env!("CARGO_BIN_EXE_doom"))
+        .arg("run")
+        .arg(&source)
+        .arg("--")
+        .arg(&input)
+        .output()
+        .unwrap();
+    assert_eq!(missing.status.code(), Some(2), "{missing:?}");
+    assert!(String::from_utf8_lossy(&missing.stdout).contains("input file not found"));
 }
 
 #[test]
@@ -123,6 +136,8 @@ fn recoverable_file_operations_match_on_vm_and_native_backends() {
         .arg(&source)
         .arg("-o")
         .arg(&artifact)
+        .arg("--std-dir")
+        .arg(root.join("std"))
         .output()
         .unwrap();
     assert!(emitted.status.success(), "{emitted:?}");
