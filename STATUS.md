@@ -81,8 +81,8 @@ remain open.
 
 ## Validation
 
-- Debug and release each passed 79 tests. The VM-only configuration passed
-  67, including its own reproducible compiler bootstrap.
+- Debug and release each passed 83 tests. The VM-only configuration passed
+  71, including its own reproducible compiler bootstrap.
 - The reproducibility test compares complete stage 2 and stage 3 artifacts
   and runs both generations' output on the same fixtures. A separate local
   run rebuilt stage 4, matched it byte-for-byte against stages 2 and 3,
