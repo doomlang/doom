@@ -128,9 +128,12 @@ pub(crate) fn load(
         .into_iter()
         .map(|(path, id)| (path, id.expect("resolved module")))
         .collect();
-    if let Some(id) = loader.ascii {
-        files.push((PathBuf::from("std/ascii"), id));
-    }
+    files.extend(
+        loader
+            .bundled
+            .into_iter()
+            .map(|(name, id)| (PathBuf::from(name), id.expect("resolved bundled module"))),
+    );
     files.sort_unstable_by_key(|(_, id)| id.0);
     Ok(Snapshot {
         root,
@@ -196,7 +199,7 @@ struct Loader<'a> {
     tree: Tree,
     imports: Vec<LinkedImport>,
     bytes: usize,
-    ascii: Option<FileId>,
+    bundled: HashMap<&'static str, Option<FileId>>,
     dependencies: Vec<Dependency>,
     device: crate::lexer::Device,
     packages: Option<&'a crate::package::Graph>,
@@ -212,7 +215,7 @@ impl<'a> Loader<'a> {
             tree: Tree::default(),
             imports: Vec::new(),
             bytes: 0,
-            ascii: None,
+            bundled: HashMap::new(),
             dependencies: Vec::new(),
             device: crate::lexer::Device::Cpu,
             packages: None,
@@ -262,8 +265,7 @@ impl<'a> Loader<'a> {
                 .map(|id| (id, canonical))
                 .ok_or_else(|| file_error(io::Error::other("cyclic module import")));
         }
-        if depth >= MAX_DEPTH || self.files.len() + usize::from(self.ascii.is_some()) >= MAX_MODULES
-        {
+        if depth >= MAX_DEPTH || self.files.len() + self.bundled.len() >= MAX_MODULES {
             return Err(file_error(io::Error::other(
                 "project module or import depth limit exceeded",
             )));
@@ -287,14 +289,26 @@ impl<'a> Loader<'a> {
         }
         let id = source.id;
         parse_module(source, &mut self.tree, self.token_cache, &self.device)?;
+        self.link_imports(id, &canonical, depth, false)?;
+        self.files.insert(canonical.clone(), Some(id));
+        Ok((id, canonical))
+    }
+
+    fn link_imports(
+        &mut self,
+        id: FileId,
+        canonical: &Path,
+        depth: usize,
+        bundled: bool,
+    ) -> Result<(), ProjectError> {
         let imports = std::mem::take(&mut self.tree.imports);
         for import in imports {
             let source = self.sources.get(id).unwrap();
             let literal = source.slice(import.path).unwrap();
             let specifier = literal[1..literal.len() - 1].to_owned();
-            if specifier == "std/ascii" {
-                let target = self.load_ascii(import.path)?;
-                self.record_dependency(&canonical, specifier, DependencyTarget::Bundled);
+            if let Some((name, text)) = bundled_source(&specifier) {
+                let target = self.load_bundled(name, text, import.path, depth + 1)?;
+                self.record_dependency(canonical, specifier, DependencyTarget::Bundled);
                 self.imports.push(LinkedImport {
                     from: id,
                     target: ImportTarget::Source(target),
@@ -316,14 +330,20 @@ impl<'a> Loader<'a> {
                     },
                     names: import.names,
                 });
-                self.record_dependency(&canonical, specifier, DependencyTarget::Bundled);
+                self.record_dependency(canonical, specifier, DependencyTarget::Bundled);
                 continue;
+            }
+            if bundled {
+                return Err(at(
+                    import.path,
+                    "bundled std modules may only import other std modules",
+                ));
             }
             let dependency = if let Some(alias) = specifier.strip_prefix("pkg/")
                 && let Some(graph) = self.packages
             {
                 graph
-                    .dependency(&canonical, alias)
+                    .dependency(canonical, alias)
                     .ok_or_else(|| {
                         at(
                             import.path,
@@ -354,7 +374,7 @@ impl<'a> Loader<'a> {
                             format!("cannot import '{}': {error}", dependency.display()),
                         )
                     })?;
-                    if graph.owner(&resolved) != graph.owner(&canonical) {
+                    if graph.owner(&resolved) != graph.owner(canonical) {
                         return Err(at(
                             import.path,
                             "relative import crosses a package boundary",
@@ -365,42 +385,54 @@ impl<'a> Loader<'a> {
                 dependency
             };
             let (target, resolved) = self.visit(&dependency, Some(import.path), depth + 1)?;
-            self.record_dependency(&canonical, specifier, DependencyTarget::File(resolved));
+            self.record_dependency(canonical, specifier, DependencyTarget::File(resolved));
             self.imports.push(LinkedImport {
                 from: id,
                 target: ImportTarget::Source(target),
                 names: import.names,
             });
         }
-        self.files.insert(canonical.clone(), Some(id));
-        Ok((id, canonical))
+        Ok(())
     }
-    fn load_ascii(&mut self, origin: Span) -> Result<FileId, ProjectError> {
-        if let Some(id) = self.ascii {
-            return Ok(id);
+    fn load_bundled(
+        &mut self,
+        name: &'static str,
+        text: &str,
+        origin: Span,
+        depth: usize,
+    ) -> Result<FileId, ProjectError> {
+        if let Some(state) = self.bundled.get(name) {
+            return state.ok_or_else(|| at(origin, "cyclic bundled module import"));
         }
-        let text = include_str!("../../../std/ascii.dm");
         self.bytes += text.len();
-        if self.files.len() + usize::from(self.ascii.is_some()) >= MAX_MODULES
+        if depth >= MAX_DEPTH
+            || self.files.len() + self.bundled.len() >= MAX_MODULES
             || self.bytes > MAX_PROJECT_BYTES
         {
             return Err(at(
                 origin,
-                "project source or module limit exceeded while loading std/ascii",
+                format!("project source or module limit exceeded while loading {name}"),
             ));
         }
+        self.bundled.insert(name, None);
+        let path = Path::new(name);
         let source = self
             .sources
-            .add(Path::new("std/ascii.dm"), text.into())
-            .map_err(|error| at(origin, format!("cannot load std/ascii: {error}")))?;
+            .add(path, text.into())
+            .map_err(|error| at(origin, format!("cannot load {name}: {error}")))?;
         let id = source.id;
-        let import_count = self.tree.imports.len();
         parse_module(source, &mut self.tree, self.token_cache, &self.device)?;
-        if let Some(import) = self.tree.imports.get(import_count) {
-            return Err(at(import.path, "bundled std/ascii must be self-contained"));
-        }
-        self.ascii = Some(id);
+        self.link_imports(id, path, depth, true)?;
+        self.bundled.insert(name, Some(id));
         Ok(id)
+    }
+}
+
+fn bundled_source(specifier: &str) -> Option<(&'static str, &'static str)> {
+    match specifier {
+        "std/ascii" => Some(("std/ascii.dm", include_str!("../../../std/ascii.dm"))),
+        "std/buffer" => Some(("std/buffer.dm", include_str!("../../../std/buffer.dm"))),
+        _ => None,
     }
 }
 

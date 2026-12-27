@@ -111,6 +111,12 @@ fn successive_doom_compiler_generations_are_reproducible() {
         ("examples/struct_modules/main.dm", 42, &[][..], &b""[..]),
         ("examples/buffers.dm", 42, &[][..], &b""[..]),
         ("examples/simd.dm", 42, &[][..], &b""[..]),
+        (
+            "bootstrap/rust/tests/fixtures/std_buffer.dm",
+            42,
+            &[][..],
+            &b""[..],
+        ),
         ("examples/slices.dm", 42, &[][..], &b""[..]),
         (
             "bootstrap/rust/tests/fixtures/loop_control.dm",

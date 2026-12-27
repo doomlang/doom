@@ -64,6 +64,17 @@ function relativePath(parent: &ByteBuffer, source: &ByteBuffer, start: i32,
     return true;
 }
 
+function siblingStdPath(ascii: &ByteBuffer, source: &ByteBuffer, start: i32,
+                        end: i32, path: &mut ByteBuffer): void {
+    let directory = byteLength(ascii);
+    while (directory > 0 && byteAt(ascii, directory - 1) != 47) { directory = directory - 1; }
+    appendRange(&ascii, 0, directory, &mut path);
+    appendRange(&source, start + 4, end, &mut path);
+    pushByte(path, 46); // .dm
+    pushByte(path, 100);
+    pushByte(path, 109);
+}
+
 function visit(path: &ByteBuffer, paths: &mut ByteBuffer, sources: &mut ByteBuffer, arena: &mut ByteBuffer,
                modules: &mut ByteBuffer, edges: &mut ByteBuffer, asciiIndex: i32, depth: i32): i32 {
     const canonical = canonicalPath(path);
@@ -133,6 +144,12 @@ function visit(path: &ByteBuffer, paths: &mut ByteBuffer, sources: &mut ByteBuff
             if (asciiIndex < 0) { return -3; }
             const ascii = argBytes(asciiIndex);
             target = visit(&ascii, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, asciiIndex, depth + 1);
+        } else if (standard >= 6) {
+            if (asciiIndex < 0) { return -3; }
+            const ascii = argBytes(asciiIndex);
+            const childPath = newBuffer();
+            siblingStdPath(&ascii, &input, pathStart, pathEnd, &mut childPath);
+            target = visit(&childPath, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, asciiIndex, depth + 1);
         } else if (standard > 0) {
             target = 256 + standard;
         } else {
