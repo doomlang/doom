@@ -105,13 +105,24 @@ fn successive_doom_compiler_generations_are_reproducible() {
         std::fs::read(&stage3).unwrap()
     );
 
-    for (index, (file, expected)) in [
-        ("examples/fibonacci.dm", 55),
-        ("examples/modules/main.dm", 42),
-        ("examples/struct_modules/main.dm", 42),
-        ("examples/buffers.dm", 42),
-        ("examples/simd.dm", 42),
-        ("bootstrap/rust/tests/fixtures/loop_control.dm", 42),
+    for (index, (file, expected, args, stdout)) in [
+        ("examples/fibonacci.dm", 55, &[][..], &b""[..]),
+        ("examples/modules/main.dm", 42, &[][..], &b""[..]),
+        ("examples/struct_modules/main.dm", 42, &[][..], &b""[..]),
+        ("examples/buffers.dm", 42, &[][..], &b""[..]),
+        ("examples/simd.dm", 42, &[][..], &b""[..]),
+        (
+            "bootstrap/rust/tests/fixtures/loop_control.dm",
+            42,
+            &[][..],
+            &b""[..],
+        ),
+        (
+            "examples/cli.dm",
+            0,
+            &["--", "upper", "Doom café"][..],
+            "DOOM CAFé\n".as_bytes(),
+        ),
     ]
     .into_iter()
     .enumerate()
@@ -137,6 +148,7 @@ fn successive_doom_compiler_generations_are_reproducible() {
             let executed = Command::new(doom)
                 .arg("run")
                 .arg(&fixture)
+                .args(args)
                 .output()
                 .unwrap();
             assert_eq!(
@@ -144,6 +156,7 @@ fn successive_doom_compiler_generations_are_reproducible() {
                 Some(expected),
                 "{file}: {executed:?}"
             );
+            assert_eq!(executed.stdout, stdout, "{file}: {executed:?}");
         }
     }
 

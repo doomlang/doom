@@ -714,3 +714,38 @@ fn formatter_preserves_comments_and_is_idempotent() {
     assert!(!format(&["--write"]).status.success());
     assert_eq!(std::fs::read_to_string(path).unwrap(), "function broken(");
 }
+
+#[test]
+fn cli_example_handles_commands_utf8_and_bad_arguments() {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/cli.dm");
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_doom"))
+            .arg("run")
+            .arg(&source)
+            .arg("--")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for args in [&[][..], &["--help"], &["echo"], &["unknown", "text"]] {
+        let result = run(args);
+        assert_eq!(
+            result.status.code(),
+            Some(if args.is_empty() || args == ["--help"] {
+                0
+            } else {
+                2
+            })
+        );
+        assert!(String::from_utf8_lossy(&result.stdout).contains("Usage: doom-cli"));
+    }
+    for (args, expected) in [
+        (["echo", "Doom café"], "Doom café\n"),
+        (["echo", ""], "\n"),
+        (["upper", "Doom café"], "DOOM CAFé\n"),
+    ] {
+        let result = run(&args);
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(result.stdout, expected.as_bytes());
+    }
+}
