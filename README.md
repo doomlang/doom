@@ -44,6 +44,25 @@ The first command prints a register-instruction listing. Use `--kind ir` for
 the same listing before serialization. The binary output command requires a
 new `.dvm` path. Running the artifact also returns 55.
 
+## Standard library and CLI example
+
+Source modules live in [`std/`](std/README.md). `std/ascii` is written in
+DOOM. The bootstrap supplies `std/bytes`, `std/fs`, `std/io`, and `std/simd`
+as built-in modules.
+
+The [DOOM CLI example](examples/cli.dm) reads arguments, dispatches commands,
+prints help, and reports bad usage with exit status 2. Its `upper` command
+changes ASCII letters and leaves other UTF-8 bytes intact.
+
+```sh
+cargo build --locked --workspace
+./target/debug/doom run examples/cli.dm -- --help
+./target/debug/doom run examples/cli.dm -- echo "Hello, DOOM!"
+./target/debug/doom run examples/cli.dm -- upper "Hello, DOOM!"
+./target/debug/doom build examples/cli.dm --release -o target/doom-cli
+./target/doom-cli upper "Hello, DOOM!"
+```
+
 ## Editor tools
 
 Configure an LSP client to launch `doom lsp` over standard input and output.

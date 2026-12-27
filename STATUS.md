@@ -68,6 +68,10 @@ See the [roadmap](ROADMAP.md) for milestone checkpoints and progress.
 - The syntax-tree utility compiles with the DOOM-written compiler and emits
   the same syntax tree as the Rust-built utility.
 
+- `std/io.printBytes` writes byte buffers to stdout in the VM and both
+  native backends. Both compilers support it. The DOOM CLI example is
+  included in the successive-generation bootstrap tests.
+
 ## Limits
 
 The DOOM-written compiler emits bytecode for its bootstrap subset. C
@@ -81,8 +85,8 @@ remain open.
 
 ## Validation
 
-- Debug and release each passed 83 tests. The VM-only configuration passed
-  71, including its own reproducible compiler bootstrap.
+- Debug and release each passed 84 tests. The VM-only configuration passed
+  72, including its own reproducible compiler bootstrap.
 - The reproducibility test compares complete stage 2 and stage 3 artifacts
   and runs both generations' output on the same fixtures. A separate local
   run rebuilt stage 4, matched it byte-for-byte against stages 2 and 3,
