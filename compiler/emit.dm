@@ -1,4 +1,6 @@
-import { argBytes, argCount, newBuffer, byteAt, byteLength } from "std/bytes";
+import { validateManifest, validateLock, Validation } from "./package/metadata.dm";
+import { appendI32 } from "std/num";
+import { argBytes, argCount, newBuffer, byteAt, byteLength, pushI32LE, pushByte } from "std/bytes";
 import { printBytes, println } from "std/io";
 import { tryReadFile, tryWriteFile } from "std/fs";
 import { StdLocation, loadProject, moduleCount, printModuleLocation } from "./frontend/modules.dm";
@@ -93,10 +95,43 @@ function named(index: i32, length: i32, prefix: i64, suffix: i64): bool {
     return packed(&arg, 0, split) == prefix && packed(&arg, split, length) == suffix;
 }
 
+function metadataError(path: &ByteBuffer, error: Validation): i32 {
+    const offset = newBuffer();
+    pushByte(offset, 58);
+    appendI32(error.offset, &mut offset);
+    printBytes(path);
+    printBytes(offset);
+    println(": error: invalid package metadata or unsupported syntax");
+    return 3;
+}
+
+function validatePackage(): i32 {
+    const manifestPath = argBytes(1);
+    const lockPath = argBytes(2);
+    const manifest = newBuffer();
+    const lock = newBuffer();
+    if (tryReadFile(manifestPath, 1048576, manifest) != 0 || tryReadFile(lockPath, 1048576, lock) != 0) {
+        println("doomc: could not read package metadata");
+        return 3;
+    }
+    const declared = newBuffer();
+    const identity = newBuffer();
+    pushI32LE(identity, 0);
+    pushI32LE(identity, 0);
+    pushI32LE(identity, 0);
+    pushI32LE(identity, 0);
+    const checked = validateManifest(&manifest, &mut declared, &mut identity);
+    if (!checked.valid) { return metadataError(&manifestPath, checked); }
+    const locked = validateLock(&lock, &manifest, &declared, &identity);
+    if (!locked.valid) { return metadataError(&lockPath, locked); }
+    return 0;
+}
+
 function usage(): void {
     println("DOOM self-hosted compiler");
     println("  doomc check (INPUT | --package-plan FILE.dpm) [--std-dir DIR]");
     println("  doomc emit [--kind bytecode|link-ir] (INPUT | --package-plan FILE.dpm) -o OUTPUT [--std-dir DIR]");
+    println("  doomc validate-package MANIFEST LOCKFILE");
     println("  doomc --help");
     println("  doomc --version");
 }
@@ -143,6 +178,10 @@ function main(): i32 {
     if (count == 1 && (named(0, 9, 25534741799040239, 110) || named(0, 2, 5846, 0))) {
         println("doomc 0.1.0 (DOOM compiler)");
         return 0;
+    }
+    if (named(0, 16, 66858444264077925, 25828688808932325)) {
+        if (count != 3) { return badArguments(); }
+        return validatePackage();
     }
     if (checking) {
         if (count < 2) { return badArguments(); }
