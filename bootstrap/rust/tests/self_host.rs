@@ -105,6 +105,33 @@ fn successive_doom_compiler_generations_are_reproducible() {
         std::fs::read(&stage3).unwrap()
     );
 
+    if native {
+        let native_compiler = directory.join("stage3-native");
+        let stage4 = directory.join("stage4.dvm");
+        let result = Command::new(doom)
+            .arg("build")
+            .arg(&stage3)
+            .args(["--release", "-o"])
+            .arg(&native_compiler)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        let result = Command::new(native_compiler)
+            .arg("emit")
+            .arg(&source)
+            .arg("-o")
+            .arg(&stage4)
+            .arg("--std-dir")
+            .arg(root.join("std"))
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(
+            std::fs::read(&stage3).unwrap(),
+            std::fs::read(stage4).unwrap()
+        );
+    }
+
     for (index, (file, expected, args, stdout)) in [
         ("examples/fibonacci.dm", 55, &[][..], &b""[..]),
         ("examples/modules/main.dm", 42, &[][..], &b""[..]),
