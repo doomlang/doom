@@ -19,6 +19,7 @@ export function standardModule(source: &ByteBuffer, start: i32, end: i32): i32 {
     if (length == 10 && pack(&source, start + 4, end) == 3621569540835) { return 11; } // i32vec
     if (length == 7 && pack(&source, start + 4, end) == 1716984) { return 12; } // hex
     if (length == 8 && pack(&source, start + 4, end) == 247280440) { return 13; } // utf8
+    if (length == 7 && pack(&source, start + 4, end) == 1636854) { return 14; } // csv
     return 0;
 }
 
