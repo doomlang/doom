@@ -102,3 +102,92 @@ fn sum_file_handles_integer_bounds_and_reports_bad_input() {
     assert_eq!(invalid.status.code(), Some(2), "{invalid:?}");
     assert!(String::from_utf8_lossy(&invalid.stdout).contains("signed decimal integer"));
 }
+
+#[test]
+fn recoverable_file_operations_match_on_vm_and_native_backends() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let source = root.join("bootstrap/rust/tests/fixtures/recoverable_files.dm");
+    let input = work.join("input");
+    let missing = work.join("missing");
+    let artifact = work.join("files.dvm");
+    let oversized = work.join("oversized");
+    std::fs::write(&input, [0, 1, 127, 255]).unwrap();
+    std::fs::write(&oversized, vec![1; 8193]).unwrap();
+    let doom = env!("CARGO_BIN_EXE_doom");
+    let emitted = Command::new(doom)
+        .arg("run")
+        .arg(root.join("compiler/emit.dm"))
+        .args(["--fuel", "250000000", "--", "emit"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&artifact)
+        .output()
+        .unwrap();
+    assert!(emitted.status.success(), "{emitted:?}");
+    let run = |mut command: Command, tag: &str| {
+        let output = work.join(tag);
+        let result = command
+            .args([&input, &missing, &output, &oversized])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(42), "{tag}: {result:?}");
+        assert_eq!(std::fs::read(output).unwrap(), [58, 0, 1, 127, 255]);
+        assert!(!missing.exists());
+    };
+    for (program, tag) in [(&source, "reference-vm"), (&artifact, "self-hosted-vm")] {
+        let mut command = Command::new(doom);
+        command.arg("run").arg(program).arg("--");
+        run(command, tag);
+    }
+    if cfg!(all(
+        feature = "native",
+        any(
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(target_os = "linux", target_arch = "x86_64")
+        )
+    )) {
+        for backend in ["cranelift", "llvm"] {
+            let executable = work.join(backend);
+            let result = Command::new(doom)
+                .arg("build")
+                .arg(&artifact)
+                .args(["--backend", backend, "--release", "-o"])
+                .arg(&executable)
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{result:?}");
+            run(Command::new(executable), &format!("{backend}-output"));
+        }
+    }
+
+    let invalid = work.join("alias.dm");
+    std::fs::write(
+        &invalid,
+        r#"
+        import { newBuffer } from "std/bytes";
+        import { tryReadFile } from "std/fs";
+        function main(): i32 {
+            const buffer = newBuffer();
+            return tryReadFile(buffer, 1, buffer);
+        }
+        "#,
+    )
+    .unwrap();
+    let checked = Command::new(doom)
+        .arg("check")
+        .arg(&invalid)
+        .output()
+        .unwrap();
+    assert_eq!(checked.status.code(), Some(1), "{checked:?}");
+    assert!(String::from_utf8_lossy(&checked.stderr).contains("must be distinct"));
+    let checked = Command::new(doom)
+        .arg("run")
+        .arg(root.join("compiler/emit.dm"))
+        .args(["--", "check"])
+        .arg(&invalid)
+        .output()
+        .unwrap();
+    assert_eq!(checked.status.code(), Some(3), "{checked:?}");
+}

@@ -1,8 +1,11 @@
 #define _XOPEN_SOURCE 700
+#include <errno.h>
+#include <fcntl.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 enum { max_bytes = 1024 * 1024 };
 
@@ -182,4 +185,88 @@ struct doom_buffer *doom_m5_canonical(const struct doom_buffer *source) {
     buffer->length = length;
     buffer->capacity = length;
     return buffer;
+}
+
+// These values are shared with the VM and the public std/files interface.
+enum file_status {
+    file_ok = 0,
+    file_not_found = 1,
+    file_exists = 2,
+    file_denied = 3,
+    file_invalid = 4,
+    file_limit = 5,
+    file_io = 6,
+};
+
+static enum file_status file_error(int code) {
+    switch (code) {
+        case ENOENT: return file_not_found;
+        case EEXIST: return file_exists;
+        case EACCES:
+        case EPERM: return file_denied;
+        default: return file_io;
+    }
+}
+
+int32_t doom_m5_try_read_file(const struct doom_buffer *path, int32_t limit,
+                              struct doom_buffer *output) {
+    const char *name = doom_m5_path(path);
+    if (!name || limit < 0 || (size_t)limit > max_bytes - output->length) {
+        return file_invalid;
+    }
+    int fd;
+    do { fd = open(name, O_RDONLY); } while (fd < 0 && errno == EINTR);
+    if (fd < 0) return file_error(errno);
+
+    const size_t start = output->length;
+    enum file_status status = file_ok;
+    unsigned char chunk[8192];
+    for (;;) {
+        size_t remaining = (size_t)limit - (output->length - start);
+        size_t request = remaining < sizeof(chunk) ? remaining + 1 : sizeof(chunk);
+        ssize_t count = read(fd, chunk, request);
+        if (count < 0) {
+            if (errno == EINTR) continue;
+            status = file_error(errno);
+            break;
+        }
+        if (count == 0) break;
+        if ((size_t)count > remaining) {
+            status = file_limit;
+            break;
+        }
+        if (!reserve(output, output->length + (size_t)count)) {
+            status = file_io;
+            break;
+        }
+        memcpy(output->data + output->length, chunk, (size_t)count);
+        output->length += (size_t)count;
+    }
+    if (close(fd) < 0 && status == file_ok) status = file_error(errno);
+    if (status != file_ok) output->length = start;
+    if (output->data) output->data[output->length] = 0;
+    return status;
+}
+
+int32_t doom_m5_try_write_file(const struct doom_buffer *path,
+                               const struct doom_buffer *input) {
+    const char *name = doom_m5_path(path);
+    if (!name) return file_invalid;
+    int fd;
+    do { fd = open(name, O_WRONLY | O_CREAT | O_EXCL, 0666); } while (fd < 0 && errno == EINTR);
+    if (fd < 0) return file_error(errno);
+
+    enum file_status status = file_ok;
+    size_t written = 0;
+    while (written < input->length) {
+        ssize_t count = write(fd, input->data + written, input->length - written);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) {
+            status = count < 0 ? file_error(errno) : file_io;
+            break;
+        }
+        written += (size_t)count;
+    }
+    if (close(fd) < 0 && status == file_ok) status = file_error(errno);
+    return status;
 }

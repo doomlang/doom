@@ -3,7 +3,7 @@ import { SyntaxNode, readNode, readWord, previous } from "../frontend/arena.dm";
 import { Token, nextToken } from "../frontend/tokens.dm";
 import { integer, scalarType, literal, typeWidth, fieldType, fieldIndex, collectLayouts, aggregate, ownerType, bufferType, writableBuffer, borrowType } from "../semantic/types.dm";
 import { appendI32 } from "std/num";
-import { span } from "./constant_bytecode.dm";
+import { span, bytecodeVersion } from "./constant_bytecode.dm";
 import { FunctionSymbol, collectFunctions, functionAt, functionCount, resolveImports, reverseChildren, equalName, isTemplate, codeCount, specialize, typeInFunction, substitutedType, genericArgument } from "../semantic/symbols.dm";
 
 struct Emission {
@@ -163,7 +163,7 @@ function intrinsicResult(op: i32): i32 {
     if (op >= 50 && op <= 55) { return 2000005; }
     if (op == 15 || op == 19 || op == 25) { return 2000002; }
     if (op == 40 || op == 41) { return 2000001; }
-    if (op == 12 || op == 17 || op == 18 || op == 22 || op == 26) { return 2; }
+    if (op == 12 || op == 17 || op == 18 || op == 22 || op == 26 || op == 30 || op == 31) { return 2; }
     return 0;
 }
 
@@ -223,8 +223,8 @@ function intrinsicCall(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBu
     }
     let parameters = 1;
     if (op == 15 || op == 26) { parameters = 0; }
-    if (op == 13 || op == 16 || op == 17 || op == 21 || op == 22 || op == 24) { parameters = 2; }
-    if (op == 23) { parameters = 3; }
+    if (op == 13 || op == 16 || op == 17 || op == 21 || op == 22 || op == 24 || op == 31) { parameters = 2; }
+    if (op == 23 || op == 30) { parameters = 3; }
     if (node.children != parameters + 1) { return invalid(); }
     if (op == 27) {
         const literal = readNode(&arena, readWord(&children, 0));
@@ -249,6 +249,13 @@ function intrinsicCall(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBu
         const first = remaining == parameters - 1;
         if (first && (op == 40 || op == 41) && readNode(&arena, index).kind == 3) {
             literalPath = index;
+        } else if (!first && remaining == 0 && (op == 30 || op == 31)) {
+            const handle = resource(&source, &arena, &symbols, index);
+            if (handle.value < 0 || !bufferType(handle.type)) { return invalid(); }
+            if (op == 30 && (!writableBuffer(handle.type) || handle.value == readWord(&operands, 0))) {
+                return invalid();
+            }
+            pushI32LE(operands, handle.value);
         } else if (first && op != 19) {
             const handle = resource(&source, &arena, &symbols, index);
             if (handle.value < 0) { return invalid(); }
@@ -979,7 +986,7 @@ export function encodeLocals(source: &ByteBuffer, arena: &ByteBuffer, modules: &
     pushByte(artifact, 86);
     pushByte(artifact, 77);
     pushByte(artifact, 0);
-    pushI32LE(artifact, 15);
+    pushI32LE(artifact, bytecodeVersion());
     pushI32LE(artifact, entry);
     pushI32LE(artifact, 0);
     let index = 0;

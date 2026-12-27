@@ -167,23 +167,57 @@ pub fn run_with_fuel(program: &Program, args: &[OsString], budget: usize) -> Res
                 buffer,
                 write,
             } => {
-                let bytes = &frame.buffers[buffer];
-                let path = std::str::from_utf8(bytes)
-                    .ok()
-                    .filter(|path| {
-                        !path.is_empty() && path.len() <= 4096 && !path.as_bytes().contains(&0)
-                    })
+                let path = runtime_path(&frame.buffers[buffer])
                     .ok_or_else(|| trap("file path must be 1 to 4096 UTF-8 bytes without NUL"))?;
                 let file = open_file(path, *write, instruction.span)?;
                 frame.files.insert(*dest, file);
             }
-            Op::CanonicalPath(dest, source) => {
-                let bytes = &frame.buffers[source];
-                let path = std::str::from_utf8(bytes)
+            Op::TryReadFile {
+                dest,
+                path,
+                limit,
+                output,
+            } => {
+                let Value::I32(limit) = frame.read(*limit) else {
+                    unreachable!()
+                };
+                let path = Rc::clone(&frame.buffers[path]);
+                let output = Rc::get_mut(frame.buffers.get_mut(output).unwrap())
+                    .expect("verified unique owner");
+                let limit = usize::try_from(limit)
                     .ok()
-                    .filter(|path| {
-                        !path.is_empty() && path.len() <= 4096 && !path.as_bytes().contains(&0)
-                    })
+                    .filter(|&limit| limit <= MAX_BUFFER - output.len());
+                let status = if let (Some(limit), Some(path)) = (limit, runtime_path(&path)) {
+                    fuel = fuel
+                        .checked_sub(limit)
+                        .ok_or_else(|| trap("VM instruction budget exceeded"))?;
+                    let start = output.len();
+                    match read_bounded_file(path, limit, output) {
+                        Ok(()) => FileStatus::Ok,
+                        Err(status) => {
+                            output.truncate(start);
+                            status
+                        }
+                    }
+                } else {
+                    FileStatus::InvalidInput
+                };
+                frame.write(*dest, Value::I32(status as i32));
+            }
+            Op::TryWriteFile { dest, path, input } => {
+                let status = if let Some(path) = runtime_path(&frame.buffers[path]) {
+                    let bytes = &frame.buffers[input];
+                    fuel = fuel
+                        .checked_sub(bytes.len())
+                        .ok_or_else(|| trap("VM instruction budget exceeded"))?;
+                    write_new_file(path, bytes)
+                } else {
+                    FileStatus::InvalidInput
+                };
+                frame.write(*dest, Value::I32(status as i32));
+            }
+            Op::CanonicalPath(dest, source) => {
+                let path = runtime_path(&frame.buffers[source])
                     .ok_or_else(|| trap("file path must be 1 to 4096 UTF-8 bytes without NUL"))?;
                 let canonical = std::fs::canonicalize(path).map_err(|error| {
                     RunError::Trap(Diagnostic::new(
@@ -424,6 +458,65 @@ pub fn run_with_fuel(program: &Program, args: &[OsString], budget: usize) -> Res
             }
         }
     }
+}
+
+#[repr(i32)]
+#[derive(Clone, Copy)]
+enum FileStatus {
+    Ok = 0,
+    NotFound = 1,
+    AlreadyExists = 2,
+    PermissionDenied = 3,
+    InvalidInput = 4,
+    LimitExceeded = 5,
+    Io = 6,
+}
+
+impl From<std::io::Error> for FileStatus {
+    fn from(error: std::io::Error) -> Self {
+        use std::io::ErrorKind;
+        match error.kind() {
+            ErrorKind::NotFound => Self::NotFound,
+            ErrorKind::AlreadyExists => Self::AlreadyExists,
+            ErrorKind::PermissionDenied => Self::PermissionDenied,
+            _ => Self::Io,
+        }
+    }
+}
+
+fn runtime_path(bytes: &[u8]) -> Option<&str> {
+    std::str::from_utf8(bytes)
+        .ok()
+        .filter(|path| !path.is_empty() && path.len() <= 4096 && !path.as_bytes().contains(&0))
+}
+
+fn read_bounded_file(path: &str, limit: usize, output: &mut Vec<u8>) -> Result<(), FileStatus> {
+    let mut file = File::open(path)?;
+    let end = output.len() + limit;
+    let mut bytes = [0; 8192];
+    loop {
+        let request = bytes.len().min(end - output.len() + 1);
+        let count = match file.read(&mut bytes[..request]) {
+            Ok(0) => return Ok(()),
+            Ok(count) => count,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error.into()),
+        };
+        if count > end - output.len() {
+            return Err(FileStatus::LimitExceeded);
+        }
+        output.try_reserve(count).map_err(|_| FileStatus::Io)?;
+        output.extend_from_slice(&bytes[..count]);
+    }
+}
+
+fn write_new_file(path: &str, bytes: &[u8]) -> FileStatus {
+    let result = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .and_then(|mut file| file.write_all(bytes));
+    result.map_or_else(FileStatus::from, |_| FileStatus::Ok)
 }
 
 fn open_file(path: &str, write: bool, span: crate::source::Span) -> Result<File, RunError> {

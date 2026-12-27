@@ -10,7 +10,7 @@ use crate::{
 };
 
 const MAGIC: &[u8] = b"DVM\0";
-const VERSION: u32 = 15;
+const VERSION: u32 = 16;
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 const ABSENT: u32 = u32::MAX;
 const OPERATORS: &[Kind] = &[
@@ -193,6 +193,23 @@ fn encode_op(bytes: &mut Vec<u8>, op: &Op) {
         Op::ArgumentCount(dest) => {
             bytes.push(26);
             word(bytes, dest);
+        }
+        Op::TryReadFile {
+            dest,
+            path,
+            limit,
+            output,
+        } => {
+            bytes.push(30);
+            for register in [dest, path, limit, output] {
+                word(bytes, register);
+            }
+        }
+        Op::TryWriteFile { dest, path, input } => {
+            bytes.push(31);
+            for register in [dest, path, input] {
+                word(bytes, register);
+            }
         }
         Op::PrintBytes(buffer) => {
             bytes.push(29);
@@ -508,6 +525,17 @@ impl<'a> Reader<'a> {
                 };
                 Op::SimdBinary(self.word()?, op, self.word()?, self.word()?)
             }
+            30 if version >= 16 => Op::TryReadFile {
+                dest: self.word()?,
+                path: self.word()?,
+                limit: self.word()?,
+                output: self.word()?,
+            },
+            31 if version >= 16 => Op::TryWriteFile {
+                dest: self.word()?,
+                path: self.word()?,
+                input: self.word()?,
+            },
             _ => return Err("unknown bytecode opcode"),
         })
     }

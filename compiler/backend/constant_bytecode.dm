@@ -7,12 +7,16 @@ export function span(output: &mut ByteBuffer, start: i32, end: i32): void {
     pushI32LE(output, end);
 }
 
+export function bytecodeVersion(): i32 {
+    return 16;
+}
+
 export function mainHeader(output: &mut ByteBuffer, registers: i32, instructions: i32): void {
     pushByte(output, 68);
     pushByte(output, 86);
     pushByte(output, 77);
     pushByte(output, 0);
-    pushI32LE(output, 15); // Bytecode version
+    pushI32LE(output, bytecodeVersion());
     pushI32LE(output, 0); // Entry function index
     pushI32LE(output, 1); // Function count
 

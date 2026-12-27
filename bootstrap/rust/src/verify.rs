@@ -247,6 +247,29 @@ pub fn verify(program: &Program) -> Result<(), String> {
                     require(read(*file)? == Type::File && read(*source)? == Type::I32)?;
                     None
                 }
+                Op::TryReadFile {
+                    dest,
+                    path,
+                    limit,
+                    output,
+                } => {
+                    require(
+                        ty(*dest)? == Type::I32
+                            && read(*path)?.readable_buffer()
+                            && read(*limit)? == Type::I32
+                            && read(*output)?.writable_buffer()
+                            && path != output,
+                    )?;
+                    Some(*dest)
+                }
+                Op::TryWriteFile { dest, path, input } => {
+                    require(
+                        ty(*dest)? == Type::I32
+                            && read(*path)?.readable_buffer()
+                            && read(*input)?.readable_buffer(),
+                    )?;
+                    Some(*dest)
+                }
                 Op::DropOwner(file) => {
                     require(read(*file)?.owned())?;
                     consumed = Some(*file);
@@ -573,6 +596,54 @@ mod tests {
                 .collect();
             let error = verify(&program).unwrap_err();
             assert!(error.contains(expected), "{error}");
+        }
+    }
+
+    #[test]
+    fn rejects_recoverable_reads_with_an_aliased_or_scalar_destination() {
+        let mut sources = Sources::default();
+        let source = sources
+            .add(
+                Path::new("recoverable.dm"),
+                "function main(): i32 { return 1; }".into(),
+            )
+            .unwrap();
+        let mut program = lower(&check(source).unwrap());
+        let function = &mut program.functions[0];
+        let span = function.code[0].span;
+        function
+            .registers
+            .extend([Type::Buffer, Type::Buffer, Type::I32]);
+        function.code = [
+            Op::NewBuffer(1),
+            Op::NewBuffer(2),
+            Op::Load(3, Value::I32(1)),
+            Op::TryReadFile {
+                dest: 0,
+                path: 1,
+                limit: 3,
+                output: 2,
+            },
+            Op::DropOwner(1),
+            Op::DropOwner(2),
+            Op::Return(Some(0)),
+        ]
+        .into_iter()
+        .map(|op| crate::ir::Instruction { span, op })
+        .collect();
+        verify(&program).unwrap();
+        for output in [1, 3] {
+            program.functions[0].code[3].op = Op::TryReadFile {
+                dest: 0,
+                path: 1,
+                limit: 3,
+                output,
+            };
+            assert!(
+                verify(&program)
+                    .unwrap_err()
+                    .contains("invalid operand type")
+            );
         }
     }
 

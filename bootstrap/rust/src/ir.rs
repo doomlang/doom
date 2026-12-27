@@ -56,6 +56,17 @@ pub(crate) enum Op {
     MoveOwner(Register, Register),
     ReadFile(Register, Register),
     WriteFile(Register, Register),
+    TryReadFile {
+        dest: Register,
+        path: Register,
+        limit: Register,
+        output: Register,
+    },
+    TryWriteFile {
+        dest: Register,
+        path: Register,
+        input: Register,
+    },
     DropOwner(Register),
     NewBuffer(Register),
     Argument(Register, Register),
@@ -588,6 +599,30 @@ impl Lower<'_> {
                     }
                     Resolution::ReadFile(slot) => {
                         self.emit(id, Op::ReadFile(dest.unwrap(), slot));
+                        return dest;
+                    }
+                    Resolution::TryReadFile { path, output } => {
+                        let limit = self.value(tree.children(args)[1]);
+                        self.emit(
+                            id,
+                            Op::TryReadFile {
+                                dest: dest.unwrap(),
+                                path,
+                                limit,
+                                output,
+                            },
+                        );
+                        return dest;
+                    }
+                    Resolution::TryWriteFile { path, input } => {
+                        self.emit(
+                            id,
+                            Op::TryWriteFile {
+                                dest: dest.unwrap(),
+                                path,
+                                input,
+                            },
+                        );
                         return dest;
                     }
                     Resolution::ArgumentCount => {

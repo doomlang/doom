@@ -74,6 +74,8 @@ pub(crate) enum Resolution {
     OpenFile { path: u32, write: bool },
     ReadFile(u32),
     WriteFile(u32),
+    TryReadFile { path: u32, output: u32 },
+    TryWriteFile { path: u32, input: u32 },
     PrintLine(u32),
     PrintBytes(u32),
     ArgumentCount,
@@ -195,6 +197,8 @@ enum Builtin {
     OpenWrite,
     ReadByte,
     WriteByte,
+    TryReadFile,
+    TryWriteFile,
     NewBuffer,
     Argument,
     ArgumentCount,
@@ -226,6 +230,8 @@ impl Builtin {
             (ImportTarget::Filesystem, "openWrite") => Some(Self::OpenWrite),
             (ImportTarget::Filesystem, "readByte") => Some(Self::ReadByte),
             (ImportTarget::Filesystem, "writeByte") => Some(Self::WriteByte),
+            (ImportTarget::Filesystem, "tryReadFile") => Some(Self::TryReadFile),
+            (ImportTarget::Filesystem, "tryWriteFile") => Some(Self::TryWriteFile),
             (ImportTarget::Io, "println") => Some(Self::PrintLine),
             (ImportTarget::Io, "printBytes") => Some(Self::PrintBytes),
             (ImportTarget::Bytes, "argCount") => Some(Self::ArgumentCount),
@@ -1107,6 +1113,26 @@ impl Checker<'_, '_> {
                 let slot = self.file(*owner)?;
                 self.expression(*value, Some(Type::I32))?;
                 Ok((Type::Void, Resolution::WriteFile(slot)))
+            }
+            (Builtin::TryReadFile, [path, limit, output]) => {
+                let path_slot = self.buffer(*path)?;
+                let output_slot = self.writable_buffer(*output)?;
+                if path_slot == output_slot {
+                    return Err(self.error(*output, "file path and read buffer must be distinct"));
+                }
+                self.expression(*limit, Some(Type::I32))?;
+                Ok((
+                    Type::I32,
+                    Resolution::TryReadFile {
+                        path: path_slot,
+                        output: output_slot,
+                    },
+                ))
+            }
+            (Builtin::TryWriteFile, [path, input]) => {
+                let path = self.buffer(*path)?;
+                let input = self.buffer(*input)?;
+                Ok((Type::I32, Resolution::TryWriteFile { path, input }))
             }
             (Builtin::CanonicalPath, [path]) => {
                 Ok((Type::Buffer, Resolution::CanonicalPath(self.buffer(*path)?)))
