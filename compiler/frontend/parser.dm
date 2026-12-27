@@ -1,6 +1,6 @@
 import { Token, nextToken, invalidUtf8 } from "./tokens.dm";
-import { appendNode } from "./arena.dm";
-import { byteAt } from "std/bytes";
+import { appendNode, readNode } from "./arena.dm";
+import { byteAt, byteLength } from "std/bytes";
 
 struct Sequence {
     end: i32;
@@ -40,6 +40,17 @@ function power(kind: i32): i32 {
     if (kind == 208) { return 8; }
     if (kind == 40 || kind == 46 || kind == 91) { return 11; }
     return 0;
+}
+
+function callPower(source: &ByteBuffer, output: &ByteBuffer, operator: Token): i32 {
+    if (readNode(&output, byteLength(output) / 16 - 1).kind == 1) {
+        const type = nextToken(&source, operator.end);
+        if (type.kind == 1) {
+            const close = nextToken(&source, type.end);
+            if (close.kind == 62 && nextToken(&source, close.end).kind == 40) { return 11; }
+        }
+    }
+    return 5; // Ordinary less-than comparison.
 }
 
 function values(source: &ByteBuffer, output: &mut ByteBuffer, start: i32, close: i32,
@@ -121,13 +132,22 @@ function expression(source: &ByteBuffer, output: &mut ByteBuffer, start: i32, mi
 
     let operator = nextToken(&source, position);
     let binding = power(operator.kind);
+    if (operator.kind == 60) { binding = callPower(&source, &output, operator); }
     let chain = 0;
     while (binding >= minimum) {
         chain = chain + 1;
         if (chain >= 128) { return fail(operator); }
         let kind = 400 + operator.kind;
         let count = 2;
-        if (operator.kind == 40) {
+        if (operator.kind == 60 && binding == 11) {
+            const type = nextToken(&source, operator.end);
+            appendNode(&mut output, 301, type.start, type.end, 0);
+            const open = nextToken(&source, nextToken(&source, type.end).end);
+            const arguments = values(&source, &mut output, open.end, 41, depth + 1, false);
+            position = arguments.end;
+            count = arguments.count + 2;
+            kind = 324;
+        } else if (operator.kind == 40) {
             const arguments = values(&source, &mut output, operator.end, 41, depth + 1, false);
             position = arguments.end;
             count = arguments.count + 1;
@@ -152,6 +172,7 @@ function expression(source: &ByteBuffer, output: &mut ByteBuffer, start: i32, mi
         appendNode(&mut output, kind, first.start, position, count);
         operator = nextToken(&source, position);
         binding = power(operator.kind);
+        if (operator.kind == 60) { binding = callPower(&source, &output, operator); }
     }
     return position;
 }
@@ -242,10 +263,21 @@ function statement(source: &ByteBuffer, output: &mut ByteBuffer, first: Token, d
 
 function functionDeclaration(source: &ByteBuffer, output: &mut ByteBuffer, start: i32,
                              origin: i32, foreign: bool): i32 {
-    let position = expect(&source, expect(&source, expect(&source, start, 201), 1), 40);
+    let position = expect(&source, expect(&source, start, 201), 1);
+    if (position < 0) { return position; }
+    const afterName = nextToken(&source, position);
+    let count = 0;
+    if (!foreign && afterName.kind == 60) {
+        const parameter = nextToken(&source, afterName.end);
+        if (parameter.kind != 1) { return fail(parameter); }
+        position = expect(&source, parameter.end, 62);
+        if (position < 0) { return position; }
+        appendNode(&mut output, 325, parameter.start, parameter.end, 0);
+        count = 1;
+    }
+    position = expect(&source, position, 40);
     if (position < 0) { return position; }
     let next = nextToken(&source, position);
-    let count = 0;
     if (next.kind != 41) {
         let more = true;
         while (more) {
