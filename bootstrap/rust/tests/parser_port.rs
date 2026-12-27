@@ -244,6 +244,10 @@ fn doom_written_compiler_emits_executable_bytecode_for_scalar_programs() {
     };
 
     for (index, body) in [
+        "let x = 1; const data = [x, x = 2]; const view: []i32 = data; return view[0] * 10 + view[1];",
+        "const data = [42]; const a: []i32 = data; const b: []i32 = (a); return (b)[0];",
+        "const data = [42]; return data[-1];",
+        "const data = [42]; const view: []i32 = data; return view[view.length];",
         "return 55;",
         "return 2 + 3 * (4 + 5);",
         "return 36 / 4 - 20 % 3;",
@@ -297,6 +301,18 @@ fn doom_written_compiler_emits_executable_bytecode_for_scalar_programs() {
     }
 
     for (text, status) in [
+        (
+            "function main(): i32 { let data = [2]; return data[0]; }",
+            3,
+        ),
+        (
+            "function main(): i32 { const data = [true]; return data[0]; }",
+            3,
+        ),
+        (
+            "function main(): i32 { const data = [1]; let view: []i32 = data; return view[0]; }",
+            3,
+        ),
         ("function main(): i32 { return call(); }", 3),
         ("function main(): i32 { const x = 1; x = 2; return x; }", 3),
         ("function main(): i32 { let x = 1; return noSuchLocal; }", 3),
