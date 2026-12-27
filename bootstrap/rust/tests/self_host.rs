@@ -161,6 +161,12 @@ fn successive_doom_compiler_generations_are_reproducible() {
             &[][..],
             &b""[..],
         ),
+        (
+            "bootstrap/rust/tests/fixtures/std_hex.dm",
+            42,
+            &["--", "007fFf", ":007fff", "001g", "f"][..],
+            &b""[..],
+        ),
         ("examples/slices.dm", 42, &[][..], &b""[..]),
         (
             "bootstrap/rust/tests/fixtures/loop_control.dm",
@@ -178,6 +184,19 @@ fn successive_doom_compiler_generations_are_reproducible() {
     .into_iter()
     .enumerate()
     {
+        let source = root.join(file);
+        let reference_run = Command::new(doom)
+            .arg("run")
+            .arg(&source)
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(
+            reference_run.status.code(),
+            Some(expected),
+            "{file}: {reference_run:?}"
+        );
+        assert_eq!(reference_run.stdout, stdout, "{file}: {reference_run:?}");
         let mut reference = None;
         for (generation, compiler) in [&stage2, &stage3].into_iter().enumerate() {
             let fixture = directory.join(format!("fixture-{generation}-{index}.dvm"));
@@ -185,7 +204,7 @@ fn successive_doom_compiler_generations_are_reproducible() {
                 .arg("run")
                 .arg(compiler)
                 .args(["--fuel", FUEL, "--"])
-                .arg(root.join(file))
+                .arg(&source)
                 .arg(&fixture)
                 .arg(&ascii)
                 .output()

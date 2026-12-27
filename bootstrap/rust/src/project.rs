@@ -436,6 +436,7 @@ fn bundled_source(specifier: &str) -> Option<(&'static str, &'static str)> {
         "std/text" => Some(("std/text.dm", include_str!("../../../std/text.dm"))),
         "std/path" => Some(("std/path.dm", include_str!("../../../std/path.dm"))),
         "std/files" => Some(("std/files.dm", include_str!("../../../std/files.dm"))),
+        "std/hex" => Some(("std/hex.dm", include_str!("../../../std/hex.dm"))),
         "std/i32vec" => Some(("std/i32vec.dm", include_str!("../../../std/i32vec.dm"))),
         _ => None,
     }
