@@ -13,5 +13,7 @@ function repeat<T>(value: T, depth: i32): T {
 function main(): i32 {
     const pair = repeat<Pair>(Pair { value: 40, flag: true }, 2);
     if (!repeat<bool>(pair.flag, 1)) { return 1; }
-    return (identity<i64>(pair.value as i64) + 2) as i32;
+    return (((identity))<i64>(pair.value as i64) + (addend)()) as i32;
 }
+
+function addend(): i64 { return 2; }

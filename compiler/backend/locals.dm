@@ -1,5 +1,5 @@
 import { byteAt, byteLength, newBuffer, pushByte, pushI32LE, setI32LE, truncateBytes } from "std/bytes";
-import { SyntaxNode, readNode, readWord, previous } from "../frontend/arena.dm";
+import { SyntaxNode, readNode, readWord, previous, ungroup } from "../frontend/arena.dm";
 import { Token, nextToken } from "../frontend/tokens.dm";
 import { integer, scalarType, literal, typeWidth, fieldType, fieldIndex, collectLayouts, aggregate, ownerType, bufferType, writableBuffer, borrowType } from "../semantic/types.dm";
 import { appendI32 } from "std/num";
@@ -344,7 +344,11 @@ function hint(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBuffer, fun
         let remaining = node.children - 1;
         if (node.kind == 324) { remaining = remaining - 1; }
         while (remaining > 0) { callee = previous(&arena, callee); remaining = remaining - 1; }
-        const name = nextToken(&source, readNode(&arena, callee).start);
+        let calleeNode = callee;
+        if (node.kind == 324) { calleeNode = previous(&arena, callee); }
+        const target = readNode(&arena, ungroup(&arena, calleeNode));
+        if (target.kind != 1) { return -1; }
+        const name = nextToken(&source, target.start);
         const slot = binding(&source, &symbols, name);
         if (slot >= 0 && readWord(&symbols, slot + 16) == 2) {
             const id = readWord(&symbols, slot + 8);
@@ -505,7 +509,8 @@ function expression(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBuffe
     if (node.kind == 310 || node.kind == 324) {
         const children = newBuffer();
         reverseChildren(&arena, index, &mut children);
-        const callee = readNode(&arena, readWord(&children, (node.children - 1) * 4));
+        const calleeIndex = readWord(&children, (node.children - 1) * 4);
+        const callee = readNode(&arena, ungroup(&arena, calleeIndex));
         let remaining = node.children - 1;
         if (callee.kind != 1) { return invalid(); }
         const name = nextToken(&source, callee.start);

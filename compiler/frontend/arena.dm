@@ -30,6 +30,12 @@ export function readNode(arena: &ByteBuffer, index: i32): SyntaxNode {
     };
 }
 
+export function ungroup(arena: &ByteBuffer, root: i32): i32 {
+    let index = root;
+    while (readNode(&arena, index).kind == 316) { index = index - 1; }
+    return index;
+}
+
 export function previous(arena: &ByteBuffer, last: i32): i32 {
     let count = 1;
     let index = last;

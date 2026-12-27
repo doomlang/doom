@@ -1,5 +1,5 @@
 import { Token, nextToken, invalidUtf8 } from "./tokens.dm";
-import { appendNode, readNode } from "./arena.dm";
+import { appendNode, readNode, ungroup } from "./arena.dm";
 import { byteAt, byteLength } from "std/bytes";
 
 struct Sequence {
@@ -43,7 +43,7 @@ function power(kind: i32): i32 {
 }
 
 function callPower(source: &ByteBuffer, output: &ByteBuffer, operator: Token): i32 {
-    if (readNode(&output, byteLength(output) / 16 - 1).kind == 1) {
+    if (readNode(&output, ungroup(&output, byteLength(output) / 16 - 1)).kind == 1) {
         const type = nextToken(&source, operator.end);
         if (type.kind == 1) {
             const close = nextToken(&source, type.end);
@@ -267,7 +267,7 @@ function functionDeclaration(source: &ByteBuffer, output: &mut ByteBuffer, start
     if (position < 0) { return position; }
     const afterName = nextToken(&source, position);
     let count = 0;
-    if (!foreign && afterName.kind == 60) {
+    if (afterName.kind == 60) {
         const parameter = nextToken(&source, afterName.end);
         if (parameter.kind != 1) { return fail(parameter); }
         position = expect(&source, parameter.end, 62);
