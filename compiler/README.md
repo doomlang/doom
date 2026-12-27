@@ -29,7 +29,7 @@ echo "$?"  # 55
 ```
 
 The DOOM-written CLI supports `--help`, `--version`, `check INPUT`, and
-`emit [--kind bytecode] INPUT -o OUTPUT`. The `check` command validates
+`emit [--kind bytecode|link-ir] INPUT -o OUTPUT`. The `check` command validates
 through bytecode lowering without writing an output file. Use
 `--std-dir std` to locate source-level imports such as `std/num`.
 `--std-ascii FILE` and the earlier positional form `INPUT OUTPUT [STD_ASCII]`
@@ -80,18 +80,48 @@ The module loader parses directly into the shared syntax arena and rebases
 spans for each imported file. The CLI can check library modules and emit portable bytecode without an entry
 point. Executable programs use `function main(): i32`.
 
-Package manifests and lockfiles are currently handled by the Rust driver.
 The DOOM-written CLI reports a diagnostic when project sources exceed its
-1 MiB bootstrap buffer, including internal module separators.
+1 MiB bootstrap buffer, including internal module separators. It reports
+missing sources, imports, and output creation failures. Syntax errors
+include the source path and zero-based byte offset. Function lowering
+failures point to the affected function's name. The emitter returns 2 for
+syntax failures and 3 for I/O, resolution, checking, or lowering failures.
 
-The Rust compiler remains the reference for features outside this subset,
-including C interoperability. The DOOM-written compiler emits portable
-bytecode. Its CLI reports missing sources, missing imports, and output
-creation failures. Syntax errors include a source path and zero-based byte
-offset, including in imported modules. Function lowering failures point to
-the affected function's name. The emitter returns 2 for syntax failures
-and 3 for I/O, resolution, type checking, or lowering failures. See the [standard library
-guide](../std/README.md) for available modules.
+## Use locked packages
+
+The Rust driver validates TOML manifests, SemVer requirements, and
+`doom.lock`, then writes a host-specific package plan. The DOOM compiler
+resolves `pkg/ALIAS` within the importing package and checks that relative
+imports remain in that package. Registry imports are restricted to the
+plan's file lists. Generate a fresh plan for each build that needs to
+verify registry content and manifest changes.
+
+```sh
+./target/debug/doom pkg plan path/to/app -o "$boot_dir/app.dpm"
+"$boot_dir/doomc" check --package-plan "$boot_dir/app.dpm" --std-dir std
+"$boot_dir/doomc" emit --package-plan "$boot_dir/app.dpm" -o "$boot_dir/app.dvm" --std-dir std
+```
+
+Both compilers can use the [standard library](../std/README.md). The
+DOOM compiler also accepts `--kind link-ir` with `--package-plan` for
+packages with C imports or exports.
+
+## Link C imports and exports
+
+The DOOM-written frontend checks fixed scalar C signatures and requires
+an `unsafe function` body to call a C import. Emit link IR to preserve
+C ABI tags, then use the Rust native driver to build an object or link an
+executable. Use `--link bridge.o` when the executable needs a user-supplied
+C object. The normal VM accepts portable DVM artifacts.
+
+```sh
+"$boot_dir/doomc" emit --kind link-ir library.dm -o "$boot_dir/library.dli"
+./target/debug/doom emit --kind c-header "$boot_dir/library.dli" -o "$boot_dir/library.h"
+./target/debug/doom build "$boot_dir/library.dli" --object -o "$boot_dir/library.o"
+```
+
+See the [link IR ADR](../docs/adr/0019-native-link-ir.md) for the artifact
+format and the [native ADR](../docs/adr/0004-native-host.md) for ABI limits.
 
 ## Inspect syntax
 

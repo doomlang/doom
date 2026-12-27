@@ -49,7 +49,7 @@ new `.dvm` path. Running the artifact also returns 55.
 The [standard library](std/README.md) includes DOOM modules for byte
 buffers, ASCII text, signed decimal conversion, POSIX paths, bounded file
 I/O, growable integer vectors, binary hex encoding, UTF-8 scalar processing,
-and CSV fields. Both compilers support recoverable bounded reads and
+CSV fields, and checked binary word codecs. Both compilers support recoverable bounded reads and
 exclusive file creation. The compiler supplies `std/bytes`, `std/fs`,
 `std/io`, and `std/simd` as built-in modules.
 
@@ -228,6 +228,22 @@ Regenerate and commit `doom.lock` after manifest changes or to select newly
 available versions. Local source edits do not require a lock update.
 See the [package ADR](docs/adr/0015-local-packages.md) for the full rules.
 
+To compile the locked graph through the DOOM-written frontend, build the
+compiler and export a package plan from the Rust driver. Run these commands
+from the repository root with a package directory that has a current lockfile.
+
+```sh
+cargo build --locked --workspace
+work_dir=$(mktemp -d)
+./target/debug/doom build compiler/emit.dm --release -o "$work_dir/doomc"
+./target/debug/doom pkg plan path/to/app -o "$work_dir/app.dpm"
+"$work_dir/doomc" emit --package-plan "$work_dir/app.dpm" -o "$work_dir/app.dvm" --std-dir std
+./target/debug/doom run "$work_dir/app.dvm"
+```
+
+The plan carries canonical paths, scoped aliases, and registry file lists.
+Generate a fresh plan for each build that needs lock and registry validation.
+See the [package-plan ADR](docs/adr/0020-locked-package-plans.md).
 
 ## Publish to a filesystem registry
 
@@ -260,6 +276,17 @@ Declare foreign functions inside `extern "C" { ... }` and call them from an
 ```sh
 ./target/debug/doom build library.dm --object -o target/library.o
 ./target/debug/doom emit --kind c-header library.dm -o target/library.h
+```
+
+With the DOOM-written compiler, emit link IR and pass it to the native
+driver for object and header generation.
+
+```sh
+work_dir=$(mktemp -d)
+./target/debug/doom build compiler/emit.dm --release -o "$work_dir/doomc"
+"$work_dir/doomc" emit --kind link-ir library.dm -o "$work_dir/library.dli"
+./target/debug/doom emit --kind c-header "$work_dir/library.dli" -o "$work_dir/library.h"
+./target/debug/doom build "$work_dir/library.dli" --object -o "$work_dir/library.o"
 ```
 
 Link the object with a C compiler and include the generated header from C.

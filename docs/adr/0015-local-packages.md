@@ -32,7 +32,10 @@ Older unversioned local manifests and lockfiles remain valid.
 
 Each command accepts the package directory, defaulting to the current
 directory. `pkg build` accepts the same native options as source builds,
-including backend, release, link inputs, and output path. A DOOM-written manifest resolver remains future work.
+including backend, release, link inputs, and output path.
+`doom pkg plan` exports the locked graph for DOOM-written module
+resolution. Manifest parsing and version selection remain in the Rust driver.
+See the [package plan ADR](0020-locked-package-plans.md).
 
 ## Shared-filesystem registry and publication
 

@@ -91,11 +91,23 @@ See the [roadmap](ROADMAP.md) for milestone checkpoints and progress.
   and artifact creation. The standard library exposes recoverable file
   helpers and source modules for UTF-8 and CSV.
 
+- The DOOM-written compiler validates scalar C signatures and unsafe calls.
+  It emits native link IR for the Rust driver, which verifies the ABI,
+  generates C headers, and builds through Cranelift or LLVM.
+- The Rust driver exports validated locked package plans. The DOOM module
+  loader resolves scoped aliases, verifies relative import boundaries, and
+  enforces registry file lists. A test builds a package with a C export
+  through both native backends.
+- `std/binary` reads and writes unsigned 16-bit and 32-bit words in either
+  byte order. The DOOM package plan checker uses it for bounded decoding.
+
 ## Limits
 
-The DOOM-written compiler emits bytecode for its bootstrap subset. Its C
-interoperability and package resolution remain pending. The Rust driver
-supplies the VM, verifier, and native backends.
+The DOOM-written frontend emits portable bytecode and scalar C link IR.
+The Rust driver supplies the verifier, VM, native backends, header
+generation, and validation of package manifests, versions, and lockfiles.
+The DOOM compiler resolves imports from an exported plan and uses the
+registry validation performed when the plan was generated.
 Function-body diagnostics point to the declaration and declaration-level
 errors report the failed phase. The project input limit of the DOOM compiler
 and the current maximum size of a `ByteBuffer` are both 1 MiB. The runtime
@@ -107,8 +119,8 @@ SSA optimization, generic inference, and interface constraints remain open.
 
 ## Validation
 
-- Debug and release each passed 88 tests. The VM-only configuration passed
-  76, including its own reproducible compiler bootstrap.
+- Debug and release each passed 91 tests. The VM-only configuration passed
+  78, including its own reproducible compiler bootstrap.
 - The reproducibility test compares complete stage 2, stage 3, and native
   stage 4 outputs when native support is present. It runs the Rust
   bootstrap and both DOOM-written generations on the same fixtures,

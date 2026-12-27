@@ -19,15 +19,16 @@ Milestone scope follows the
 | M6 Optimized native | 8/8 (100%) | LLVM release backend, optimized LLVM SSA inspection, ThinLTO on macOS, backend semantic parity tests, reproducible bootstrap benchmark, block-local SSA passes, explicit generic functions, portable four-lane integer SIMD | Further SSA, generics, and SIMD work is listed below |
 | M7 Parallel and incremental | 5/5 (100%) | File-level dependency resolution, persistent bytecode and per-source token caches, invalidation tested against clean builds, deterministic multicore function lowering, measured SIMD lexer comment scanning | |
 | M8 GPU compiler research | 4/4 (100%) | Optional WGSL trivia classification, CPU parity on Apple GPU, crossover measurements on one host, opt-in adaptive scheduling with CPU recovery | |
-| M9 Ecosystem | 4/5 (80%) | Package workflow, stdio language server diagnostics and formatting, conservative indentation formatter, source libraries for byte buffers, ASCII text, numeric conversion, POSIX paths, recoverable file I/O, integer vectors, hex, UTF-8, and CSV | Debugger |
+| M9 Ecosystem | 4/5 (80%) | Package workflow, stdio language server diagnostics and formatting, conservative indentation formatter, source libraries for byte buffers, ASCII text, numeric conversion, POSIX paths, recoverable file I/O, integer vectors, hex, UTF-8, CSV, and binary word codecs | Debugger |
 | M10 Advanced language | 0/5 (0%) | | Async, reflection, native GPU kernels, wider targets, freestanding builds |
 
 The [DOOM-written compiler](compiler/README.md) exposes a CLI and produces
 portable bytecode for its bootstrap subset, including local const arrays
 and read-only slices. The Rust VM executes that bytecode. The Rust driver
 can also compile it into a native executable. Both frontends specialize
-explicit generic calls. Scalar C interoperability still requires the Rust
-frontend. The [native benchmark](benchmarks/README.md) records the current optimized
+explicit generics and check scalar C signatures. The DOOM module loader
+resolves locked package aliases using a package plan from the Rust driver.
+The [native benchmark](benchmarks/README.md) records the current optimized
 backend comparison on one workload.
 
 ## Next checkpoints
@@ -43,4 +44,5 @@ backend comparison on one workload.
   diagnostics to highlight individual expressions and declarations.
 - Specify general allocation, strings, collections, and recoverable
   streaming file handles for further standard library work.
+- Extend the DOOM toolchain to validate package manifests and lockfiles.
 - Expand native execution checks and benchmarks across supported hosts.

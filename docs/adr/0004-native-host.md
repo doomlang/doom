@@ -36,3 +36,9 @@ C boundaries are outside this subset.
 `doom emit --kind c-header` generates C prototypes from the checked export
 signatures across the module graph. It uses the fixed-width types from
 `stdint.h`. The round-trip C tests compile against the generated header.
+
+
+The DOOM-written compiler emits native link IR for scalar C imports and
+exports. The native driver verifies this artifact, builds objects and
+executables, and can generate a C header from the recorded signatures.
+See the [link IR ADR](0019-native-link-ir.md).
