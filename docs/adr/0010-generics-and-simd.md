@@ -18,7 +18,14 @@ expansion. Instance metadata uses dense ranges of the shared syntax tree.
 The first subset accepts `i32`, `i64`, `bool`, and copyable scalar-field
 structs as type arguments. Specialized bodies are type-checked on use. The
 subset excludes generic C signatures, generic entry points, inference, and
-interface constraints. Generic lowering currently lives in the Rust compiler.
+interface constraints.
+
+The DOOM compiler also specializes this subset. It keeps template declarations
+in its normal module symbol table and queues instances in the order they are
+first needed during lowering. Each instance has a separate bytecode function
+ID and a concrete signature registered before lowering its body. Templates are
+checked on use. A type argument is resolved in the calling scope and the
+specialized body sees the names of its defining module.
 
 ## Four-lane integer SIMD
 

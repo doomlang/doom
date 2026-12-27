@@ -19,7 +19,7 @@ boot_dir=$(mktemp -d)
 ./target/debug/doom build compiler/emit.dm --release -o "$boot_dir/doomc"
 "$boot_dir/doomc" --help
 "$boot_dir/doomc" emit compiler/emit.dm -o "$boot_dir/stage2.dvm" --std-dir std
-./target/debug/doom run "$boot_dir/stage2.dvm" --fuel 250000000 -- \
+./target/debug/doom run "$boot_dir/stage2.dvm" --fuel 400000000 -- \
     emit compiler/emit.dm -o "$boot_dir/stage3.dvm" --std-dir std
 cmp "$boot_dir/stage2.dvm" "$boot_dir/stage3.dvm"
 ./target/debug/doom run "$boot_dir/stage3.dvm" -- \
@@ -35,7 +35,7 @@ through bytecode lowering without writing an output file. Use
 `--std-ascii FILE` and the earlier positional form `INPUT OUTPUT [STD_ASCII]`
 resolve other source modules relative to the supplied ASCII file.
 Use `doom emit --kind bytecode` to build stage 1
-with the Rust bootstrap and run it with `doom run … --fuel 250000000` for
+with the Rust bootstrap and run it with `doom run … --fuel 400000000` for
 a VM-only bootstrap.
 
 To run stage 3 as a native compiler and verify stage 4 directly:
@@ -67,7 +67,10 @@ borrows used by the bootstrap. It lowers blocks, guards, short-circuit
 operators, loops with `break` and `continue`, and returns. It emits buffer
 and file operations used by its own source, plus `std/simd` operations for
 copyable `i32x4` values. It supports inferred local const `i32` arrays and
-read-only local slice views with checked indexing.
+read-only local slice views with checked indexing. Explicit single-parameter
+generic calls specialize copyable scalars and nominal structs. The compiler
+caches instances across calls, including recursion and imported templates.
+See the [generics ADR](../docs/adr/0010-generics-and-simd.md).
 
 Use `doom build PROGRAM.dvm --release -o PROGRAM` to compile the resulting
 bytecode with the Rust driver's native backend. Omit `--release` for the
@@ -82,12 +85,12 @@ The DOOM-written CLI reports a diagnostic when project sources exceed its
 1 MiB bootstrap buffer, including internal module separators.
 
 The Rust compiler remains the reference for features outside this subset,
-including generic specialization and C interoperability. The DOOM-written
-compiler emits portable bytecode. Its CLI reports syntax errors with a
-source path and zero-based byte offset, including in imported modules.
-If function lowering fails, it reports the affected function's name offset.
-The emitter returns 2 for syntax failures and 3 for unsupported imports,
-type errors, or unsupported lowering. See the [standard library
+including C interoperability. The DOOM-written compiler emits portable
+bytecode. Its CLI reports missing sources, missing imports, and output
+creation failures. Syntax errors include a source path and zero-based byte
+offset, including in imported modules. Function lowering failures point to
+the affected function's name. The emitter returns 2 for syntax failures
+and 3 for I/O, resolution, type checking, or lowering failures. See the [standard library
 guide](../std/README.md) for available modules.
 
 ## Inspect syntax

@@ -26,9 +26,10 @@ See the [roadmap](ROADMAP.md) for milestone checkpoints and progress.
 - M6 initial optimized native scope. Release builds run a shared block-local
   SSA pass before native lowering. Clang/LLVM is the release default and
   supports LLVM IR inspection and ThinLTO on supported linkers.
-- The Rust compiler specializes explicit generic calls and checks each
-  instance. Both compilers lower four-lane integer SIMD. The VM uses a
-  scalar implementation and the native backends use vector operations.
+- Both compilers specialize explicit generic calls, including imported and
+  recursive templates, and check each instance. Both lower four-lane
+  integer SIMD. The VM uses a scalar implementation and the native
+  backends use vector operations.
 - The [native benchmark](benchmarks/README.md) records measured stage 1 build
   and rebuild times.
 
@@ -85,28 +86,35 @@ See the [roadmap](ROADMAP.md) for milestone checkpoints and progress.
   The bootstrap test builds stage 3 bytecode into a native compiler and
   compares that compiler's stage 4 bytecode against stage 3.
 
+- Both compilers support recoverable bounded reads, exclusive writes, and
+  canonical paths. The DOOM compiler uses them for source loading, imports,
+  and artifact creation. The standard library exposes recoverable file
+  helpers and source modules for UTF-8 and CSV.
+
 ## Limits
 
-The DOOM-written compiler emits bytecode for its bootstrap subset. Its
-generic specialization, C interoperability, and package resolution remain
-pending. The Rust driver supplies the VM, verifier, and native backends.
+The DOOM-written compiler emits bytecode for its bootstrap subset. Its C
+interoperability and package resolution remain pending. The Rust driver
+supplies the VM, verifier, and native backends.
 Function-body diagnostics point to the declaration and declaration-level
 errors report the failed phase. The project input limit of the DOOM compiler
 and the current maximum size of a `ByteBuffer` are both 1 MiB. The runtime
-traps on I/O errors. General allocation, richer strings and collections,
+still traps on I/O errors in the legacy owned-handle API. Recoverable
+streaming handles, general allocation, richer strings and collections,
 networking, and threading remain open. Native object-only output using
 the bootstrap runtime still needs an external linkage contract. Cross-block
 SSA optimization, generic inference, and interface constraints remain open.
 
 ## Validation
 
-- Debug and release each passed 86 tests. The VM-only configuration passed
-  74, including its own reproducible compiler bootstrap.
+- Debug and release each passed 88 tests. The VM-only configuration passed
+  76, including its own reproducible compiler bootstrap.
 - The reproducibility test compares complete stage 2, stage 3, and native
   stage 4 outputs when native support is present. It runs the Rust
   bootstrap and both DOOM-written generations on the same fixtures,
   including source library modules.
-- Rust formatting, Clippy, and the Rust 1.88.0 compatibility check passed.
+- Rust formatting, Clippy, Rust 1.88.0 compatibility, and C11 runtime
+  syntax checks passed.
 - The default VM budget is 10 million instructions. The bootstrap test opts
   into a larger explicit budget for compiler regeneration.
 - Development host and native test execution are macOS ARM64. Linux x86-64

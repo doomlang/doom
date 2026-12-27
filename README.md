@@ -48,8 +48,10 @@ new `.dvm` path. Running the artifact also returns 55.
 
 The [standard library](std/README.md) includes DOOM modules for byte
 buffers, ASCII text, signed decimal conversion, POSIX paths, bounded file
-I/O, growable integer vectors, and binary hex encoding. The compiler
-supplies `std/bytes`, `std/fs`, `std/io`, and `std/simd` as built-in modules.
+I/O, growable integer vectors, binary hex encoding, UTF-8 scalar processing,
+and CSV fields. Both compilers support recoverable bounded reads and
+exclusive file creation. The compiler supplies `std/bytes`, `std/fs`,
+`std/io`, and `std/simd` as built-in modules.
 
 The [DOOM CLI example](examples/cli.dm) reads arguments, dispatches commands,
 prints help, and reports bad usage with exit status 2. Its `upper` command
