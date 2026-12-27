@@ -1,18 +1,18 @@
 import { argBytes, argCount, newBuffer, byteAt, byteLength } from "std/bytes";
 import { println } from "std/io";
 import { openWrite, writeByte } from "std/fs";
-import { loadProject, moduleCount } from "./frontend/modules.dm";
+import { StdLocation, loadProject, moduleCount } from "./frontend/modules.dm";
 import { analyzeConstant } from "./semantic/constant.dm";
 import { encodeLocals } from "./backend/locals.dm";
 import { encodeConstant } from "./backend/constant_bytecode.dm";
 
-function compile(inputIndex: i32, outputIndex: i32, asciiIndex: i32): i32 {
+function compile(inputIndex: i32, outputIndex: i32, standardLibrary: StdLocation): i32 {
     const input = argBytes(inputIndex);
     const source = newBuffer();
     const arena = newBuffer();
     const modules = newBuffer();
     const edges = newBuffer();
-    const loaded = loadProject(&input, &mut source, &mut arena, &mut modules, &mut edges, asciiIndex);
+    const loaded = loadProject(&input, &mut source, &mut arena, &mut modules, &mut edges, standardLibrary);
     if (loaded == -4) {
         println("doomc: project source exceeds the 1 MiB bootstrap buffer");
         return 3;
@@ -22,7 +22,7 @@ function compile(inputIndex: i32, outputIndex: i32, asciiIndex: i32): i32 {
         return 2;
     }
     if (loaded < 0) {
-        println("doomc: could not resolve imports; pass --std-ascii FILE when needed");
+        println("doomc: could not resolve imports; pass --std-dir DIR for standard modules");
         return 3;
     }
     const artifact = newBuffer();
@@ -72,8 +72,8 @@ function named(index: i32, length: i32, prefix: i64, suffix: i64): bool {
 
 function usage(): void {
     println("DOOM self-hosted compiler");
-    println("  doomc check INPUT [--std-ascii FILE]");
-    println("  doomc emit [--kind bytecode] INPUT -o OUTPUT [--std-ascii FILE]");
+    println("  doomc check INPUT [--std-dir DIR]");
+    println("  doomc emit [--kind bytecode] INPUT -o OUTPUT [--std-dir DIR]");
     println("  doomc --help");
     println("  doomc --version");
 }
@@ -84,10 +84,17 @@ function badArguments(): i32 {
     return 1;
 }
 
-function asciiOption(next: i32, count: i32): i32 {
-    if (count == next) { return -1; }
-    if (count == next + 2 && named(next, 11, 25534642715848947, 1635561)) { return next + 1; }
-    return -2;
+function stdOption(next: i32, count: i32): StdLocation {
+    if (count == next) { return StdLocation { argument: -1, directory: false }; }
+    if (count == next + 2) {
+        if (named(next, 9, 25534642715849321, 114)) { // --std-dir
+            return StdLocation { argument: next + 1, directory: true };
+        }
+        if (named(next, 11, 25534642715848947, 1635561)) { // --std-ascii
+            return StdLocation { argument: next + 1, directory: false };
+        }
+    }
+    return StdLocation { argument: -2, directory: false };
 }
 
 function helpFlag(index: i32): bool {
@@ -112,9 +119,9 @@ function main(): i32 {
     }
     if (checking) {
         if (count < 2) { return badArguments(); }
-        const ascii = asciiOption(2, count);
-        if (ascii < -1) { return badArguments(); }
-        return compile(1, -1, ascii);
+        const stdLocation = stdOption(2, count);
+        if (stdLocation.argument < -1) { return badArguments(); }
+        return compile(1, -1, stdLocation);
     }
     if (emitting) {
         if (count < 4) { return badArguments(); }
@@ -124,13 +131,13 @@ function main(): i32 {
             input = 3;
         }
         if (!(named(input + 1, 2, 5871, 0) || named(input + 1, 8, 25534505579985652, 0))) { return badArguments(); }
-        const ascii = asciiOption(input + 3, count);
-        if (ascii < -1) { return badArguments(); }
-        return compile(input, input + 2, ascii);
+        const stdLocation = stdOption(input + 3, count);
+        if (stdLocation.argument < -1) { return badArguments(); }
+        return compile(input, input + 2, stdLocation);
     }
 
     // Keep the positional invocation used by earlier bootstrap generations.
-    if (count == 2) { return compile(0, 1, -1); }
-    if (count == 3) { return compile(0, 1, 2); }
+    if (count == 2) { return compile(0, 1, StdLocation { argument: -1, directory: false }); }
+    if (count == 3) { return compile(0, 1, StdLocation { argument: 2, directory: false }); }
     return badArguments();
 }

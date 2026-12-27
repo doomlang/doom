@@ -64,11 +64,19 @@ function relativePath(parent: &ByteBuffer, source: &ByteBuffer, start: i32,
     return true;
 }
 
-function siblingStdPath(ascii: &ByteBuffer, source: &ByteBuffer, start: i32,
-                        end: i32, path: &mut ByteBuffer): void {
-    let directory = byteLength(ascii);
-    while (directory > 0 && byteAt(ascii, directory - 1) != 47) { directory = directory - 1; }
-    appendRange(&ascii, 0, directory, &mut path);
+export struct StdLocation {
+    argument: i32;
+    directory: bool;
+}
+
+function standardPath(location: &ByteBuffer, directory: bool, source: &ByteBuffer,
+                      start: i32, end: i32, path: &mut ByteBuffer): void {
+    let length = byteLength(location);
+    if (!directory) {
+        while (length > 0 && byteAt(location, length - 1) != 47) { length = length - 1; }
+    }
+    appendRange(&location, 0, length, &mut path);
+    if (directory && byteAt(location, length - 1) != 47) { pushByte(path, 47); }
     appendRange(&source, start + 4, end, &mut path);
     pushByte(path, 46); // .dm
     pushByte(path, 100);
@@ -76,7 +84,7 @@ function siblingStdPath(ascii: &ByteBuffer, source: &ByteBuffer, start: i32,
 }
 
 function visit(path: &ByteBuffer, paths: &mut ByteBuffer, sources: &mut ByteBuffer, arena: &mut ByteBuffer,
-               modules: &mut ByteBuffer, edges: &mut ByteBuffer, asciiIndex: i32, depth: i32): i32 {
+               modules: &mut ByteBuffer, edges: &mut ByteBuffer, standardLibrary: StdLocation, depth: i32): i32 {
     const canonical = canonicalPath(path);
     let id = 0;
     const existing = moduleCount(&modules);
@@ -140,22 +148,23 @@ function visit(path: &ByteBuffer, paths: &mut ByteBuffer, sources: &mut ByteBuff
         const pathEnd = literal.end - sourceStart - 1;
         const standard = standardModule(&input, pathStart, pathEnd);
         let target = -3;
-        if (standard == 3) {
-            if (asciiIndex < 0) { return -3; }
-            const ascii = argBytes(asciiIndex);
-            target = visit(&ascii, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, asciiIndex, depth + 1);
-        } else if (standard >= 6) {
-            if (asciiIndex < 0) { return -3; }
-            const ascii = argBytes(asciiIndex);
-            const childPath = newBuffer();
-            siblingStdPath(&ascii, &input, pathStart, pathEnd, &mut childPath);
-            target = visit(&childPath, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, asciiIndex, depth + 1);
+        if (standard == 3 || standard >= 6) {
+            if (standardLibrary.argument < 0) { return -3; }
+            const location = argBytes(standardLibrary.argument);
+            if (byteLength(location) == 0) { return -3; }
+            if (standard == 3 && !standardLibrary.directory) {
+                target = visit(&location, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, standardLibrary, depth + 1);
+            } else {
+                const childPath = newBuffer();
+                standardPath(&location, standardLibrary.directory, &input, pathStart, pathEnd, &mut childPath);
+                target = visit(&childPath, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, standardLibrary, depth + 1);
+            }
         } else if (standard > 0) {
             target = 256 + standard;
         } else {
             const childPath = newBuffer();
             if (!relativePath(&canonical, &input, pathStart, pathEnd, &mut childPath)) { return -3; }
-            target = visit(&childPath, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, asciiIndex, depth + 1);
+            target = visit(&childPath, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, standardLibrary, depth + 1);
         }
         if (target < 0) { return target; }
         pushI32LE(edges, id);
@@ -167,7 +176,7 @@ function visit(path: &ByteBuffer, paths: &mut ByteBuffer, sources: &mut ByteBuff
 }
 
 export function loadProject(input: &ByteBuffer, sources: &mut ByteBuffer, arena: &mut ByteBuffer,
-                            modules: &mut ByteBuffer, edges: &mut ByteBuffer, asciiIndex: i32): i32 {
+                            modules: &mut ByteBuffer, edges: &mut ByteBuffer, standardLibrary: StdLocation): i32 {
     const paths = newBuffer();
-    return visit(&input, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, asciiIndex, 0);
+    return visit(&input, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, standardLibrary, 0);
 }

@@ -18,8 +18,8 @@ fn standard_files_and_paths_work_through_both_compilers() {
         .arg(&source)
         .arg("-o")
         .arg(&built)
-        .arg("--std-ascii")
-        .arg(root.join("std/ascii.dm"))
+        .arg("--std-dir")
+        .arg(root.join("std"))
         .output()
         .unwrap();
     assert!(emitted.status.success(), "{emitted:?}");
