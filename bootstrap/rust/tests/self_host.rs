@@ -173,6 +173,12 @@ fn successive_doom_compiler_generations_are_reproducible() {
             &[][..],
             &b""[..],
         ),
+        (
+            "bootstrap/rust/tests/fixtures/std_utf8.dm",
+            42,
+            &["--", "Aé€😀"][..],
+            &b""[..],
+        ),
         ("examples/slices.dm", 42, &[][..], &b""[..]),
         (
             "bootstrap/rust/tests/fixtures/loop_control.dm",

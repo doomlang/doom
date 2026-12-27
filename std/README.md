@@ -14,6 +14,7 @@ backends. Import either kind using its `std/...` name.
 | `std/files` | Bounded reads and exclusive creation of new files | [DOOM source](files.dm) |
 | `std/i32vec` | Push, pop, index, update, and swap signed integers in a growable buffer | [DOOM source](i32vec.dm) |
 | `std/hex` | Encode and decode binary buffers as ASCII hex | [DOOM source](hex.dm) |
+| `std/utf8` | Validate UTF-8 and decode or append Unicode scalar values | [DOOM source](utf8.dm) |
 | `std/bytes` | Program arguments and owned, growable byte buffers | Compiler intrinsics with [native buffer support](../runtime/bytes.c) |
 | `std/fs` | `openRead`, `openWrite`, `readByte`, `writeByte`, `canonicalPath`, `tryReadFile`, `tryWriteFile` | Compiler intrinsics for owned file handles and paths |
 | `std/io` | `println`, `printBytes` | Standard output intrinsics |
@@ -50,6 +51,9 @@ supported bytecode versions.
   See the [status codes and I/O contract](../docs/adr/0018-recoverable-file-operations.md).
 - Hex encoding emits lowercase digits. Decoding accepts either case and
   preserves the destination buffer on malformed input.
+- Use `nextScalar` to walk UTF-8 by byte offset. Stop at the buffer length.
+  A malformed sequence returns `valid: false` and leaves the offset unchanged.
+  `appendScalar` accepts Unicode scalar values and preserves the buffer on failure.
 - Start an integer vector with an empty `ByteBuffer`. Initialize and mutate
   it through `std/i32vec`, which stores signed `i32` values in little-endian
   order and checks indices and element alignment.
