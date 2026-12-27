@@ -34,4 +34,45 @@ fn standard_files_and_paths_work_through_both_compilers() {
         assert_eq!(result.status.code(), Some(42), "{result:?}");
         assert_eq!(std::fs::read(work.join(name)).unwrap(), b"DOOM");
     }
+
+    if cfg!(all(
+        feature = "native",
+        any(
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(target_os = "linux", target_arch = "x86_64")
+        )
+    )) {
+        for backend in ["cranelift", "llvm"] {
+            let executable = work.join(backend);
+            let result = Command::new(doom)
+                .arg("build")
+                .arg(&built)
+                .args(["--backend", backend, "--release", "-o"])
+                .arg(&executable)
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{result:?}");
+            let output = format!("{backend}.txt");
+            let run = Command::new(executable)
+                .current_dir(work)
+                .args(["DOOM", "input/data.txt", &output])
+                .output()
+                .unwrap();
+            assert_eq!(run.status.code(), Some(42), "{run:?}");
+            assert_eq!(std::fs::read(work.join(output)).unwrap(), b"DOOM");
+        }
+
+        let malformed = work.join("malformed.dvm");
+        let rejected_output = work.join("rejected");
+        std::fs::write(&malformed, b"not bytecode").unwrap();
+        let rejected = Command::new(doom)
+            .arg("build")
+            .arg(malformed)
+            .arg("-o")
+            .arg(&rejected_output)
+            .output()
+            .unwrap();
+        assert!(!rejected.status.success(), "{rejected:?}");
+        assert!(!rejected_output.exists());
+    }
 }

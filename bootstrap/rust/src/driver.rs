@@ -46,7 +46,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "build",
-        "FILE.dm [-o OUTPUT] [--object] [--release] [--backend cranelift|llvm] [--lto] [--compiler-device auto|cpu|gpu] [--link FILE]...",
+        "FILE.dm|FILE.dvm [-o OUTPUT] [--object] [--release] [--backend cranelift|llvm] [--lto] [--compiler-device auto|cpu|gpu] [--link FILE]...",
         "Build a native executable or object",
     ),
     (
@@ -417,14 +417,21 @@ fn build(
         return Err("error: --link requires an executable build".into());
     }
     let output = output.unwrap_or_else(|| path.with_extension(if object { "o" } else { "" }));
-    let mut sources = Sources::default();
-    let device = crate::lexer::Device::new(device_mode.unwrap_or("auto"))?;
-    let checked = match graph {
-        Some(graph) => project::check_package(&mut sources, graph, device),
-        None => project::check_on(&mut sources, path, device),
-    }
-    .map_err(|error| error.render(&sources))?;
-    let mut program = ir::lower(&checked);
+    let mut program = if graph.is_none() && path.extension().is_some_and(|ext| ext == "dvm") {
+        if device_mode.is_some() {
+            return Err("error: --compiler-device applies only to source builds".into());
+        }
+        load_bytecode(path)?
+    } else {
+        let mut sources = Sources::default();
+        let device = crate::lexer::Device::new(device_mode.unwrap_or("auto"))?;
+        let checked = match graph {
+            Some(graph) => project::check_package(&mut sources, graph, device),
+            None => project::check_on(&mut sources, path, device),
+        }
+        .map_err(|error| error.render(&sources))?;
+        ir::lower(&checked)
+    };
     if optimized {
         crate::ssa::optimize(&mut program)?;
     }
@@ -489,20 +496,24 @@ fn run_path(path: &Path, options: &[OsString]) -> Result<i32, String> {
         _ => return Err("error: expected --fuel COUNT or -- before program arguments".into()),
     };
     if path.extension().is_some_and(|ext| ext == "dvm") {
-        let mut bytes = Vec::new();
-        File::open(path)
-            .and_then(|file| {
-                file.take(bytecode::MAX_BYTES as u64 + 1)
-                    .read_to_end(&mut bytes)
-            })
-            .map_err(|error| path_error(path, error))?;
-        let program = bytecode::decode(&bytes).map_err(|error| path_error(path, error))?;
+        let program = load_bytecode(path)?;
         run(&program, path, None, args, fuel)
     } else {
         let mut sources = Sources::default();
         let program = ir::lower(&check(&mut sources, path)?);
         run(&program, path, Some(&sources), args, fuel)
     }
+}
+
+fn load_bytecode(path: &Path) -> Result<Program, String> {
+    let mut bytes = Vec::new();
+    File::open(path)
+        .and_then(|file| {
+            file.take(bytecode::MAX_BYTES as u64 + 1)
+                .read_to_end(&mut bytes)
+        })
+        .map_err(|error| path_error(path, error))?;
+    bytecode::decode(&bytes).map_err(|error| path_error(path, error))
 }
 
 fn run(
