@@ -36,7 +36,14 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<i32> {
     let mut workspace = Workspace::default();
     let mut initialized = false;
     let mut shutdown = false;
-    while let Some(message) = read_message(&mut input)? {
+    while let Some(frame) = read_frame(&mut input)? {
+        let Ok(message) = serde_json::from_slice::<Value>(&frame) else {
+            send(
+                &mut output,
+                &json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"parse error"}}),
+            )?;
+            continue;
+        };
         let method = message["method"].as_str().unwrap_or("");
         let params = &message["params"];
         if let Some(id) = message.get("id").filter(|_| !method.is_empty()) {
@@ -225,15 +232,31 @@ fn position(text: &str, offset: usize) -> Value {
     while !text.is_char_boundary(offset) {
         offset -= 1;
     }
-    let prefix = &text[..offset];
-    let line = prefix.bytes().filter(|&byte| byte == b'\n').count();
-    let character = prefix
-        .rsplit('\n')
-        .next()
-        .unwrap()
-        .trim_end_matches('\r')
-        .encode_utf16()
-        .count();
+    let bytes = text.as_bytes();
+    let mut line = 0;
+    let mut line_start = 0;
+    let mut index = 0;
+    while index < offset {
+        match bytes[index] {
+            b'\r' if bytes.get(index + 1) == Some(&b'\n') => {
+                if index + 1 == offset {
+                    // The position between CR and LF is the prior line end.
+                    offset = index;
+                    break;
+                }
+                index += 2;
+                line += 1;
+                line_start = index;
+            }
+            b'\r' | b'\n' => {
+                index += 1;
+                line += 1;
+                line_start = index;
+            }
+            _ => index += 1,
+        }
+    }
+    let character = text[line_start..offset].encode_utf16().count();
     json!({"line": line, "character": character})
 }
 
@@ -253,7 +276,7 @@ fn publish(
     )
 }
 
-fn read_message(input: &mut impl BufRead) -> io::Result<Option<Value>> {
+fn read_frame(input: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
     let mut headers = input.take(MAX_HEADERS);
     let mut length = None;
     loop {
@@ -288,9 +311,7 @@ fn read_message(input: &mut impl BufRead) -> io::Result<Option<Value>> {
     }
     let mut bytes = vec![0; length.ok_or_else(invalid_frame)?];
     input.read_exact(&mut bytes)?;
-    serde_json::from_slice(&bytes)
-        .map(Some)
-        .map_err(io::Error::other)
+    Ok(Some(bytes))
 }
 
 fn invalid_frame() -> io::Error {
@@ -302,4 +323,32 @@ fn send(out: &mut impl Write, message: &Value) -> io::Result<()> {
     write!(out, "Content-Length: {}\r\n\r\n", bytes.len())?;
     out.write_all(&bytes)?;
     out.flush()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn translates_utf16_offsets_across_line_endings() {
+        let text = "😀\r\nδ\rZ\n";
+        assert_eq!(position(text, 4), json!({"line":0,"character":2}));
+        assert_eq!(position(text, 5), json!({"line":0,"character":2}));
+        assert_eq!(position(text, 6), json!({"line":1,"character":0}));
+        assert_eq!(position(text, 9), json!({"line":2,"character":0}));
+        assert_eq!(position(text, text.len()), json!({"line":3,"character":0}));
+    }
+
+    #[test]
+    fn rejects_oversized_and_duplicate_content_lengths() {
+        for input in [
+            "Content-Length: 4194305\r\n\r\n",
+            "Content-Length: 0\r\nContent-Length: 0\r\n\r\n",
+        ] {
+            assert_eq!(
+                read_frame(&mut input.as_bytes()).unwrap_err().kind(),
+                io::ErrorKind::InvalidData
+            );
+        }
+    }
 }
