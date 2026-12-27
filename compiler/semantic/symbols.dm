@@ -1,6 +1,7 @@
 import { byteAt, byteLength, pushByte, pushI32LE, setI32LE, newBuffer } from "std/bytes";
 import { readNode, readWord, previous } from "../frontend/arena.dm";
 import { Token, nextToken } from "../frontend/tokens.dm";
+import { reservedCName } from "./c_abi.dm";
 import { intrinsic } from "./intrinsics.dm";
 import { moduleAt, moduleCount } from "../frontend/modules.dm";
 import { knownType, exportsType, ownerType, borrowType, byteBufferName } from "./types.dm";
@@ -18,6 +19,8 @@ export struct FunctionSymbol {
     typeLength: i32;
     replacement: i32;
     bytecode: i32;
+    abi: i32;
+    unsafeBody: bool;
 }
 
 export function reverseChildren(arena: &ByteBuffer, root: i32, output: &mut ByteBuffer): void {
@@ -41,7 +44,7 @@ export function equalName(source: &ByteBuffer, token: Token, start: i32, length:
 }
 
 export function functionAt(symbols: &ByteBuffer, index: i32): FunctionSymbol {
-    const offset = 8 + index * 48;
+    const offset = 12 + index * 56;
     return FunctionSymbol {
         node: readWord(&symbols, offset), name: readWord(&symbols, offset + 4),
         length: readWord(&symbols, offset + 8), parameters: readWord(&symbols, offset + 12),
@@ -49,11 +52,12 @@ export function functionAt(symbols: &ByteBuffer, index: i32): FunctionSymbol {
         module: readWord(&symbols, offset + 24), exported: readWord(&symbols, offset + 28) != 0,
         typeName: readWord(&symbols, offset + 32), typeLength: readWord(&symbols, offset + 36),
         replacement: readWord(&symbols, offset + 40), bytecode: readWord(&symbols, offset + 44),
+        abi: readWord(&symbols, offset + 48), unsafeBody: readWord(&symbols, offset + 52) != 0,
     };
 }
 
 export function functionCount(symbols: &ByteBuffer): i32 {
-    return (byteLength(symbols) - 8) / 48;
+    return (byteLength(symbols) - 12) / 56;
 }
 
 export function isTemplate(symbol: FunctionSymbol): bool {
@@ -77,6 +81,8 @@ function appendFunction(symbols: &mut ByteBuffer, symbol: FunctionSymbol): void 
     pushI32LE(symbols, symbol.typeLength);
     pushI32LE(symbols, symbol.replacement);
     pushI32LE(symbols, symbol.bytecode);
+    pushI32LE(symbols, symbol.abi);
+    if (symbol.unsafeBody) { pushI32LE(symbols, 1); } else { pushI32LE(symbols, 0); }
 }
 
 export function typeInFunction(source: &ByteBuffer, layouts: &ByteBuffer, module: i32,
@@ -109,7 +115,7 @@ export function specialize(symbols: &mut ByteBuffer, signatures: &mut ByteBuffer
         if (instance.node == template.node && instance.replacement == type) { return index; }
         index = index + 1;
     }
-    if (instances >= 1024 || byteLength(symbols) > 1048576 - 48 ||
+    if (instances >= 1024 || byteLength(symbols) > 1048576 - 56 ||
         byteLength(signatures) + template.parameters * 4 > 1048576) { return -1; }
     const parameterStart = byteLength(signatures);
     let parameter = 0;
@@ -123,7 +129,7 @@ export function specialize(symbols: &mut ByteBuffer, signatures: &mut ByteBuffer
         node: template.node, name: template.name, length: template.length, parameters: template.parameters,
         result: substitutedType(template.result, type), parameterStart: parameterStart, module: template.module,
         exported: false, typeName: template.typeName, typeLength: template.typeLength, replacement: type,
-        bytecode: code,
+        bytecode: code, abi: 0, unsafeBody: template.unsafeBody,
     });
     setI32LE(symbols, 0, code + 1);
     setI32LE(symbols, 4, instances + 1);
@@ -134,17 +140,121 @@ function resolveFunction(source: &ByteBuffer, symbols: &ByteBuffer, module: i32,
     let index = 0;
     const count = functionCount(&symbols);
     while (index < count) {
-        const symbol = functionAt(&symbols, index);
-        if (symbol.module == module && equalName(&source, name, symbol.name, symbol.length)) { return index; }
+        const offset = 12 + index * 56;
+        if (readWord(&symbols, offset + 24) == module &&
+            equalName(&source, name, readWord(&symbols, offset + 4), readWord(&symbols, offset + 8))) { return index; }
         index = index + 1;
     }
     return -1;
 }
 
+function mainName(source: &ByteBuffer, name: Token): bool {
+    return name.end - name.start == 4 && byteAt(source, name.start) == 109
+        && byteAt(source, name.start + 1) == 97 && byteAt(source, name.start + 2) == 105
+        && byteAt(source, name.start + 3) == 110;
+}
+
+function compatibleC(source: &ByteBuffer, symbols: &ByteBuffer, signature: &ByteBuffer,
+                     name: Token, definition: FunctionSymbol): bool {
+    let index = 0;
+    while (index < functionCount(&symbols)) {
+        const prior = functionAt(&symbols, index);
+        if (prior.abi != 0 && equalName(&source, name, prior.name, prior.length)) {
+            if ((prior.abi == 2 && definition.abi == 2)
+                || prior.parameters != definition.parameters || prior.result != definition.result) { return false; }
+            let p = 0;
+            while (p < prior.parameters) {
+                if (readWord(&signature, prior.parameterStart + p * 4) !=
+                    readWord(&signature, definition.parameterStart + p * 4)) { return false; }
+                p = p + 1;
+            }
+        }
+        index = index + 1;
+    }
+    return true;
+}
+
+function collectFunction(source: &ByteBuffer, arena: &ByteBuffer, layouts: &ByteBuffer,
+                         symbols: &mut ByteBuffer, signature: &mut ByteBuffer,
+                         module: i32, index: i32, foreign: bool): bool {
+    const info = readNode(&arena, index);
+    if (info.kind != 201) { return false; }
+    let start = nextToken(&source, info.start);
+    const exported = start.kind == 212;
+    if (exported) { start = nextToken(&source, start.end); }
+    let abi = 0;
+    if (foreign) { abi = 1; }
+    if (start.kind == 213) {
+        abi = 2;
+        start = nextToken(&source, nextToken(&source, start.end).end);
+    }
+    const unsafeBody = foreign || start.kind == 214;
+    if (start.kind == 214) { start = nextToken(&source, start.end); }
+    if (start.kind != 201) { return false; }
+    const name = nextToken(&source, start.end);
+    if (resolveFunction(&source, &symbols, module, name) >= 0) { return false; }
+    if (abi != 0 && reservedCName(&source, name)) { return false; }
+
+    let resultIndex = index - 1;
+    if (!foreign) { resultIndex = previous(&arena, resultIndex); }
+    let parameters = info.children - 2;
+    if (foreign) { parameters = parameters + 1; }
+    const afterName = nextToken(&source, name.end);
+    let typeName = 0;
+    let typeLength = 0;
+    if (afterName.kind == 60) {
+        if (abi != 0) { return false; }
+        const parameter = nextToken(&source, afterName.end);
+        typeName = parameter.start;
+        typeLength = parameter.end - parameter.start;
+        if (knownType(&source, &layouts, module, parameter.start, parameter.end) >= 0 ||
+            byteBufferName(&source, parameter.start, parameter.end)) { return false; }
+        parameters = parameters - 1;
+    }
+    const type = readNode(&arena, resultIndex);
+    const result = typeInFunction(&source, &layouts, module, typeName, typeLength, 3000000, type.start, type.end);
+    if (result < 0 || ownerType(result) || borrowType(result)) { return false; }
+    if (abi != 0 && result != 0 && result != 2 && result != 3) { return false; }
+    const reversed = newBuffer();
+    let param = previous(&arena, resultIndex);
+    let p = 0;
+    while (p < parameters) {
+        const type = readNode(&arena, param - 1);
+        const tag = typeInFunction(&source, &layouts, module, typeName, typeLength, 3000000, type.start, type.end);
+        if (tag <= 0 || ownerType(tag) || (typeLength > 0 && borrowType(tag))) { return false; }
+        if (abi != 0 && tag != 2 && tag != 3) { return false; }
+        pushI32LE(reversed, tag);
+        param = previous(&arena, param);
+        p = p + 1;
+    }
+    const parameterStart = byteLength(signature);
+    while (p > 0) {
+        p = p - 1;
+        pushI32LE(signature, readWord(&reversed, p * 4));
+    }
+    const code = codeCount(&symbols);
+    if (mainName(&source, name)) {
+        if (abi == 1 || (abi == 2 && module != 0)) { return false; }
+        if (module == 0) {
+            if (parameters != 0 || result != 2 || typeLength > 0) { return false; }
+            setI32LE(symbols, 8, code + 1);
+        }
+    }
+    const definition = FunctionSymbol {
+        node: index, name: name.start, length: name.end - name.start, parameters: parameters,
+        result: result, parameterStart: parameterStart, module: module, exported: exported,
+        typeName: typeName, typeLength: typeLength, replacement: 0, bytecode: code, abi: abi, unsafeBody: unsafeBody,
+    };
+    if (abi != 0 && !compatibleC(&source, &symbols, &signature, name, definition)) { return false; }
+    appendFunction(&mut symbols, definition);
+    if (typeLength == 0) { setI32LE(symbols, 0, code + 1); }
+    return true;
+}
+
 export function collectFunctions(source: &ByteBuffer, arena: &ByteBuffer, modules: &ByteBuffer, layouts: &ByteBuffer, symbols: &mut ByteBuffer, signature: &mut ByteBuffer): i32 {
-    pushI32LE(symbols, 0); // Executable definitions.
+    pushI32LE(symbols, 0); // Executable definitions and C imports.
     pushI32LE(symbols, 0); // Instances appended after all declarations.
-    let entry = -1;
+    pushI32LE(symbols, 0); // Entry index plus one, or zero for a library.
     let module = 0;
     while (module < moduleCount(&modules)) {
         const root = moduleAt(&modules, module).root;
@@ -155,63 +265,22 @@ export function collectFunctions(source: &ByteBuffer, arena: &ByteBuffer, module
             remaining = remaining - 1;
             const index = readWord(&declarations, remaining * 4);
             const info = readNode(&arena, index);
-            if (info.kind != 211 && info.kind != 216) {
-                if (info.kind != 201 || info.children < 2) { return -2; }
-                let start = nextToken(&source, info.start);
-                const exported = start.kind == 212;
-                if (exported) { start = nextToken(&source, start.end); }
-                if (start.kind != 201) { return -2; }
-                const name = nextToken(&source, start.end);
-                if (resolveFunction(&source, &symbols, module, name) >= 0) { return -2; }
-                const afterName = nextToken(&source, name.end);
-                let typeName = 0;
-                let typeLength = 0;
-                let parameters = info.children - 2;
-                if (afterName.kind == 60) {
-                    const parameter = nextToken(&source, afterName.end);
-                    typeName = parameter.start;
-                    typeLength = parameter.end - parameter.start;
-                    if (knownType(&source, &layouts, module, parameter.start, parameter.end) >= 0 ||
-                        byteBufferName(&source, parameter.start, parameter.end)) { return -2; }
-                    parameters = parameters - 1;
+            if (info.kind == 213) {
+                const members = newBuffer();
+                reverseChildren(&arena, index, &mut members);
+                let member = info.children;
+                while (member > 0) {
+                    member = member - 1;
+                    if (!collectFunction(&source, &arena, &layouts, &mut symbols, &mut signature,
+                        module, readWord(&members, member * 4), true)) { return -2; }
                 }
-                const type = readNode(&arena, previous(&arena, index - 1));
-                const result = typeInFunction(&source, &layouts, module, typeName, typeLength, 3000000, type.start, type.end);
-                if (result < 0 || ownerType(result) || borrowType(result)) { return -2; }
-                const reversed = newBuffer();
-                let param = previous(&arena, previous(&arena, index - 1));
-                let p = 0;
-                while (p < parameters) {
-                    const type = readNode(&arena, param - 1);
-                    const tag = typeInFunction(&source, &layouts, module, typeName, typeLength, 3000000, type.start, type.end);
-                    if (tag <= 0 || ownerType(tag) || (typeLength > 0 && borrowType(tag))) { return -2; }
-                    pushI32LE(reversed, tag);
-                    param = previous(&arena, param);
-                    p = p + 1;
-                }
-                const parameterStart = byteLength(signature);
-                while (p > 0) {
-                    p = p - 1;
-                    pushI32LE(signature, readWord(&reversed, p * 4));
-                }
-                if (module == 0 && name.end - name.start == 4 && byteAt(source, name.start) == 109
-                    && byteAt(source, name.start + 1) == 97 && byteAt(source, name.start + 2) == 105
-                    && byteAt(source, name.start + 3) == 110) {
-                    if (parameters != 0 || result != 2 || typeLength > 0) { return -2; }
-                    entry = codeCount(&symbols);
-                }
-                const code = codeCount(&symbols);
-                appendFunction(&mut symbols, FunctionSymbol {
-                    node: index, name: name.start, length: name.end - name.start, parameters: parameters,
-                    result: result, parameterStart: parameterStart, module: module, exported: exported,
-                    typeName: typeName, typeLength: typeLength, replacement: 0, bytecode: code,
-                });
-                if (typeLength == 0) { setI32LE(symbols, 0, code + 1); }
+            } else if (info.kind != 211 && info.kind != 216) {
+                if (!collectFunction(&source, &arena, &layouts, &mut symbols, &mut signature, module, index, false)) { return -2; }
             }
         }
         module = module + 1;
     }
-    return entry;
+    return readWord(&symbols, 8) - 1;
 }
 
 export function resolveImports(source: &ByteBuffer, arena: &ByteBuffer, functions: &ByteBuffer,

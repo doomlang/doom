@@ -164,6 +164,18 @@ fn links_c_imports_and_exports_with_host_c_compiler() {
         .output()
         .unwrap();
     assert!(emitted.status.success(), "{emitted:?}");
+    let compiler = root.join("../../compiler/emit.dm");
+    let self_hosted = directory.path().join("self-hosted.dli");
+    let emitted = Command::new(env!("CARGO_BIN_EXE_doom"))
+        .arg("run")
+        .arg(&compiler)
+        .args(["--", "emit", "--kind", "link-ir"])
+        .arg(&doom)
+        .arg("-o")
+        .arg(&self_hosted)
+        .output()
+        .unwrap();
+    assert!(emitted.status.success(), "{emitted:?}");
     let rejected = Command::new(env!("CARGO_BIN_EXE_doom"))
         .arg("run")
         .arg(&link_ir)
@@ -219,6 +231,8 @@ fn links_c_imports_and_exports_with_host_c_compiler() {
         (&doom, "llvm"),
         (&link_ir, "cranelift"),
         (&link_ir, "llvm"),
+        (&self_hosted, "cranelift"),
+        (&self_hosted, "llvm"),
     ] {
         build(
             input,

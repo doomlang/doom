@@ -6,7 +6,7 @@ import { analyzeConstant } from "./semantic/constant.dm";
 import { encodeLocals } from "./backend/locals.dm";
 import { encodeConstant } from "./backend/constant_bytecode.dm";
 
-function compile(inputIndex: i32, outputIndex: i32, standardLibrary: StdLocation): i32 {
+function compile(inputIndex: i32, outputIndex: i32, standardLibrary: StdLocation, native: bool): i32 {
     const input = argBytes(inputIndex);
     const source = newBuffer();
     const arena = newBuffer();
@@ -26,7 +26,7 @@ function compile(inputIndex: i32, outputIndex: i32, standardLibrary: StdLocation
     }
     const artifact = newBuffer();
     let constant = false;
-    if (moduleCount(&modules) == 1) {
+    if (!native && moduleCount(&modules) == 1) {
         const program = analyzeConstant(&source, &arena);
         if (program.valid) {
             encodeConstant(program, &mut artifact);
@@ -34,11 +34,12 @@ function compile(inputIndex: i32, outputIndex: i32, standardLibrary: StdLocation
         }
     }
     if (!constant) {
-        const encoding = encodeLocals(&source, &arena, &modules, &edges, &mut artifact);
+        const encoding = encodeLocals(&source, &arena, &modules, &edges, &mut artifact, native);
         if (!encoding.valid) {
             if (encoding.module >= 0) {
                 printModuleLocation(&paths, &modules, encoding.module, encoding.offset);
-                println(": error: type checking or bytecode lowering failed in this function");
+                if (encoding.requiresNative) { println(": error: C import requires emit --kind link-ir"); }
+                else { println(": error: type checking or bytecode lowering failed in this function"); }
             } else {
                 println("doomc: type checking or bytecode lowering failed during declaration or import resolution");
             }
@@ -80,7 +81,7 @@ function named(index: i32, length: i32, prefix: i64, suffix: i64): bool {
 function usage(): void {
     println("DOOM self-hosted compiler");
     println("  doomc check INPUT [--std-dir DIR]");
-    println("  doomc emit [--kind bytecode] INPUT -o OUTPUT [--std-dir DIR]");
+    println("  doomc emit [--kind bytecode|link-ir] INPUT -o OUTPUT [--std-dir DIR]");
     println("  doomc --help");
     println("  doomc --version");
 }
@@ -128,23 +129,26 @@ function main(): i32 {
         if (count < 2) { return badArguments(); }
         const stdLocation = stdOption(2, count);
         if (stdLocation.argument < -1) { return badArguments(); }
-        return compile(1, -1, stdLocation);
+        return compile(1, -1, stdLocation, true);
     }
     if (emitting) {
         if (count < 4) { return badArguments(); }
         let input = 1;
+        let native = false;
         if (named(1, 6, 1558493951844, 0)) {
-            if (count < 6 || !named(2, 8, 55705272114213477, 0)) { return badArguments(); }
+            if (count < 6) { return badArguments(); }
+            native = named(2, 7, 478626548774130, 0); // link-ir
+            if (!native && !named(2, 8, 55705272114213477, 0)) { return badArguments(); }
             input = 3;
         }
         if (!(named(input + 1, 2, 5871, 0) || named(input + 1, 8, 25534505579985652, 0))) { return badArguments(); }
         const stdLocation = stdOption(input + 3, count);
         if (stdLocation.argument < -1) { return badArguments(); }
-        return compile(input, input + 2, stdLocation);
+        return compile(input, input + 2, stdLocation, native);
     }
 
     // Keep the positional invocation used by earlier bootstrap generations.
-    if (count == 2) { return compile(0, 1, StdLocation { argument: -1, directory: false }); }
-    if (count == 3) { return compile(0, 1, StdLocation { argument: 2, directory: false }); }
+    if (count == 2) { return compile(0, 1, StdLocation { argument: -1, directory: false }, false); }
+    if (count == 3) { return compile(0, 1, StdLocation { argument: 2, directory: false }, false); }
     return badArguments();
 }

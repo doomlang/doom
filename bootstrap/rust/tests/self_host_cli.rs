@@ -193,3 +193,50 @@ fn syntax_tools_report_usage_before_reading_positional_arguments() {
         assert!(String::from_utf8_lossy(&run.stdout).contains(usage));
     }
 }
+
+#[test]
+fn self_hosted_checks_c_signatures_and_unsafe_calls() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let source = dir.path().join("input.dm");
+    let portable = dir.path().join("input.dvm");
+    let doom = env!("CARGO_BIN_EXE_doom");
+    let run = |options: &[&str]| {
+        let mut command = Command::new(doom);
+        command
+            .arg("run")
+            .arg(root.join("compiler/emit.dm"))
+            .arg("--")
+            .args(options);
+        command
+    };
+    for text in [
+        r#"extern "C" { function f(n: i32): i32; } function main(): i32 { return f(1); }"#,
+        r#"extern "C" { function f(n: bool): i32; }"#,
+        r#"extern "C" { function f<T>(n: T): T; }"#,
+        r#"extern "C" { function main(): i32; }"#,
+        r#"export extern "C" function uint_least64_t(): i32 { return 0; }"#,
+        r#"unsafe function f(): i32 { return 1; } function main(): i32 { return f(); }"#,
+        r#"unsafe function f<T>(n: T): T { return n; } function main(): i32 { return f<i32>(1); }"#,
+    ] {
+        std::fs::write(&source, text).unwrap();
+        let checked = run(&["check"]).arg(&source).output().unwrap();
+        assert_eq!(checked.status.code(), Some(3), "{text}: {checked:?}");
+    }
+    std::fs::write(
+        &source,
+        r#"extern "C" { function f(n: i32): i32; } unsafe function main(): i32 { return f(1); }"#,
+    )
+    .unwrap();
+    let checked = run(&["check"]).arg(&source).output().unwrap();
+    assert!(checked.status.success(), "{checked:?}");
+    let rejected = run(&["emit"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&portable)
+        .output()
+        .unwrap();
+    assert_eq!(rejected.status.code(), Some(3), "{rejected:?}");
+    assert!(String::from_utf8_lossy(&rejected.stdout).contains("requires emit --kind link-ir"));
+    assert!(!portable.exists());
+}
