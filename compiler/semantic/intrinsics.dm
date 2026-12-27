@@ -12,6 +12,8 @@ export function standardModule(source: &ByteBuffer, start: i32, end: i32): i32 {
     if (length == 6 && pack(&source, start + 4, end) == 13551) { return 4; } // io
     if (length == 8 && pack(&source, start + 4, end) == 242906852) { return 5; } // simd
     if (length == 10 && pack(&source, start + 4, end) == 3398876902130) { return 6; } // buffer
+    if (length == 7 && pack(&source, start + 4, end) == 1817325) { return 7; } // num
+    if (length == 8 && pack(&source, start + 4, end) == 244939892) { return 9; } // text
     return 0;
 }
 

@@ -117,6 +117,17 @@ fn successive_doom_compiler_generations_are_reproducible() {
             &[][..],
             &b""[..],
         ),
+        (
+            "bootstrap/rust/tests/fixtures/std_text_num.dm",
+            42,
+            &[
+                "--",
+                "-9223372036854775808",
+                "9223372036854775808",
+                "  Doom café  ",
+            ][..],
+            &b""[..],
+        ),
         ("examples/slices.dm", 42, &[][..], &b""[..]),
         (
             "bootstrap/rust/tests/fixtures/loop_control.dm",
@@ -140,7 +151,7 @@ fn successive_doom_compiler_generations_are_reproducible() {
             let compiled = Command::new(doom)
                 .arg("run")
                 .arg(compiler)
-                .arg("--")
+                .args(["--fuel", FUEL, "--"])
                 .arg(root.join(file))
                 .arg(&fixture)
                 .arg(&ascii)
