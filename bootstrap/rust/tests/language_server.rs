@@ -32,6 +32,7 @@ fn language_server_checks_unsaved_imports_and_formats_documents() {
         json!({"jsonrpc":"2.0","method":"exit"}),
     ];
     let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(b"Content-Length: 1\r\n\r\n{").unwrap();
     for message in messages {
         let bytes = serde_json::to_vec(&message).unwrap();
         write!(stdin, "Content-Length: {}\r\n\r\n", bytes.len()).unwrap();
@@ -62,9 +63,10 @@ fn language_server_checks_unsaved_imports_and_formats_documents() {
         replies.push(serde_json::from_slice(&bytes).unwrap());
     }
     assert_eq!(
-        replies[0]["result"]["capabilities"]["positionEncoding"],
+        replies[1]["result"]["capabilities"]["positionEncoding"],
         "utf-16"
     );
+    assert_eq!(replies[0]["error"]["code"], -32700);
     let notifications = |uri: &url::Url| {
         replies
             .iter()
