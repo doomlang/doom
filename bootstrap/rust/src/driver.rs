@@ -24,7 +24,7 @@ enum PackageAction<'a> {
 const COMMANDS: &[(&str, &str, &str)] = &[
     (
         "pkg",
-        "lock|check|run|publish [DIRECTORY] | emit [DIRECTORY] -o FILE.dvm | build [DIRECTORY] [BUILD OPTIONS]",
+        "lock|check|run|publish [DIRECTORY] | emit [DIRECTORY] -o FILE.dvm | plan [DIRECTORY] -o FILE.dpm | build [DIRECTORY] [BUILD OPTIONS]",
         "Resolve and use local packages",
     ),
     (
@@ -121,7 +121,7 @@ fn dispatch(tool: &str, args: &[OsString]) -> Result<i32, String> {
                 #[cfg(not(feature = "native"))]
                 return Err("error: native backend was disabled at build time".into());
             }
-            if action == "emit" {
+            if action == "emit" || action == "plan" {
                 let (directory, output) = match options {
                     [flag, output] if flag == "-o" => (Path::new("."), Path::new(output)),
                     [directory, flag, output] if flag == "-o" => {
@@ -129,6 +129,12 @@ fn dispatch(tool: &str, args: &[OsString]) -> Result<i32, String> {
                     }
                     _ => return Err(help(tool, Some("pkg"))?),
                 };
+                if action == "plan" {
+                    require_extension(output, "dpm")?;
+                    let graph = crate::package::Graph::resolve_locked(directory)?;
+                    write_artifact(output, &graph.plan()?)?;
+                    return Ok(0);
+                }
                 require_extension(output, "dvm")?;
                 return package(PackageAction::Emit(output), directory);
             }

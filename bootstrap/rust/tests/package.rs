@@ -52,6 +52,20 @@ fn locks_and_runs_transitive_packages_from_their_own_alias_tables() {
     assert!(!missing.status.success(), "{missing:?}");
     assert!(String::from_utf8_lossy(&missing.stderr).contains("doom pkg lock"));
 
+    let plan = |output: &Path| {
+        Command::new(env!("CARGO_BIN_EXE_doom"))
+            .args(["pkg", "plan"])
+            .arg(&app)
+            .arg("-o")
+            .arg(output)
+            .output()
+            .unwrap()
+    };
+    let first = directory.path().join("first.dpm");
+    let second = directory.path().join("second.dpm");
+    assert!(!plan(&first).status.success());
+    assert!(!first.exists());
+
     let lock = app.join("doom.lock");
     let result = pkg("lock", &app);
     assert!(result.status.success(), "{result:?}");
@@ -63,6 +77,13 @@ fn locks_and_runs_transitive_packages_from_their_own_alias_tables() {
     assert_eq!(fs::read_to_string(&lock).unwrap(), locked);
     assert!(pkg("check", &app).status.success());
     assert_eq!(pkg("run", &app).status.code(), Some(42));
+    let created = plan(&first);
+    assert!(created.status.success(), "{created:?}");
+    let created = plan(&second);
+    assert!(created.status.success(), "{created:?}");
+    let first_bytes = fs::read(&first).unwrap();
+    assert_eq!(&first_bytes[..12], b"DPM\0\x01\0\0\0\x03\0\0\0");
+    assert_eq!(first_bytes, fs::read(&second).unwrap());
 
     fs::write(
         base.join("main.dm"),
@@ -80,6 +101,13 @@ fn locks_and_runs_transitive_packages_from_their_own_alias_tables() {
         String::from_utf8_lossy(&stale.stderr).contains("stale or invalid lockfile"),
         "{stale:?}"
     );
+    let stale_plan = directory.path().join("stale.dpm");
+    let failed = plan(&stale_plan);
+    assert!(
+        String::from_utf8_lossy(&failed.stderr).contains("stale or invalid lockfile"),
+        "{failed:?}"
+    );
+    assert!(!stale_plan.exists());
     assert_eq!(fs::read_to_string(&lock).unwrap(), locked);
     assert!(pkg("lock", &app).status.success());
     assert_eq!(pkg("run", &app).status.code(), Some(43));

@@ -348,6 +348,46 @@ impl Graph {
         Some(&self.packages[target].entry)
     }
 
+    pub(crate) fn plan(&self) -> Result<Vec<u8>, String> {
+        let mut bytes = b"DPM\0".to_vec();
+        bytes.extend(1u32.to_le_bytes());
+        bytes.extend((self.packages.len() as u32).to_le_bytes());
+        let packages = plan_space(&mut bytes, self.packages.len() * 32)?;
+        for (index, package) in self.packages.iter().enumerate() {
+            let root = plan_path(&mut bytes, &package.root)?;
+            let entry = plan_path(&mut bytes, &package.entry)?;
+            let dependencies = &package.locked.dependencies;
+            let aliases = plan_space(&mut bytes, dependencies.len() * 12)?;
+            for (index, (alias, target)) in dependencies.iter().enumerate() {
+                let name = plan_bytes(&mut bytes, alias.as_bytes())?;
+                plan_words(&mut bytes, aliases + 12 * index, &[name.0, name.1, *target]);
+            }
+            let mut files = (0, 0);
+            if let Some(release) = &package.release_files {
+                files = (plan_space(&mut bytes, release.len() * 8)?, release.len());
+                for (index, file) in release.iter().enumerate() {
+                    let path = plan_path(&mut bytes, &package.root.join(file))?;
+                    plan_words(&mut bytes, files.0 + 8 * index, &[path.0, path.1]);
+                }
+            }
+            plan_words(
+                &mut bytes,
+                packages + 32 * index,
+                &[
+                    root.0,
+                    root.1,
+                    entry.0,
+                    entry.1,
+                    aliases,
+                    dependencies.len(),
+                    files.0,
+                    files.1,
+                ],
+            );
+        }
+        Ok(bytes)
+    }
+
     fn lock_text(&self) -> Result<String, String> {
         // Borrow the already resolved lock records in traversal order.
         #[derive(Serialize)]
@@ -441,6 +481,42 @@ fn select_version(directory: &Path, requirement: &VersionReq) -> Result<Version,
 
 fn stale(path: &Path) -> String {
     at(path, "stale or invalid lockfile; run 'doom pkg lock'")
+}
+
+fn plan_space(bytes: &mut Vec<u8>, length: usize) -> Result<usize, String> {
+    let start = bytes.len();
+    let end = start
+        .checked_add(length)
+        .filter(|&end| end <= MAX_METADATA)
+        .ok_or("package plan exceeds 1 MiB")?;
+    bytes.resize(end, 0);
+    Ok(start)
+}
+
+fn plan_bytes(bytes: &mut Vec<u8>, value: &[u8]) -> Result<(usize, usize), String> {
+    let start = plan_space(bytes, value.len())?;
+    bytes[start..].copy_from_slice(value);
+    Ok((start, value.len()))
+}
+
+fn plan_path(bytes: &mut Vec<u8>, path: &Path) -> Result<(usize, usize), String> {
+    let text = path
+        .to_str()
+        .filter(|text| text.starts_with('/') && text.len() <= 4096)
+        .ok_or_else(|| {
+            at(
+                path,
+                "plan paths must be absolute POSIX UTF-8 paths up to 4096 bytes",
+            )
+        })?;
+    plan_bytes(bytes, text.as_bytes())
+}
+
+fn plan_words(bytes: &mut [u8], start: usize, values: &[usize]) {
+    for (index, &value) in values.iter().enumerate() {
+        let offset = start + index * 4;
+        bytes[offset..offset + 4].copy_from_slice(&(value as u32).to_le_bytes());
+    }
 }
 
 fn valid_name(name: &str) -> bool {
