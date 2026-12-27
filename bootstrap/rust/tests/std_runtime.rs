@@ -76,3 +76,29 @@ fn standard_files_and_paths_work_through_both_compilers() {
         assert!(!rejected_output.exists());
     }
 }
+
+#[test]
+fn sum_file_handles_integer_bounds_and_reports_bad_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("numbers.txt");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/sum_file.dm");
+    let run = |text| {
+        std::fs::write(&input, text).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_doom"))
+            .arg("run")
+            .arg(&source)
+            .arg("--")
+            .arg(&input)
+            .output()
+            .unwrap()
+    };
+    let valid = run("  30\r\n\n-5\n17");
+    assert!(valid.status.success(), "{valid:?}");
+    assert_eq!(valid.stdout, b"42\n");
+    let overflow = run("9223372036854775807\n1\n");
+    assert_eq!(overflow.status.code(), Some(2), "{overflow:?}");
+    assert!(String::from_utf8_lossy(&overflow.stdout).contains("exceeds the i64 range"));
+    let invalid = run("42w\n");
+    assert_eq!(invalid.status.code(), Some(2), "{invalid:?}");
+    assert!(String::from_utf8_lossy(&invalid.stdout).contains("signed decimal integer"));
+}
