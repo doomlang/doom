@@ -61,6 +61,18 @@ fn self_hosted_frontend_accepts_command_line_subcommands() {
     let checked = command().arg("check").arg(&example).output().unwrap();
     assert!(checked.status.success(), "{checked:?}");
 
+    let imported = directory.join("malformed-module.dm");
+    let importing = directory.join("importing.dm");
+    std::fs::write(&imported, "@").unwrap();
+    std::fs::write(&importing, r#"import { f } from "./malformed-module";"#).unwrap();
+    let rejected = command().arg("check").arg(importing).output().unwrap();
+    assert_eq!(rejected.status.code(), Some(2), "{rejected:?}");
+    assert!(
+        String::from_utf8_lossy(&rejected.stdout)
+            .contains("malformed-module.dm:0: error: invalid syntax"),
+        "{rejected:?}"
+    );
+
     let invalid = directory.join("invalid.dm");
     std::fs::write(&invalid, "function main(): i32 { return true; }").unwrap();
     let rejected = command().arg("check").arg(invalid).output().unwrap();

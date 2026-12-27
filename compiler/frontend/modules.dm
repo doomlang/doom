@@ -1,4 +1,6 @@
 import { argBytes, byteAt, byteLength, newBuffer, pushByte, pushI32LE, setI32LE } from "std/bytes";
+import { printBytes, println } from "std/io";
+import { appendI32 } from "std/num";
 import { canonicalPath } from "std/fs";
 import { readNode, readWord } from "./arena.dm";
 import { parseModule } from "./parser.dm";
@@ -104,7 +106,16 @@ function visit(path: &ByteBuffer, paths: &mut ByteBuffer, sources: &mut ByteBuff
     // Reserve the module separator as well as its source bytes.
     if (sourceStart + byteLength(input) >= 1048576) { return -4; }
     const nodeStart = byteLength(arena) / 16;
-    if (parseModule(&input, &mut arena) < 0) { return -2; }
+    const parsed = parseModule(&input, &mut arena);
+    if (parsed < 0) {
+        const offset = newBuffer();
+        pushByte(offset, 58); // Colon before the zero-based byte offset.
+        appendI32(-parsed - 1, &mut offset);
+        printBytes(canonical);
+        printBytes(offset);
+        println(": error: invalid syntax");
+        return -2;
+    }
     const nodeEnd = byteLength(arena) / 16;
     pushI32LE(modules, byteLength(paths));
     pushI32LE(modules, byteLength(canonical));

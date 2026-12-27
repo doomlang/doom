@@ -17,10 +17,7 @@ function compile(inputIndex: i32, outputIndex: i32, standardLibrary: StdLocation
         println("doomc: project source exceeds the 1 MiB bootstrap buffer");
         return 3;
     }
-    if (loaded == -2) {
-        println("doomc: syntax error");
-        return 2;
-    }
+    if (loaded == -2) { return 2; }
     if (loaded < 0) {
         println("doomc: could not resolve imports; pass --std-dir DIR for standard modules");
         return 3;
