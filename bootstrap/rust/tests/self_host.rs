@@ -207,6 +207,8 @@ fn successive_doom_compiler_generations_are_reproducible() {
                 "1.0.0-01",
                 "18446744073709551616.0.0",
                 "1.2.3+",
+                ">= 1.2.3-rc.1, <2, 1.x",
+                "1.x.2",
             ][..],
             &b""[..],
         ),

@@ -17,7 +17,7 @@ backends. Import either kind using its `std/...` name.
 | `std/utf8` | Validate UTF-8 and decode or append Unicode scalar values | [DOOM source](utf8.dm) |
 | `std/csv` | Read and append comma-separated fields, including multiline quoted values | [DOOM source](csv.dm) |
 | `std/binary` | Checked reads and appends of unsigned 16-bit and 32-bit words in either byte order | [DOOM source](binary.dm) |
-| `std/semver` | Validate exact semantic versions in byte ranges | [DOOM source](semver.dm) |
+| `std/semver` | Validate exact semantic versions and comparator lists in byte ranges | [DOOM source](semver.dm) |
 | `std/bytes` | Program arguments and owned, growable byte buffers | Compiler intrinsics with [native buffer support](../runtime/bytes.c) |
 | `std/fs` | `openRead`, `openWrite`, `readByte`, `writeByte`, `canonicalPath`, `tryReadFile`, `tryWriteFile`, `tryCanonicalPath` | Compiler intrinsics for owned file handles and paths |
 | `std/io` | `println`, `printBytes` | Standard output intrinsics |

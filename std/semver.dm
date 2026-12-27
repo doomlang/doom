@@ -59,3 +59,60 @@ export function validVersion(bytes: &ByteBuffer, begin: i32, end: i32): bool {
     }
     return pos == end;
 }
+
+function spaces(bytes: &ByteBuffer, start: i32, end: i32): i32 {
+    let pos = start;
+    while (pos < end && byteAt(bytes, pos) == 32) { pos = pos + 1; }
+    return pos;
+}
+
+function wildcard(byte: i32): bool { return byte == 42 || byte == 88 || byte == 120; }
+
+function comparatorEnd(bytes: &ByteBuffer, start: i32, end: i32): i32 {
+    let pos = start;
+    if (pos == end) { return -1; }
+    const first = byteAt(bytes, pos);
+    if ((first >= 60 && first <= 62) || first == 94 || first == 126) {
+        pos = pos + 1;
+        if ((first == 60 || first == 62) && pos < end && byteAt(bytes, pos) == 61) { pos = pos + 1; }
+        pos = spaces(&bytes, pos, end);
+    }
+    pos = numberEnd(&bytes, pos, end);
+    let components = 1;
+    let hasWildcard = false;
+    while (components < 3 && pos >= 0 && pos + 1 < end && byteAt(bytes, pos) == 46) {
+        if (wildcard(byteAt(bytes, pos + 1))) {
+            hasWildcard = true;
+            pos = pos + 2;
+        } else {
+            if (hasWildcard) { return -1; }
+            pos = numberEnd(&bytes, pos + 1, end);
+        }
+        components = components + 1;
+    }
+    if (!hasWildcard && components == 3 && pos >= 0 && pos < end && byteAt(bytes, pos) == 45) {
+        pos = suffixEnd(&bytes, pos + 1, end, true);
+    }
+    if (!hasWildcard && components == 3 && pos >= 0 && pos < end && byteAt(bytes, pos) == 43) {
+        pos = suffixEnd(&bytes, pos + 1, end, false);
+    }
+    return pos;
+}
+
+// Validate comma-separated SemVer comparators without matching a version.
+export function validRequirement(bytes: &ByteBuffer, begin: i32, end: i32): bool {
+    if (begin < 0 || end <= begin || end > byteLength(bytes)) { return false; }
+    let pos = spaces(&bytes, begin, end);
+    if (pos < end && wildcard(byteAt(bytes, pos))) { return spaces(&bytes, pos + 1, end) == end; }
+    let count = 0;
+    while (count < 32) {
+        pos = comparatorEnd(&bytes, pos, end);
+        if (pos < 0) { return false; }
+        pos = spaces(&bytes, pos, end);
+        if (pos == end) { return true; }
+        if (byteAt(bytes, pos) != 44) { return false; }
+        pos = spaces(&bytes, pos + 1, end);
+        count = count + 1;
+    }
+    return false;
+}
