@@ -167,6 +167,12 @@ fn successive_doom_compiler_generations_are_reproducible() {
             &["--", "007fFf", ":007fff", "001g", "f"][..],
             &b""[..],
         ),
+        (
+            "bootstrap/rust/tests/fixtures/generic_specialization.dm",
+            42,
+            &[][..],
+            &b""[..],
+        ),
         ("examples/slices.dm", 42, &[][..], &b""[..]),
         (
             "bootstrap/rust/tests/fixtures/loop_control.dm",

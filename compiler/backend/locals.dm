@@ -1,9 +1,10 @@
 import { byteAt, byteLength, newBuffer, pushByte, pushI32LE, setI32LE, truncateBytes } from "std/bytes";
 import { SyntaxNode, readNode, readWord, previous } from "../frontend/arena.dm";
 import { Token, nextToken } from "../frontend/tokens.dm";
-import { integer, scalarType, literal, knownType, typeWidth, fieldType, fieldIndex, collectLayouts, aggregate, ownerType, bufferType, writableBuffer, borrowType } from "../semantic/types.dm";
+import { integer, scalarType, literal, typeWidth, fieldType, fieldIndex, collectLayouts, aggregate, ownerType, bufferType, writableBuffer, borrowType } from "../semantic/types.dm";
+import { appendI32 } from "std/num";
 import { span } from "./constant_bytecode.dm";
-import { FunctionSymbol, collectFunctions, functionAt, functionCount, resolveImports, reverseChildren, equalName } from "../semantic/symbols.dm";
+import { FunctionSymbol, collectFunctions, functionAt, functionCount, resolveImports, reverseChildren, equalName, isTemplate, codeCount, specialize, typeInFunction, substitutedType, genericArgument } from "../semantic/symbols.dm";
 
 struct Emission {
     value: i32;
@@ -27,7 +28,7 @@ function allocate(registers: &mut ByteBuffer, type: i32): i32 {
 
 function binding(source: &ByteBuffer, symbols: &ByteBuffer, token: Token): i32 {
     let offset = byteLength(symbols);
-    while (offset > 4) {
+    while (offset > 16) {
         offset = offset - 20;
         if (equalName(&source, token, readWord(&symbols, offset), readWord(&symbols, offset + 4))) {
             return offset;
@@ -167,7 +168,7 @@ function intrinsicResult(op: i32): i32 {
 }
 
 function simdCall(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBuffer,
-                  functions: &ByteBuffer, signatures: &ByteBuffer, layouts: &ByteBuffer,
+                  functions: &mut ByteBuffer, signatures: &mut ByteBuffer, layouts: &ByteBuffer,
                   code: &mut ByteBuffer, registers: &mut ByteBuffer, children: &ByteBuffer,
                   node: SyntaxNode, op: i32, count: i32, depth: i32): Emission {
     const type = intrinsicResult(op);
@@ -177,7 +178,7 @@ function simdCall(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBuffer,
         let lane = 0;
         let current = count;
         while (lane < 4) {
-            const value = expression(&source, &arena, &symbols, &functions, &signatures, &layouts,
+            const value = expression(&source, &arena, &symbols, &mut functions, &mut signatures, &layouts,
                 &mut code, &mut registers, readWord(&children, (3 - lane) * 4), current, 2, depth + 1);
             if (value.value < 0 || value.type != 2) { return invalid(); }
             copy(&mut code, node, dest + lane, value.value);
@@ -187,12 +188,12 @@ function simdCall(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBuffer,
         return emitted(dest, type, current);
     }
     if (node.children != 3) { return invalid(); }
-    const lhs = expression(&source, &arena, &symbols, &functions, &signatures, &layouts,
+    const lhs = expression(&source, &arena, &symbols, &mut functions, &mut signatures, &layouts,
         &mut code, &mut registers, readWord(&children, 4), count, 2000005, depth + 1);
     if (lhs.value < 0 || lhs.type != 2000005) { return invalid(); }
     let rightType = 2000005;
     if (op == 51) { rightType = 2; }
-    const rhs = expression(&source, &arena, &symbols, &functions, &signatures, &layouts,
+    const rhs = expression(&source, &arena, &symbols, &mut functions, &mut signatures, &layouts,
         &mut code, &mut registers, readWord(&children, 0), lhs.instructions, rightType, depth + 1);
     if (rhs.value < 0 || rhs.type != rightType) { return invalid(); }
     const dest = allocateValue(&mut registers, &layouts, type);
@@ -213,11 +214,11 @@ function simdCall(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBuffer,
 }
 
 function intrinsicCall(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBuffer,
-                       functions: &ByteBuffer, signatures: &ByteBuffer, layouts: &ByteBuffer,
+                       functions: &mut ByteBuffer, signatures: &mut ByteBuffer, layouts: &ByteBuffer,
                        code: &mut ByteBuffer, registers: &mut ByteBuffer, children: &ByteBuffer,
                        node: SyntaxNode, op: i32, count: i32, depth: i32): Emission {
     if (op >= 50 && op <= 55) {
-        return simdCall(&source, &arena, &symbols, &functions, &signatures, &layouts,
+        return simdCall(&source, &arena, &symbols, &mut functions, &mut signatures, &layouts,
             &mut code, &mut registers, &children, node, op, count, depth);
     }
     let parameters = 1;
@@ -258,7 +259,7 @@ function intrinsicCall(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBu
             } else if (!bufferType(handle.type)) { return invalid(); }
             pushI32LE(operands, handle.value);
         } else {
-            const argument = expression(&source, &arena, &symbols, &functions, &signatures, &layouts, &mut code, &mut registers,
+            const argument = expression(&source, &arena, &symbols, &mut functions, &mut signatures, &layouts, &mut code, &mut registers,
                 index, current, 2, depth + 1);
             if (argument.value < 0 || argument.type != 2) { return invalid(); }
             pushI32LE(operands, argument.value);
@@ -294,6 +295,12 @@ function intrinsicCall(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBu
     return emitted(dest, type, current + 1);
 }
 
+function contextType(source: &ByteBuffer, layouts: &ByteBuffer, symbols: &ByteBuffer,
+                     start: i32, end: i32): i32 {
+    return typeInFunction(&source, &layouts, readWord(&symbols, 0), readWord(&symbols, 4),
+        readWord(&symbols, 8), readWord(&symbols, 12), start, end);
+}
+
 function hint(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBuffer, functions: &ByteBuffer, layouts: &ByteBuffer,
               index: i32, depth: i32): i32 {
     if (index < 0 || depth >= 64) { return -1; }
@@ -307,7 +314,7 @@ function hint(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBuffer, fun
     }
     if (node.kind == 315) {
         const name = nextToken(&source, node.start);
-        return knownType(&source, &layouts, readWord(&symbols, 0), name.start, name.end);
+        return contextType(&source, &layouts, &symbols, name.start, name.end);
     }
     if (node.kind == 311) { return 2; }
     if (node.kind == 312) {
@@ -320,21 +327,29 @@ function hint(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBuffer, fun
     }
     if (node.kind == 313) {
         const type = readNode(&arena, index - 1);
-        return knownType(&source, &layouts, readWord(&symbols, 0), type.start, type.end);
+        return contextType(&source, &layouts, &symbols, type.start, type.end);
     }
     if (node.kind == 316 || node.kind == 320) {
         return hint(&source, &arena, &symbols, &functions, &layouts, index - 1, depth + 1);
     }
-    if (node.kind == 310) {
+    if (node.kind == 310 || node.kind == 324) {
         let callee = index - 1;
         let remaining = node.children - 1;
+        if (node.kind == 324) { remaining = remaining - 1; }
         while (remaining > 0) { callee = previous(&arena, callee); remaining = remaining - 1; }
         const name = nextToken(&source, readNode(&arena, callee).start);
         const slot = binding(&source, &symbols, name);
         if (slot >= 0 && readWord(&symbols, slot + 16) == 2) {
             const id = readWord(&symbols, slot + 8);
             if (id >= 1000000) { return intrinsicResult(id - 1000000); }
-            return functionAt(&functions, id).result;
+            const signature = functionAt(&functions, id);
+            if (node.kind == 324) {
+                const type = readNode(&arena, callee);
+                const argument = contextType(&source, &layouts, &symbols, type.start, type.end);
+                if (!isTemplate(signature) || !genericArgument(argument)) { return -1; }
+                return substitutedType(signature.result, argument);
+            }
+            if (!isTemplate(signature)) { return signature.result; }
         }
     }
     const op = operator(node.kind);
@@ -348,12 +363,12 @@ function hint(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBuffer, fun
 }
 
 function expression(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBuffer,
-                    functions: &ByteBuffer, signatures: &ByteBuffer, layouts: &ByteBuffer, code: &mut ByteBuffer,
+                    functions: &mut ByteBuffer, signatures: &mut ByteBuffer, layouts: &ByteBuffer, code: &mut ByteBuffer,
                     registers: &mut ByteBuffer, index: i32, count: i32, expected: i32, depth: i32): Emission {
     if (index < 0 || depth >= 64) { return invalid(); }
     const node = readNode(&arena, index);
     if (node.kind == 316) {
-        return expression(&source, &arena, &symbols, &functions, &signatures, &layouts, &mut code, &mut registers,
+        return expression(&source, &arena, &symbols, &mut functions, &mut signatures, &layouts, &mut code, &mut registers,
             index - 1, count, expected, depth + 1);
     }
     if (node.kind == 1) {
@@ -367,7 +382,7 @@ function expression(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBuffe
     }
     if (node.kind == 315) {
         const name = nextToken(&source, node.start);
-        const type = knownType(&source, &layouts, readWord(&symbols, 0), name.start, name.end);
+        const type = contextType(&source, &layouts, &symbols, name.start, name.end);
         if (!aggregate(type) || typeWidth(&layouts, type) != node.children) { return invalid(); }
         const dest = allocateValue(&mut registers, &layouts, type);
         const fields = newBuffer();
@@ -385,7 +400,7 @@ function expression(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBuffe
             if (offset < 0 || readWord(&seen, offset * 4) != 0) { return invalid(); }
             setI32LE(seen, offset * 4, 1);
             const fieldTag = fieldType(&layouts, type, offset);
-            const value = expression(&source, &arena, &symbols, &functions, &signatures, &layouts, &mut code, &mut registers,
+            const value = expression(&source, &arena, &symbols, &mut functions, &mut signatures, &layouts, &mut code, &mut registers,
                 fieldNode - 1, instructions, fieldTag, depth + 1);
             if (value.value < 0 || value.type != fieldTag) { return invalid(); }
             copy(&mut code, field, dest + offset, value.value);
@@ -397,7 +412,7 @@ function expression(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBuffe
         const base = sequenceBinding(&source, &arena, &symbols, previous(&arena, index - 1));
         const length = sequenceLength(base.type);
         if (base.value < 0 || length == 0) { return invalid(); }
-        const offset = expression(&source, &arena, &symbols, &functions, &signatures, &layouts,
+        const offset = expression(&source, &arena, &symbols, &mut functions, &mut signatures, &layouts,
             &mut code, &mut registers, index - 1, count, 2, depth + 1);
         if (offset.value < 0 || offset.type != 2) { return invalid(); }
         const dest = allocate(&mut registers, 2);
@@ -416,7 +431,7 @@ function expression(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBuffe
         if (local.value >= 0 && length > 0 && lengthName(&source, name)) {
             return emitted(load(&mut code, &mut registers, node, 2, length as i64), 2, count + 1);
         }
-        const base = expression(&source, &arena, &symbols, &functions, &signatures, &layouts, &mut code, &mut registers,
+        const base = expression(&source, &arena, &symbols, &mut functions, &mut signatures, &layouts, &mut code, &mut registers,
             index - 2, count, -1, depth + 1);
         if (base.value < 0) { return invalid(); }
         const offset = fieldIndex(&source, &layouts, base.type, nextToken(&source, name.start));
@@ -449,7 +464,7 @@ function expression(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBuffe
     if (node.kind == 320 || node.kind == 321) {
         let type = expected;
         if (node.kind == 321) { type = 1; }
-        const operand = expression(&source, &arena, &symbols, &functions, &signatures, &layouts, &mut code, &mut registers,
+        const operand = expression(&source, &arena, &symbols, &mut functions, &mut signatures, &layouts, &mut code, &mut registers,
             index - 1, count, type, depth + 1);
         if (operand.value < 0) { return invalid(); }
         let op = 1;
@@ -467,9 +482,9 @@ function expression(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBuffe
     }
     if (node.kind == 313) {
         const target = readNode(&arena, index - 1);
-        const type = knownType(&source, &layouts, readWord(&symbols, 0), target.start, target.end);
+        const type = contextType(&source, &layouts, &symbols, target.start, target.end);
         if (!integer(type)) { return invalid(); }
-        const operand = expression(&source, &arena, &symbols, &functions, &signatures, &layouts, &mut code, &mut registers,
+        const operand = expression(&source, &arena, &symbols, &mut functions, &mut signatures, &layouts, &mut code, &mut registers,
             index - 2, count, -1, depth + 1);
         if (operand.value < 0 || !integer(operand.type)) { return invalid(); }
         if (operand.type == type) { return operand; }
@@ -480,22 +495,30 @@ function expression(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBuffe
         pushI32LE(code, operand.value);
         return emitted(dest, type, operand.instructions + 1);
     }
-    if (node.kind == 310) {
+    if (node.kind == 310 || node.kind == 324) {
         const children = newBuffer();
         reverseChildren(&arena, index, &mut children);
+        const callee = readNode(&arena, readWord(&children, (node.children - 1) * 4));
         let remaining = node.children - 1;
-        const callee = readNode(&arena, readWord(&children, remaining * 4));
         if (callee.kind != 1) { return invalid(); }
         const name = nextToken(&source, callee.start);
         const slot = binding(&source, &symbols, name);
         if (slot < 0 || readWord(&symbols, slot + 16) != 2) { return invalid(); }
-        const id = readWord(&symbols, slot + 8);
+        let id = readWord(&symbols, slot + 8);
+        if (node.kind == 324) {
+            if (id >= 1000000) { return invalid(); }
+            remaining = remaining - 1;
+            const type = readNode(&arena, readWord(&children, remaining * 4));
+            const argument = contextType(&source, &layouts, &symbols, type.start, type.end);
+            id = specialize(&mut functions, &mut signatures, id, argument);
+            if (id < 0) { return invalid(); }
+        }
         if (id >= 1000000) {
-            return intrinsicCall(&source, &arena, &symbols, &functions, &signatures, &layouts,
+            return intrinsicCall(&source, &arena, &symbols, &mut functions, &mut signatures, &layouts,
                 &mut code, &mut registers, &children, node, id - 1000000, count, depth);
         }
         const signature = functionAt(&functions, id);
-        if (signature.parameters != remaining) { return invalid(); }
+        if (isTemplate(signature) || signature.parameters != remaining) { return invalid(); }
         const arguments = newBuffer();
         const borrows = newBuffer();
         let current = count;
@@ -520,7 +543,7 @@ function expression(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBuffe
                 if (exclusive) { pushI32LE(borrows, 1); } else { pushI32LE(borrows, 0); }
                 pushI32LE(arguments, arg.value);
             } else {
-                const arg = expression(&source, &arena, &symbols, &functions, &signatures, &layouts, &mut code, &mut registers,
+                const arg = expression(&source, &arena, &symbols, &mut functions, &mut signatures, &layouts, &mut code, &mut registers,
                     index, current, type, depth + 1);
                 if (arg.value < 0 || arg.type != type) { return invalid(); }
                 let offset = 0;
@@ -536,20 +559,20 @@ function expression(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBuffe
         span(&mut code, node.start, node.end);
         pushByte(code, 5);
         if (dest == -2) { pushI32LE(code, -1); } else { pushI32LE(code, dest); }
-        pushI32LE(code, id);
+        pushI32LE(code, signature.bytecode);
         pushI32LE(code, byteLength(arguments) / 4);
         appendBytes(&arguments, &mut code);
         return emitted(dest, signature.result, current + 1);
     }
     if (node.kind == 532 || node.kind == 533) {
         const leftIndex = previous(&arena, index - 1);
-        const left = expression(&source, &arena, &symbols, &functions, &signatures, &layouts, &mut code, &mut registers,
+        const left = expression(&source, &arena, &symbols, &mut functions, &mut signatures, &layouts, &mut code, &mut registers,
             leftIndex, count, 1, depth + 1);
         if (left.value < 0 || left.type != 1) { return invalid(); }
         const dest = allocate(&mut registers, 1);
         copy(&mut code, node, dest, left.value);
         const skip = branch(&mut code, node, left.value, node.kind == 533);
-        const right = expression(&source, &arena, &symbols, &functions, &signatures, &layouts, &mut code, &mut registers,
+        const right = expression(&source, &arena, &symbols, &mut functions, &mut signatures, &layouts, &mut code, &mut registers,
             index - 1, left.instructions + 2, 1, depth + 1);
         if (right.value < 0 || right.type != 1) { return invalid(); }
         copy(&mut code, node, dest, right.value);
@@ -579,7 +602,7 @@ function expression(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBuffe
             dest = dest + offset;
             type = fieldType(&layouts, type, offset);
         }
-        const right = expression(&source, &arena, &symbols, &functions, &signatures, &layouts, &mut code, &mut registers,
+        const right = expression(&source, &arena, &symbols, &mut functions, &mut signatures, &layouts, &mut code, &mut registers,
             index - 1, count, type, depth + 1);
         if (right.value < 0 || right.type != type) { return invalid(); }
         const copied = copyValue(&mut code, &layouts, node, type, dest, right.value);
@@ -588,10 +611,10 @@ function expression(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBuffe
     let type = hint(&source, &arena, &symbols, &functions, &layouts, leftIndex, 0);
     if (type < 0) { type = hint(&source, &arena, &symbols, &functions, &layouts, index - 1, 0); }
     if (type < 0 && op < 6 && integer(expected)) { type = expected; }
-    const left = expression(&source, &arena, &symbols, &functions, &signatures, &layouts, &mut code, &mut registers,
+    const left = expression(&source, &arena, &symbols, &mut functions, &mut signatures, &layouts, &mut code, &mut registers,
         leftIndex, count, type, depth + 1);
     if (left.value < 0 || (!integer(left.type) && !(left.type == 1 && (op == 6 || op == 7)))) { return invalid(); }
-    const right = expression(&source, &arena, &symbols, &functions, &signatures, &layouts, &mut code, &mut registers,
+    const right = expression(&source, &arena, &symbols, &mut functions, &mut signatures, &layouts, &mut code, &mut registers,
         index - 1, left.instructions, left.type, depth + 1);
     if (right.value < 0 || right.type != left.type) { return invalid(); }
     let result = left.type;
@@ -644,7 +667,7 @@ struct LoopContext {
     floor: i32;
 }
 
-function block(source: &ByteBuffer, arena: &ByteBuffer, functions: &ByteBuffer, signatures: &ByteBuffer, layouts: &ByteBuffer,
+function block(source: &ByteBuffer, arena: &ByteBuffer, functions: &mut ByteBuffer, signatures: &mut ByteBuffer, layouts: &ByteBuffer,
                symbols: &mut ByteBuffer, code: &mut ByteBuffer, registers: &mut ByteBuffer,
                index: i32, count: i32, result: i32, floor: i32, depth: i32,
                loop: LoopContext, exits: &mut ByteBuffer): Flow {
@@ -657,14 +680,14 @@ function block(source: &ByteBuffer, arena: &ByteBuffer, functions: &ByteBuffer, 
         remaining = remaining - 1;
         const statementIndex = readWord(&statements, remaining * 4);
         if (state.fallsThrough) {
-            state = statement(&source, &arena, &functions, &signatures, &layouts, &mut symbols, &mut code, &mut registers,
+            state = statement(&source, &arena, &mut functions, &mut signatures, &layouts, &mut symbols, &mut code, &mut registers,
                 statementIndex, state.instructions, result, floor, depth, loop, &mut exits);
             if (state.instructions < 0) { return state; }
         } else {
             // Validate unreachable statements without putting unreachable instructions in the artifact.
             const discarded = newBuffer();
             const discardedExits = newBuffer();
-            const checked = statement(&source, &arena, &functions, &signatures, &layouts, &mut symbols,
+            const checked = statement(&source, &arena, &mut functions, &mut signatures, &layouts, &mut symbols,
                 &mut discarded, &mut registers, statementIndex, 0, result, floor, depth, loop, &mut discardedExits);
             if (checked.instructions < 0) { return checked; }
         }
@@ -676,14 +699,14 @@ function block(source: &ByteBuffer, arena: &ByteBuffer, functions: &ByteBuffer, 
     return state;
 }
 
-function statement(source: &ByteBuffer, arena: &ByteBuffer, functions: &ByteBuffer, signatures: &ByteBuffer, layouts: &ByteBuffer,
+function statement(source: &ByteBuffer, arena: &ByteBuffer, functions: &mut ByteBuffer, signatures: &mut ByteBuffer, layouts: &ByteBuffer,
                    symbols: &mut ByteBuffer, code: &mut ByteBuffer, registers: &mut ByteBuffer,
                    index: i32, count: i32, result: i32, floor: i32, depth: i32,
                loop: LoopContext, exits: &mut ByteBuffer): Flow {
     if (depth >= 48) { return flow(-1, false); }
     const node = readNode(&arena, index);
     if (node.kind == 302) {
-        return block(&source, &arena, &functions, &signatures, &layouts, &mut symbols, &mut code, &mut registers,
+        return block(&source, &arena, &mut functions, &mut signatures, &layouts, &mut symbols, &mut code, &mut registers,
             index, count, result, byteLength(symbols), depth + 1, loop, &mut exits);
     }
     if (node.kind == 203 || node.kind == 204) {
@@ -703,7 +726,7 @@ function statement(source: &ByteBuffer, arena: &ByteBuffer, functions: &ByteBuff
                 addBinding(&mut symbols, name, view.value, view.type, false);
                 return flow(count, true);
             }
-            expected = knownType(&source, &layouts, readWord(&symbols, 0), type.start, type.end);
+            expected = contextType(&source, &layouts, &symbols, type.start, type.end);
             if (expected <= 0 || borrowType(expected) || ownerType(expected)) { return flow(-1, false); }
         }
         let initializer = index - 1;
@@ -726,7 +749,7 @@ function statement(source: &ByteBuffer, arena: &ByteBuffer, functions: &ByteBuff
             while (remaining > 0) {
                 remaining = remaining - 1;
                 const element = readWord(&elements, remaining * 4);
-                const value = expression(&source, &arena, &symbols, &functions, &signatures, &layouts,
+                const value = expression(&source, &arena, &symbols, &mut functions, &mut signatures, &layouts,
                     &mut code, &mut registers, element, instructions, 2, 0);
                 if (value.value < 0 || value.type != 2) { return flow(-1, false); }
                 copy(&mut code, readNode(&arena, element), base + leaf.children - 1 - remaining, value.value);
@@ -754,7 +777,7 @@ function statement(source: &ByteBuffer, arena: &ByteBuffer, functions: &ByteBuff
                 }
             }
         }
-        const value = expression(&source, &arena, &symbols, &functions, &signatures, &layouts, &mut code, &mut registers,
+        const value = expression(&source, &arena, &symbols, &mut functions, &mut signatures, &layouts, &mut code, &mut registers,
             index - 1, count, expected, 0);
         if (value.value < 0 || (expected >= 0 && value.type != expected)) { return flow(-1, false); }
         if (ownerType(value.type)) {
@@ -772,7 +795,7 @@ function statement(source: &ByteBuffer, arena: &ByteBuffer, functions: &ByteBuff
         if (node.children == 1) {
             let expected = -1;
             if (node.kind == 202) { expected = result; }
-            value = expression(&source, &arena, &symbols, &functions, &signatures, &layouts, &mut code, &mut registers,
+            value = expression(&source, &arena, &symbols, &mut functions, &mut signatures, &layouts, &mut code, &mut registers,
                 index - 1, count, expected, 0);
             if (value.value == -1) { return flow(-1, false); }
         }
@@ -800,7 +823,7 @@ function statement(source: &ByteBuffer, arena: &ByteBuffer, functions: &ByteBuff
     if (node.kind == 205 || node.kind == 207) {
         let yes = index - 1;
         if (node.children == 3) { yes = previous(&arena, yes); }
-        const condition = expression(&source, &arena, &symbols, &functions, &signatures, &layouts, &mut code, &mut registers,
+        const condition = expression(&source, &arena, &symbols, &mut functions, &mut signatures, &layouts, &mut code, &mut registers,
             previous(&arena, yes), count, 1, 0);
         if (condition.value < 0 || condition.type != 1) { return flow(-1, false); }
         const otherwise = branch(&mut code, node, condition.value, false);
@@ -809,7 +832,7 @@ function statement(source: &ByteBuffer, arena: &ByteBuffer, functions: &ByteBuff
         if (node.kind == 207) {
             bodyLoop = LoopContext { header: count, floor: byteLength(symbols) };
         }
-        const passed = statement(&source, &arena, &functions, &signatures, &layouts, &mut symbols, &mut code, &mut registers,
+        const passed = statement(&source, &arena, &mut functions, &mut signatures, &layouts, &mut symbols, &mut code, &mut registers,
             yes, condition.instructions + 1, result, floor, depth + 1, bodyLoop, &mut exits);
         if (passed.instructions < 0) { return passed; }
         let next = passed.instructions;
@@ -835,7 +858,7 @@ function statement(source: &ByteBuffer, arena: &ByteBuffer, functions: &ByteBuff
             next = next + 1;
         }
         setI32LE(code, otherwise, next);
-        const alternate = statement(&source, &arena, &functions, &signatures, &layouts, &mut symbols, &mut code, &mut registers,
+        const alternate = statement(&source, &arena, &mut functions, &mut signatures, &layouts, &mut symbols, &mut code, &mut registers,
             index - 1, next, result, floor, depth + 1, loop, &mut exits);
         if (alternate.instructions < 0) { return alternate; }
         if (finish >= 0) { setI32LE(code, finish, alternate.instructions); }
@@ -856,7 +879,7 @@ function visibleFunctions(module: i32, functions: &ByteBuffer, imports: &ByteBuf
     let index = 0;
     while (index < functionCount(&functions)) {
         const name = functionAt(&functions, index);
-        if (name.module == module) { addCallable(&mut symbols, name.name, name.length, index); }
+        if (name.module == module && name.replacement == 0) { addCallable(&mut symbols, name.name, name.length, index); }
         index = index + 1;
     }
     let offset = 0;
@@ -869,10 +892,13 @@ function visibleFunctions(module: i32, functions: &ByteBuffer, imports: &ByteBuf
     }
 }
 
-function encodeFunction(source: &ByteBuffer, arena: &ByteBuffer, functions: &ByteBuffer,
-                        signatures: &ByteBuffer, layouts: &ByteBuffer, imports: &ByteBuffer, definition: FunctionSymbol, artifact: &mut ByteBuffer): bool {
+function encodeFunction(source: &ByteBuffer, arena: &ByteBuffer, functions: &mut ByteBuffer,
+                        signatures: &mut ByteBuffer, layouts: &ByteBuffer, imports: &ByteBuffer, definition: FunctionSymbol, artifact: &mut ByteBuffer): bool {
     const symbols = newBuffer();
     pushI32LE(symbols, definition.module);
+    pushI32LE(symbols, definition.typeName);
+    pushI32LE(symbols, definition.typeLength);
+    pushI32LE(symbols, definition.replacement);
     visibleFunctions(definition.module, &functions, &imports, &mut symbols);
     const floor = byteLength(symbols);
     const registers = newBuffer();
@@ -891,7 +917,7 @@ function encodeFunction(source: &ByteBuffer, arena: &ByteBuffer, functions: &Byt
     const code = newBuffer();
     const exits = newBuffer();
     const noLoop = LoopContext { header: 0, floor: -1 };
-    const lowered = block(&source, &arena, &functions, &signatures, &layouts, &mut symbols, &mut code, &mut registers,
+    const lowered = block(&source, &arena, &mut functions, &mut signatures, &layouts, &mut symbols, &mut code, &mut registers,
         definition.node - 1, 0, definition.result, floor, 0, noLoop, &mut exits);
     if (lowered.instructions < 0) { return false; }
     let instructions = lowered.instructions;
@@ -903,11 +929,18 @@ function encodeFunction(source: &ByteBuffer, arena: &ByteBuffer, functions: &Byt
         pushI32LE(code, -1);
         instructions = instructions + 1;
     }
+    const nameLength = byteLength(artifact);
     pushI32LE(artifact, definition.length);
     let name = 0;
     while (name < definition.length) {
         pushByte(artifact, byteAt(source, definition.name + name));
         name = name + 1;
+    }
+    if (definition.replacement > 0) {
+        pushByte(artifact, 95);
+        pushByte(artifact, 95);
+        if (!appendI32(definition.replacement, &mut artifact)) { return false; }
+        setI32LE(artifact, nameLength, byteLength(artifact) - nameLength - 4);
     }
     pushI32LE(artifact, paramRegisters);
     const results = typeWidth(&layouts, definition.result);
@@ -948,15 +981,15 @@ export function encodeLocals(source: &ByteBuffer, arena: &ByteBuffer, modules: &
     pushByte(artifact, 0);
     pushI32LE(artifact, 15);
     pushI32LE(artifact, entry);
-    const count = functionCount(&functions);
-    pushI32LE(artifact, count);
+    pushI32LE(artifact, 0);
     let index = 0;
-    while (index < count) {
+    while (index < functionCount(&functions)) {
         const definition = functionAt(&functions, index);
-        if (!encodeFunction(&source, &arena, &functions, &signatures, &layouts, &imports, definition, &mut artifact)) {
+        if (!isTemplate(definition) && !encodeFunction(&source, &arena, &mut functions, &mut signatures, &layouts, &imports, definition, &mut artifact)) {
             return EncodingResult { valid: false, module: definition.module, offset: definition.name };
         }
         index = index + 1;
     }
+    setI32LE(artifact, 12, codeCount(&functions));
     return EncodingResult { valid: true, module: -1, offset: 0 };
 }

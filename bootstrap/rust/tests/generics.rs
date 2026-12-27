@@ -1,4 +1,7 @@
-use std::{path::PathBuf, process::Command};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 struct TestDir(PathBuf);
 
@@ -17,6 +20,20 @@ impl Drop for TestDir {
     }
 }
 
+fn self_hosted_compiler(dir: &Path) -> PathBuf {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../compiler/emit.dm");
+    let artifact = dir.join("compiler.dvm");
+    let result = Command::new(env!("CARGO_BIN_EXE_doom"))
+        .args(["emit", "--kind", "bytecode"])
+        .arg(source)
+        .arg("-o")
+        .arg(&artifact)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    artifact
+}
+
 #[test]
 fn explicit_generic_calls_specialize_and_cache_copyable_types() {
     let dir = TestDir::new("specialization");
@@ -29,18 +46,19 @@ fn explicit_generic_calls_specialize_and_cache_copyable_types() {
         export function recur<T>(value: T, depth: i32): T {
             if (depth == 0) { return value; }
             return recur<T>(value, depth - 1);
-        }",
+        }
+        export function forward<U>(value: U): U { return recur<U>(value, 4); }",
     )
     .unwrap();
     std::fs::write(
         &source,
         "
-        import { identity, recur } from \"./identity\";
+        import { identity, forward } from \"./identity\";
         struct Pair { value: i32; flag: bool; }
         function main(): i32 {
             const p = identity<Pair>(Pair { value: 40, flag: true });
             if (identity<bool>(p.flag)) {
-                return identity<i32>(p.value) + identity<i32>(recur<i32>(2, 4));
+                return identity<i32>(p.value) + identity<i32>(forward<i32>(2));
             }
             return identity<i64>(0) as i32;
         }",
@@ -74,6 +92,25 @@ fn explicit_generic_calls_specialize_and_cache_copyable_types() {
         .output()
         .unwrap();
     assert_eq!(result.status.code(), Some(42), "{result:?}");
+    let compiler = self_hosted_compiler(&dir.0);
+    let portable = dir.0.join("self-hosted.dvm");
+    let emitted = Command::new(doom)
+        .arg("run")
+        .arg(compiler)
+        .args(["--fuel", "250000000", "--", "emit"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&portable)
+        .output()
+        .unwrap();
+    assert!(emitted.status.success(), "{emitted:?}");
+    let result = Command::new(doom)
+        .arg("run")
+        .arg(&portable)
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(42), "{result:?}");
+
     if cfg!(all(
         feature = "native",
         any(
@@ -81,11 +118,11 @@ fn explicit_generic_calls_specialize_and_cache_copyable_types() {
             all(target_os = "linux", target_arch = "x86_64")
         )
     )) {
-        for backend in ["cranelift", "llvm"] {
+        for (backend, input) in [("cranelift", &portable), ("llvm", &source)] {
             let executable = dir.0.join(backend);
             let built = Command::new(doom)
                 .arg("build")
-                .arg(&source)
+                .arg(input)
                 .args(["--release", "--backend", backend])
                 .arg("-o")
                 .arg(&executable)
@@ -102,6 +139,7 @@ fn explicit_generic_calls_specialize_and_cache_copyable_types() {
 fn generic_calls_report_missing_invalid_and_mismatched_arguments() {
     let dir = TestDir::new("diagnostics");
     let source = dir.0.join("invalid.dm");
+    let compiler = self_hosted_compiler(&dir.0);
     for (expression, message) in [
         ("id(1)", "requires an explicit type argument"),
         ("id<void>(1)", "must be a copyable scalar or struct"),
@@ -125,6 +163,20 @@ fn generic_calls_report_missing_invalid_and_mismatched_arguments() {
         assert_eq!(result.status.code(), Some(1), "{result:?}");
         assert!(
             String::from_utf8_lossy(&result.stderr).contains(message),
+            "{result:?}"
+        );
+
+        let result = Command::new(env!("CARGO_BIN_EXE_doom"))
+            .arg("run")
+            .arg(&compiler)
+            .args(["--", "check"])
+            .arg(&source)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(3), "{result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stdout)
+                .contains("type checking or bytecode lowering failed"),
             "{result:?}"
         );
     }

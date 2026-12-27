@@ -82,6 +82,15 @@ export function writableBuffer(type: i32): bool { return type == 2000002 || type
 export function borrowType(type: i32): bool { return type == 2000003 || type == 2000004; }
 export function aggregate(type: i32): bool { return type >= 4 && type < 2000000; }
 
+export function byteBufferName(source: &ByteBuffer, start: i32, end: i32): bool {
+    return end - start == 10
+        && byteAt(source, start) == 66 && byteAt(source, start + 1) == 121
+        && byteAt(source, start + 2) == 116 && byteAt(source, start + 3) == 101
+        && byteAt(source, start + 4) == 66 && byteAt(source, start + 5) == 117
+        && byteAt(source, start + 6) == 102 && byteAt(source, start + 7) == 102
+        && byteAt(source, start + 8) == 101 && byteAt(source, start + 9) == 114;
+}
+
 function borrow(source: &ByteBuffer, start: i32, end: i32): i32 {
     const marker = nextToken(&source, start);
     if (marker.kind != 38) { return -1; }
@@ -92,12 +101,7 @@ function borrow(source: &ByteBuffer, start: i32, end: i32): i32 {
         name = nextToken(&source, name.end);
         exclusive = true;
     }
-    if (name.end != end || name.end - name.start != 10
-        || byteAt(source, name.start) != 66 || byteAt(source, name.start + 1) != 121
-        || byteAt(source, name.start + 2) != 116 || byteAt(source, name.start + 3) != 101
-        || byteAt(source, name.start + 4) != 66 || byteAt(source, name.start + 5) != 117
-        || byteAt(source, name.start + 6) != 102 || byteAt(source, name.start + 7) != 102
-        || byteAt(source, name.start + 8) != 101 || byteAt(source, name.start + 9) != 114) { return -1; }
+    if (name.end != end || !byteBufferName(&source, name.start, end)) { return -1; }
     if (exclusive) { return 2000004; }
     return 2000003;
 }
