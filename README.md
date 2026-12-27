@@ -44,6 +44,24 @@ The first command prints a register-instruction listing. Use `--kind ir` for
 the same listing before serialization. The binary output command requires a
 new `.dvm` path. Running the artifact also returns 55.
 
+## Editor tools
+
+Configure an LSP client to launch `doom lsp` over standard input and output.
+The server checks open `.dm` files and their relative imports using unsaved
+editor contents when available. It publishes UTF-16 diagnostic ranges and
+supports document formatting.
+
+```sh
+doom fmt examples/fibonacci.dm
+doom fmt examples/fibonacci.dm --check
+doom fmt examples/fibonacci.dm --write
+```
+
+The formatter aligns the indentation of lines that begin with code and adds
+a final newline. It preserves comments, line endings, and inline spacing.
+The default prints to stdout. Only `--write` replaces the file. See the
+[editor tools ADR](docs/adr/0016-editor-tools.md) for scope and limits.
+
 ## Reuse emitted bytecode
 
 ```sh

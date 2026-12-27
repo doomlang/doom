@@ -76,6 +76,9 @@ covers `std/ascii` and the bootstrap intrinsics in `std/bytes`, `std/fs`, `std/i
 
 ## Inspect syntax
 
+The DOOM-written compiler can emit `compiler/tree.dm` as portable bytecode.
+The parser tests compare its tree output with the Rust-built utility.
+
 ```sh
 ./target/debug/doom run compiler/main.dm -- examples/fibonacci.dm target/parse-report
 ./target/debug/doom run compiler/tree.dm -- examples/fibonacci.dm target/fibonacci.dast

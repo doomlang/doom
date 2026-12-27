@@ -1,6 +1,6 @@
 # DOOM roadmap
 
-**43 of 54 tracked checkpoints complete (80%). M6 is 8 of 8 complete (100%) within the initial scope.**
+**45 of 54 tracked checkpoints complete (83%). M6 is 8 of 8 complete (100%) within the initial scope.**
 
 Percentages count the checkpoints listed here equally and are rounded to the
 nearest whole percent. A checkpoint counts after implementation and validation
@@ -19,7 +19,7 @@ Milestone scope follows the
 | M6 Optimized native | 8/8 (100%) | LLVM release backend, optimized LLVM SSA inspection, ThinLTO on macOS, backend semantic parity tests, reproducible bootstrap benchmark, block-local SSA passes, explicit generic functions, portable four-lane integer SIMD | Further SSA, generics, and SIMD work is listed below |
 | M7 Parallel and incremental | 5/5 (100%) | File-level dependency resolution, persistent bytecode and per-source token caches, invalidation tested against clean builds, deterministic multicore function lowering, measured SIMD lexer comment scanning | |
 | M8 GPU compiler research | 4/4 (100%) | Optional WGSL trivia classification, CPU parity on Apple GPU, crossover measurements on one host, opt-in adaptive scheduling with CPU recovery | |
-| M9 Ecosystem | 1/5 (20%) | Local packages, locked SemVer resolution, portable and native builds, filesystem registry and publishing | Language server, formatter, debugger, wider libraries |
+| M9 Ecosystem | 3/5 (60%) | Package workflow, stdio language server diagnostics and formatting, conservative indentation formatter | Debugger, wider libraries |
 | M10 Advanced language | 0/5 (0%) | | Async, reflection, native GPU kernels, wider targets, freestanding builds |
 
 The [DOOM-written compiler](compiler/README.md) exposes a CLI and produces

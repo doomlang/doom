@@ -63,6 +63,11 @@ See the [roadmap](ROADMAP.md) for milestone checkpoints and progress.
   arithmetic in constant return expressions and retains only import roots
   during module discovery.
 
+- The Rust driver exposes a conservative indentation formatter and a stdio
+  language server with unsaved-document diagnostics and formatting edits.
+- The syntax-tree utility compiles with the DOOM-written compiler and emits
+  the same syntax tree as the Rust-built utility.
+
 ## Limits
 
 The DOOM-written compiler emits bytecode for its bootstrap subset. C
