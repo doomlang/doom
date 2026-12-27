@@ -101,6 +101,11 @@ See the [roadmap](ROADMAP.md) for milestone checkpoints and progress.
 - `std/binary` reads and writes unsigned 16-bit and 32-bit words in either
   byte order. The DOOM package plan checker uses it for bounded decoding.
 
+- The DOOM compiler validates manifest and lockfile structure through
+  `validate-package`. It checks root metadata agreement and graph topology.
+  The Rust driver still checks resolution and checksum freshness.
+- `std/semver` validates exact versions and comma-separated requirements.
+
 ## Limits
 
 The DOOM-written frontend emits portable bytecode and scalar C link IR.
@@ -119,8 +124,8 @@ SSA optimization, generic inference, and interface constraints remain open.
 
 ## Validation
 
-- Debug and release each passed 91 tests. The VM-only configuration passed
-  78, including its own reproducible compiler bootstrap.
+- Debug and release each passed 92 tests. The VM-only configuration passed
+  79, including its own reproducible compiler bootstrap.
 - The reproducibility test compares complete stage 2, stage 3, and native
   stage 4 outputs when native support is present. It runs the Rust
   bootstrap and both DOOM-written generations on the same fixtures,

@@ -87,6 +87,18 @@ include the source path and zero-based byte offset. Function lowering
 failures point to the affected function's name. The emitter returns 2 for
 syntax failures and 3 for I/O, resolution, checking, or lowering failures.
 
+## Validate package metadata
+
+```sh
+"$boot_dir/doomc" validate-package path/to/app/doom.toml path/to/app/doom.lock
+```
+
+This checks manifest fields, SemVer syntax, lock graph structure, and root
+metadata agreement in DOOM. Use the Rust driver to verify checksums and
+resolution before generating a package plan.
+See the [metadata validation ADR](../docs/adr/0021-doom-package-validation.md)
+for accepted TOML syntax and diagnostic behavior.
+
 ## Use locked packages
 
 The Rust driver validates TOML manifests, SemVer requirements, and

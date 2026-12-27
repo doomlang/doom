@@ -44,5 +44,5 @@ backend comparison on one workload.
   diagnostics to highlight individual expressions and declarations.
 - Specify general allocation, strings, collections, and recoverable
   streaming file handles for further standard library work.
-- Extend the DOOM toolchain to validate package manifests and lockfiles.
+- Extend DOOM metadata validation to resolve versions and verify locked inputs.
 - Expand native execution checks and benchmarks across supported hosts.
