@@ -46,9 +46,10 @@ new `.dvm` path. Running the artifact also returns 55.
 
 ## Standard library and CLI example
 
-Source modules live in [`std/`](std/README.md). `std/ascii` is written in
-DOOM. The bootstrap supplies `std/bytes`, `std/fs`, `std/io`, and `std/simd`
-as built-in modules.
+The [standard library](std/README.md) includes DOOM modules for byte
+buffers, ASCII text, signed decimal conversion, POSIX paths, bounded file
+I/O, growable integer vectors, and binary hex encoding. The compiler
+supplies `std/bytes`, `std/fs`, `std/io`, and `std/simd` as built-in modules.
 
 The [DOOM CLI example](examples/cli.dm) reads arguments, dispatches commands,
 prints help, and reports bad usage with exit status 2. Its `upper` command
@@ -62,6 +63,24 @@ cargo build --locked --workspace
 ./target/debug/doom build examples/cli.dm --release -o target/doom-cli
 ./target/doom-cli upper "Hello, DOOM!"
 ```
+
+The [file-summing CLI](examples/sum_file.dm) reads a file of signed
+decimal integers and prints their sum. To compile it with the DOOM-written
+compiler, build the compiler CLI from [`compiler/emit.dm`](compiler/emit.dm).
+The Rust driver can turn its portable output into a native executable.
+
+```sh
+work_dir=$(mktemp -d)
+./target/debug/doom build compiler/emit.dm --release -o "$work_dir/doomc"
+"$work_dir/doomc" emit examples/sum_file.dm -o "$work_dir/sum.dvm" --std-dir std
+./target/debug/doom build "$work_dir/sum.dvm" --release -o "$work_dir/sum"
+printf '30\n-5\n17\n' > "$work_dir/numbers.txt"
+"$work_dir/sum" "$work_dir/numbers.txt"
+# 42
+```
+
+See the [bootstrap guide](compiler/README.md) to reproduce the compiler
+itself and check where it differs from the Rust bootstrap.
 
 ## Editor tools
 

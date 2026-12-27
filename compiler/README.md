@@ -4,6 +4,11 @@ The compiler in this directory builds itself as portable DOOM bytecode. The
 Rust bootstrap still supplies the reference frontend, native code generation,
 and the VM used to execute that bytecode.
 
+Build the compiler CLI from `compiler/emit.dm`. The `compiler/main.dm` and
+`compiler/tree.dm` entry points are syntax utilities with two positional
+arguments. Build the compiler to `target/doomc` or another unused output
+path to keep the executable distinct from those utilities.
+
 ## Reproduce the bootstrap
 
 From the repository root, build the bootstrap and use a fresh output directory.
@@ -13,9 +18,9 @@ cargo build --locked --workspace
 boot_dir=$(mktemp -d)
 ./target/debug/doom build compiler/emit.dm --release -o "$boot_dir/doomc"
 "$boot_dir/doomc" --help
-"$boot_dir/doomc" emit compiler/emit.dm -o "$boot_dir/stage2.dvm" --std-ascii std/ascii.dm
+"$boot_dir/doomc" emit compiler/emit.dm -o "$boot_dir/stage2.dvm" --std-dir std
 ./target/debug/doom run "$boot_dir/stage2.dvm" --fuel 250000000 -- \
-    emit compiler/emit.dm -o "$boot_dir/stage3.dvm" --std-ascii std/ascii.dm
+    emit compiler/emit.dm -o "$boot_dir/stage3.dvm" --std-dir std
 cmp "$boot_dir/stage2.dvm" "$boot_dir/stage3.dvm"
 ./target/debug/doom run "$boot_dir/stage3.dvm" -- \
     emit examples/fibonacci.dm -o "$boot_dir/fibonacci.dvm"
@@ -23,25 +28,30 @@ cmp "$boot_dir/stage2.dvm" "$boot_dir/stage3.dvm"
 echo "$?"  # 55
 ```
 
-Build the compiler CLI from `compiler/emit.dm`. The `compiler/main.dm` and
-`compiler/tree.dm` entry points are syntax utilities with two positional
-arguments. Build the compiler to `target/doomc` or another unused output
-path to keep the executable distinct from those utilities.
-
 The DOOM-written CLI supports `--help`, `--version`, `check INPUT`, and
 `emit [--kind bytecode] INPUT -o OUTPUT`. The `check` command validates
 through bytecode lowering without writing an output file. Use
-`--std-ascii std/ascii.dm` when the input imports that module, as the
-compiler source does. Earlier positional invocations
-`INPUT OUTPUT [STD_ASCII]` still work. Use `doom emit --kind bytecode` to build stage 1
+`--std-dir std` to locate source-level imports such as `std/num`.
+`--std-ascii FILE` and the earlier positional form `INPUT OUTPUT [STD_ASCII]`
+resolve other source modules relative to the supplied ASCII file.
+Use `doom emit --kind bytecode` to build stage 1
 with the Rust bootstrap and run it with `doom run … --fuel 250000000` for
 a VM-only bootstrap.
 
+To run stage 3 as a native compiler and verify stage 4 directly:
+
+```sh
+./target/debug/doom build "$boot_dir/stage3.dvm" --release -o "$boot_dir/stage3"
+"$boot_dir/stage3" emit compiler/emit.dm -o "$boot_dir/stage4.dvm" --std-dir std
+cmp "$boot_dir/stage3.dvm" "$boot_dir/stage4.dvm"
+```
+
 The workspace self-host test checks byte-for-byte equality of stages 2 and
-3. Both generations compile fixtures for recursion, local imports,
-nominal structs, and buffer borrows and produce the same results. The
-default VM instruction budget remains 10 million. The larger budget above
-is explicit and applies only to the selected run.
+3 and includes the native stage 4 check on supported hosts. The test
+compiles fixtures for recursion, local imports, nominal structs, read-only
+slices, buffer borrows, and source standard library modules. Compiler
+regeneration in the VM uses the larger, explicit fuel budget above. The
+default for other invocations stays at 10 million instructions.
 
 The VM-only integration test builds stage 1 with a cold cache, a warm cache,
 and a clean emit. It compares all three stage 1 artifacts before running the
@@ -56,7 +66,12 @@ before lowering, so forward and recursive calls work. It checks `i32`,
 borrows used by the bootstrap. It lowers blocks, guards, short-circuit
 operators, loops with `break` and `continue`, and returns. It emits buffer
 and file operations used by its own source, plus `std/simd` operations for
-copyable `i32x4` values.
+copyable `i32x4` values. It supports inferred local const `i32` arrays and
+read-only local slice views with checked indexing.
+
+Use `doom build PROGRAM.dvm --release -o PROGRAM` to compile the resulting
+bytecode with the Rust driver's native backend. Omit `--release` for the
+default Cranelift backend.
 
 The module loader parses directly into the shared syntax arena and rebases
 spans for each imported file. The CLI can check library modules and emit portable bytecode without an entry
@@ -67,12 +82,13 @@ The DOOM-written CLI reports a diagnostic when project sources exceed its
 1 MiB bootstrap buffer, including internal module separators.
 
 The Rust compiler remains the reference for features outside this subset,
-including generic specialization, C interoperability, and array and slice
-lowering. The DOOM compiler
-emits portable bytecode. Its syntax checker reports the first error offset.
+including generic specialization and C interoperability. The DOOM-written
+compiler emits portable bytecode. Its CLI reports syntax errors with a
+source path and zero-based byte offset, including in imported modules.
+If function lowering fails, it reports the affected function's name offset.
 The emitter returns 2 for syntax failures and 3 for unsupported imports,
-type errors, or unsupported lowering. Standard library loading currently
-covers `std/ascii` and the bootstrap intrinsics in `std/bytes`, `std/fs`, `std/io`, and `std/simd`.
+type errors, or unsupported lowering. See the [standard library
+guide](../std/README.md) for available modules.
 
 ## Inspect syntax
 

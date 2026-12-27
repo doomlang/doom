@@ -7,6 +7,13 @@ backends. Import either kind using its `std/...` name.
 | Module | Operations | Implementation |
 |---|---|---|
 | `std/ascii` | `isSpace`, `isDigit`, `isIdentifierStart`, `isIdentifierContinue` | [DOOM source](ascii.dm) |
+| `std/buffer` | Compare, search, and append byte ranges or repeated bytes | [DOOM source](buffer.dm) |
+| `std/text` | ASCII case conversion, trimming, and delimiter-separated field ranges | [DOOM source](text.dm) |
+| `std/num` | Checked signed decimal parsing and formatting for `i32` and `i64` | [DOOM source](num.dm) |
+| `std/path` | POSIX basename and extension ranges, validated component appends | [DOOM source](path.dm) |
+| `std/files` | Bounded reads and exclusive creation of new files | [DOOM source](files.dm) |
+| `std/i32vec` | Push, pop, index, update, and swap signed integers in a growable buffer | [DOOM source](i32vec.dm) |
+| `std/hex` | Encode and decode binary buffers as ASCII hex | [DOOM source](hex.dm) |
 | `std/bytes` | Program arguments and owned, growable byte buffers | Compiler intrinsics with [native buffer support](../runtime/bytes.c) |
 | `std/fs` | `openRead`, `openWrite`, `readByte`, `writeByte`, `canonicalPath` | Compiler intrinsics for owned file handles and paths |
 | `std/io` | `println`, `printBytes` | Standard output intrinsics |
@@ -27,3 +34,30 @@ See the [CLI example](../examples/cli.dm).
 `printBytes` is available in bytecode version 15. Use a current bootstrap
 to run artifacts that contain it. The current VM continues to read older
 supported bytecode versions.
+
+## Working with the source modules
+
+- `ByteBuffer` holds up to 1 MiB. Range helpers use half-open byte offsets.
+  The text helpers change ASCII letters and preserve other bytes.
+- The decimal parsers accept an optional sign followed by one or more
+  digits. Trim surrounding whitespace separately. Check the returned
+  `ok` field before reading the parsed value.
+- `readBounded` appends to a caller-owned buffer. If the file exceeds the
+  requested limit, it returns false and restores the original length.
+  File open and I/O failures trap. `writeNew` requires a fresh path.
+- Hex encoding emits lowercase digits. Decoding accepts either case and
+  preserves the destination buffer on malformed input.
+- Start an integer vector with an empty `ByteBuffer`. Initialize and mutate
+  it through `std/i32vec`, which stores signed `i32` values in little-endian
+  order and checks indices and element alignment.
+
+The [file-summing CLI](../examples/sum_file.dm) combines arguments, bounded
+file reads, trimming, checked decimal parsing, and output. Run it from the
+repository root after building the workspace.
+
+```sh
+input_dir=$(mktemp -d)
+printf '30\n-5\n17\n' > "$input_dir/numbers.txt"
+./target/debug/doom run examples/sum_file.dm -- "$input_dir/numbers.txt"
+# 42
+```

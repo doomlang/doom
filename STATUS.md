@@ -21,7 +21,7 @@ See the [roadmap](ROADMAP.md) for milestone checkpoints and progress.
   buffer-borrow, loop-control, and SIMD fixtures. The test starts with native stage 1
   when available and uses VM stage 1 in the VM-only configuration.
 - The DOOM-written compiler has `check`, `emit`, `--help`, and `--version`.
-  Its CLI uses `std/bytes.argCount` and literal-only `std/io.println`.
+  Its CLI reads arguments with `std/bytes` and writes diagnostics with `std/io`.
 - Both compilers support `break` and `continue` with scoped resource cleanup.
 - M6 initial optimized native scope. Release builds run a shared block-local
   SSA pass before native lowering. Clang/LLVM is the release default and
@@ -72,28 +72,41 @@ See the [roadmap](ROADMAP.md) for milestone checkpoints and progress.
   native backends. Both compilers support it. The DOOM CLI example is
   included in the successive-generation bootstrap tests.
 
+- The DOOM-written compiler lowers local const `i32` arrays and read-only
+  slices, with checked indexing and evaluation order covered by parity tests.
+- Seven source standard-library modules cover buffer operations, ASCII text,
+  checked decimal conversion, POSIX paths, bounded file I/O, growable
+  signed integer vectors, and binary hex. The file-summing CLI combines
+  bounded reads, text and numeric conversion, and argument handling.
+- The DOOM compiler accepts `--std-dir` to resolve source standard modules.
+  Its syntax failures report a source path and byte offset. Function
+  lowering failures report the affected function's location.
+- The Rust driver accepts verified `.dvm` inputs for native executable builds.
+  The bootstrap test builds stage 3 bytecode into a native compiler and
+  compares that compiler's stage 4 bytecode against stage 3.
+
 ## Limits
 
-The DOOM-written compiler emits bytecode for its bootstrap subset. C
-interoperability, generic specialization, arrays and slices, and native
-compilation still rely on the Rust compiler. Rust also provides the VM used to execute the self-hosted
-bytecode. The DOOM compiler reports a status code for semantic errors, and
-its syntax checker reports the first error offset. Native object-only output
-using the bootstrap runtime still needs an external linkage contract.
-Cross-block SSA optimization, generic inference, and interface constraints
-remain open.
+The DOOM-written compiler emits bytecode for its bootstrap subset. Its
+generic specialization, C interoperability, and package resolution remain
+pending. The Rust driver supplies the VM, verifier, and native backends.
+Function-body diagnostics point to the declaration and declaration-level
+errors report the failed phase. The project input limit of the DOOM compiler
+and the current maximum size of a `ByteBuffer` are both 1 MiB. The runtime
+traps on I/O errors. General allocation, richer strings and collections,
+networking, and threading remain open. Native object-only output using
+the bootstrap runtime still needs an external linkage contract. Cross-block
+SSA optimization, generic inference, and interface constraints remain open.
 
 ## Validation
 
-- Debug and release each passed 84 tests. The VM-only configuration passed
-  72, including its own reproducible compiler bootstrap.
-- The reproducibility test compares complete stage 2 and stage 3 artifacts
-  and runs both generations' output on the same fixtures. A separate local
-  run rebuilt stage 4, matched it byte-for-byte against stages 2 and 3,
-  and compiled Fibonacci and SIMD with stage 4. The resulting programs
-  returned 55 and 42.
-- Rust formatting, Clippy, C11 syntax validation, and the Rust 1.88.0
-  compatibility check passed.
+- Debug and release each passed 86 tests. The VM-only configuration passed
+  74, including its own reproducible compiler bootstrap.
+- The reproducibility test compares complete stage 2, stage 3, and native
+  stage 4 outputs when native support is present. It runs the Rust
+  bootstrap and both DOOM-written generations on the same fixtures,
+  including source library modules.
+- Rust formatting, Clippy, and the Rust 1.88.0 compatibility check passed.
 - The default VM budget is 10 million instructions. The bootstrap test opts
   into a larger explicit budget for compiler regeneration.
 - Development host and native test execution are macOS ARM64. Linux x86-64

@@ -1,6 +1,6 @@
 # DOOM roadmap
 
-**45 of 54 tracked checkpoints complete (83%). M6 is 8 of 8 complete (100%) within the initial scope.**
+**46 of 54 tracked checkpoints complete (85%). M6 is 8 of 8 complete (100%) within the initial scope.**
 
 Percentages count the checkpoints listed here equally and are rounded to the
 nearest whole percent. A checkpoint counts after implementation and validation
@@ -19,13 +19,14 @@ Milestone scope follows the
 | M6 Optimized native | 8/8 (100%) | LLVM release backend, optimized LLVM SSA inspection, ThinLTO on macOS, backend semantic parity tests, reproducible bootstrap benchmark, block-local SSA passes, explicit generic functions, portable four-lane integer SIMD | Further SSA, generics, and SIMD work is listed below |
 | M7 Parallel and incremental | 5/5 (100%) | File-level dependency resolution, persistent bytecode and per-source token caches, invalidation tested against clean builds, deterministic multicore function lowering, measured SIMD lexer comment scanning | |
 | M8 GPU compiler research | 4/4 (100%) | Optional WGSL trivia classification, CPU parity on Apple GPU, crossover measurements on one host, opt-in adaptive scheduling with CPU recovery | |
-| M9 Ecosystem | 3/5 (60%) | Package workflow, stdio language server diagnostics and formatting, conservative indentation formatter | Debugger, wider libraries |
+| M9 Ecosystem | 4/5 (80%) | Package workflow, stdio language server diagnostics and formatting, conservative indentation formatter, source libraries for byte buffers, ASCII text, numeric conversion, POSIX paths, bounded file I/O, integer vectors, and hex | Debugger |
 | M10 Advanced language | 0/5 (0%) | | Async, reflection, native GPU kernels, wider targets, freestanding builds |
 
 The [DOOM-written compiler](compiler/README.md) exposes a CLI and produces
-portable bytecode for its bootstrap subset. It still uses the Rust VM to
-execute that bytecode. The Rust compiler handles native code generation,
-scalar C interoperability, arrays, and slices. The
+portable bytecode for its bootstrap subset, including local const arrays
+and read-only slices. The Rust VM executes that bytecode. The Rust driver
+can also compile it into a native executable. Generic specialization and
+scalar C interoperability still require the Rust frontend. The
 [native benchmark](benchmarks/README.md) records the current optimized
 backend comparison on one workload.
 
@@ -38,6 +39,8 @@ backend comparison on one workload.
   generic subset with inference and interface constraints once specified.
 - Measure SIMD on vector workloads and extend the set of portable vector
   operations as needed.
-- Extend the DOOM compiler's lowering coverage and add source-located
-  semantic diagnostics.
+- Extend the DOOM compiler's lowering coverage and refine semantic
+  diagnostics to highlight individual expressions and declarations.
+- Specify general allocation, strings, collections, and recoverable file
+  I/O for further standard library work.
 - Expand native execution checks and benchmarks across supported hosts.
