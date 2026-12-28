@@ -335,8 +335,9 @@ The DOOM source port includes parsing, module and function resolution, scalar an
 nominal typing, control-flow lowering, and bytecode generation for its own
 compiler sources. The bootstrap test builds stage 1 with Rust, then verifies
 byte-for-byte equality of the DOOM-built stages 2 and 3 and checks their output
-on shared fixtures. The full language and a DOOM-written native backend remain
-outside this initial bootstrap subset. See [compiler port instructions](compiler/README.md).
+on shared fixtures. The DOOM-written C11 backend translates scalar executables
+for a host C toolchain. Broader native lowering remains open. See the [compiler
+port instructions](compiler/README.md).
 
 Future self-hosted GPU lexer kernels written in DOOM can classify bytes, scan and compact tokens. Keep a CPU reference and prebuilt or bootstrap-generated kernels to avoid circular dependencies. Compiler must build and run without GPU.
 

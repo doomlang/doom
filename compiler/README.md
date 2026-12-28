@@ -1,8 +1,8 @@
 # The DOOM compiler port
 
-The compiler in this directory builds itself as portable DOOM bytecode. The
-Rust bootstrap still supplies the reference frontend, native code generation,
-and the VM used to execute that bytecode.
+The compiler in this directory builds itself as portable DOOM bytecode and
+generates C11 for scalar executables. The Rust bootstrap supplies the reference
+frontend, Cranelift and LLVM code generation, and the VM.
 
 Build the compiler CLI from `compiler/emit.dm`. The `compiler/main.dm` and
 `compiler/tree.dm` entry points are syntax utilities with two positional
@@ -47,8 +47,9 @@ cmp "$boot_dir/stage3.dvm" "$boot_dir/stage4.dvm"
 ```
 
 The workspace self-host test checks byte-for-byte equality of stages 2 and
-3 and includes the native stage 4 check on supported hosts. The test
-compiles fixtures for recursion, local imports, nominal structs, read-only
+3 and includes the native stage 4 check on supported hosts. It also
+compares exactly the C11 emitted by stages 2 and 3. The test compiles
+fixtures for recursion, local imports, nominal structs, read-only
 slices, buffer borrows, and source standard library modules. Compiler
 regeneration in the VM uses the larger, explicit fuel budget above. The
 default for other invocations stays at 10 million instructions.
@@ -189,7 +190,7 @@ packages with C imports or exports.
 ## Build a scalar executable through the DOOM C11 emitter
 
 ```sh
-./doomc emit --kind c-source examples/fibonacci.dm -o target/fibonacci.c
+"$boot_dir/doomc" emit --kind c-source examples/fibonacci.dm -o target/fibonacci.c
 cc -std=c11 -O2 target/fibonacci.c -o target/fibonacci
 ```
 
