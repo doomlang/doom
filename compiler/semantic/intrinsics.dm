@@ -57,6 +57,11 @@ function descriptor(operation: i32, parameters: i32, result: i32): Intrinsic {
 
 export function intrinsic(source: &ByteBuffer, name: Token, module: i32): Intrinsic {
     if (module == 257) {
+        if (named(&source, name, 11, 65807750870431570, 1667300)) { return descriptor(38, 1, 2000006); } // tryOpenRead
+        if (named(&source, name, 12, 65807750870431575, 240810597)) { return descriptor(39, 1, 2000006); } // tryOpenWrite
+        if (named(&source, name, 12, 65253362366114292, 205339379)) { return descriptor(42, 1, 2); } // streamStatus
+        if (named(&source, name, 12, 65807751652602435, 220034923)) { return descriptor(43, 3, 2); } // tryReadChunk
+        if (named(&source, name, 13, 65807753022175845, 18205210475)) { return descriptor(44, 4, 2); } // tryWriteChunk
         if (named(&source, name, 10, 65807750302200516, 13554)) { return descriptor(37, 1, 2); } // tryMakeDir
         if (named(&source, name, 14, 65807751652849249, 3428874614373)) { return descriptor(36, 2, 2); } // tryReplaceFile
         if (named(&source, name, 10, 65807750050675268, 13554)) { return descriptor(34, 2, 2); } // tryListDir

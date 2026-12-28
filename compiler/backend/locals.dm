@@ -163,6 +163,8 @@ function intrinsicResult(op: i32): i32 {
     if (op >= 50 && op <= 55) { return 2000005; }
     if (op == 15 || op == 19 || op == 25) { return 2000002; }
     if (op == 40 || op == 41) { return 2000001; }
+    if (op == 38 || op == 39) { return 2000006; }
+    if (op >= 42 && op <= 44) { return 2; }
     if (op == 12 || op == 17 || op == 18 || op == 22 || op == 26 || op == 30 || op == 31 || op == 32 || op == 33 || op == 34 || op == 35 || op == 36 || op == 37) { return 2; }
     return 0;
 }
@@ -224,7 +226,8 @@ function intrinsicCall(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBu
     let parameters = 1;
     if (op == 15 || op == 26) { parameters = 0; }
     if (op == 13 || op == 16 || op == 17 || op == 21 || op == 22 || op == 24 || op == 31 || op == 32 || op == 33 || op == 34 || op == 35 || op == 36) { parameters = 2; }
-    if (op == 23 || op == 30) { parameters = 3; }
+    if (op == 23 || op == 30 || op == 43) { parameters = 3; }
+    if (op == 44) { parameters = 4; }
     if (node.children != parameters + 1) { return invalid(); }
     if (op == 27) {
         const literal = readNode(&arena, readWord(&children, 0));
@@ -249,7 +252,11 @@ function intrinsicCall(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBu
         const first = remaining == parameters - 1;
         if (first && (op == 40 || op == 41) && readNode(&arena, index).kind == 3) {
             literalPath = index;
-        } else if (!first && remaining == 0 && (op == 30 || op == 31 || op == 32 || op == 33 || op == 34 || op == 35 || op == 36)) {
+        } else if (op == 44 && remaining == 2) {
+            const input = resource(&source, &arena, &symbols, index);
+            if (input.value < 0 || !bufferType(input.type)) { return invalid(); }
+            pushI32LE(operands, input.value);
+        } else if (!first && remaining == 0 && (op == 43 || op == 30 || op == 31 || op == 32 || op == 33 || op == 34 || op == 35 || op == 36)) {
             const handle = resource(&source, &arena, &symbols, index);
             if (handle.value < 0 || !bufferType(handle.type)) { return invalid(); }
             if (op != 31 && op != 36 && (!writableBuffer(handle.type) || handle.value == readWord(&operands, 0))) {
@@ -261,6 +268,8 @@ function intrinsicCall(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBu
             if (handle.value < 0) { return invalid(); }
             if (op == 12 || op == 13) {
                 if (handle.type != 2000001) { return invalid(); }
+            } else if (op >= 42 && op <= 44) {
+                if (handle.type != 2000006) { return invalid(); }
             } else if (op == 16 || op == 21 || op == 23 || op == 24) {
                 if (!writableBuffer(handle.type)) { return invalid(); }
             } else if (!bufferType(handle.type)) { return invalid(); }

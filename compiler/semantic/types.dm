@@ -76,7 +76,7 @@ export function exportsType(source: &ByteBuffer, layouts: &ByteBuffer, module: i
     return offset >= 0 && readWord(&layouts, offset + 12) == 1;
 }
 
-export function ownerType(type: i32): bool { return type == 2000001 || type == 2000002; }
+export function ownerType(type: i32): bool { return type == 2000001 || type == 2000002 || type == 2000006; }
 export function bufferType(type: i32): bool { return type == 2000002 || type == 2000003 || type == 2000004; }
 export function writableBuffer(type: i32): bool { return type == 2000002 || type == 2000004; }
 export function borrowType(type: i32): bool { return type == 2000003 || type == 2000004; }
