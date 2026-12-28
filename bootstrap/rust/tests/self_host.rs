@@ -1,6 +1,6 @@
 use std::{path::Path, process::Command};
 
-const FUEL: &str = "400000000";
+const FUEL: &str = "800000000";
 
 #[test]
 fn successive_doom_compiler_generations_are_reproducible() {

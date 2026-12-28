@@ -4,7 +4,7 @@ import { Token, nextToken } from "../frontend/tokens.dm";
 import { integer, scalarType, literal, typeWidth, fieldType, fieldIndex, collectLayouts, aggregate, ownerType, bufferType, writableBuffer, borrowType } from "../semantic/types.dm";
 import { appendI32 } from "std/num";
 import { span, bytecodeVersion } from "./constant_bytecode.dm";
-import { FunctionSymbol, collectFunctions, functionAt, functionCount, resolveImports, reverseChildren, equalName, isTemplate, codeCount, specialize, typeInFunction, substitutedType, genericArgument } from "../semantic/symbols.dm";
+import { FunctionSymbol, collectFunctions, functionAt, functionCount, declarationCount, declaringModule, resolveImports, reverseChildren, equalName, isTemplate, codeCount, specialize, typeInFunction, substitutedType, genericArgument } from "../semantic/symbols.dm";
 
 struct Emission {
     value: i32;
@@ -890,9 +890,12 @@ function addCallable(symbols: &mut ByteBuffer, start: i32, length: i32, id: i32)
 
 function visibleFunctions(module: i32, functions: &ByteBuffer, imports: &ByteBuffer, symbols: &mut ByteBuffer): void {
     let index = 0;
-    while (index < functionCount(&functions)) {
-        const name = functionAt(&functions, index);
-        if (name.module == module && name.replacement == 0) { addCallable(&mut symbols, name.name, name.length, index); }
+    const count = declarationCount(&functions);
+    while (index < count) {
+        if (declaringModule(&functions, index) == module) {
+            const name = functionAt(&functions, index);
+            addCallable(&mut symbols, name.name, name.length, index);
+        }
         index = index + 1;
     }
     let offset = 0;

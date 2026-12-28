@@ -60,6 +60,14 @@ export function functionCount(symbols: &ByteBuffer): i32 {
     return (byteLength(symbols) - 12) / 56;
 }
 
+export function declarationCount(symbols: &ByteBuffer): i32 {
+    return functionCount(&symbols) - readWord(&symbols, 4);
+}
+
+export function declaringModule(symbols: &ByteBuffer, index: i32): i32 {
+    return readWord(&symbols, 12 + index * 56 + 24);
+}
+
 export function isTemplate(symbol: FunctionSymbol): bool {
     return symbol.typeLength > 0 && symbol.replacement == 0;
 }
