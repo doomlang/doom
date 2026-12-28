@@ -239,3 +239,72 @@ lib.version = '^1'
         assert!(!lock.exists());
     }
 }
+
+#[test]
+fn doom_package_cli_locks_checks_and_emits_without_an_intermediate_plan_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let manifest = app.join("doom.toml");
+    let source = app.join("main.dm");
+    let lock = app.join("doom.lock");
+    fs::write(
+        &manifest,
+        "package.name = 'app'\npackage.entry = 'main.dm'\n",
+    )
+    .unwrap();
+    fs::write(&source, "function main(): i32 { return 42; }").unwrap();
+    let doom = env!("CARGO_BIN_EXE_doom");
+    let compiler = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../compiler/emit.dm");
+    let package = |args: &[&str]| {
+        Command::new(doom)
+            .current_dir(app)
+            .arg("run")
+            .arg(&compiler)
+            .args(["--", "pkg"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+
+    let generated = package(&["lock"]);
+    assert!(generated.status.success(), "{generated:?}");
+    let expected = fs::read(&lock).unwrap();
+    let refused = package(&["lock"]);
+    assert_eq!(refused.status.code(), Some(3), "{refused:?}");
+    assert_eq!(fs::read(&lock).unwrap(), expected);
+    for args in [
+        &["verify"][..],
+        &["check"],
+        &["plan", "-o", "app.dpm"],
+        &["emit", "-o", "app.dvm"],
+        &["emit", "-o", "app.dli", "--kind", "link-ir"],
+    ] {
+        let response = package(args);
+        assert!(response.status.success(), "{args:?}: {response:?}");
+    }
+    assert_eq!(&fs::read(app.join("app.dpm")).unwrap()[..4], b"DPM\0");
+    assert_eq!(&fs::read(app.join("app.dli")).unwrap()[..4], b"DLI\0");
+    let run = Command::new(doom)
+        .arg("run")
+        .arg(app.join("app.dvm"))
+        .output()
+        .unwrap();
+    assert_eq!(run.status.code(), Some(42), "{run:?}");
+    let missing_output = package(&["emit", "--kind", "bytecode"]);
+    assert_eq!(missing_output.status.code(), Some(1), "{missing_output:?}");
+    let duplicate = package(&["emit", "-o", "x.dvm", "-o", "y.dvm"]);
+    assert_eq!(duplicate.status.code(), Some(1), "{duplicate:?}");
+    assert!(!app.join("x.dvm").exists());
+
+    fs::write(&source, "function main(): i32 { return false; }").unwrap();
+    assert!(package(&["verify"]).status.success());
+    assert_eq!(package(&["check"]).status.code(), Some(3));
+    fs::write(
+        &manifest,
+        "package.name = 'app'\npackage.entry = 'main.dm'\n# changed\n",
+    )
+    .unwrap();
+    let stale = package(&["emit", "-o", "stale.dvm"]);
+    assert_eq!(stale.status.code(), Some(3), "{stale:?}");
+    assert!(!app.join("stale.dvm").exists());
+}

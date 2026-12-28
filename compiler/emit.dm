@@ -235,6 +235,131 @@ function writePackageMetadata(count: i32, plan: bool): i32 {
     return 0;
 }
 
+struct PackageOptions {
+    valid: bool;
+    directory: i32;
+    output: i32;
+    registry: i32;
+    standard: i32;
+    native: bool;
+}
+
+function packageOptions(count: i32, action: i32): PackageOptions {
+    let directory = -1;
+    let output = -1;
+    let registry = -1;
+    let standard = -1;
+    let native = false;
+    let kind = false;
+    let cursor = 2;
+    let valid = true;
+    if (cursor < count) {
+        const first = argBytes(cursor);
+        if (byteLength(first) > 0 && byteAt(first, 0) != 45) {
+            directory = cursor;
+            cursor = cursor + 1;
+        }
+    }
+    while (cursor < count) {
+        if (cursor + 1 == count) { valid = false; break; }
+        if (named(cursor, 2, 5871, 0) && output < 0 && (action == 1 || action == 2 || action == 5)) { output = cursor + 1; }
+        else if (named(cursor, 10, 25534604336855540, 14713) && registry < 0) { registry = cursor + 1; }
+        else if (named(cursor, 9, 25534642715849321, 114) && standard < 0 && (action == 4 || action == 5)) { standard = cursor + 1; }
+        else if (named(cursor, 6, 1558493951844, 0) && !kind && action == 5) {
+            kind = true;
+            native = named(cursor + 1, 7, 478626548774130, 0);
+            if (!native && !named(cursor + 1, 8, 55705272114213477, 0)) { valid = false; break; }
+        } else { valid = false; break; }
+        cursor = cursor + 2;
+    }
+    if ((action == 2 || action == 5) && output < 0) { valid = false; }
+    return PackageOptions {
+        valid: valid, directory: directory, output: output, registry: registry,
+        standard: standard, native: native,
+    };
+}
+
+function packageUsage(): void {
+    println("  doomc pkg lock [DIRECTORY] [-o LOCKFILE] [--registry DIR]");
+    println("  doomc pkg plan [DIRECTORY] -o FILE.dpm [--registry DIR]");
+    println("  doomc pkg verify [DIRECTORY] [--registry DIR]");
+    println("  doomc pkg check [DIRECTORY] [--registry DIR] [--std-dir DIR]");
+    println("  doomc pkg emit [DIRECTORY] -o OUTPUT [--kind bytecode|link-ir] [--registry DIR] [--std-dir DIR]");
+}
+
+function defaultLockPath(directory: &ByteBuffer, path: &mut ByteBuffer): bool {
+    if (byteLength(directory) == 0 || byteLength(directory) > 4086 || !appendBytes(&directory, &mut path)) {
+        return false;
+    }
+    if (byteAt(directory, byteLength(directory) - 1) != 47) { pushByte(path, 47); }
+    const filename = [100, 111, 111, 109, 46, 108, 111, 99, 107];
+    let i = 0;
+    while (i < filename.length) { pushByte(path, filename[i]); i = i + 1; }
+    return true;
+}
+
+function packageCommand(count: i32): i32 {
+    if (count == 1 || (count == 2 && helpFlag(1))) {
+        packageUsage();
+        return 0;
+    }
+    let action = 0;
+    if (named(1, 4, 228323819, 0)) { action = 1; } // lock
+    if (named(1, 4, 236663022, 0)) { action = 2; } // plan
+    if (named(1, 6, 4081801917305, 0)) { action = 3; } // verify
+    if (named(1, 5, 26794881515, 0)) { action = 4; } // check
+    if (named(1, 4, 213611764, 0)) { action = 5; } // emit
+    if (action == 0) { packageUsage(); return 1; }
+    if (count == 3 && helpFlag(2)) { packageUsage(); return 0; }
+    const options = packageOptions(count, action);
+    if (!options.valid) {
+        println("doomc: invalid package arguments");
+        packageUsage();
+        return 1;
+    }
+
+    const directory = newBuffer();
+    if (options.directory < 0) { pushByte(directory, 46); }
+    else {
+        const argument = argBytes(options.directory);
+        appendBytes(&argument, &mut directory);
+    }
+    const registry = newBuffer();
+    if (options.registry >= 0) {
+        const argument = argBytes(options.registry);
+        if (byteLength(argument) == 0) { return 1; }
+        appendBytes(&argument, &mut registry);
+    }
+    const artifact = newBuffer();
+    let generated = false;
+    if (action == 1) { generated = generateLock(&directory, &registry, &mut artifact); }
+    else { generated = generatePackagePlan(&directory, &registry, &mut artifact); }
+    if (!generated) {
+        println("doomc: could not resolve package graph or verify locked package metadata");
+        return 3;
+    }
+    if (action == 3) { return 0; }
+    if (action == 4 || action == 5) {
+        const entry = newBuffer();
+        if (!appendPackageEntry(&artifact, 0, &mut entry)) { return 3; }
+        const standard = StdLocation { argument: options.standard, directory: true };
+        return compileSource(&entry, &artifact, options.output, standard, options.native || action == 4);
+    }
+    const output = newBuffer();
+    if (options.output < 0) {
+        if (!defaultLockPath(&directory, &mut output)) { return 3; }
+    } else {
+        const argument = argBytes(options.output);
+        appendBytes(&argument, &mut output);
+    }
+    if (tryWriteFile(output, artifact) != 0) {
+        printBytes(output);
+        println(": error: could not create package metadata output");
+        return 3;
+    }
+    return 0;
+}
+
 function usage(): void {
     println("DOOM self-hosted compiler");
     println("  doomc check (INPUT | --package-plan FILE.dpm) [--std-dir DIR]");
@@ -243,6 +368,7 @@ function usage(): void {
     println("  doomc select-version REQUIREMENT CANDIDATE...");
     println("  doomc discover-version REQUIREMENT DIRECTORY");
     println("  doomc verify-registry DIRECTORY SHA256");
+    println("  doomc pkg [lock|plan|verify|check|emit]");
     println("  doomc lock-package DIRECTORY OUTPUT [REGISTRY]");
     println("  doomc plan-package DIRECTORY OUTPUT [REGISTRY]");
     println("  doomc --help");
@@ -316,6 +442,7 @@ function main(): i32 {
         if (count < 3 || count > 4) { return badArguments(); }
         return writePackageMetadata(count, true);
     }
+    if (named(0, 3, 1848807, 0)) { return packageCommand(count); }
     if (checking) {
         if (count < 2) { return badArguments(); }
         let input = 1;
