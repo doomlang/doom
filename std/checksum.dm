@@ -34,3 +34,9 @@ export function appendStreamSha256Hex(parts: &ByteBuffer, output: &mut ByteBuffe
     const digest = newBuffer();
     return sha256Parts(parts, digest) == 0 && appendHex(&digest, &mut output);
 }
+
+// Hash a regular file in chunks and append its lowercase hexadecimal digest.
+export function appendFileSha256Hex(path: &ByteBuffer, output: &mut ByteBuffer): bool {
+    const parts = newBuffer();
+    return appendChecksumFile(&path, false, &mut parts) && appendStreamSha256Hex(&parts, &mut output);
+}

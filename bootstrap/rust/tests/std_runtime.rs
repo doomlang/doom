@@ -274,3 +274,45 @@ fn sha256_matches_known_digest_in_both_compilers_and_native_backends() {
         }
     }
 }
+
+#[test]
+fn standard_file_checksum_streams_large_files_and_preserves_output_on_failure() {
+    use sha2::{Digest, Sha256};
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("hash.dm");
+    let file = dir.path().join("large");
+    let missing = dir.path().join("missing");
+    let bytes = vec![37; 2 * 1024 * 1024];
+    std::fs::write(&file, &bytes).unwrap();
+    let digest = format!("{:x}", Sha256::digest(bytes));
+    std::fs::write(
+        &source,
+        r#"
+        import { argBytes, newBuffer } from "std/bytes";
+        import { appendFileSha256Hex } from "std/checksum";
+        import { bytesEqual } from "std/buffer";
+        function main(): i32 {
+            const path = argBytes(0);
+            const missing = argBytes(1);
+            const expected = argBytes(2);
+            const output = newBuffer();
+            if (!appendFileSha256Hex(&path, &mut output)) { return 1; }
+            if (appendFileSha256Hex(&missing, &mut output)) { return 2; }
+            if (!bytesEqual(&output, &expected)) { return 3; }
+            return 42;
+        }
+    "#,
+    )
+    .unwrap();
+    let doom = env!("CARGO_BIN_EXE_doom");
+    let stdout = Command::new(doom)
+        .arg("run")
+        .arg(&source)
+        .arg("--")
+        .arg(&file)
+        .arg(&missing)
+        .arg(digest)
+        .output()
+        .unwrap();
+    assert_eq!(stdout.status.code(), Some(42), "{stdout:?}");
+}
