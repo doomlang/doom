@@ -30,5 +30,6 @@ pointers. Stream tokens use the runtime's signed integer representation.
 The executable wrapper initializes arguments before entering DOOM code.
 For programs using checksum intrinsics, compile the runtime with
 `-DDOOM_SHA256` and add `-lcrypto` on Linux. Internal structs return as C structs of scalar register values.
-Unsupported IR, including SIMD, is rejected before creating an output
-file. The translation unit must fit in a 1 MiB bootstrap buffer.
+Four-lane integer SIMD operations use portable lane-by-lane C with
+wrapping and bitwise semantics. Unsupported IR is rejected before
+creating an output file. The translation unit must fit in a 1 MiB bootstrap buffer.

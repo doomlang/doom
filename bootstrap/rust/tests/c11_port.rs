@@ -40,6 +40,7 @@ fn doom_lowers_scalar_programs_to_c11() {
         ("fib", root.join("examples/fibonacci.dm"), 55, ""),
         ("modules", root.join("examples/modules/main.dm"), 42, ""),
         ("slices", root.join("examples/slices.dm"), 42, ""),
+        ("simd", root.join("examples/simd.dm"), 42, ""),
         ("hello", hello, 0, "Hello, world!\n"),
     ] {
         let executable = build(&input, name);
@@ -108,11 +109,16 @@ fn doom_lowers_scalar_programs_to_c11() {
         );
     }
 
-    let unsupported = dir.path().join("unsupported.c");
-    let rejected = emitted(&root.join("examples/simd.dm"), &unsupported);
-    assert_eq!(rejected.status.code(), Some(3), "{rejected:?}");
-    assert!(String::from_utf8_lossy(&rejected.stdout).contains("C11 emitter requires"));
-    assert!(!unsupported.exists());
+    fs::write(
+        &trap,
+        r#"
+        import { i32x4, lane } from "std/simd";
+        function main(): i32 { return lane(i32x4(1, 2, 3, 4), 4); }
+    "#,
+    )
+    .unwrap();
+    let result = Command::new(build(&trap, "trap-lane")).output().unwrap();
+    assert!(!result.status.success(), "{result:?}");
 
     let package = dir.path().join("app");
     fs::create_dir(&package).unwrap();

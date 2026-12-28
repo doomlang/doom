@@ -62,7 +62,7 @@ export function instructionEnd(input: &ByteBuffer, offset: i32): i32 {
         size = 9;
     } else if (op == 2 || op == 6) {
         size = 10;
-    } else if (op == 3) {
+    } else if (op == 3 || op == 28) {
         size = 14;
     } else if (op == 5) {
         const args = linkWord(&input, offset + 9);

@@ -5,6 +5,7 @@ import { CFunction, functionRow, functionRows, indexLinkIr, instructionEnd, link
 import { endLine, functionName, labelName, preamble, resultType } from "./text.dm";
 import { emitInstruction } from "./instructions.dm";
 import { filePreamble } from "./files.dm";
+import { simdPreamble } from "./simd.dm";
 import { allowedSymbol, scalarType } from "./linkage.dm";
 import { internalType, operand, pointerTag } from "./registers.dm";
 
@@ -93,7 +94,8 @@ export function emitC11(input: &ByteBuffer, out: &mut ByteBuffer): bool {
     const entry = indexLinkIr(&input, &mut table);
     if (entry < -1) { return false; }
     const runtime = linkWord(&table, 0) == 1;
-    if (!preamble(&mut out, runtime) || (runtime && !filePreamble(&mut out))) { return false; }
+    if (!preamble(&mut out, runtime) || !simdPreamble(&mut out)
+        || (runtime && !filePreamble(&mut out))) { return false; }
     const count = functionRows(&table);
     let i = 0;
     while (i < count) {
