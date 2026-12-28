@@ -103,14 +103,17 @@ See the [roadmap](ROADMAP.md) for milestone checkpoints and progress.
 
 - The DOOM compiler validates manifest and lockfile structure through
   `validate-package`. It checks root metadata agreement and graph topology.
-  The Rust driver still checks resolution and checksum freshness.
-- `std/semver` validates exact versions and comma-separated requirements.
+  It checks direct dependency version requirements and root manifest
+  freshness, with optional checksum verification of all supplied manifests.
+- `std/semver` validates, matches, and orders versions. The DOOM CLI selects
+  the highest matching candidate and `std/checksum` exposes SHA-256.
 
 ## Limits
 
 The DOOM-written frontend emits portable bytecode and scalar C link IR.
 The Rust driver supplies the verifier, VM, native backends, header
-generation, and validation of package manifests, versions, and lockfiles.
+generation, package discovery, lockfile generation, and registry snapshot
+verification.
 The DOOM compiler resolves imports from an exported plan and uses the
 registry validation performed when the plan was generated.
 Function-body diagnostics point to the declaration and declaration-level
@@ -124,8 +127,8 @@ SSA optimization, generic inference, and interface constraints remain open.
 
 ## Validation
 
-- Debug and release each passed 92 tests. The VM-only configuration passed
-  79, including its own reproducible compiler bootstrap.
+- Debug and release each passed 94 tests. The VM-only configuration passed
+  81, including its own reproducible compiler bootstrap.
 - The reproducibility test compares complete stage 2, stage 3, and native
   stage 4 outputs when native support is present. It runs the Rust
   bootstrap and both DOOM-written generations on the same fixtures,

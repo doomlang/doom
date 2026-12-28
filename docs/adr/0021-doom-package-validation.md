@@ -16,8 +16,21 @@ the root package name, version, and alias set against the manifest. Each
 input is bounded to 1 MiB. Failures report the file and a zero-based byte
 offset and exit with status 3. Successful validation exits with status 0.
 
-The Rust driver continues to resolve versions, check filesystem paths,
-recompute manifest and registry checksums, and validate the on-disk graph
-when generating or using a locked package plan. The DOOM command validates
-structure and root consistency. It has no freshness or source-integrity
-guarantee and does not resolve or regenerate lockfiles.
+The validator computes the root manifest's SHA-256 digest and checks it
+against the lockfile. Supply dependency manifests in lockfile order after
+the two required arguments to check every manifest digest. In this mode,
+the validator requires one manifest per lock record. It also checks that
+the locked versions of direct dependencies satisfy the root manifest's
+version requirements.
+
+Version ordering and requirement matching live in `std/semver`. The
+`doomc select-version` command chooses the highest matching version from
+its supplied candidates, including the Rust resolver's deterministic
+build-metadata tie-break. Candidate discovery, lock generation, and
+registry release source checks remain in the Rust driver.
+
+`std/checksum` uses the existing Rust SHA-256 library in the VM and the
+platform crypto library in native programs. macOS uses CommonCrypto and
+Linux uses OpenSSL's libcrypto. DVM version 18 adds the checked digest
+operation. Native Linux builds that use it require OpenSSL development
+headers and link with libcrypto.

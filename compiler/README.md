@@ -93,9 +93,17 @@ syntax failures and 3 for I/O, resolution, checking, or lowering failures.
 "$boot_dir/doomc" validate-package path/to/app/doom.toml path/to/app/doom.lock
 ```
 
-This checks manifest fields, SemVer syntax, lock graph structure, and root
-metadata agreement in DOOM. Use the Rust driver to verify checksums and
-resolution before generating a package plan.
+This checks the lock graph, root dependency version requirements, and the
+root manifest checksum. To verify all manifest checksums, supply the
+remaining manifests after the lockfile in lockfile order.
+
+```sh
+"$boot_dir/doomc" select-version '^1.2' 1.2.0 1.4.0 2.0.0
+# 1.4.0
+```
+
+The Rust driver still discovers version candidates, generates lockfiles,
+and verifies registry release contents.
 See the [metadata validation ADR](../docs/adr/0021-doom-package-validation.md)
 for accepted TOML syntax and diagnostic behavior.
 
