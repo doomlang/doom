@@ -708,3 +708,59 @@ fn utf8_literals_append_transactionally_through_both_compilers() {
     assert!(!checked.status.success(), "{checked:?}");
     assert!(String::from_utf8_lossy(&checked.stderr).contains("expected a string literal"));
 }
+
+#[test]
+fn base64_codecs_handle_vectors_binary_and_rollback() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let source = root.join("bootstrap/rust/tests/fixtures/base64.dm");
+    let artifact = dir.path().join("base64.dvm");
+    let doom = env!("CARGO_BIN_EXE_doom");
+    let emitted = Command::new(doom)
+        .arg("run")
+        .arg(root.join("compiler/emit.dm"))
+        .args(["--fuel", "250000000", "--", "emit"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&artifact)
+        .arg("--std-dir")
+        .arg(root.join("std"))
+        .output()
+        .unwrap();
+    assert!(emitted.status.success(), "{emitted:?}");
+
+    for program in [&source, &artifact] {
+        let run = |operation: &str, input: &str| {
+            Command::new(doom)
+                .arg("run")
+                .arg(program)
+                .args(["--fuel", "40000000", "--", operation, input])
+                .output()
+                .unwrap()
+        };
+        for (text, base64) in [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("foobar", "Zm9vYmFy"),
+            ("café", "Y2Fmw6k="),
+        ] {
+            let encoded = run("encode", text);
+            assert!(encoded.status.success(), "{encoded:?}");
+            assert_eq!(encoded.stdout, base64.as_bytes());
+            let decoded = run("decode", base64);
+            assert!(decoded.status.success(), "{decoded:?}");
+            assert_eq!(decoded.stdout, format!("!{text}").as_bytes());
+        }
+        for bad in ["Zg", "Zg==AAAA", "Zg= ", "Zg--", "Zm9vZh==", "Zm9=", "===="] {
+            let decoded = run("decode", bad);
+            assert_eq!(decoded.status.code(), Some(2), "{bad}: {decoded:?}");
+            assert_eq!(decoded.stdout, b"!");
+        }
+        for (operation, input) in [("binary", ""), ("full", "Zm9vYmFy")] {
+            let result = run(operation, input);
+            assert!(result.status.success(), "{result:?}");
+        }
+    }
+}
