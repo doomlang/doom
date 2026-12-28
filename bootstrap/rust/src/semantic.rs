@@ -75,6 +75,7 @@ pub(crate) enum Resolution {
     ReadFile(u32),
     WriteFile(u32),
     TryReadFile { path: u32, output: u32 },
+    Sha256Parts { input: u32, output: u32 },
     Sha256Bytes { input: u32, output: u32 },
     TryListDir { path: u32, output: u32 },
     TryCanonicalPath { path: u32, output: u32 },
@@ -200,6 +201,7 @@ enum Builtin {
     OpenWrite,
     ReadByte,
     WriteByte,
+    Sha256Parts,
     Sha256Bytes,
     TryListDir,
     TryCanonicalPath,
@@ -242,6 +244,7 @@ impl Builtin {
             (ImportTarget::Filesystem, "tryWriteFile") => Some(Self::TryWriteFile),
             (ImportTarget::Io, "println") => Some(Self::PrintLine),
             (ImportTarget::Io, "printBytes") => Some(Self::PrintBytes),
+            (ImportTarget::Bytes, "sha256Parts") => Some(Self::Sha256Parts),
             (ImportTarget::Bytes, "sha256Bytes") => Some(Self::Sha256Bytes),
             (ImportTarget::Bytes, "argCount") => Some(Self::ArgumentCount),
             (ImportTarget::Bytes, "argBytes") => Some(Self::Argument),
@@ -1122,6 +1125,20 @@ impl Checker<'_, '_> {
                 let slot = self.file(*owner)?;
                 self.expression(*value, Some(Type::I32))?;
                 Ok((Type::Void, Resolution::WriteFile(slot)))
+            }
+            (Builtin::Sha256Parts, [input, output]) => {
+                let input_slot = self.buffer(*input)?;
+                let output_slot = self.writable_buffer(*output)?;
+                if input_slot == output_slot {
+                    return Err(self.error(*output, "checksum input and output must be distinct"));
+                }
+                Ok((
+                    Type::I32,
+                    Resolution::Sha256Parts {
+                        input: input_slot,
+                        output: output_slot,
+                    },
+                ))
             }
             (Builtin::Sha256Bytes, [input, output]) => {
                 let input_slot = self.buffer(*input)?;

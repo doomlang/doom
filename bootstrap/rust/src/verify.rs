@@ -282,6 +282,19 @@ pub fn verify(program: &Program) -> Result<(), String> {
                     )?;
                     Some(*dest)
                 }
+                Op::Sha256Parts {
+                    dest,
+                    input,
+                    output,
+                } => {
+                    require(
+                        ty(*dest)? == Type::I32
+                            && read(*input)?.readable_buffer()
+                            && read(*output)?.writable_buffer()
+                            && input != output,
+                    )?;
+                    Some(*dest)
+                }
                 Op::Sha256Bytes {
                     dest,
                     input,

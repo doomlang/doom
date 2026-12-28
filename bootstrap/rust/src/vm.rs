@@ -172,6 +172,33 @@ pub fn run_with_fuel(program: &Program, args: &[OsString], budget: usize) -> Res
                 let file = open_file(path, *write, instruction.span)?;
                 frame.files.insert(*dest, file);
             }
+            Op::Sha256Parts {
+                dest,
+                input,
+                output,
+            } => {
+                let status = if frame.buffers[output].len() > MAX_BUFFER - 32 {
+                    FileStatus::LimitExceeded
+                } else {
+                    match hash_parts(&frame.buffers[input], &mut fuel) {
+                        Ok(digest) => {
+                            let output = Rc::get_mut(frame.buffers.get_mut(output).unwrap())
+                                .expect("verified unique owner");
+                            if output.try_reserve(digest.len()).is_err() {
+                                FileStatus::Io
+                            } else {
+                                output.extend_from_slice(&digest);
+                                FileStatus::Ok
+                            }
+                        }
+                        Err(BoundedReadError::Status(status)) => status,
+                        Err(BoundedReadError::Budget) => {
+                            return Err(trap("VM instruction budget exceeded"));
+                        }
+                    }
+                };
+                frame.write(*dest, Value::I32(status as i32));
+            }
             Op::Sha256Bytes {
                 dest,
                 input,
@@ -603,6 +630,62 @@ impl From<FileStatus> for BoundedReadError {
     fn from(status: FileStatus) -> Self {
         Self::Status(status)
     }
+}
+
+fn hash_parts(mut parts: &[u8], fuel: &mut usize) -> Result<[u8; 32], BoundedReadError> {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    let mut remaining = 16 * MAX_BUFFER;
+    *fuel = fuel
+        .checked_sub(parts.len())
+        .ok_or(BoundedReadError::Budget)?;
+    while !parts.is_empty() {
+        let (header, rest) = parts.split_at_checked(5).ok_or(FileStatus::InvalidInput)?;
+        let len = u32::from_le_bytes(header[1..].try_into().unwrap()) as usize;
+        let (value, rest) = rest.split_at_checked(len).ok_or(FileStatus::InvalidInput)?;
+        parts = rest;
+        match header[0] {
+            1 => hash.update(value),
+            tag @ (2 | 3) => {
+                let path = runtime_path(value).ok_or(FileStatus::InvalidInput)?;
+                if !std::fs::symlink_metadata(path)
+                    .map_err(FileStatus::from)?
+                    .is_file()
+                {
+                    return Err(FileStatus::InvalidInput.into());
+                }
+                let mut file = File::open(path).map_err(FileStatus::from)?;
+                let metadata = file.metadata().map_err(FileStatus::from)?;
+                if !metadata.is_file() {
+                    return Err(FileStatus::InvalidInput.into());
+                }
+                let size =
+                    usize::try_from(metadata.len()).map_err(|_| FileStatus::LimitExceeded)?;
+                if size > remaining || (tag == 3 && size > MAX_BUFFER) {
+                    return Err(FileStatus::LimitExceeded.into());
+                }
+                remaining -= size;
+                *fuel = fuel.checked_sub(size).ok_or(BoundedReadError::Budget)?;
+                if tag == 3 {
+                    hash.update(metadata.len().to_le_bytes());
+                }
+                let mut left = size;
+                let mut chunk = [0; 8192];
+                while left > 0 {
+                    let count = left.min(chunk.len());
+                    file.read_exact(&mut chunk[..count])
+                        .map_err(FileStatus::from)?;
+                    hash.update(&chunk[..count]);
+                    left -= count;
+                }
+                if file.read(&mut chunk[..1]).map_err(FileStatus::from)? != 0 {
+                    return Err(FileStatus::Io.into());
+                }
+            }
+            _ => return Err(FileStatus::InvalidInput.into()),
+        }
+    }
+    Ok(hash.finalize().into())
 }
 
 fn read_bounded_file(

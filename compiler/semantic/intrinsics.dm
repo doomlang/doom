@@ -68,6 +68,7 @@ export function intrinsic(source: &ByteBuffer, name: Token, module: i32): Intrin
     if (module == 260 && named(&source, name, 10, 63555409630248180, 13043)) { return descriptor(29, 1, 0); } // printBytes
     if (module == 260 && named(&source, name, 7, 496526637741678, 0)) { return descriptor(27, 1, 0); } // println
     if (module == 258) {
+        if (named(&source, name, 11, 65199987909044321, 1882739)) { return descriptor(35, 2, 2); } // sha256Parts
         if (named(&source, name, 11, 65199987909042553, 1913587)) { return descriptor(33, 2, 2); } // sha256Bytes
         if (named(&source, name, 8, 55111080057075572, 0)) { return descriptor(26, 0, 2); } // argCount
         if (named(&source, name, 9, 62372804346622821, 114)) { return descriptor(15, 0, 2000002); } // newBuffer

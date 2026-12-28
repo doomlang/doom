@@ -124,6 +124,7 @@ extern struct doom_buffer *doom_m5_arg(int32_t);
 extern int32_t doom_m5_arg_count(void);
 extern int32_t doom_m5_println(const char *);
 extern int32_t doom_m5_print_bytes(const struct doom_buffer *);
+extern int32_t doom_m5_sha256_parts(const struct doom_buffer *, struct doom_buffer *);
 extern int32_t doom_m5_sha256(const struct doom_buffer *, struct doom_buffer *);
 extern int32_t doom_m5_try_list_dir(const struct doom_buffer *, struct doom_buffer *);
 extern int32_t doom_m5_try_canonical_path(const struct doom_buffer *, struct doom_buffer *);
@@ -363,6 +364,15 @@ fn lower_instruction(
         Op::WriteFile(file, src) => writeln!(
             out,
             "  DOOM_CHECK((uint32_t)r{src} <= 255);\n  DOOM_CHECK(fputc(r{src}, r{file}) >= 0);"
+        )
+        .unwrap(),
+        Op::Sha256Parts {
+            dest,
+            input,
+            output,
+        } => writeln!(
+            out,
+            "  r{dest} = doom_m5_sha256_parts(r{input}, r{output});"
         )
         .unwrap(),
         Op::Sha256Bytes {

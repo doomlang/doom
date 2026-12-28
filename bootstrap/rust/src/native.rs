@@ -40,7 +40,12 @@ fn needs_checksum(program: &Program) -> bool {
         .functions
         .iter()
         .flat_map(|f| &f.code)
-        .any(|instruction| matches!(instruction.op, Op::Sha256Bytes { .. }))
+        .any(|instruction| {
+            matches!(
+                instruction.op,
+                Op::Sha256Bytes { .. } | Op::Sha256Parts { .. }
+            )
+        })
 }
 
 pub(crate) fn configure_checksum(program: &Program, command: &mut Command) {
@@ -373,6 +378,7 @@ struct BufferRuntime {
     len: FuncId,
     path: FuncId,
     canonical: FuncId,
+    sha256_parts: FuncId,
     sha256: FuncId,
     try_list_dir: FuncId,
     try_canonical_path: FuncId,
@@ -412,6 +418,7 @@ impl BufferRuntime {
             len: symbol("doom_m5_len", &[ptr], Some(int))?,
             path: symbol("doom_m5_path", &[ptr], Some(ptr))?,
             canonical: symbol("doom_m5_canonical", &[ptr], Some(ptr))?,
+            sha256_parts: symbol("doom_m5_sha256_parts", &[ptr, ptr], Some(int))?,
             sha256: symbol("doom_m5_sha256", &[ptr, ptr], Some(int))?,
             try_list_dir: symbol("doom_m5_try_list_dir", &[ptr, ptr], Some(int))?,
             try_canonical_path: symbol("doom_m5_try_canonical_path", &[ptr, ptr], Some(int))?,
@@ -694,6 +701,18 @@ impl Lower<'_, '_> {
                 let buffer = self.runtime_call(self.buffers.unwrap().new, &[]);
                 self.builder.ins().trapz(buffer, IO_TRAP);
                 (dest, buffer)
+            }
+            Op::Sha256Parts {
+                dest,
+                input,
+                output,
+            } => {
+                let input = self.builder.use_var(var(input));
+                let output = self.builder.use_var(var(output));
+                (
+                    dest,
+                    self.runtime_call(self.buffers.unwrap().sha256_parts, &[input, output]),
+                )
             }
             Op::Sha256Bytes {
                 dest,

@@ -1,9 +1,8 @@
 import { byteAt, byteLength, newBuffer, pushByte, pushI32LE, setI32LE, truncateBytes } from "std/bytes";
-import { tryReadFile } from "std/fs";
 import { appendBytes, appendRange, bytesEqual } from "std/buffer";
 import { directoryEntry, listDirectory } from "std/files";
 import { appendComponent } from "std/path";
-import { appendSha256Hex } from "std/checksum";
+import { appendChecksumBytes, appendChecksumFile, appendStreamSha256Hex } from "std/checksum";
 import { readWord } from "../frontend/arena.dm";
 
 function named(bytes: &ByteBuffer, begin: i32, end: i32, length: i32, packed: i64): bool {
@@ -94,17 +93,17 @@ function collect(root: &ByteBuffer, relative: &ByteBuffer, paths: &mut ByteBuffe
     return left;
 }
 
-export function registryDigest(root: &ByteBuffer, output: &mut ByteBuffer): bool {
+export function registrySnapshot(root: &ByteBuffer, paths: &mut ByteBuffer, files: &mut ByteBuffer,
+                                 output: &mut ByteBuffer): bool {
     if (byteLength(root) == 0 || byteLength(root) > 4096) { return false; }
-    const paths = newBuffer();
-    const files = newBuffer();
     const empty = newBuffer();
     if (collect(&root, &empty, &mut paths, &mut files, 0, 4096) < 0) { return false; }
-    const frame = newBuffer();
+    const parts = newBuffer();
+    const prefix = newBuffer();
     const domain = [68, 79, 79, 77, 32, 114, 101, 103, 105, 115, 116, 114, 121, 32, 114, 101, 108, 101, 97, 115, 101, 32, 118, 49];
     let i = 0;
-    while (i < domain.length) { pushByte(frame, domain[i]); i = i + 1; }
-    const input = newBuffer();
+    while (i < domain.length) { pushByte(prefix, domain[i]); i = i + 1; }
+    if (!appendChecksumBytes(&prefix, 0, byteLength(prefix), &mut parts)) { return false; }
     const path = newBuffer();
     let pos = 0;
     let manifest = false;
@@ -113,21 +112,24 @@ export function registryDigest(root: &ByteBuffer, output: &mut ByteBuffer): bool
         const size = readWord(&files, pos + 4);
         if (manifestName(&paths, start, start + size)) { manifest = true; }
         truncateBytes(path, 0);
-        truncateBytes(input, 0);
         appendBytes(&root, &mut path);
         if (byteAt(path, byteLength(path) - 1) != 47) { pushByte(path, 47); }
         if (!appendRange(&paths, start, start + size, &mut path)) { return false; }
-        const limit = 1048576 - byteLength(frame) - size - 16;
-        if (limit < 0 || tryReadFile(path, limit, input) != 0) { return false; }
-        pushI32LE(frame, size);
-        pushI32LE(frame, 0);
-        appendRange(&paths, start, start + size, &mut frame);
-        pushI32LE(frame, byteLength(input));
-        pushI32LE(frame, 0);
-        appendBytes(&input, &mut frame);
+        truncateBytes(prefix, 0);
+        pushI32LE(prefix, size);
+        pushI32LE(prefix, 0);
+        if (!appendChecksumBytes(&prefix, 0, 8, &mut parts) ||
+            !appendChecksumBytes(&paths, start, start + size, &mut parts) ||
+            !appendChecksumFile(&path, true, &mut parts)) { return false; }
         pos = pos + 8;
     }
-    return manifest && appendSha256Hex(&frame, &mut output);
+    return manifest && appendStreamSha256Hex(&parts, &mut output);
+}
+
+export function registryDigest(root: &ByteBuffer, output: &mut ByteBuffer): bool {
+    const paths = newBuffer();
+    const files = newBuffer();
+    return registrySnapshot(&root, &mut paths, &mut files, &mut output);
 }
 
 export function verifyRegistry(root: &ByteBuffer, expected: &ByteBuffer): bool {

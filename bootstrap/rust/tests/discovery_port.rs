@@ -75,6 +75,9 @@ fn doom_verifies_the_bootstrap_registry_checksum() {
         )
         .unwrap();
     }
+    for name in ["large-a.dm", "large-b.dm"] {
+        std::fs::write(release.join(name), vec![b' '; 600_000]).unwrap();
+    }
     let doom = env!("CARGO_BIN_EXE_doom");
     let result = Command::new(doom)
         .env("DOOM_REGISTRY", &registry)
@@ -112,6 +115,32 @@ fn doom_verifies_the_bootstrap_registry_checksum() {
         .output()
         .unwrap();
     assert_eq!(refused.status.code(), Some(3), "{refused:?}");
+    if cfg!(all(
+        feature = "native",
+        any(
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(target_os = "linux", target_arch = "x86_64")
+        )
+    )) {
+        for backend in ["cranelift", "llvm"] {
+            let path = dir.path().join(format!("registry-{backend}"));
+            let built = Command::new(doom)
+                .arg("build")
+                .arg(&source)
+                .args(["--backend", backend, "-o"])
+                .arg(&path)
+                .output()
+                .unwrap();
+            assert!(built.status.success(), "{built:?}");
+            let result = Command::new(path)
+                .arg("verify-registry")
+                .arg(&release)
+                .arg(digest)
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{result:?}");
+        }
+    }
     let verify = || {
         Command::new(doom)
             .arg("run")

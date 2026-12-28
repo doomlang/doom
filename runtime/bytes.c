@@ -1,3 +1,6 @@
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE
+#endif
 #define _XOPEN_SOURCE 700
 #include <dirent.h>
 #include <errno.h>
@@ -368,3 +371,107 @@ int32_t doom_m5_try_list_dir(const struct doom_buffer *path,
     if (output->data) output->data[output->length] = 0;
     return status;
 }
+
+#ifdef DOOM_SHA256
+#if defined(__APPLE__)
+typedef CC_SHA256_CTX *doom_digest;
+#define digest_update(ctx, data, size) CC_SHA256_Update(ctx, data, (CC_LONG)(size))
+#else
+#include <openssl/evp.h>
+typedef EVP_MD_CTX *doom_digest;
+#define digest_update(ctx, data, size) EVP_DigestUpdate(ctx, data, size)
+#endif
+
+static enum file_status digest_file(doom_digest ctx, const char *name, int framed,
+                                    size_t *remaining) {
+    int fd;
+    do { fd = open(name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK); } while (fd < 0 && errno == EINTR);
+    if (fd < 0) return file_error(errno);
+    struct stat info;
+    enum file_status status = file_ok;
+    if (fstat(fd, &info) < 0) status = file_error(errno);
+    else if (!S_ISREG(info.st_mode) || info.st_size < 0) status = file_invalid;
+    else if ((uint64_t)info.st_size > *remaining || (framed && info.st_size > max_bytes)) status = file_limit;
+    if (status == file_ok) {
+        size_t left = (size_t)info.st_size;
+        *remaining -= left;
+        if (framed) {
+            unsigned char length[8];
+            for (unsigned i = 0; i < 8; ++i) length[i] = (unsigned char)((uint64_t)left >> (8 * i));
+            if (!digest_update(ctx, length, sizeof(length))) status = file_io;
+        }
+        unsigned char bytes[8192];
+        while (status == file_ok) {
+            size_t request = left < sizeof(bytes) ? left : sizeof(bytes);
+            ssize_t count = read(fd, bytes, request ? request : 1);
+            if (count < 0 && errno == EINTR) continue;
+            if (count < 0) { status = file_error(errno); break; }
+            if (!request || count == 0) {
+                if (left != 0 || count != 0) status = file_io;
+                break;
+            }
+            if (!digest_update(ctx, bytes, (size_t)count)) { status = file_io; break; }
+            left -= (size_t)count;
+        }
+    }
+    if (close(fd) < 0 && status == file_ok) status = file_error(errno);
+    return status;
+}
+
+int32_t doom_m5_sha256_parts(const struct doom_buffer *input, struct doom_buffer *output) {
+    if (output->length > max_bytes - 32) return file_limit;
+#if defined(__APPLE__)
+    CC_SHA256_CTX state;
+    doom_digest ctx = &state;
+    if (!CC_SHA256_Init(ctx)) return file_io;
+#else
+    doom_digest ctx = EVP_MD_CTX_new();
+    if (!ctx) return file_io;
+    if (!EVP_DigestInit_ex(ctx, EVP_sha256(), NULL)) {
+        EVP_MD_CTX_free(ctx);
+        return file_io;
+    }
+#endif
+    size_t cursor = 0;
+    size_t remaining = 16 * max_bytes;
+    enum file_status status = file_ok;
+    while (cursor < input->length && status == file_ok) {
+        if (input->length - cursor < 5) { status = file_invalid; break; }
+        unsigned tag = input->data[cursor++];
+        uint32_t size = 0;
+        for (unsigned i = 0; i < 4; ++i) size |= (uint32_t)input->data[cursor++] << (8 * i);
+        if (size > input->length - cursor) { status = file_invalid; break; }
+        const unsigned char *data = input->data + cursor;
+        if (tag == 1) {
+            if (!digest_update(ctx, data, size)) status = file_io;
+        } else if ((tag == 2 || tag == 3) && size && size <= 4096 &&
+                   !memchr(data, 0, size) && valid_utf8(data, size)) {
+            char name[4097];
+            memcpy(name, data, size);
+            name[size] = 0;
+            status = digest_file(ctx, name, tag == 3, &remaining);
+        } else {
+            status = file_invalid;
+        }
+        cursor += size;
+    }
+    unsigned char digest[32];
+    if (status == file_ok) {
+#if defined(__APPLE__)
+        if (!CC_SHA256_Final(digest, ctx)) status = file_io;
+#else
+        if (!EVP_DigestFinal_ex(ctx, digest, NULL)) status = file_io;
+#endif
+    }
+#if !defined(__APPLE__)
+    EVP_MD_CTX_free(ctx);
+#endif
+    if (status == file_ok) {
+        if (!reserve(output, output->length + sizeof(digest))) return file_io;
+        memcpy(output->data + output->length, digest, sizeof(digest));
+        output->length += sizeof(digest);
+        output->data[output->length] = 0;
+    }
+    return status;
+}
+#endif
