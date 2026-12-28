@@ -87,3 +87,28 @@ single-sample check of the compiler's own project took 1.732 ms on CPU and
 No crossover was observed. Auto mode defaults to CPU. The opt-in scheduler
 can calibrate on a local workload using `DOOM_GPU_MIN_BYTES`. These results
 predate the bounded polling and device-loss recovery changes.
+
+## Hello World
+
+Run `cargo build --locked --workspace` and `python3 benchmarks/hello.py`.
+The script bootstraps the DOOM-written compiler before timing, builds
+equivalent programs that print one line, and verifies their output.
+It records 15 builds after one warm-up and 200 launches per executable.
+The build measurements include process overhead and write to fresh outputs.
+Launch measurements include process creation, output capture, and exit.
+
+Measured on macOS 27.3 ARM64 with DOOM 0.1.0 at `443f93d` and Rust 1.98.1.
+Both native results are optimized and unstripped.
+
+| Measurement | DOOM | Rust |
+|---|---:|---:|
+| Frontend to DVM, median | 4.26 ms | |
+| DVM to native executable, median | 135.14 ms | |
+| Complete native build, median | 139.29 ms | 123.45 ms |
+| Native process launch through exit, median | 2.98 ms | 3.20 ms |
+| Native executable size | 35,240 bytes | 469,176 bytes |
+| Portable DVM artifact | 111 bytes | |
+
+DOOM's total uses the median of paired frontend and LLVM-link times.
+Rust uses `rustc -O`. This single-file benchmark does not measure large
+projects, incremental work, compiler installation size, or isolated loader time.
