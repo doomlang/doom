@@ -72,7 +72,8 @@ supported bytecode versions.
   of one quoted token within the supplied range. Status 0 returns the
   byte offset after the closing quote. Status 1 locates malformed input,
   including unpaired surrogate escapes. Status 2 indicates insufficient
-  space. Both operations preserve the destination on failure.
+  space. Both operations preserve the destination on failure. The codec
+  operates on string tokens. Object, array, and number parsing remain open.
 - Start an integer vector with an empty `ByteBuffer`. Initialize and mutate
   it through `std/i32vec`, which stores signed `i32` values in little-endian
   order and checks indices and element alignment.

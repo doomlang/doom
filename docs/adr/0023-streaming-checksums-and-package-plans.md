@@ -29,3 +29,11 @@ The DOOM compiler verifies the plan's path boundaries before publishing
 it. Regenerate the plan to check edits made after export. The DOOM
 generator requires the package metadata subset it can parse and a fresh
 output path. Registry paths are passed explicitly when needed.
+
+`doomc pkg graph` renders the same verified in-memory plan without
+writing a DPM file. Array positions carry package IDs, and each
+package maps its scoped import aliases to those IDs. This preserves
+the compiler's resolution when identical aliases have different meanings
+in different packages. The report includes host paths and is intended
+for local inspection and tooling. The CLI completes validation and
+serialization before writing the JSON document to stdout.

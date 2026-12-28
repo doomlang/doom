@@ -153,8 +153,12 @@ SSA optimization, generic inference, and interface constraints remain open.
 
 ## Validation
 
-- Debug and release each passed 103 tests. The VM-only configuration passed
-  89, including its own reproducible compiler bootstrap.
+- Debug and release each passed 104 tests. The VM-only configuration passed
+  90, including its own reproducible compiler bootstrap.
+- The macOS ARM64 `doomc` smoke test used a DOOM-emitted compiler build. It
+  compiled Fibonacci to a program that returned 55 and emitted a valid
+  package graph. Native syntax utilities reported the arena limit and
+  exited 3 without creating an artifact.
 - The reproducibility test compares complete stage 2, stage 3, and native
   stage 4 outputs when native support is present. It runs the Rust
   bootstrap and both DOOM-written generations on the same fixtures,
