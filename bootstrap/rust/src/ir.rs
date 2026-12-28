@@ -61,6 +61,11 @@ pub(crate) enum Op {
         input: Register,
         output: Register,
     },
+    TryListDir {
+        dest: Register,
+        path: Register,
+        output: Register,
+    },
     TryCanonicalPath {
         dest: Register,
         path: Register,
@@ -617,6 +622,17 @@ impl Lower<'_> {
                             Op::Sha256Bytes {
                                 dest: dest.unwrap(),
                                 input,
+                                output,
+                            },
+                        );
+                        return dest;
+                    }
+                    Resolution::TryListDir { path, output } => {
+                        self.emit(
+                            id,
+                            Op::TryListDir {
+                                dest: dest.unwrap(),
+                                path,
                                 output,
                             },
                         );

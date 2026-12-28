@@ -1,3 +1,4 @@
+import { discoverVersion } from "./package/discovery.dm";
 import { appendSha256Hex } from "std/checksum";
 import { compareVersions, matchesRequirement, validRequirement, validVersion } from "std/semver";
 import { validateManifest, validateLock, Validation } from "./package/metadata.dm";
@@ -177,12 +178,28 @@ function selectVersion(count: i32): i32 {
     return 0;
 }
 
+function discover(): i32 {
+    const requirement = argBytes(1);
+    const directory = argBytes(2);
+    const selected = newBuffer();
+    const status = discoverVersion(&directory, &requirement, &mut selected);
+    if (status != 0) {
+        if (status == 1) { println("doomc: no version matches the requirement"); }
+        else { println("doomc: invalid requirement or unreadable version directory"); }
+        return 3;
+    }
+    printBytes(selected);
+    println("");
+    return 0;
+}
+
 function usage(): void {
     println("DOOM self-hosted compiler");
     println("  doomc check (INPUT | --package-plan FILE.dpm) [--std-dir DIR]");
     println("  doomc emit [--kind bytecode|link-ir] (INPUT | --package-plan FILE.dpm) -o OUTPUT [--std-dir DIR]");
     println("  doomc validate-package MANIFEST LOCKFILE [DEPENDENCY_MANIFEST...]");
     println("  doomc select-version REQUIREMENT CANDIDATE...");
+    println("  doomc discover-version REQUIREMENT DIRECTORY");
     println("  doomc --help");
     println("  doomc --version");
 }
@@ -237,6 +254,10 @@ function main(): i32 {
     if (named(0, 14, 65187185514321654, 3501178124270)) {
         if (count < 3) { return badArguments(); }
         return selectVersion(count);
+    }
+    if (named(0, 16, 56760768405549810, 25855218570393582)) {
+        if (count != 3) { return badArguments(); }
+        return discover();
     }
     if (checking) {
         if (count < 2) { return badArguments(); }

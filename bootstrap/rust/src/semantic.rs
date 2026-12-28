@@ -76,6 +76,7 @@ pub(crate) enum Resolution {
     WriteFile(u32),
     TryReadFile { path: u32, output: u32 },
     Sha256Bytes { input: u32, output: u32 },
+    TryListDir { path: u32, output: u32 },
     TryCanonicalPath { path: u32, output: u32 },
     TryWriteFile { path: u32, input: u32 },
     PrintLine(u32),
@@ -200,6 +201,7 @@ enum Builtin {
     ReadByte,
     WriteByte,
     Sha256Bytes,
+    TryListDir,
     TryCanonicalPath,
     TryReadFile,
     TryWriteFile,
@@ -234,6 +236,7 @@ impl Builtin {
             (ImportTarget::Filesystem, "openWrite") => Some(Self::OpenWrite),
             (ImportTarget::Filesystem, "readByte") => Some(Self::ReadByte),
             (ImportTarget::Filesystem, "writeByte") => Some(Self::WriteByte),
+            (ImportTarget::Filesystem, "tryListDir") => Some(Self::TryListDir),
             (ImportTarget::Filesystem, "tryCanonicalPath") => Some(Self::TryCanonicalPath),
             (ImportTarget::Filesystem, "tryReadFile") => Some(Self::TryReadFile),
             (ImportTarget::Filesystem, "tryWriteFile") => Some(Self::TryWriteFile),
@@ -1130,6 +1133,22 @@ impl Checker<'_, '_> {
                     Type::I32,
                     Resolution::Sha256Bytes {
                         input: input_slot,
+                        output: output_slot,
+                    },
+                ))
+            }
+            (Builtin::TryListDir, [path, output]) => {
+                let path_slot = self.buffer(*path)?;
+                let output_slot = self.writable_buffer(*output)?;
+                if path_slot == output_slot {
+                    return Err(
+                        self.error(*output, "file path and directory output must be distinct")
+                    );
+                }
+                Ok((
+                    Type::I32,
+                    Resolution::TryListDir {
+                        path: path_slot,
                         output: output_slot,
                     },
                 ))

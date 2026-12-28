@@ -1,5 +1,6 @@
+import { readU32LE } from "std/binary";
 import { byteAt, byteLength, pushByte, truncateBytes } from "std/bytes";
-import { openRead, openWrite, readByte, writeByte, tryReadFile, tryWriteFile } from "std/fs";
+import { tryListDir, openRead, openWrite, readByte, writeByte, tryReadFile, tryWriteFile } from "std/fs";
 
 // Append up to limit bytes. If the file exceeds the limit, restore output.
 export function readBounded(path: &ByteBuffer, limit: i32, output: &mut ByteBuffer): bool {
@@ -48,4 +49,29 @@ export function readFile(path: &ByteBuffer, limit: i32, output: &mut ByteBuffer)
 // Return the portable status for exclusive creation and writing.
 export function writeFileNew(path: &ByteBuffer, input: &ByteBuffer): i32 {
     return tryWriteFile(path, input);
+}
+
+
+export struct DirectoryEntry {
+    kind: i32;
+    begin: i32;
+    end: i32;
+}
+
+export function listDirectory(path: &ByteBuffer, entries: &mut ByteBuffer): i32 {
+    return tryListDir(path, entries);
+}
+
+// Kind 1 is a file, 2 a directory, 3 a symlink, and 4 another entry type.
+export function directoryEntry(entries: &ByteBuffer, offset: i32): DirectoryEntry {
+    const length = byteLength(entries);
+    if (offset >= 0 && offset <= length - 5) {
+        const word = readU32LE(&entries, offset + 1);
+        const kind = byteAt(entries, offset);
+        if (word.valid && word.value > 0 && word.value <= ((length - offset - 5) as i64)
+            && kind >= 1 && kind <= 4) {
+            return DirectoryEntry { kind: kind, begin: offset + 5, end: offset + 5 + (word.value as i32) };
+        }
+    }
+    return DirectoryEntry { kind: 0, begin: offset, end: offset };
 }

@@ -1,5 +1,7 @@
 #define _XOPEN_SOURCE 700
+#include <dirent.h>
 #include <errno.h>
+#include <sys/stat.h>
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -317,3 +319,52 @@ int32_t doom_m5_sha256(const struct doom_buffer *input, struct doom_buffer *outp
     return file_ok;
 }
 #endif
+
+int32_t doom_m5_try_list_dir(const struct doom_buffer *path,
+                             struct doom_buffer *output) {
+    const char *name = doom_m5_path(path);
+    if (!name) return file_invalid;
+    DIR *directory = opendir(name);
+    if (!directory) return file_error(errno);
+    const size_t start = output->length;
+    enum file_status status = file_ok;
+    for (;;) {
+        errno = 0;
+        struct dirent *entry = readdir(directory);
+        if (!entry) {
+            if (errno) status = file_error(errno);
+            break;
+        }
+        const char *leaf = entry->d_name;
+        if (strcmp(leaf, ".") == 0 || strcmp(leaf, "..") == 0) continue;
+        size_t length = strlen(leaf);
+        if (!valid_utf8((const unsigned char *)leaf, length)) {
+            status = file_invalid;
+            break;
+        }
+        struct stat info;
+        if (fstatat(dirfd(directory), leaf, &info, AT_SYMLINK_NOFOLLOW) < 0) {
+            status = file_error(errno);
+            break;
+        }
+        if (length + 5 > max_bytes - output->length) {
+            status = file_limit;
+            break;
+        }
+        if (!reserve(output, output->length + length + 5)) {
+            status = file_io;
+            break;
+        }
+        unsigned char tag = S_ISREG(info.st_mode) ? 1 : S_ISDIR(info.st_mode) ? 2 : S_ISLNK(info.st_mode) ? 3 : 4;
+        output->data[output->length++] = tag;
+        for (unsigned i = 0; i < 4; ++i) {
+            output->data[output->length++] = (unsigned char)((uint32_t)length >> (i * 8));
+        }
+        memcpy(output->data + output->length, leaf, length);
+        output->length += length;
+    }
+    if (closedir(directory) < 0 && status == file_ok) status = file_error(errno);
+    if (status != file_ok) output->length = start;
+    if (output->data) output->data[output->length] = 0;
+    return status;
+}

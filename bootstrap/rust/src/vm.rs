@@ -198,6 +198,26 @@ pub fn run_with_fuel(program: &Program, args: &[OsString], budget: usize) -> Res
                 };
                 frame.write(*dest, Value::I32(status as i32));
             }
+            Op::TryListDir { dest, path, output } => {
+                let path = Rc::clone(&frame.buffers[path]);
+                let output = Rc::get_mut(frame.buffers.get_mut(output).unwrap())
+                    .expect("verified unique owner");
+                let start = output.len();
+                let status = match runtime_path(&path) {
+                    Some(path) => list_directory(path, output),
+                    None => Err(FileStatus::InvalidInput),
+                };
+                if status.is_err() {
+                    output.truncate(start);
+                }
+                fuel = fuel
+                    .checked_sub(output.len() - start)
+                    .ok_or_else(|| trap("VM instruction budget exceeded"))?;
+                frame.write(
+                    *dest,
+                    Value::I32(status.err().unwrap_or(FileStatus::Ok) as i32),
+                );
+            }
             Op::TryCanonicalPath { dest, path, output } => {
                 let path = runtime_path(&frame.buffers[path])
                     .ok_or(FileStatus::InvalidInput)
@@ -528,6 +548,36 @@ fn runtime_path(bytes: &[u8]) -> Option<&str> {
     std::str::from_utf8(bytes)
         .ok()
         .filter(|path| !path.is_empty() && path.len() <= 4096 && !path.as_bytes().contains(&0))
+}
+
+fn list_directory(path: &str, output: &mut Vec<u8>) -> Result<(), FileStatus> {
+    for entry in std::fs::read_dir(path)? {
+        let entry = entry?;
+        let filename = entry.file_name();
+        let name = filename
+            .to_str()
+            .ok_or(FileStatus::InvalidInput)?
+            .as_bytes();
+        let kind = entry.file_type()?;
+        let tag = if kind.is_file() {
+            1
+        } else if kind.is_dir() {
+            2
+        } else if kind.is_symlink() {
+            3
+        } else {
+            4
+        };
+        let size = 5 + name.len();
+        if size > MAX_BUFFER - output.len() {
+            return Err(FileStatus::LimitExceeded);
+        }
+        output.try_reserve(size).map_err(|_| FileStatus::Io)?;
+        output.push(tag);
+        output.extend((name.len() as u32).to_le_bytes());
+        output.extend(name);
+    }
+    Ok(())
 }
 
 fn append_canonical_path(path: &std::path::Path, output: &mut Vec<u8>) -> FileStatus {
