@@ -35,13 +35,16 @@ pub(crate) fn needs_runtime(program: &Program) -> bool {
     })
 }
 
-pub(crate) fn configure_checksum(program: &Program, command: &mut Command) {
-    if program
+fn needs_checksum(program: &Program) -> bool {
+    program
         .functions
         .iter()
         .flat_map(|f| &f.code)
         .any(|instruction| matches!(instruction.op, Op::Sha256Bytes { .. }))
-    {
+}
+
+pub(crate) fn configure_checksum(program: &Program, command: &mut Command) {
+    if needs_checksum(program) {
         command.arg("-DDOOM_SHA256");
         if cfg!(target_os = "linux") {
             command.arg("-lcrypto");
@@ -154,6 +157,22 @@ pub(crate) fn validate_host(program: &Program, executable: bool) -> Result<(), S
             .any(|function| function.abi != Abi::Doom && function.name.starts_with("doom_m5_"))
     {
         return Err("C symbol conflicts with the DOOM runtime".into());
+    }
+    if needs_checksum(program) {
+        let symbol = if cfg!(target_os = "macos") {
+            "CC_SHA256"
+        } else {
+            "SHA256"
+        };
+        if program
+            .functions
+            .iter()
+            .any(|f| f.abi == Abi::CExport && f.name == symbol)
+        {
+            return Err(format!(
+                "C export '{symbol}' conflicts with the checksum runtime"
+            ));
+        }
     }
     let prints = program.functions.iter().any(|function| {
         function
