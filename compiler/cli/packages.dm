@@ -157,7 +157,7 @@ struct PackageOptions {
     output: i32;
     registry: i32;
     standard: i32;
-    native: bool;
+    mode: i32;
     replace: bool;
 }
 
@@ -166,7 +166,7 @@ function packageOptions(count: i32, action: i32): PackageOptions {
     let output = -1;
     let registry = -1;
     let standard = -1;
-    let native = false;
+    let mode = 0;
     let kind = false;
     let replace = false;
     let cursor = 2;
@@ -191,15 +191,16 @@ function packageOptions(count: i32, action: i32): PackageOptions {
         else if (named(cursor, 9, 25534642715849321, 114) && standard < 0 && (action == 4 || action == 5)) { standard = cursor + 1; }
         else if (named(cursor, 6, 1558493951844, 0) && !kind && action == 5) {
             kind = true;
-            native = named(cursor + 1, 7, 478626548774130, 0);
-            if (!native && !named(cursor + 1, 8, 55705272114213477, 0)) { valid = false; break; }
+            if (named(cursor + 1, 7, 478626548774130, 0)) { mode = 1; }
+            else if (named(cursor + 1, 8, 55933938895204837, 0)) { mode = 2; }
+            else if (!named(cursor + 1, 8, 55705272114213477, 0)) { valid = false; break; }
         } else { valid = false; break; }
         cursor = cursor + 2;
     }
     if ((action == 2 || action == 5) && output < 0) { valid = false; }
     return PackageOptions {
         valid: valid, directory: directory, output: output, registry: registry,
-        standard: standard, native: native, replace: replace,
+        standard: standard, mode: mode, replace: replace,
     };
 }
 
@@ -209,7 +210,7 @@ function packageUsage(): void {
     println("  doomc pkg verify [DIRECTORY] [--registry DIR]");
     println("  doomc pkg graph [DIRECTORY] [--registry DIR]");
     println("  doomc pkg check [DIRECTORY] [--registry DIR] [--std-dir DIR]");
-    println("  doomc pkg emit [DIRECTORY] -o OUTPUT [--kind bytecode|link-ir] [--registry DIR] [--std-dir DIR]");
+    println("  doomc pkg emit [DIRECTORY] -o OUTPUT [--kind bytecode|link-ir|c-source] [--registry DIR] [--std-dir DIR]");
 }
 
 function defaultLockPath(directory: &ByteBuffer, path: &mut ByteBuffer): bool {
@@ -240,7 +241,7 @@ function stagePackage(count: i32): i32 {
         println("doomc: could not resolve the staged registry package");
         return 3;
     }
-    return compileSource(&entry, &plan, -1, standard, true);
+    return compileSource(&entry, &plan, -1, standard, 1);
 }
 
 export function packageCommand(count: i32): i32 {
@@ -299,7 +300,9 @@ export function packageCommand(count: i32): i32 {
         const entry = newBuffer();
         if (!appendPackageEntry(&artifact, 0, &mut entry)) { return 3; }
         const standard = StdLocation { argument: options.standard, directory: true };
-        return compileSource(&entry, &artifact, options.output, standard, options.native || action == 4);
+        let mode = options.mode;
+        if (action == 4) { mode = 1; }
+        return compileSource(&entry, &artifact, options.output, standard, mode);
     }
     const output = newBuffer();
     if (options.output < 0) {

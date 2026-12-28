@@ -1,3 +1,4 @@
+import { emitC11 } from "../backend/c11/emit.dm";
 import { argBytes, newBuffer } from "std/bytes";
 import { printBytes, println } from "std/io";
 import { tryReadFile, tryWriteFile } from "std/fs";
@@ -8,7 +9,7 @@ import { encodeLocals } from "../backend/locals.dm";
 import { encodeConstant } from "../backend/constant_bytecode.dm";
 
 export function compileSource(input: &ByteBuffer, plan: &ByteBuffer, outputIndex: i32,
-                       standardLibrary: StdLocation, native: bool): i32 {
+                       standardLibrary: StdLocation, mode: i32): i32 {
     const source = newBuffer();
     const arena = newBuffer();
     const modules = newBuffer();
@@ -23,7 +24,7 @@ export function compileSource(input: &ByteBuffer, plan: &ByteBuffer, outputIndex
     if (loaded < 0) { return 3; }
     const artifact = newBuffer();
     let constant = false;
-    if (!native && moduleCount(&modules) == 1) {
+    if (mode == 0 && moduleCount(&modules) == 1) {
         const program = analyzeConstant(&source, &arena);
         if (program.valid) {
             encodeConstant(program, &mut artifact);
@@ -31,7 +32,7 @@ export function compileSource(input: &ByteBuffer, plan: &ByteBuffer, outputIndex
         }
     }
     if (!constant) {
-        const encoding = encodeLocals(&source, &arena, &modules, &edges, &mut artifact, native);
+        const encoding = encodeLocals(&source, &arena, &modules, &edges, &mut artifact, mode != 0);
         if (!encoding.valid) {
             if (encoding.module >= 0) {
                 printModuleLocation(&paths, &modules, encoding.module, encoding.offset);
@@ -45,20 +46,30 @@ export function compileSource(input: &ByteBuffer, plan: &ByteBuffer, outputIndex
     }
     if (outputIndex < 0) { return 0; }
     const output = argBytes(outputIndex);
-    const written = tryWriteFile(output, artifact);
+    let written = 0;
+    if (mode == 2) {
+        const c = newBuffer();
+        if (!emitC11(&artifact, &mut c)) {
+            println("doomc: C11 emitter requires a scalar DOOM executable with supported operations and bounded output");
+            return 3;
+        }
+        written = tryWriteFile(output, c);
+    } else {
+        written = tryWriteFile(output, artifact);
+    }
     if (written != 0) {
         printBytes(output);
         if (written == 2) { println(": error: output file already exists"); }
-        else { println(": error: could not write bytecode"); }
+        else { println(": error: could not write compiler output"); }
         return 3;
     }
     return 0;
 }
 
-export function compile(inputIndex: i32, outputIndex: i32, standardLibrary: StdLocation, native: bool, packagePlan: bool): i32 {
+export function compile(inputIndex: i32, outputIndex: i32, standardLibrary: StdLocation, mode: i32, packagePlan: bool): i32 {
     const path = argBytes(inputIndex);
     const plan = newBuffer();
-    if (!packagePlan) { return compileSource(&path, &plan, outputIndex, standardLibrary, native); }
+    if (!packagePlan) { return compileSource(&path, &plan, outputIndex, standardLibrary, mode); }
     if (tryReadFile(path, 1048576, plan) != 0 || !validPackagePlan(&plan)) {
         printBytes(path);
         println(": error: invalid or unreadable package plan");
@@ -66,5 +77,5 @@ export function compile(inputIndex: i32, outputIndex: i32, standardLibrary: StdL
     }
     const entry = newBuffer();
     if (!appendPackageEntry(&plan, 0, &mut entry)) { return 3; }
-    return compileSource(&entry, &plan, outputIndex, standardLibrary, native);
+    return compileSource(&entry, &plan, outputIndex, standardLibrary, mode);
 }

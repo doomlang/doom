@@ -29,7 +29,7 @@ echo "$?"  # 55
 ```
 
 The DOOM-written CLI supports `--help`, `--version`, `check INPUT`, and
-`emit [--kind bytecode|link-ir] INPUT -o OUTPUT`. The `check` command validates
+`emit [--kind bytecode|link-ir|c-source] INPUT -o OUTPUT`. The `check` command validates
 through bytecode lowering without writing an output file. Use
 `--std-dir std` to locate source-level imports such as `std/num`.
 `--std-ascii FILE` and the earlier positional form `INPUT OUTPUT [STD_ASCII]`
@@ -185,6 +185,19 @@ See the [streaming and package plan ADR](../docs/adr/0023-streaming-checksums-an
 Both compilers can use the [standard library](../std/README.md). The
 DOOM compiler also accepts `--kind link-ir` with `--package-plan` for
 packages with C imports or exports.
+
+## Build a scalar executable through the DOOM C11 emitter
+
+```sh
+./doomc emit --kind c-source examples/fibonacci.dm -o target/fibonacci.c
+cc -std=c11 -O2 target/fibonacci.c -o target/fibonacci
+```
+
+The example exits with status 55. The DOOM compiler generates the C
+translation unit, and GCC or Clang compiles and links it. The same
+`--kind c-source` option works with `pkg emit` for locked packages.
+See the [C11 emitter ADR](../docs/adr/0027-doom-c11-backend.md) for
+supported operations and limits.
 
 ## Link C imports and exports
 

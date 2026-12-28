@@ -1,0 +1,156 @@
+#![cfg(any(target_os = "linux", target_os = "macos"))]
+
+use std::{fs, path::Path, process::Command};
+
+#[test]
+fn doom_lowers_scalar_programs_to_c11() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let doom = env!("CARGO_BIN_EXE_doom");
+    let compiler = root.join("compiler/emit.dm");
+    let emitted = |input: &Path, output: &Path| {
+        Command::new(doom)
+            .arg("run")
+            .arg(&compiler)
+            .args(["--fuel", "250000000", "--", "emit", "--kind", "c-source"])
+            .arg(input)
+            .arg("-o")
+            .arg(output)
+            .output()
+            .unwrap()
+    };
+    let build = |input: &Path, name: &str| {
+        let c = dir.path().join(format!("{name}.c"));
+        let executable = dir.path().join(name);
+        let lowered = emitted(input, &c);
+        assert!(lowered.status.success(), "{name}: {lowered:?}");
+        let linked = Command::new("cc")
+            .args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"])
+            .arg(c)
+            .arg("-o")
+            .arg(&executable)
+            .output()
+            .unwrap();
+        assert!(linked.status.success(), "{name}: {linked:?}");
+        executable
+    };
+    let hello = dir.path().join("hello.dm");
+    fs::write(&hello, r#"import { println } from "std/io"; function main(): i32 { println("Hello, world!"); return 0; }"#).unwrap();
+    for (name, input, status, stdout) in [
+        ("fib", root.join("examples/fibonacci.dm"), 55, ""),
+        ("modules", root.join("examples/modules/main.dm"), 42, ""),
+        ("slices", root.join("examples/slices.dm"), 42, ""),
+        ("hello", hello, 0, "Hello, world!\n"),
+    ] {
+        let executable = build(&input, name);
+        let result = Command::new(executable).output().unwrap();
+        let vm = Command::new(doom).arg("run").arg(input).output().unwrap();
+        assert_eq!(result.status.code(), Some(status), "{result:?}");
+        assert_eq!(result.status.code(), vm.status.code(), "{vm:?}");
+        assert_eq!(result.stdout, stdout.as_bytes());
+        assert_eq!(result.stdout, vm.stdout);
+    }
+
+    let scalar = dir.path().join("scalar.dm");
+    fs::write(
+        &scalar,
+        r#"
+        function worker(i: i64): i64 {
+            let at = i;
+            let sum: i64 = 0;
+            while (at > 0) {
+                at = at - 1;
+                if (at == 3) { continue; }
+                if (at == 1) { break; }
+                sum = sum + at;
+            }
+            return sum;
+        }
+        function main(): i32 {
+            const min: i64 = -9223372036854775808;
+            const big: i64 = 42;
+            const x = big as i32;
+            if (!(min < 0 && worker(7) == 17)) { return 1; }
+            return x;
+        }
+    "#,
+    )
+    .unwrap();
+    let run = Command::new(build(&scalar, "scalar")).output().unwrap();
+    assert_eq!(run.status.code(), Some(42), "{run:?}");
+
+    let trap = dir.path().join("trap.dm");
+    for (index, body) in [
+        "const x: i32 = 2147483647; return x + 1;",
+        "const x: i64 = 4294967338; return x as i32;",
+        "const x: i64 = -9223372036854775808; return (-x) as i32;",
+        "const x: i32 = -2147483648; return x / -1;",
+        "const x: i32 = -2147483648; return x % -1;",
+        "const x = [1]; return x[-1];",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        fs::write(&trap, format!("function main(): i32 {{ {body} }}")).unwrap();
+        let result = Command::new(build(&trap, &format!("trap-{index}")))
+            .output()
+            .unwrap();
+        use std::os::unix::process::ExitStatusExt;
+        assert!(result.status.signal().is_some(), "{body}: {result:?}");
+        assert!(
+            !Command::new(doom)
+                .arg("run")
+                .arg(&trap)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+
+    let unsupported = dir.path().join("unsupported.c");
+    let rejected = emitted(&root.join("examples/buffers.dm"), &unsupported);
+    assert_eq!(rejected.status.code(), Some(3), "{rejected:?}");
+    assert!(String::from_utf8_lossy(&rejected.stdout).contains("C11 emitter requires"));
+    assert!(!unsupported.exists());
+
+    let package = dir.path().join("app");
+    fs::create_dir(&package).unwrap();
+    fs::write(
+        package.join("doom.toml"),
+        "[package]\nname = 'app'\nentry = 'main.dm'\n",
+    )
+    .unwrap();
+    let entry = package.join("main.dm");
+    fs::write(&entry, "function main(): i32 { return 42; }").unwrap();
+    let lock = Command::new(doom)
+        .args(["pkg", "lock"])
+        .arg(&package)
+        .output()
+        .unwrap();
+    assert!(lock.status.success(), "{lock:?}");
+    let from_package = dir.path().join("package.c");
+    let report = Command::new(doom)
+        .arg("run")
+        .arg(&compiler)
+        .args(["--fuel", "250000000", "--", "pkg", "emit"])
+        .arg(&package)
+        .args(["--kind", "c-source", "-o"])
+        .arg(&from_package)
+        .output()
+        .unwrap();
+    assert!(report.status.success(), "{report:?}");
+    let standalone = dir.path().join("standalone.c");
+    let report = emitted(&entry, &standalone);
+    assert!(report.status.success(), "{report:?}");
+    assert_eq!(
+        fs::read(from_package).unwrap(),
+        fs::read(standalone).unwrap()
+    );
+
+    let occupied = dir.path().join("occupied.c");
+    fs::write(&occupied, "existing output").unwrap();
+    let rejected = emitted(&root.join("examples/fibonacci.dm"), &occupied);
+    assert_eq!(rejected.status.code(), Some(3), "{rejected:?}");
+    assert_eq!(fs::read_to_string(occupied).unwrap(), "existing output");
+}

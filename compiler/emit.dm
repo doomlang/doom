@@ -8,7 +8,7 @@ import { validatePackage, selectVersion, discover, verifyRelease, writePackageMe
 function usage(): void {
     println("DOOM self-hosted compiler");
     println("  doomc check (INPUT | --package-plan FILE.dpm) [--std-dir DIR]");
-    println("  doomc emit [--kind bytecode|link-ir] (INPUT | --package-plan FILE.dpm) -o OUTPUT [--std-dir DIR]");
+    println("  doomc emit [--kind bytecode|link-ir|c-source] (INPUT | --package-plan FILE.dpm) -o OUTPUT [--std-dir DIR]");
     println("  doomc validate-package MANIFEST LOCKFILE [DEPENDENCY_MANIFEST...]");
     println("  doomc select-version REQUIREMENT CANDIDATE...");
     println("  doomc discover-version REQUIREMENT DIRECTORY");
@@ -79,16 +79,17 @@ function main(): i32 {
         if (input >= count) { return badArguments(); }
         const stdLocation = stdOption(input + 1, count);
         if (stdLocation.argument < -1) { return badArguments(); }
-        return compile(input, -1, stdLocation, true, package);
+        return compile(input, -1, stdLocation, 1, package);
     }
     if (emitting) {
         if (count < 4) { return badArguments(); }
         let input = 1;
-        let native = false;
+        let mode = 0;
         if (named(1, 6, 1558493951844, 0)) {
             if (count < 6) { return badArguments(); }
-            native = named(2, 7, 478626548774130, 0); // link-ir
-            if (!native && !named(2, 8, 55705272114213477, 0)) { return badArguments(); }
+            if (named(2, 7, 478626548774130, 0)) { mode = 1; } // link-ir
+            else if (named(2, 8, 55933938895204837, 0)) { mode = 2; } // c-source
+            else if (!named(2, 8, 55705272114213477, 0)) { return badArguments(); }
             input = 3;
         }
         if (input >= count) { return badArguments(); }
@@ -98,11 +99,11 @@ function main(): i32 {
         if (!(named(input + 1, 2, 5871, 0) || named(input + 1, 8, 25534505579985652, 0))) { return badArguments(); }
         const stdLocation = stdOption(input + 3, count);
         if (stdLocation.argument < -1) { return badArguments(); }
-        return compile(input, input + 2, stdLocation, native, package);
+        return compile(input, input + 2, stdLocation, mode, package);
     }
 
     // Keep the positional invocation used by earlier bootstrap generations.
-    if (count == 2) { return compile(0, 1, StdLocation { argument: -1, directory: false }, false, false); }
-    if (count == 3) { return compile(0, 1, StdLocation { argument: 2, directory: false }, false, false); }
+    if (count == 2) { return compile(0, 1, StdLocation { argument: -1, directory: false }, 0, false); }
+    if (count == 3) { return compile(0, 1, StdLocation { argument: 2, directory: false }, 0, false); }
     return badArguments();
 }
