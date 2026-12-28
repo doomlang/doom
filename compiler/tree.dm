@@ -1,6 +1,7 @@
 import { println } from "std/io";
 import { argBytes, argCount, newBuffer, byteAt, byteLength } from "std/bytes";
 import { openWrite, writeByte } from "std/fs";
+import { syntaxArenaLimit } from "./frontend/arena.dm";
 import { parseModule } from "./frontend/parser.dm";
 import { readSource } from "./frontend/source.dm";
 
@@ -19,7 +20,13 @@ function main(): i32 {
         return 3;
     }
     const arena = newBuffer();
-    if (parseModule(&source, &mut arena) < 0) { return 2; }
+    const position = parseModule(&source, &mut arena);
+    if (syntaxArenaLimit(position)) {
+        println("syntax tree exceeds the 1 MiB bootstrap arena");
+        return 3;
+    }
+
+    if (position < 0) { return 2; }
 
     const file = openWrite(output);
     writeByte(file, 68); // D

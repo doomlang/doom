@@ -1,10 +1,20 @@
-import { pushI32LE, byteAt } from "std/bytes";
+import { pushI32LE, byteAt, byteLength } from "std/bytes";
 
-export function appendNode(output: &mut ByteBuffer, kind: i32, start: i32, end: i32, children: i32): void {
+// Negative offsets through -1048577 are reserved for source errors.
+export function syntaxArenaLimit(result: i32): bool {
+    return result == -1048578;
+}
+
+// Return the next source cursor. An existing error or a full arena leaves the
+// output unchanged, so callers can forward the result directly.
+export function appendNode(output: &mut ByteBuffer, kind: i32, start: i32, end: i32, children: i32): i32 {
+    if (end < 0) { return end; }
+    if (byteLength(output) > 1048560) { return -1048578; }
     pushI32LE(output, kind);
     pushI32LE(output, start);
     pushI32LE(output, end);
     pushI32LE(output, children);
+    return end;
 }
 
 export struct SyntaxNode {

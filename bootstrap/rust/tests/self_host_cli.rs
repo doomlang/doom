@@ -48,6 +48,31 @@ fn self_hosted_frontend_accepts_command_line_subcommands() {
         .unwrap();
     assert_eq!(rejected.status.code(), Some(3), "{rejected:?}");
     assert!(String::from_utf8_lossy(&rejected.stdout).contains("exceeds the 1 MiB"));
+    let arena_input = directory.join("arena-limit.dm");
+    let statements = "0;".repeat(32_767);
+    std::fs::write(
+        &arena_input,
+        format!("function f(): void {{ {statements} }}"),
+    )
+    .unwrap();
+    let rejected = Command::new(doom)
+        .arg("run")
+        .arg(&compiler)
+        .args(["--fuel", "150000000", "--", "emit"])
+        .arg(&arena_input)
+        .arg("-o")
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert_eq!(rejected.status.code(), Some(3), "{rejected:?}");
+    assert!(
+        String::from_utf8_lossy(&rejected.stdout).contains(
+            "arena-limit.dm: error: project syntax tree exceeds the 1 MiB bootstrap arena"
+        ),
+        "{rejected:?}"
+    );
+    assert!(!output.exists());
+
     let invalid_kind = command()
         .args(["emit", "--kind", "llvm-ir"])
         .arg(&example)

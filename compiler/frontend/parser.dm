@@ -82,7 +82,8 @@ function construct(source: &ByteBuffer, output: &mut ByteBuffer, name: Token, st
         if (position < 0) { return position; }
         position = expression(&source, &mut output, position, 1, depth);
         if (position < 0) { return position; }
-        appendNode(&mut output, 314, field.start, position, 1);
+        position = appendNode(&mut output, 314, field.start, position, 1);
+        if (position < 0) { return position; }
         count = count + 1;
         field = nextToken(&source, position);
         if (field.kind != 125) {
@@ -90,8 +91,7 @@ function construct(source: &ByteBuffer, output: &mut ByteBuffer, name: Token, st
             field = nextToken(&source, field.end);
         }
     }
-    appendNode(&mut output, 315, name.start, field.end, count);
-    return field.end;
+    return appendNode(&mut output, 315, name.start, field.end, count);
 }
 
 function expression(source: &ByteBuffer, output: &mut ByteBuffer, start: i32, minimum: i32, depth: i32): i32 {
@@ -100,11 +100,11 @@ function expression(source: &ByteBuffer, output: &mut ByteBuffer, start: i32, mi
     let position = first.end;
     if (first.kind == 40) {
         position = expect(&source, expression(&source, &mut output, position, 1, depth + 1), 41);
-        if (position >= 0) { appendNode(&mut output, 316, first.start, position, 1); }
+        position = appendNode(&mut output, 316, first.start, position, 1);
     } else if (first.kind == 91) {
         const elements = values(&source, &mut output, position, 93, depth + 1, true);
         position = elements.end;
-        if (position >= 0) { appendNode(&mut output, 317, first.start, position, elements.count); }
+        position = appendNode(&mut output, 317, first.start, position, elements.count);
     } else if (first.kind == 45 || first.kind == 33 || first.kind == 38) {
         let kind = 320;
         if (first.kind == 33) { kind = 321; }
@@ -115,16 +115,16 @@ function expression(source: &ByteBuffer, output: &mut ByteBuffer, start: i32, mi
             if (position != before) { kind = 323; }
         }
         position = expression(&source, &mut output, position, 10, depth + 1);
-        if (position >= 0) { appendNode(&mut output, kind, first.start, position, 1); }
+        position = appendNode(&mut output, kind, first.start, position, 1);
     } else if (first.kind == 1) {
         const following = nextToken(&source, position);
         if (following.kind == 123) {
             position = construct(&source, &mut output, first, following.end, depth + 1);
         } else {
-            appendNode(&mut output, first.kind, first.start, first.end, 0);
+            position = appendNode(&mut output, first.kind, first.start, first.end, 0);
         }
     } else if (first.kind == 2 || first.kind == 3 || first.kind == 209 || first.kind == 210) {
-        appendNode(&mut output, first.kind, first.start, first.end, 0);
+        position = appendNode(&mut output, first.kind, first.start, first.end, 0);
     } else {
         return fail(first);
     }
@@ -141,7 +141,8 @@ function expression(source: &ByteBuffer, output: &mut ByteBuffer, start: i32, mi
         let count = 2;
         if (operator.kind == 60 && binding == 11) {
             const type = nextToken(&source, operator.end);
-            appendNode(&mut output, 301, type.start, type.end, 0);
+            const typeEnd = appendNode(&mut output, 301, type.start, type.end, 0);
+            if (typeEnd < 0) { return typeEnd; }
             const open = nextToken(&source, nextToken(&source, type.end).end);
             const arguments = values(&source, &mut output, open.end, 41, depth + 1, false);
             position = arguments.end;
@@ -158,18 +159,18 @@ function expression(source: &ByteBuffer, output: &mut ByteBuffer, start: i32, mi
         } else if (operator.kind == 46 || operator.kind == 208) {
             const name = nextToken(&source, operator.end);
             if (name.kind != 1) { return fail(name); }
-            position = name.end;
             kind = 312;
             let nameKind = 1;
             if (operator.kind == 208) { kind = 313; nameKind = 301; }
-            appendNode(&mut output, nameKind, name.start, name.end, 0);
+            position = appendNode(&mut output, nameKind, name.start, name.end, 0);
         } else {
             let right = binding + 1;
             if (operator.kind == 61) { right = binding; }
             position = expression(&source, &mut output, operator.end, right, depth + 1);
         }
         if (position < 0) { return position; }
-        appendNode(&mut output, kind, first.start, position, count);
+        position = appendNode(&mut output, kind, first.start, position, count);
+        if (position < 0) { return position; }
         operator = nextToken(&source, position);
         binding = power(operator.kind);
         if (operator.kind == 60) { binding = callPower(&source, &output, operator); }
@@ -187,15 +188,14 @@ function variable(source: &ByteBuffer, output: &mut ByteBuffer, first: Token): i
         const type = nextToken(&source, position);
         if (type.kind == 91) { position = expect(&source, type.end, 93); }
         position = expect(&source, position, 1);
+        position = appendNode(&mut output, 301, type.start, position, 0);
         if (position < 0) { return position; }
-        appendNode(&mut output, 301, type.start, position, 0);
         count = count + 1;
     }
     position = expect(&source, position, 61);
     if (position < 0) { return position; }
     position = expect(&source, expression(&source, &mut output, position, 1, 0), 59);
-    if (position >= 0) { appendNode(&mut output, first.kind, first.start, position, count); }
-    return position;
+    return appendNode(&mut output, first.kind, first.start, position, count);
 }
 
 function block(source: &ByteBuffer, output: &mut ByteBuffer, start: i32, depth: i32): i32 {
@@ -210,8 +210,7 @@ function block(source: &ByteBuffer, output: &mut ByteBuffer, start: i32, depth: 
         count = count + 1;
         next = nextToken(&source, position);
     }
-    appendNode(&mut output, 302, opening.start, next.end, count);
-    return next.end;
+    return appendNode(&mut output, 302, opening.start, next.end, count);
 }
 
 function statement(source: &ByteBuffer, output: &mut ByteBuffer, first: Token, depth: i32): i32 {
@@ -221,18 +220,15 @@ function statement(source: &ByteBuffer, output: &mut ByteBuffer, first: Token, d
     if (first.kind == 203 || first.kind == 204) { return variable(&source, &mut output, first); }
     if (first.kind == 217 || first.kind == 218) {
         const end = expect(&source, first.end, 59);
-        if (end >= 0) { appendNode(&mut output, first.kind, first.start, end, 0); }
-        return end;
+        return appendNode(&mut output, first.kind, first.start, end, 0);
     }
     if (first.kind == 202) {
         const next = nextToken(&source, first.end);
         if (next.kind == 59) {
-            appendNode(&mut output, 202, first.start, next.end, 0);
-            return next.end;
+            return appendNode(&mut output, 202, first.start, next.end, 0);
         }
         const end = expect(&source, expression(&source, &mut output, first.end, 1, 0), 59);
-        if (end >= 0) { appendNode(&mut output, 202, first.start, end, 1); }
-        return end;
+        return appendNode(&mut output, 202, first.start, end, 1);
     }
     if (first.kind == 205 || first.kind == 207) {
         let position = expect(&source, first.end, 40);
@@ -253,12 +249,10 @@ function statement(source: &ByteBuffer, output: &mut ByteBuffer, first: Token, d
             if (position < 0) { return position; }
             count = 3;
         }
-        appendNode(&mut output, first.kind, first.start, position, count);
-        return position;
+        return appendNode(&mut output, first.kind, first.start, position, count);
     }
     const end = expect(&source, expression(&source, &mut output, start, 1, 0), 59);
-    if (end >= 0) { appendNode(&mut output, 303, first.start, end, 1); }
-    return end;
+    return appendNode(&mut output, 303, first.start, end, 1);
 }
 
 function functionDeclaration(source: &ByteBuffer, output: &mut ByteBuffer, start: i32,
@@ -272,7 +266,8 @@ function functionDeclaration(source: &ByteBuffer, output: &mut ByteBuffer, start
         if (parameter.kind != 1) { return fail(parameter); }
         position = expect(&source, parameter.end, 62);
         if (position < 0) { return position; }
-        appendNode(&mut output, 325, parameter.start, parameter.end, 0);
+        const genericEnd = appendNode(&mut output, 325, parameter.start, parameter.end, 0);
+        if (genericEnd < 0) { return genericEnd; }
         count = 1;
     }
     position = expect(&source, position, 40);
@@ -287,9 +282,9 @@ function functionDeclaration(source: &ByteBuffer, output: &mut ByteBuffer, start
             const type = nextToken(&source, position);
             if (type.kind == 38) { position = skipMut(&source, type.end); }
             position = expect(&source, position, 1);
+            position = appendNode(&mut output, 301, type.start, position, 0);
+            position = appendNode(&mut output, 304, parameter.start, position, 1);
             if (position < 0) { return position; }
-            appendNode(&mut output, 301, type.start, position, 0);
-            appendNode(&mut output, 304, parameter.start, position, 1);
             count = count + 1;
             next = nextToken(&source, position);
             more = next.kind == 44;
@@ -300,15 +295,15 @@ function functionDeclaration(source: &ByteBuffer, output: &mut ByteBuffer, start
     if (position < 0) { return position; }
     const result = nextToken(&source, position);
     if (result.kind != 1) { return fail(result); }
-    appendNode(&mut output, 301, result.start, result.end, 0);
+    const typeEnd = appendNode(&mut output, 301, result.start, result.end, 0);
+    if (typeEnd < 0) { return typeEnd; }
     if (foreign) {
         position = expect(&source, result.end, 59);
     } else {
         position = block(&source, &mut output, result.end, 0);
         count = count + 1;
     }
-    if (position >= 0) { appendNode(&mut output, 201, origin, position, count + 1); }
-    return position;
+    return appendNode(&mut output, 201, origin, position, count + 1);
 }
 
 function importDeclaration(source: &ByteBuffer, output: &mut ByteBuffer, first: Token): i32 {
@@ -319,7 +314,8 @@ function importDeclaration(source: &ByteBuffer, output: &mut ByteBuffer, first: 
     while (more) {
         const name = nextToken(&source, position);
         if (name.kind != 1) { return fail(name); }
-        appendNode(&mut output, 1, name.start, name.end, 0);
+        const nameEnd = appendNode(&mut output, 1, name.start, name.end, 0);
+        if (nameEnd < 0) { return nameEnd; }
         count = count + 1;
         const separator = nextToken(&source, name.end);
         more = separator.kind == 44;
@@ -331,11 +327,10 @@ function importDeclaration(source: &ByteBuffer, output: &mut ByteBuffer, first: 
     const path = nextToken(&source, position);
     if (path.kind != 3) { return fail(path); }
     position = expect(&source, path.end, 59);
-    if (position >= 0) {
-        appendNode(&mut output, 3, path.start, path.end, 0);
-        appendNode(&mut output, 211, first.start, position, count + 1);
-    }
-    return position;
+    if (position < 0) { return position; }
+    const pathEnd = appendNode(&mut output, 3, path.start, path.end, 0);
+    if (pathEnd < 0) { return pathEnd; }
+    return appendNode(&mut output, 211, first.start, position, count + 1);
 }
 
 function structDeclaration(source: &ByteBuffer, output: &mut ByteBuffer, start: i32, origin: i32): i32 {
@@ -350,13 +345,14 @@ function structDeclaration(source: &ByteBuffer, output: &mut ByteBuffer, start: 
         if (type.kind != 1) { return fail(type); }
         position = expect(&source, type.end, 59);
         if (position < 0) { return position; }
-        appendNode(&mut output, 301, type.start, type.end, 0);
-        appendNode(&mut output, 304, field.start, position, 1);
+        const typeEnd = appendNode(&mut output, 301, type.start, type.end, 0);
+        if (typeEnd < 0) { return typeEnd; }
+        position = appendNode(&mut output, 304, field.start, position, 1);
+        if (position < 0) { return position; }
         count = count + 1;
         field = nextToken(&source, position);
     }
-    appendNode(&mut output, 216, origin, field.end, count);
-    return field.end;
+    return appendNode(&mut output, 216, origin, field.end, count);
 }
 
 function declaration(source: &ByteBuffer, output: &mut ByteBuffer, initial: Token): i32 {
@@ -386,8 +382,7 @@ function declaration(source: &ByteBuffer, output: &mut ByteBuffer, initial: Toke
                 count = count + 1;
                 member = nextToken(&source, position);
             }
-            appendNode(&mut output, 213, origin, member.end, count);
-            return member.end;
+            return appendNode(&mut output, 213, origin, member.end, count);
         }
         first = nextToken(&source, position);
     }
@@ -408,6 +403,5 @@ export function parseModule(source: &ByteBuffer, output: &mut ByteBuffer): i32 {
         count = count + 1;
         first = nextToken(&source, position);
     }
-    appendNode(&mut output, 300, 0, first.end, count);
-    return first.end;
+    return appendNode(&mut output, 300, 0, first.end, count);
 }

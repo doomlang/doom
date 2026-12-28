@@ -214,6 +214,7 @@ The parser tests compare its tree output with the Rust-built utility.
 The syntax checker writes a signed little-endian i32. Success writes the end
 offset and exits 0. Failure writes `-(error_offset + 1)` and exits 2. A
 successful tree starts with DAST and a little-endian u32 version number of 1.
+Both inspection tools exit 3 on syntax arena exhaustion without generating an output file.
 Each postorder record then contains `kind, start, end, child_count` as four
 little-endian u32 words. The module root is last. Source spans are byte
 ranges, and names and literals refer to the original source.

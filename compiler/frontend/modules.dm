@@ -2,7 +2,7 @@ import { argBytes, byteAt, byteLength, newBuffer, pushByte, pushI32LE, setI32LE 
 import { printBytes, println } from "std/io";
 import { appendI32 } from "std/num";
 import { tryCanonicalPath } from "std/fs";
-import { readNode, readWord } from "./arena.dm";
+import { readNode, readWord, syntaxArenaLimit } from "./arena.dm";
 import { parseModule } from "./parser.dm";
 import { readSource } from "./source.dm";
 import { packageSpecifier, packageTarget, appendPackageEntry, packageAllows } from "./package_plan.dm";
@@ -140,6 +140,11 @@ function visit(path: &ByteBuffer, paths: &mut ByteBuffer, sources: &mut ByteBuff
     if (sourceStart + byteLength(input) >= 1048576) { return -4; }
     const nodeStart = byteLength(arena) / 16;
     const parsed = parseModule(&input, &mut arena);
+    if (syntaxArenaLimit(parsed)) {
+        printBytes(canonical);
+        println(": error: project syntax tree exceeds the 1 MiB bootstrap arena");
+        return -5;
+    }
     if (parsed < 0) {
         diagnosticLocation(&canonical, -parsed - 1);
         println(": error: invalid syntax");

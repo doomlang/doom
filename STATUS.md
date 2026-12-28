@@ -140,8 +140,9 @@ support a subset of TOML, and checksum part descriptors are limited to
 The DOOM compiler resolves imports from an exported plan and uses the
 registry validation performed when the plan was generated.
 Function-body diagnostics point to the declaration and declaration-level
-errors report the failed phase. The project input limit of the DOOM compiler
-and the current maximum size of a `ByteBuffer` are both 1 MiB. The runtime
+errors report the failed phase. The DOOM compiler limits project source bytes and its syntax arena
+to 1 MiB each and diagnoses either limit before a buffer overflow. The
+current maximum size of a `ByteBuffer` is 1 MiB. The runtime
 still traps on I/O errors in the legacy owned-handle API. Recoverable
 streaming handles, general allocation, richer strings and collections,
 networking, and threading remain open. Native object-only output using

@@ -1,6 +1,7 @@
 import { println } from "std/io";
 import { argBytes, argCount, newBuffer } from "std/bytes";
 import { openWrite, writeByte } from "std/fs";
+import { syntaxArenaLimit } from "./frontend/arena.dm";
 import { parseModule } from "./frontend/parser.dm";
 import { readSource } from "./frontend/source.dm";
 
@@ -19,6 +20,10 @@ function main(): i32 {
     }
     const arena = newBuffer();
     const position = parseModule(&source, &mut arena);
+    if (syntaxArenaLimit(position)) {
+        println("syntax tree exceeds the 1 MiB bootstrap arena");
+        return 3;
+    }
     const reportPath = argBytes(1);
     const report = openWrite(reportPath);
     // Signed little-endian i32: end offset on success, -(error offset + 1) on error.
