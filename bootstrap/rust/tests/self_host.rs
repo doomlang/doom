@@ -212,6 +212,19 @@ fn successive_doom_compiler_generations_are_reproducible() {
             ][..],
             &b""[..],
         ),
+        (
+            "bootstrap/rust/tests/fixtures/std_toml.dm",
+            42,
+            &[
+                "--",
+                r#""a\t\u00e9\U0001f600\\""#,
+                "a\té😀\\",
+                r#""\uD800""#,
+                r"'a\n'",
+                r"a\n",
+            ][..],
+            &b""[..],
+        ),
         ("examples/slices.dm", 42, &[][..], &b""[..]),
         (
             "bootstrap/rust/tests/fixtures/loop_control.dm",
