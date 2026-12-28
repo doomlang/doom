@@ -56,6 +56,7 @@ function descriptor(operation: i32, parameters: i32, result: i32): Intrinsic {
 
 export function intrinsic(source: &ByteBuffer, name: Token, module: i32): Intrinsic {
     if (module == 257) {
+        if (named(&source, name, 10, 65807750302200516, 13554)) { return descriptor(37, 1, 2); } // tryMakeDir
         if (named(&source, name, 14, 65807751652849249, 3428874614373)) { return descriptor(36, 2, 2); } // tryReplaceFile
         if (named(&source, name, 10, 65807750050675268, 13554)) { return descriptor(34, 2, 2); } // tryListDir
         if (named(&source, name, 8, 62983526074118372, 0)) { return descriptor(40, 1, 2000001); } // openRead

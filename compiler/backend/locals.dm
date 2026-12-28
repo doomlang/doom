@@ -163,7 +163,7 @@ function intrinsicResult(op: i32): i32 {
     if (op >= 50 && op <= 55) { return 2000005; }
     if (op == 15 || op == 19 || op == 25) { return 2000002; }
     if (op == 40 || op == 41) { return 2000001; }
-    if (op == 12 || op == 17 || op == 18 || op == 22 || op == 26 || op == 30 || op == 31 || op == 32 || op == 33 || op == 34 || op == 35 || op == 36) { return 2; }
+    if (op == 12 || op == 17 || op == 18 || op == 22 || op == 26 || op == 30 || op == 31 || op == 32 || op == 33 || op == 34 || op == 35 || op == 36 || op == 37) { return 2; }
     return 0;
 }
 

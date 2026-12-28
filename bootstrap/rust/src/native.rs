@@ -227,6 +227,7 @@ pub(crate) fn validate_host(program: &Program, executable: bool) -> Result<(), S
                     "read",
                     "write",
                     "close",
+                    "mkdir",
                     "mkstemp",
                     "rename",
                     "unlink",
@@ -398,6 +399,7 @@ struct BufferRuntime {
     canonical: FuncId,
     sha256_parts: FuncId,
     sha256: FuncId,
+    try_create_dir: FuncId,
     try_list_dir: FuncId,
     try_canonical_path: FuncId,
     try_read_file: FuncId,
@@ -439,6 +441,7 @@ impl BufferRuntime {
             canonical: symbol("doom_m5_canonical", &[ptr], Some(ptr))?,
             sha256_parts: symbol("doom_m5_sha256_parts", &[ptr, ptr], Some(int))?,
             sha256: symbol("doom_m5_sha256", &[ptr, ptr], Some(int))?,
+            try_create_dir: symbol("doom_m5_try_create_dir", &[ptr], Some(int))?,
             try_list_dir: symbol("doom_m5_try_list_dir", &[ptr, ptr], Some(int))?,
             try_canonical_path: symbol("doom_m5_try_canonical_path", &[ptr, ptr], Some(int))?,
             try_read_file: symbol("doom_m5_try_read_file", &[ptr, int, ptr], Some(int))?,
@@ -744,6 +747,13 @@ impl Lower<'_, '_> {
                 (
                     dest,
                     self.runtime_call(self.buffers.unwrap().sha256, &[input, output]),
+                )
+            }
+            Op::TryCreateDirectory(dest, path) => {
+                let path = self.builder.use_var(var(path));
+                (
+                    dest,
+                    self.runtime_call(self.buffers.unwrap().try_create_dir, &[path]),
                 )
             }
             Op::TryListDir { dest, path, output } => {

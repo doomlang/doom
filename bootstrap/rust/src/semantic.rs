@@ -77,6 +77,7 @@ pub(crate) enum Resolution {
     TryReadFile { path: u32, output: u32 },
     Sha256Parts { input: u32, output: u32 },
     Sha256Bytes { input: u32, output: u32 },
+    TryCreateDirectory(u32),
     TryListDir { path: u32, output: u32 },
     TryCanonicalPath { path: u32, output: u32 },
     TryWriteFile { path: u32, input: u32 },
@@ -204,6 +205,7 @@ enum Builtin {
     WriteByte,
     Sha256Parts,
     Sha256Bytes,
+    TryCreateDirectory,
     TryListDir,
     TryCanonicalPath,
     TryReadFile,
@@ -240,6 +242,7 @@ impl Builtin {
             (ImportTarget::Filesystem, "openWrite") => Some(Self::OpenWrite),
             (ImportTarget::Filesystem, "readByte") => Some(Self::ReadByte),
             (ImportTarget::Filesystem, "writeByte") => Some(Self::WriteByte),
+            (ImportTarget::Filesystem, "tryMakeDir") => Some(Self::TryCreateDirectory),
             (ImportTarget::Filesystem, "tryListDir") => Some(Self::TryListDir),
             (ImportTarget::Filesystem, "tryCanonicalPath") => Some(Self::TryCanonicalPath),
             (ImportTarget::Filesystem, "tryReadFile") => Some(Self::TryReadFile),
@@ -1157,6 +1160,10 @@ impl Checker<'_, '_> {
                     },
                 ))
             }
+            (Builtin::TryCreateDirectory, [path]) => Ok((
+                Type::I32,
+                Resolution::TryCreateDirectory(self.buffer(*path)?),
+            )),
             (Builtin::TryListDir, [path, output]) => {
                 let path_slot = self.buffer(*path)?;
                 let output_slot = self.writable_buffer(*output)?;

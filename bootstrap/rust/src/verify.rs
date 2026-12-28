@@ -308,6 +308,10 @@ pub fn verify(program: &Program) -> Result<(), String> {
                     )?;
                     Some(*dest)
                 }
+                Op::TryCreateDirectory(dest, path) => {
+                    require(ty(*dest)? == Type::I32 && read(*path)?.readable_buffer())?;
+                    Some(*dest)
+                }
                 Op::TryListDir { dest, path, output } => {
                     require(
                         ty(*dest)? == Type::I32

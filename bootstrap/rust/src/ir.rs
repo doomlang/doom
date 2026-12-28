@@ -66,6 +66,7 @@ pub(crate) enum Op {
         input: Register,
         output: Register,
     },
+    TryCreateDirectory(Register, Register),
     TryListDir {
         dest: Register,
         path: Register,
@@ -646,6 +647,10 @@ impl Lower<'_> {
                                 output,
                             },
                         );
+                        return dest;
+                    }
+                    Resolution::TryCreateDirectory(path) => {
+                        self.emit(id, Op::TryCreateDirectory(dest.unwrap(), path));
                         return dest;
                     }
                     Resolution::TryListDir { path, output } => {

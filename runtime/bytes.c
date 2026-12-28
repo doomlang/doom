@@ -498,3 +498,9 @@ int32_t doom_m5_sha256_parts(const struct doom_buffer *input, struct doom_buffer
     return status;
 }
 #endif
+
+int32_t doom_m5_try_create_dir(const struct doom_buffer *path) {
+    const char *name = doom_m5_path(path);
+    if (!name) return file_invalid;
+    return mkdir(name, 0777) == 0 ? file_ok : file_error(errno);
+}

@@ -396,3 +396,37 @@ fn atomic_file_writer_replaces_complete_files_and_cleans_up_failed_publication()
         }
     }
 }
+
+#[test]
+fn standard_directory_creation_reports_existing_and_missing_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("directory.dm");
+    let created = dir.path().join("created");
+    let missing_parent = dir.path().join("missing/child");
+    std::fs::write(
+        &source,
+        r#"
+        import { argBytes } from "std/bytes";
+        import { makeDirectory } from "std/files";
+        function main(): i32 {
+            const path = argBytes(0);
+            const missing = argBytes(1);
+            if (makeDirectory(&path) != 0 || makeDirectory(&path) != 2) { return 1; }
+            if (makeDirectory(&missing) != 1) { return 2; }
+            return 42;
+        }
+    "#,
+    )
+    .unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_doom"))
+        .arg("run")
+        .arg(&source)
+        .arg("--")
+        .arg(&created)
+        .arg(&missing_parent)
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(42), "{result:?}");
+    assert!(created.is_dir());
+    assert!(!missing_parent.exists());
+}

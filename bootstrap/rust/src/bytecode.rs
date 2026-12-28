@@ -11,7 +11,7 @@ use crate::{
 
 const MAGIC: &[u8] = b"DVM\0";
 const LINK_MAGIC: &[u8] = b"DLI\0";
-const VERSION: u32 = 21;
+const VERSION: u32 = 22;
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 const ABSENT: u32 = u32::MAX;
 const OPERATORS: &[Kind] = &[
@@ -230,6 +230,11 @@ fn encode_op(bytes: &mut Vec<u8>, op: &Op) {
             for register in [dest, input, output] {
                 word(bytes, register);
             }
+        }
+        Op::TryCreateDirectory(dest, path) => {
+            bytes.push(37);
+            word(bytes, dest);
+            word(bytes, path);
         }
         Op::TryListDir { dest, path, output } => {
             bytes.push(34);
@@ -643,6 +648,7 @@ impl<'a> Reader<'a> {
                 path: self.word()?,
                 input: self.word()?,
             },
+            37 if version >= 22 => Op::TryCreateDirectory(self.word()?, self.word()?),
             _ => return Err("unknown bytecode opcode"),
         })
     }

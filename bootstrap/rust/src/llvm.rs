@@ -126,6 +126,7 @@ extern int32_t doom_m5_println(const char *);
 extern int32_t doom_m5_print_bytes(const struct doom_buffer *);
 extern int32_t doom_m5_sha256_parts(const struct doom_buffer *, struct doom_buffer *);
 extern int32_t doom_m5_sha256(const struct doom_buffer *, struct doom_buffer *);
+extern int32_t doom_m5_try_create_dir(const struct doom_buffer *);
 extern int32_t doom_m5_try_list_dir(const struct doom_buffer *, struct doom_buffer *);
 extern int32_t doom_m5_try_canonical_path(const struct doom_buffer *, struct doom_buffer *);
 extern int32_t doom_m5_try_read_file(const struct doom_buffer *, int32_t, struct doom_buffer *);
@@ -381,6 +382,9 @@ fn lower_instruction(
             input,
             output,
         } => writeln!(out, "  r{dest} = doom_m5_sha256(r{input}, r{output});").unwrap(),
+        Op::TryCreateDirectory(dest, path) => {
+            writeln!(out, "  r{dest} = doom_m5_try_create_dir(r{path});").unwrap()
+        }
         Op::TryListDir { dest, path, output } => {
             writeln!(out, "  r{dest} = doom_m5_try_list_dir(r{path}, r{output});").unwrap()
         }

@@ -225,6 +225,14 @@ pub fn run_with_fuel(program: &Program, args: &[OsString], budget: usize) -> Res
                 };
                 frame.write(*dest, Value::I32(status as i32));
             }
+            Op::TryCreateDirectory(dest, path) => {
+                let status = runtime_path(&frame.buffers[path])
+                    .ok_or(FileStatus::InvalidInput)
+                    .and_then(|path| std::fs::create_dir(path).map_err(FileStatus::from))
+                    .err()
+                    .unwrap_or(FileStatus::Ok);
+                frame.write(*dest, Value::I32(status as i32));
+            }
             Op::TryListDir { dest, path, output } => {
                 let path = Rc::clone(&frame.buffers[path]);
                 let output = Rc::get_mut(frame.buffers.get_mut(output).unwrap())
