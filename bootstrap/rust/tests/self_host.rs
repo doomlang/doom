@@ -132,6 +132,24 @@ fn successive_doom_compiler_generations_are_reproducible() {
         );
     }
 
+    let mut translations = Vec::new();
+    for (index, compiler) in [&stage2, &stage3].into_iter().enumerate() {
+        let c = directory.join(format!("fibonacci-{index}.c"));
+        let lowered = Command::new(doom)
+            .arg("run")
+            .arg(compiler)
+            .args(["--fuel", FUEL, "--", "emit", "--kind", "c-source"])
+            .arg(root.join("examples/fibonacci.dm"))
+            .arg("-o")
+            .arg(&c)
+            .output()
+            .unwrap();
+        assert!(lowered.status.success(), "{lowered:?}");
+        translations.push(std::fs::read_to_string(c).unwrap());
+    }
+    assert!(translations[0].contains("int main(void)"));
+    assert_eq!(translations[0], translations[1]);
+
     for (index, (file, expected, args, stdout)) in [
         ("examples/fibonacci.dm", 55, &[][..], &b""[..]),
         ("examples/modules/main.dm", 42, &[][..], &b""[..]),
@@ -232,6 +250,12 @@ fn successive_doom_compiler_generations_are_reproducible() {
             0,
             &["--", r#"["é",true]"#][..],
             b"2 0 11 4\n3 1 5 3\n5 6 10 4\n",
+        ),
+        (
+            "bootstrap/rust/tests/fixtures/base64.dm",
+            0,
+            &["--", "encode", "foobar"][..],
+            b"Zm9vYmFy",
         ),
         ("examples/slices.dm", 42, &[][..], &b""[..]),
         (
