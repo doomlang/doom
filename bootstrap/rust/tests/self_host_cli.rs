@@ -124,6 +124,39 @@ fn self_hosted_frontend_accepts_command_line_subcommands() {
     assert_eq!(std::fs::read(&output).unwrap(), b"existing output");
     std::fs::remove_file(&output).unwrap();
 
+    let importing = directory.join("import-diagnostics.dm");
+    let circular = directory.join("circular.dm");
+    std::fs::write(&importing, r#"import { f } from "./circular";"#).unwrap();
+    std::fs::write(&circular, r#"import { g } from "./import-diagnostics";"#).unwrap();
+    let rejected = command().arg("check").arg(&importing).output().unwrap();
+    assert_eq!(rejected.status.code(), Some(3), "{rejected:?}");
+    assert!(
+        String::from_utf8_lossy(&rejected.stdout)
+            .contains("import-diagnostics.dm: error: cyclic module import")
+    );
+
+    for (specifier, expected) in [
+        ("std/json".to_owned(), "requires --std-dir DIR"),
+        (
+            "./wrong.txt".to_owned(),
+            "expected a relative .dm import path",
+        ),
+        (
+            format!("./{}", "a".repeat(4096)),
+            "no longer than 4096 bytes",
+        ),
+    ] {
+        std::fs::write(&importing, format!(r#"import {{ f }} from "{specifier}";"#)).unwrap();
+        let rejected = command().arg("check").arg(&importing).output().unwrap();
+        assert_eq!(rejected.status.code(), Some(3), "{rejected:?}");
+        let diagnostic = String::from_utf8_lossy(&rejected.stdout);
+        assert!(
+            diagnostic.contains("import-diagnostics.dm:19: error:"),
+            "{diagnostic}"
+        );
+        assert!(diagnostic.contains(expected), "{diagnostic}");
+    }
+
     let imported = directory.join("malformed-module.dm");
     let importing = directory.join("importing.dm");
     std::fs::write(&imported, "@").unwrap();

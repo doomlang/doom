@@ -80,7 +80,9 @@ See the [roadmap](ROADMAP.md) for milestone checkpoints and progress.
   signed integer vectors, and binary hex. The file-summing CLI combines
   bounded reads, text and numeric conversion, and argument handling.
 - The DOOM compiler accepts `--std-dir` to resolve source standard modules.
-  Its syntax failures report a source path and byte offset. Function
+  Syntax and import failures report the affected file. Invalid import
+  paths and missing standard-library configuration point to the import
+  literal by byte offset. Function
   lowering failures report the affected function's location.
 - The Rust driver accepts verified `.dvm` inputs for native executable builds.
   The bootstrap test builds stage 3 bytecode into a native compiler and

@@ -31,11 +31,7 @@ function compileSource(input: &ByteBuffer, plan: &ByteBuffer, outputIndex: i32,
         return 3;
     }
     if (loaded == -2) { return 2; }
-    if (loaded == -5) { return 3; }
-    if (loaded < 0) {
-        println("doomc: could not resolve imports; pass --std-dir DIR for standard modules");
-        return 3;
-    }
+    if (loaded < 0) { return 3; }
     const artifact = newBuffer();
     let constant = false;
     if (!native && moduleCount(&modules) == 1) {

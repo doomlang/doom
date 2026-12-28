@@ -69,16 +69,22 @@ function relativePath(parent: &ByteBuffer, source: &ByteBuffer, start: i32,
     if (byteAt(source, end - 1) == 47) { return false; }
     let directory = byteLength(parent);
     while (directory > 0 && byteAt(parent, directory - 1) != 47) { directory = directory - 1; }
-    appendRange(&parent, 0, directory, &mut output);
-    appendRange(&source, start, end, &mut output);
     let dot = end - 1;
     while (dot >= start && byteAt(source, dot) != 47 && byteAt(source, dot) != 46) { dot = dot - 1; }
-    if (dot >= start && byteAt(source, dot) == 46) {
-        return end - dot == 3 && byteAt(source, dot + 1) == 100 && byteAt(source, dot + 2) == 109;
+    const explicit = dot >= start && byteAt(source, dot) == 46;
+    let suffix = 3;
+    if (explicit) {
+        if (end - dot != 3 || byteAt(source, dot + 1) != 100 || byteAt(source, dot + 2) != 109) { return false; }
+        suffix = 0;
     }
-    pushByte(output, 46);
-    pushByte(output, 100);
-    pushByte(output, 109);
+    if (directory + size + suffix > 4096) { return false; }
+    appendRange(&parent, 0, directory, &mut output);
+    appendRange(&source, start, end, &mut output);
+    if (!explicit) {
+        pushByte(output, 46);
+        pushByte(output, 100);
+        pushByte(output, 109);
+    }
     return true;
 }
 
@@ -120,12 +126,20 @@ function visit(path: &ByteBuffer, paths: &mut ByteBuffer, sources: &mut ByteBuff
     while (id < existing) {
         const module = moduleAt(&modules, id);
         if (samePath(&paths, module, &canonical)) {
-            if (module.root < 0) { return -3; }
+            if (module.root < 0) {
+                printBytes(canonical);
+                println(": error: cyclic module import");
+                return -5;
+            }
             return id;
         }
         id = id + 1;
     }
-    if (depth >= 48 || existing >= 256) { return -3; }
+    if (depth >= 48 || existing >= 256) {
+        printBytes(canonical);
+        println(": error: project exceeds 48 levels of imports or 256 modules");
+        return -5;
+    }
 
     const input = newBuffer();
     const read = readSource(&canonical, &mut input);
@@ -192,11 +206,19 @@ function visit(path: &ByteBuffer, paths: &mut ByteBuffer, sources: &mut ByteBuff
         const pathStart = literal.start - sourceStart + 1;
         const pathEnd = literal.end - sourceStart - 1;
         const standard = standardModule(&input, pathStart, pathEnd);
-        let target = -3;
+        let target = -5;
         if (standard == 3 || standard >= 6) {
-            if (standardLibrary.argument < 0) { return -3; }
+            if (standardLibrary.argument < 0) {
+                diagnosticLocation(&canonical, pathStart);
+                println(": error: source standard module requires --std-dir DIR");
+                return -5;
+            }
             const location = argBytes(standardLibrary.argument);
-            if (byteLength(location) == 0) { return -3; }
+            if (byteLength(location) == 0 || byteLength(location) > 4096) {
+                diagnosticLocation(&canonical, pathStart);
+                println(": error: invalid standard library location");
+                return -5;
+            }
             if (standard == 3 && !standardLibrary.directory) {
                 target = visit(&location, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, standardLibrary, &plan, -1, depth + 1);
             } else {
@@ -214,13 +236,25 @@ function visit(path: &ByteBuffer, paths: &mut ByteBuffer, sources: &mut ByteBuff
                 return -5;
             }
             const childPath = newBuffer();
-            if (!appendPackageEntry(&plan, package, &mut childPath)) { return -3; }
+            if (!appendPackageEntry(&plan, package, &mut childPath)) {
+                diagnosticLocation(&canonical, pathStart);
+                println(": error: could not read package entry path from the plan");
+                return -5;
+            }
             target = visit(&childPath, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges,
                 standardLibrary, &plan, package, depth + 1);
         } else {
             const childPath = newBuffer();
-            if (owner < 0 && byteLength(plan) > 0) { return -3; }
-            if (!relativePath(&canonical, &input, pathStart, pathEnd, &mut childPath)) { return -3; }
+            if (owner < 0 && byteLength(plan) > 0) {
+                diagnosticLocation(&canonical, pathStart);
+                println(": error: standard modules in a package build must import via std/");
+                return -5;
+            }
+            if (!relativePath(&canonical, &input, pathStart, pathEnd, &mut childPath)) {
+                diagnosticLocation(&canonical, pathStart);
+                println(": error: expected a relative .dm import path no longer than 4096 bytes");
+                return -5;
+            }
             target = visit(&childPath, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges,
                 standardLibrary, &plan, owner, depth + 1);
         }
