@@ -23,7 +23,10 @@ stdout symbols and validates names before quoting them. A library can
 be linked with a C caller that provides the imported symbols.
 
 Source and locked packages can request C output. The host C toolchain
-compiles and links the translation unit. Unsupported IR, including buffer
-and file operations, SIMD, and multi-register returns, is rejected before
-creating an output file. The translation unit must fit in a 1 MiB
-bootstrap buffer.
+compiles and links the translation unit. Programs that use buffers or
+program arguments include the shared `doom_runtime.h` header and link
+with `runtime/bytes.c`. Resource registers use C pointer types. The
+executable wrapper initializes arguments before entering DOOM code.
+Unsupported IR, including file operations, SIMD, and multi-register
+returns, is rejected before creating an output file. The translation
+unit must fit in a 1 MiB bootstrap buffer.

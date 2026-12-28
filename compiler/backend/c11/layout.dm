@@ -1,4 +1,4 @@
-import { byteOrEof, byteLength, pushI32LE } from "std/bytes";
+import { byteOrEof, byteLength, pushI32LE, setI32LE } from "std/bytes";
 import { readU32LE } from "std/binary";
 import { bytecodeVersion } from "../constant_bytecode.dm";
 
@@ -22,7 +22,7 @@ export function linkWord(input: &ByteBuffer, offset: i32): i32 {
 }
 
 export function functionRow(table: &ByteBuffer, index: i32): CFunction {
-    const row = index * 36;
+    const row = 4 + index * 36;
     return CFunction {
         parameters: linkWord(&table, row), result: linkWord(&table, row + 4),
         types: linkWord(&table, row + 8), registers: linkWord(&table, row + 12),
@@ -32,9 +32,17 @@ export function functionRow(table: &ByteBuffer, index: i32): CFunction {
     };
 }
 
-export function functionRows(table: &ByteBuffer): i32 { return byteLength(table) / 36; }
+export function functionRows(table: &ByteBuffer): i32 { return (byteLength(table) - 4) / 36; }
 
 function scalar(tag: i32): bool { return tag >= 1 && tag <= 3; }
+
+// Number of register operands, including the result if present.
+export function runtimeWords(op: i32): i32 {
+    if (op == 14 || op == 15 || op == 26 || op == 29) { return 1; }
+    if (op == 16 || op == 18 || op == 19 || op == 21 || op == 24) { return 2; }
+    if (op == 17 || op == 22 || op == 23) { return 3; }
+    return 0;
+}
 
 // The opcode follows the 12-byte source span.
 export function instructionEnd(input: &ByteBuffer, offset: i32): i32 {
@@ -46,7 +54,7 @@ export function instructionEnd(input: &ByteBuffer, offset: i32): i32 {
         size = 7;
         if (type == 2) { size = 10; }
         if (type == 3) { size = 14; }
-    } else if (op == 1 || op == 4) {
+    } else if (op == 1 || op == 4 || op == 11) {
         size = 9;
     } else if (op == 2 || op == 6) {
         size = 10;
@@ -64,7 +72,15 @@ export function instructionEnd(input: &ByteBuffer, offset: i32): i32 {
         const length = linkWord(&input, offset + 1);
         if (length < 0 || length > 4096) { return -1; }
         size = 5 + length;
-    } else { return -1; }
+    } else if (op == 45) {
+        const length = linkWord(&input, offset + 9);
+        if (length < 0 || length > 4096) { return -1; }
+        size = 13 + length;
+    } else {
+        const operands = runtimeWords(op);
+        if (operands == 0) { return -1; }
+        size = 1 + operands * 4;
+    }
     if (size > byteLength(input) - offset) { return -1; }
     return offset + size;
 }
@@ -77,6 +93,8 @@ export function indexLinkIr(input: &ByteBuffer, table: &mut ByteBuffer): i32 {
     const entry = linkWord(&input, 8);
     const count = linkWord(&input, 12);
     if (entry < -1 || entry >= count || count < 0 || count > byteLength(input) / 20) { return -2; }
+    pushI32LE(table, 0); // Whether the translation unit uses the host runtime.
+    let usesRuntime = false;
     let pos = 16;
     let id = 0;
     while (id < count) {
@@ -101,7 +119,9 @@ export function indexLinkIr(input: &ByteBuffer, table: &mut ByteBuffer): i32 {
         let i = 0;
         while (i < registers) {
             const type = byteOrEof(input, types + i);
-            if (!scalar(type) || (abi != 0 && i < parameters && type == 1)) { return -2; }
+            if (!scalar(type) && (type < 5 || type > 7)) { return -2; }
+            if (abi != 0 && i < parameters && type != 2 && type != 3) { return -2; }
+            if (type >= 4) { usesRuntime = true; }
             i = i + 1;
         }
         const instructions = linkWord(&input, types + registers);
@@ -121,6 +141,7 @@ export function indexLinkIr(input: &ByteBuffer, table: &mut ByteBuffer): i32 {
         pushI32LE(table, abi);
         i = 0;
         while (i < instructions) {
+            if (byteOrEof(input, pos + 12) == 26) { usesRuntime = true; }
             pos = instructionEnd(&input, pos + 12);
             if (pos < 0) { return -2; }
             i = i + 1;
@@ -128,5 +149,6 @@ export function indexLinkIr(input: &ByteBuffer, table: &mut ByteBuffer): i32 {
         id = id + 1;
     }
     if (pos != byteLength(input)) { return -2; }
+    if (usesRuntime) { setI32LE(table, 0, 1); }
     return entry;
 }

@@ -1,6 +1,6 @@
-import { appendLiteral, byteAt, newBuffer, truncateBytes } from "std/bytes";
+import { appendLiteral, byteAt, byteLength, newBuffer, truncateBytes } from "std/bytes";
 import { isIdentifierStart, isIdentifierContinue } from "std/ascii";
-import { appendRange, startsWithBytes, bytesEqual } from "std/buffer";
+import { appendRange, startsWithBytes, findByte } from "std/buffer";
 import { CFunction } from "./layout.dm";
 
 export function scalarType(out: &mut ByteBuffer, tag: i32): bool {
@@ -12,7 +12,7 @@ export function scalarType(out: &mut ByteBuffer, tag: i32): bool {
 
 // The frontend has already checked signature compatibility across modules.
 // Validate the spelling before placing a linker name inside a C string.
-export function allowedSymbol(input: &ByteBuffer, fn: CFunction): bool {
+export function allowedSymbol(input: &ByteBuffer, fn: CFunction, runtime: bool): bool {
     if (fn.abi == 0) { return true; }
     if (!isIdentifierStart(byteAt(input, fn.name))) { return false; }
     let i = 1;
@@ -27,12 +27,20 @@ export function allowedSymbol(input: &ByteBuffer, fn: CFunction): bool {
     truncateBytes(prefix, 0);
     if (!appendLiteral(prefix, "doom_m5_") || startsWithBytes(&name, &prefix)) { return false; }
     if (fn.abi != 2) { return true; }
-    truncateBytes(prefix, 0);
-    if (!appendLiteral(prefix, "puts") || bytesEqual(&name, &prefix)) { return false; }
-    truncateBytes(prefix, 0);
-    if (!appendLiteral(prefix, "fflush") || bytesEqual(&name, &prefix)) { return false; }
-    truncateBytes(prefix, 0);
-    if (!appendLiteral(prefix, "stdout") || bytesEqual(&name, &prefix)) { return false; }
-    truncateBytes(prefix, 0);
-    return appendLiteral(prefix, "__stdoutp") && !bytesEqual(&name, &prefix);
+    const reserved = newBuffer();
+    if (!appendLiteral(reserved, "|puts|fflush|stdout|__stdoutp|")) { return false; }
+    if (runtime && !appendLiteral(reserved, "calloc|free|realloc|memchr|memcpy|strlen|realpath|open|read|write|close|mkdir|mkstemp|rename|unlink|strrchr|__error|__errno_location|fwrite|opendir|readdir|closedir|lstat|fstat|")) { return false; }
+    const length = byteLength(name);
+    let at = 1;
+    while (at < byteLength(reserved)) {
+        const end = findByte(&reserved, 124, at);
+        if (end < 0) { break; }
+        if (end - at == length) {
+            let i = 0;
+            while (i < length && byteAt(name, i) == byteAt(reserved, at + i)) { i = i + 1; }
+            if (i == length) { return false; }
+        }
+        at = end + 1;
+    }
+    return true;
 }

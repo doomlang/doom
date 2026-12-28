@@ -2,9 +2,10 @@ import { appendLiteral, byteAt, newBuffer, setI32LE } from "std/bytes";
 import { appendRange, repeatByte } from "std/buffer";
 import { appendI32 } from "std/num";
 import { CFunction, functionRow, functionRows, indexLinkIr, instructionEnd, linkWord } from "./layout.dm";
-import { endLine, functionName, labelName, preamble, registerName } from "./text.dm";
+import { endLine, functionName, labelName, preamble } from "./text.dm";
 import { emitInstruction } from "./instructions.dm";
 import { allowedSymbol, scalarType } from "./linkage.dm";
+import { internalType, operand, pointerTag } from "./registers.dm";
 
 function signature(input: &ByteBuffer, out: &mut ByteBuffer, id: i32, fn: CFunction, external: bool): bool {
     if (!external && !appendLiteral(out, "static __attribute__((unused)) ")) { return false; }
@@ -17,7 +18,7 @@ function signature(input: &ByteBuffer, out: &mut ByteBuffer, id: i32, fn: CFunct
     while (i < fn.parameters) {
         if (i > 0 && !appendLiteral(out, ", ")) { return false; }
         if (fn.abi == 0) {
-            if (!appendLiteral(out, "int64_t")) { return false; }
+            if (!internalType(&mut out, byteAt(input, fn.types + i))) { return false; }
         } else if (!scalarType(&mut out, byteAt(input, fn.types + i))) { return false; }
         if (!appendLiteral(out, " a") || !appendI32(i, &mut out)) { return false; }
         i = i + 1;
@@ -53,8 +54,19 @@ function body(input: &ByteBuffer, table: &ByteBuffer, out: &mut ByteBuffer, id: 
             || !appendLiteral(out, "] = {0}; (void)r;") || !endLine(&mut out)) { return false; }
     }
     let i = 0;
+    while (i < fn.registers) {
+        const tag = byteAt(input, fn.types + i);
+        if (pointerTag(tag)) {
+            if (!appendLiteral(out, "    ") || !internalType(&mut out, tag)
+                || !appendLiteral(out, " ") || !operand(&input, &mut out, fn, i)
+                || !appendLiteral(out, " = NULL; (void)") || !operand(&input, &mut out, fn, i)
+                || !appendLiteral(out, ";") || !endLine(&mut out)) { return false; }
+        }
+        i = i + 1;
+    }
+    i = 0;
     while (i < fn.parameters) {
-        if (!appendLiteral(out, "    ") || !registerName(&mut out, i) || !appendLiteral(out, " = a")
+        if (!appendLiteral(out, "    ") || !operand(&input, &mut out, fn, i) || !appendLiteral(out, " = a")
             || !appendI32(i, &mut out) || !appendLiteral(out, ";") || !endLine(&mut out)) { return false; }
         i = i + 1;
     }
@@ -76,13 +88,15 @@ function body(input: &ByteBuffer, table: &ByteBuffer, out: &mut ByteBuffer, id: 
 export function emitC11(input: &ByteBuffer, out: &mut ByteBuffer): bool {
     const table = newBuffer();
     const entry = indexLinkIr(&input, &mut table);
-    if (entry < -1 || !preamble(&mut out)) { return false; }
+    if (entry < -1) { return false; }
+    const runtime = linkWord(&table, 0) == 1;
+    if (!preamble(&mut out, runtime)) { return false; }
     const count = functionRows(&table);
     let i = 0;
     while (i < count) {
         const fn = functionRow(&table, i);
         const external = fn.abi != 0 && i != entry;
-        if (!allowedSymbol(&input, fn) || !signature(&input, &mut out, i, fn, external)) { return false; }
+        if (!allowedSymbol(&input, fn, runtime) || !signature(&input, &mut out, i, fn, external)) { return false; }
         if (external) {
             if (!appendLiteral(out, " __asm__(DM_SYMBOL ") || !repeatByte(34, 1, &mut out)
                 || !appendRange(&input, fn.name, fn.name + fn.nameLength, &mut out)
@@ -98,6 +112,8 @@ export function emitC11(input: &ByteBuffer, out: &mut ByteBuffer): bool {
         i = i + 1;
     }
     if (entry == -1) { return true; }
-    return appendLiteral(out, "int main(void) { return (int)")
-        && functionName(&mut out, entry) && appendLiteral(out, "(); }") && endLine(&mut out);
+    if (runtime) {
+        if (!appendLiteral(out, "int main(int argc, char **argv) { doom_m5_set_args(argc, argv); ")) { return false; }
+    } else if (!appendLiteral(out, "int main(void) { ")) { return false; }
+    return appendLiteral(out, "return (int)") && functionName(&mut out, entry) && appendLiteral(out, "(); }") && endLine(&mut out);
 }

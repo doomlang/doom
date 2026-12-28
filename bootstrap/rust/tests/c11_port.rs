@@ -109,7 +109,7 @@ fn doom_lowers_scalar_programs_to_c11() {
     }
 
     let unsupported = dir.path().join("unsupported.c");
-    let rejected = emitted(&root.join("examples/buffers.dm"), &unsupported);
+    let rejected = emitted(&root.join("examples/simd.dm"), &unsupported);
     assert_eq!(rejected.status.code(), Some(3), "{rejected:?}");
     assert!(String::from_utf8_lossy(&rejected.stdout).contains("C11 emitter requires"));
     assert!(!unsupported.exists());
@@ -256,4 +256,85 @@ fn doom_c11_links_scalar_imports_and_exports() {
         Command::new(entry_executable).status().unwrap().code(),
         Some(42)
     );
+}
+
+#[test]
+fn doom_c11_lowers_buffer_intrinsics_and_program_arguments() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let doom = env!("CARGO_BIN_EXE_doom");
+    let compiler = root.join("compiler/emit.dm");
+    let emit = |input: &Path, output: &Path| {
+        Command::new(doom)
+            .arg("run")
+            .arg(&compiler)
+            .args(["--fuel", "250000000", "--", "emit", "--kind", "c-source"])
+            .arg(input)
+            .arg("-o")
+            .arg(output)
+            .arg("--std-dir")
+            .arg(root.join("std"))
+            .output()
+            .unwrap()
+    };
+    for (name, source, args, expected, stdout) in [
+        ("buffers", "examples/buffers.dm", &[][..], 42, ""),
+        (
+            "cli",
+            "examples/cli.dm",
+            &["upper", "Doom café"][..],
+            0,
+            "DOOM CAFé
+",
+        ),
+        (
+            "literal",
+            "bootstrap/rust/tests/fixtures/append_literal.dm",
+            &[][..],
+            0,
+            "DOOM café",
+        ),
+    ] {
+        let c = dir.path().join(format!("{name}.c"));
+        let executable = dir.path().join(name);
+        let source = root.join(source);
+        let lowered = emit(&source, &c);
+        assert!(lowered.status.success(), "{name}: {lowered:?}");
+        let linked = Command::new("cc")
+            .args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-I"])
+            .arg(root.join("runtime"))
+            .arg(c)
+            .arg(root.join("runtime/bytes.c"))
+            .arg("-o")
+            .arg(&executable)
+            .output()
+            .unwrap();
+        assert!(linked.status.success(), "{name}: {linked:?}");
+        let result = Command::new(executable).args(args).output().unwrap();
+        let vm = Command::new(doom)
+            .arg("run")
+            .arg(source)
+            .args(["--fuel", "40000000", "--"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(expected), "{result:?}");
+        assert_eq!(result.status.code(), vm.status.code(), "{vm:?}");
+        assert_eq!(result.stdout, stdout.as_bytes());
+        assert_eq!(result.stdout, vm.stdout);
+    }
+
+    let conflict = dir.path().join("conflict.dm");
+    fs::write(
+        &conflict,
+        r#"
+        import { newBuffer } from "std/bytes";
+        export extern "C" function free(): void { const buf = newBuffer(); }
+    "#,
+    )
+    .unwrap();
+    let rejected = dir.path().join("conflict.c");
+    let report = emit(&conflict, &rejected);
+    assert_eq!(report.status.code(), Some(3), "{report:?}");
+    assert!(!rejected.exists());
 }

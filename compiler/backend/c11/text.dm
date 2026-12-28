@@ -1,4 +1,4 @@
-import { appendLiteral } from "std/bytes";
+import { appendLiteral, byteAt } from "std/bytes";
 import { repeatByte } from "std/buffer";
 import { appendI32, appendI64 } from "std/num";
 
@@ -21,6 +21,18 @@ export function labelName(output: &mut ByteBuffer, index: i32): bool {
 export function constant(output: &mut ByteBuffer, value: i64): bool {
     if (value == -9223372036854775808) { return appendLiteral(output, "INT64_MIN"); }
     return appendI64(value, &mut output) && appendLiteral(output, "LL");
+}
+
+// A numeric C compound literal keeps text bytes out of C token syntax.
+export function byteString(input: &ByteBuffer, start: i32, length: i32, out: &mut ByteBuffer): bool {
+    if (!appendLiteral(out, "(const char *)(const unsigned char[]){")) { return false; }
+    let i = 0;
+    while (i < length) {
+        const byte = byteAt(input, start + i);
+        if (byte == 0 || !appendI32(byte, &mut out) || !appendLiteral(out, ",")) { return false; }
+        i = i + 1;
+    }
+    return appendLiteral(out, "0}");
 }
 
 // Keep checked arithmetic and narrowing identical across C optimization levels.
@@ -63,7 +75,8 @@ function arithmetic(out: &mut ByteBuffer): bool {
         && appendLiteral(out, "}") && endLine(&mut out);
 }
 
-export function preamble(out: &mut ByteBuffer): bool {
+export function preamble(out: &mut ByteBuffer, runtime: bool): bool {
+    if (runtime && (!appendLiteral(out, "#include <doom_runtime.h>") || !endLine(&mut out))) { return false; }
     return declarations(&mut out) && arithmetic(&mut out)
         && appendLiteral(out, "static inline __attribute__((unused)) int64_t dm_index(int64_t i, int length) {") && endLine(&mut out)
         && appendLiteral(out, "    DM_CHECK(i >= 0 && i < length); return i;") && endLine(&mut out)
