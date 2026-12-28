@@ -430,3 +430,95 @@ fn standard_directory_creation_reports_existing_and_missing_paths() {
     assert!(created.is_dir());
     assert!(!missing_parent.exists());
 }
+
+#[test]
+fn json_strings_match_reference_and_preserve_output_on_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let source = root.join("bootstrap/rust/tests/fixtures/std_json.dm");
+    let artifact = dir.path().join("json.dvm");
+    let doom = env!("CARGO_BIN_EXE_doom");
+    let built = Command::new(doom)
+        .arg("run")
+        .arg(root.join("compiler/emit.dm"))
+        .args(["--fuel", "250000000", "--", "emit"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&artifact)
+        .arg("--std-dir")
+        .arg(root.join("std"))
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{built:?}");
+
+    let check = |command: &dyn Fn() -> Command| {
+        let run = |arguments: &[&str]| command().args(arguments).output().unwrap();
+        for input in ["", "DOOM", "\"\\\n\r\t\u{1}\u{1f}", "é中🙂"] {
+            let encoded = run(&[input]);
+            assert!(encoded.status.success(), "{encoded:?}");
+            assert_eq!(
+                serde_json::from_slice::<String>(&encoded.stdout).unwrap(),
+                input
+            );
+            let quoted = serde_json::to_string(input).unwrap();
+            let decoded = run(&[&quoted, "decode"]);
+            assert!(decoded.status.success(), "{decoded:?}");
+            assert_eq!(decoded.stdout, format!("!{input}").as_bytes());
+        }
+        let escaped = run(&[r#""A\u0000\/\b\f\uD83D\uDE42",2"#, "decode"]);
+        assert!(escaped.status.success(), "{escaped:?}");
+        assert_eq!(escaped.stdout, "!A\0/\u{8}\u{c}🙂".as_bytes());
+
+        for bad in [
+            r#""a\q""#,
+            r#""a\uDE42""#,
+            r#""a\uD83D""#,
+            r#""a\uD83D\u0041""#,
+            r#""a\u00zz""#,
+            "\"a\n\"",
+            "\"a\\",
+            "\"unterminated",
+        ] {
+            let rejected = run(&[bad, "decode"]);
+            assert_eq!(rejected.status.code(), Some(1), "{bad:?}: {rejected:?}");
+            assert_eq!(rejected.stdout, b"!");
+        }
+
+        let ranges = run(&["é", "ranges"]);
+        assert!(ranges.status.success(), "{ranges:?}");
+        assert_eq!(ranges.stdout, b"!");
+        let full = run(&["\"ab\"", "full"]);
+        assert!(full.status.success(), "{full:?}");
+    };
+
+    for program in [&source, &artifact] {
+        check(&|| {
+            let mut command = Command::new(doom);
+            command
+                .arg("run")
+                .arg(program)
+                .args(["--fuel", "40000000", "--"]);
+            command
+        });
+    }
+    if cfg!(all(
+        feature = "native",
+        any(
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(target_os = "linux", target_arch = "x86_64")
+        )
+    )) {
+        for backend in ["cranelift", "llvm"] {
+            let executable = dir.path().join(backend);
+            let built = Command::new(doom)
+                .arg("build")
+                .arg(&artifact)
+                .args(["--backend", backend, "-o"])
+                .arg(&executable)
+                .output()
+                .unwrap();
+            assert!(built.status.success(), "{built:?}");
+            check(&|| Command::new(&executable));
+        }
+    }
+}

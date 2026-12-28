@@ -24,6 +24,7 @@ export function standardModule(source: &ByteBuffer, start: i32, end: i32): i32 {
     if (length == 10 && pack(&source, start + 4, end) == 3978712429298) { return 16; } // semver
     if (length == 12 && pack(&source, start + 4, end) == 56192939360844525) { return 17; } // checksum
     if (length == 8 && pack(&source, start + 4, end) == 245102316) { return 18; } // toml
+    if (length == 8 && pack(&source, start + 4, end) == 224196590) { return 19; } // json
     return 0;
 }
 

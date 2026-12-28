@@ -19,6 +19,7 @@ backends. Import either kind using its `std/...` name.
 | `std/binary` | Checked reads and appends of unsigned 16-bit and 32-bit words in either byte order | [DOOM source](binary.dm) |
 | `std/semver` | Validate, match, and order semantic versions | [DOOM source](semver.dm) |
 | `std/checksum` | Hash buffers, files, or ordered byte and file parts with SHA-256 | [DOOM source](checksum.dm) |
+| `std/json` | Encode and decode JSON string tokens using UTF-8 byte buffers | [DOOM source](json.dm) |
 | `std/toml` | Scan and decode basic and literal TOML strings | [DOOM source](toml.dm) |
 | `std/bytes` | Program arguments and owned, growable byte buffers | Compiler intrinsics with [native buffer support](../runtime/bytes.c) |
 | `std/fs` | `openRead`, `openWrite`, `readByte`, `writeByte`, `canonicalPath`, `tryReadFile`, `tryWriteFile`, `tryCanonicalPath` | Compiler intrinsics for owned file handles and paths |
@@ -65,6 +66,13 @@ supported bytecode versions.
   space. Both preserve the destination. A comma followed by end of input
   starts a final empty field. Treat a zero-length file as zero records if
   the application distinguishes empty files from empty fields.
+- Use `appendJsonString(input, start, end, output)` to escape and quote a
+  half-open UTF-8 byte range. It returns false for invalid input or
+  insufficient space. Use `readJsonString` to append the decoded bytes
+  of one quoted token within the supplied range. Status 0 returns the
+  byte offset after the closing quote. Status 1 locates malformed input,
+  including unpaired surrogate escapes. Status 2 indicates insufficient
+  space. Both operations preserve the destination on failure.
 - Start an integer vector with an empty `ByteBuffer`. Initialize and mutate
   it through `std/i32vec`, which stores signed `i32` values in little-endian
   order and checks indices and element alignment.
