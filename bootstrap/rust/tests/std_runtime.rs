@@ -543,16 +543,8 @@ fn json_document_parser_emits_preorder_ranges_and_rejects_malformed_input() {
         .unwrap();
     assert!(built.status.success(), "{built:?}");
 
-    for program in [&source, &artifact] {
-        let run = |args: &[&str]| {
-            Command::new(doom)
-                .arg("run")
-                .arg(program)
-                .args(["--fuel", "40000000", "--"])
-                .args(args)
-                .output()
-                .unwrap()
-        };
+    let check = |command: &dyn Fn() -> Command| {
+        let run = |args: &[&str]| command().args(args).output().unwrap();
         let report = run(&[r#" {"k":[true,false,null,-0.5E+2,"é"],"k":{}} "#]);
         assert!(report.status.success(), "{report:?}");
         assert_eq!(
@@ -601,6 +593,9 @@ fn json_document_parser_emits_preorder_ranges_and_rejects_malformed_input() {
             assert_eq!(rejected.status.code(), Some(1), "{invalid}: {rejected:?}");
             assert_eq!(rejected.stdout, offset.as_bytes(), "{invalid}");
         }
+        let within_limit = format!("{}0{}", "[".repeat(64), "]".repeat(64));
+        let parsed = run(&[&within_limit]);
+        assert!(parsed.status.success(), "{parsed:?}");
         let deep = format!("{}0{}", "[".repeat(65), "]".repeat(65));
         let rejected = run(&[&deep]);
         assert_eq!(rejected.status.code(), Some(3), "{rejected:?}");
@@ -608,5 +603,36 @@ fn json_document_parser_emits_preorder_ranges_and_rejects_malformed_input() {
         let full = run(&["[1]", "full"]);
         assert_eq!(full.status.code(), Some(2), "{full:?}");
         assert_eq!(full.stdout, b"1");
+    };
+
+    for program in [&source, &artifact] {
+        check(&|| {
+            let mut command = Command::new(doom);
+            command
+                .arg("run")
+                .arg(program)
+                .args(["--fuel", "40000000", "--"]);
+            command
+        });
+    }
+    if cfg!(all(
+        feature = "native",
+        any(
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(target_os = "linux", target_arch = "x86_64")
+        )
+    )) {
+        for backend in ["cranelift", "llvm"] {
+            let executable = dir.path().join(backend);
+            let built = Command::new(doom)
+                .arg("build")
+                .arg(&artifact)
+                .args(["--backend", backend, "-o"])
+                .arg(&executable)
+                .output()
+                .unwrap();
+            assert!(built.status.success(), "{built:?}");
+            check(&|| Command::new(&executable));
+        }
     }
 }
