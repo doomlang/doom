@@ -13,5 +13,10 @@ function main(): i32 {
     if (decodeTomlString(&invalid, 0, byteLength(invalid), &mut output) >= 0 || !bytesEqual(&output, &expected)) { return 2; }
     const raw = newBuffer();
     if (decodeTomlString(&literal, 0, byteLength(literal), &mut raw) < 0 || !bytesEqual(&raw, &literalExpected)) { return 3; }
+    const multiline = argBytes(5);
+    const multilineExpected = argBytes(6);
+    const decoded = newBuffer();
+    if (decodeTomlString(&multiline, 0, byteLength(multiline), &mut decoded) < 0 ||
+        !bytesEqual(&decoded, &multilineExpected)) { return 4; }
     return 42;
 }

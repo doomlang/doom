@@ -93,7 +93,7 @@ struct KeyPath {
 function decode(bytes: &ByteBuffer, item: MetadataToken, values: &mut ByteBuffer): MetadataToken {
     const start = byteLength(values);
     let ok = false;
-    if (item.kind == 2) { ok = decodeTomlString(&bytes, item.start, item.end, &mut values) >= 0; }
+    if (item.kind == 2 || item.kind == 4) { ok = decodeTomlString(&bytes, item.start, item.end, &mut values) >= 0; }
     else if (item.kind == 1) { ok = appendRange(&bytes, item.start, item.end, &mut values); }
     let kind = -1;
     if (ok) { kind = 1; }
@@ -101,7 +101,8 @@ function decode(bytes: &ByteBuffer, item: MetadataToken, values: &mut ByteBuffer
 }
 
 function keyPath(bytes: &ByteBuffer, first: MetadataToken, values: &mut ByteBuffer): KeyPath {
-    let value = decode(&bytes, first, &mut values);
+    let value = MetadataToken { kind: -1, start: 0, end: 0 };
+    if (first.kind != 4) { value = decode(&bytes, first, &mut values); }
     let count = 1;
     let a = 0;
     let b = 0;
@@ -116,6 +117,7 @@ function keyPath(bytes: &ByteBuffer, first: MetadataToken, values: &mut ByteBuff
         b = value.start;
         const next = metadataToken(&bytes, dot.end);
         cursor = next.end;
+        if (next.kind == 4) { break; }
         value = decode(&bytes, next, &mut values);
         count = count + 1;
     }
@@ -168,12 +170,13 @@ function inlineDependency(bytes: &ByteBuffer, opening: MetadataToken, slot: i32,
     let pos = opening.end;
     while (true) {
         const key = metadataToken(&bytes, pos);
+        if (key.kind != 1 && key.kind != 2) { return -key.start - 1; }
         const decoded = decode(&bytes, key, &mut values);
         const kind = keyCode(&values, decoded);
         const eq = metadataToken(&bytes, key.end);
         if (eq.kind != 61) { return -eq.start - 1; }
         const item = metadataToken(&bytes, eq.end);
-        if (item.kind != 2) { return -item.start - 1; }
+        if (item.kind != 2 && item.kind != 4) { return -item.start - 1; }
         const value = decode(&bytes, item, &mut values);
         if (!dependencyField(&values, kind, value, slot, &mut requirements, &mut locations)) { return -key.start - 1; }
         const tail = metadataToken(&bytes, item.end);
@@ -255,7 +258,7 @@ export function validateManifest(bytes: &ByteBuffer, aliases: &mut ByteBuffer, i
                 pos = inlineDependency(&bytes, item, slot, &mut values, &mut requirements, &mut locations);
                 if (pos < 0) { return result(false, -pos - 1); }
             } else {
-                if (item.kind != 2) { return result(false, item.start); }
+                if (item.kind != 2 && item.kind != 4) { return result(false, item.start); }
                 const value = decode(&bytes, item, &mut values);
                 if ((section == 1 && path.count == 1) || (section == 0 && path.count == 2 && path.first == 1)) {
                     if (section == 0 && !flag(dotted, 1)) { dotted = dotted + 1; }

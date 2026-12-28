@@ -1,3 +1,4 @@
+import { tomlStringEnd, tomlMultiline } from "std/toml";
 import { byteAt, byteLength } from "std/bytes";
 import { isDigit } from "std/ascii";
 
@@ -40,19 +41,10 @@ export function metadataToken(bytes: &ByteBuffer, start: i32): MetadataToken {
         return token(1, first, pos);
     }
     if (c == 34 || c == 39) {
-        while (pos < length) {
-            const b = byteAt(bytes, pos);
-            if (b == c) { return token(2, first, pos + 1); }
-            if ((b < 32 && b != 9) || b == 127) { return token(-1, pos, pos); }
-            if (c == 34 && b == 92) {
-                pos = pos + 1;
-                if (pos == length || byteAt(bytes, pos) == 10 || byteAt(bytes, pos) == 13) {
-                    return token(-1, pos, pos);
-                }
-            }
-            pos = pos + 1;
-        }
-        return token(-1, pos, pos);
+        const end = tomlStringEnd(&bytes, first, length);
+        if (end < 0) { return token(-1, -end - 1, -end - 1); }
+        if (tomlMultiline(&bytes, first, length)) { return token(4, first, end); }
+        return token(2, first, end);
     }
     if (c == 13 && pos < length && byteAt(bytes, pos) == 10) { return token(10, first, pos + 1); }
     if (c == 10 || c == 44 || c == 46 || c == 61 || c == 91 || c == 93 || c == 123 || c == 125) {

@@ -180,6 +180,17 @@ entry = 'main.dm'
 lib.path = '../lib'
 lib.version = '^1'
 "#,
+        r#"
+[package]
+name = """
+app"""
+entry = """main.\
+   dm"""
+[dependencies.lib]
+path = '''
+../lib'''
+version = """^1"""
+"#,
     ];
     for (index, text) in cases.into_iter().enumerate() {
         fs::write(&manifest, text).unwrap();

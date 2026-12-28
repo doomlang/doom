@@ -222,6 +222,8 @@ fn successive_doom_compiler_generations_are_reproducible() {
                 r#""\uD800""#,
                 r"'a\n'",
                 r"a\n",
+                "\"\"\"\r\nline\\ \r\n \t next\"\"\"\"",
+                "linenext\"",
             ][..],
             &b""[..],
         ),
