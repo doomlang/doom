@@ -288,6 +288,16 @@ fn builds_locked_packages_with_both_native_backends() {
             .output()
             .unwrap()
     };
+    let compiler_path = directory.path().join("doomc");
+    let compiler_source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../compiler/emit.dm");
+    let compiler_build = Command::new(env!("CARGO_BIN_EXE_doom"))
+        .arg("build")
+        .arg(compiler_source)
+        .args(["--release", "-o"])
+        .arg(&compiler_path)
+        .output()
+        .unwrap();
+    assert!(compiler_build.status.success(), "{compiler_build:?}");
     let output = directory.path().join("early");
     assert!(!build("cranelift", &output).status.success());
     assert!(!output.exists());
@@ -329,6 +339,18 @@ fn builds_locked_packages_with_both_native_backends() {
             .unwrap();
         assert!(result.status.success(), "{result:?}");
         assert_eq!(Command::new(output).status().unwrap().code(), Some(42));
+        let bridged = directory.path().join(format!("{backend}-bridge"));
+        let result = Command::new(env!("CARGO_BIN_EXE_doom"))
+            .args(["pkg", "build"])
+            .arg(&app)
+            .arg("--compiler")
+            .arg(&compiler_path)
+            .args(["--backend", backend, "-o"])
+            .arg(&bridged)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(Command::new(bridged).status().unwrap().code(), Some(42));
     }
 }
 

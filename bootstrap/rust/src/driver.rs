@@ -24,7 +24,7 @@ enum PackageAction<'a> {
 const COMMANDS: &[(&str, &str, &str)] = &[
     (
         "pkg",
-        "lock|check|run|publish [DIRECTORY] | emit [DIRECTORY] -o FILE.dvm | plan [DIRECTORY] -o FILE.dpm | build [DIRECTORY] [BUILD OPTIONS]",
+        "lock|check|run [DIRECTORY] | publish [DIRECTORY] [--compiler FILE] [--std-dir DIR] | emit [DIRECTORY] -o FILE.dvm | plan [DIRECTORY] -o FILE.dpm | build [DIRECTORY] [--compiler FILE] [--std-dir DIR] [BUILD OPTIONS]",
         "Resolve and use local packages",
     ),
     (
@@ -107,16 +107,19 @@ fn dispatch(tool: &str, args: &[OsString]) -> Result<i32, String> {
             if action == "build" {
                 #[cfg(feature = "native")]
                 {
-                    let (directory, flags) = match options {
-                        [directory, flags @ ..]
-                            if !directory.as_encoded_bytes().starts_with(b"-") =>
-                        {
-                            (Path::new(directory), flags)
-                        }
-                        _ => (Path::new("."), options),
-                    };
+                    let (directory, flags) = package_directory(options);
+                    let options = package_compiler_options(flags)?;
+                    if let Some(compiler) = options.compiler {
+                        return build_with_doom(
+                            tool,
+                            directory,
+                            compiler,
+                            options.std_dir,
+                            &options.remaining,
+                        );
+                    }
                     let graph = crate::package::Graph::resolve_locked(directory)?;
-                    return build(tool, graph.entry(), flags, Some(&graph));
+                    return build(tool, graph.entry(), &options.remaining, Some(&graph));
                 }
                 #[cfg(not(feature = "native"))]
                 return Err("error: native backend was disabled at build time".into());
@@ -372,6 +375,136 @@ fn emit_llvm_ir(tool: &str, file: &Path, options: &[OsString]) -> Result<i32, St
         let _ = (tool, file, options);
         Err("LLVM IR emission requires the native feature".into())
     }
+}
+
+#[cfg(feature = "native")]
+fn package_directory(options: &[OsString]) -> (&Path, &[OsString]) {
+    match options {
+        [directory, flags @ ..] if !directory.as_encoded_bytes().starts_with(b"-") => {
+            (Path::new(directory), flags)
+        }
+        _ => (Path::new("."), options),
+    }
+}
+
+#[cfg(feature = "native")]
+struct PackageCompilerOptions<'a> {
+    compiler: Option<&'a Path>,
+    std_dir: Option<&'a Path>,
+    remaining: Vec<OsString>,
+}
+
+#[cfg(feature = "native")]
+fn package_compiler_options(mut flags: &[OsString]) -> Result<PackageCompilerOptions<'_>, String> {
+    let mut compiler = None;
+    let mut std_dir = None;
+    let mut remaining = Vec::new();
+    while let Some((flag, rest)) = flags.split_first() {
+        let target = match flag.to_str() {
+            Some("--compiler") => Some(&mut compiler),
+            Some("--std-dir") => Some(&mut std_dir),
+            _ => None,
+        };
+        if let Some(target) = target {
+            let (value, rest) = rest
+                .split_first()
+                .ok_or_else(|| format!("{flag:?} requires a path"))?;
+            if target.replace(Path::new(value)).is_some() {
+                return Err(format!("duplicate package option {flag:?}"));
+            }
+            flags = rest;
+        } else {
+            remaining.push(flag.clone());
+            if matches!(
+                flag.to_str(),
+                Some("-o" | "--link" | "--backend" | "--compiler-device")
+            ) {
+                let (value, rest) = rest
+                    .split_first()
+                    .ok_or_else(|| format!("{flag:?} requires a value"))?;
+                remaining.push(value.clone());
+                flags = rest;
+            } else {
+                flags = rest;
+            }
+        }
+    }
+    if std_dir.is_some() && compiler.is_none() {
+        return Err("--std-dir requires --compiler".into());
+    }
+    Ok(PackageCompilerOptions {
+        compiler,
+        std_dir,
+        remaining,
+    })
+}
+
+#[cfg(feature = "native")]
+fn invoke_package_compiler(
+    command: &mut std::process::Command,
+    std_dir: Option<&Path>,
+) -> Result<(), String> {
+    if let Some(std_dir) = std_dir {
+        command.arg("--std-dir").arg(std_dir);
+    }
+    let output = command.output().map_err(|error| {
+        format!(
+            "could not invoke DOOM compiler {:?}: {error}",
+            command.get_program()
+        )
+    })?;
+    if !output.status.success() {
+        return Err(format!(
+            "DOOM compiler failed ({})
+{}{}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(feature = "native")]
+fn build_with_doom(
+    tool: &str,
+    directory: &Path,
+    compiler: &Path,
+    std_dir: Option<&Path>,
+    options: &[OsString],
+) -> Result<i32, String> {
+    let mut output = false;
+    let mut cursor = options;
+    while let Some((flag, rest)) = cursor.split_first() {
+        if flag == "-o" {
+            output = true;
+        }
+        cursor = if matches!(
+            flag.to_str(),
+            Some("-o" | "--link" | "--backend" | "--compiler-device")
+        ) {
+            &rest[1..]
+        } else {
+            rest
+        };
+    }
+    if !output {
+        return Err("native package builds with --compiler require -o OUTPUT".into());
+    }
+    let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let artifact = temp.path().join("package.dli");
+    let mut command = std::process::Command::new(compiler);
+    command
+        .args(["pkg", "emit"])
+        .arg(directory)
+        .arg("-o")
+        .arg(&artifact)
+        .args(["--kind", "link-ir"]);
+    if let Some(registry) = std::env::var_os("DOOM_REGISTRY").filter(|value| !value.is_empty()) {
+        command.arg("--registry").arg(registry);
+    }
+    invoke_package_compiler(&mut command, std_dir)?;
+    build(tool, &artifact, options, None)
 }
 
 #[cfg(feature = "native")]
