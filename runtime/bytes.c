@@ -213,6 +213,54 @@ static enum file_status file_error(int code) {
     }
 }
 
+// A positive stream token represents an open descriptor plus one. Failed
+// opens preserve their status in a negative token with no descriptor to drop.
+int64_t doom_stream_open(const struct doom_buffer *path, int32_t write_mode) {
+    const char *name = doom_m5_path(path);
+    if (!name) return -file_invalid;
+    int flags = write_mode ? O_WRONLY | O_CREAT | O_EXCL : O_RDONLY;
+    int fd;
+    do { fd = open(name, flags | O_CLOEXEC, 0666); } while (fd < 0 && errno == EINTR);
+    if (fd < 0) return -(int64_t)file_error(errno);
+    return (int64_t)fd + 1;
+}
+
+int32_t doom_stream_status(int64_t stream) {
+    return stream > 0 ? file_ok : (int32_t)-stream;
+}
+
+int32_t doom_stream_read(int64_t stream, int32_t limit, struct doom_buffer *output) {
+    if (stream < 0) return (int32_t)stream;
+    if (limit <= 0 || (size_t)limit > max_bytes - output->length) return -file_invalid;
+    if (!reserve(output, output->length + (size_t)limit)) return -file_io;
+    ssize_t count;
+    do {
+        count = read((int)(stream - 1), output->data + output->length, (size_t)limit);
+    } while (count < 0 && errno == EINTR);
+    if (count < 0) {
+        output->data[output->length] = 0;
+        return -file_error(errno);
+    }
+    output->length += (size_t)count;
+    output->data[output->length] = 0;
+    return (int32_t)count;
+}
+
+int32_t doom_stream_write(int64_t stream, const struct doom_buffer *input, int32_t start, int32_t end) {
+    if (stream < 0) return (int32_t)stream;
+    if (start < 0 || end <= start || (size_t)end > input->length) return -file_invalid;
+    ssize_t count;
+    do {
+        count = write((int)(stream - 1), input->data + start, (size_t)(end - start));
+    } while (count < 0 && errno == EINTR);
+    if (count < 0) return -file_error(errno);
+    return count == 0 ? -file_io : (int32_t)count;
+}
+
+void doom_stream_drop(int64_t stream) {
+    if (stream > 0) (void)close((int)(stream - 1));
+}
+
 int32_t doom_m5_try_read_file(const struct doom_buffer *path, int32_t limit,
                               struct doom_buffer *output) {
     const char *name = doom_m5_path(path);
