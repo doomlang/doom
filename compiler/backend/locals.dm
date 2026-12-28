@@ -163,7 +163,7 @@ function intrinsicResult(op: i32): i32 {
     if (op >= 50 && op <= 55) { return 2000005; }
     if (op == 15 || op == 19 || op == 25) { return 2000002; }
     if (op == 40 || op == 41) { return 2000001; }
-    if (op == 12 || op == 17 || op == 18 || op == 22 || op == 26 || op == 30 || op == 31 || op == 32) { return 2; }
+    if (op == 12 || op == 17 || op == 18 || op == 22 || op == 26 || op == 30 || op == 31 || op == 32 || op == 33) { return 2; }
     return 0;
 }
 
@@ -223,7 +223,7 @@ function intrinsicCall(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBu
     }
     let parameters = 1;
     if (op == 15 || op == 26) { parameters = 0; }
-    if (op == 13 || op == 16 || op == 17 || op == 21 || op == 22 || op == 24 || op == 31 || op == 32) { parameters = 2; }
+    if (op == 13 || op == 16 || op == 17 || op == 21 || op == 22 || op == 24 || op == 31 || op == 32 || op == 33) { parameters = 2; }
     if (op == 23 || op == 30) { parameters = 3; }
     if (node.children != parameters + 1) { return invalid(); }
     if (op == 27) {
@@ -249,7 +249,7 @@ function intrinsicCall(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBu
         const first = remaining == parameters - 1;
         if (first && (op == 40 || op == 41) && readNode(&arena, index).kind == 3) {
             literalPath = index;
-        } else if (!first && remaining == 0 && (op == 30 || op == 31 || op == 32)) {
+        } else if (!first && remaining == 0 && (op == 30 || op == 31 || op == 32 || op == 33)) {
             const handle = resource(&source, &arena, &symbols, index);
             if (handle.value < 0 || !bufferType(handle.type)) { return invalid(); }
             if (op != 31 && (!writableBuffer(handle.type) || handle.value == readWord(&operands, 0))) {

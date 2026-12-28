@@ -206,3 +206,71 @@ fn recoverable_file_operations_match_on_vm_and_native_backends() {
         .unwrap();
     assert_eq!(checked.status.code(), Some(3), "{checked:?}");
 }
+
+#[test]
+fn sha256_matches_known_digest_in_both_compilers_and_native_backends() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("checksum.dm");
+    let portable = dir.path().join("checksum.dvm");
+    std::fs::write(&source, r#"
+        import { argBytes, newBuffer } from "std/bytes";
+        import { appendSha256Hex } from "std/checksum";
+        import { bytesEqual } from "std/buffer";
+        function main(): i32 {
+            const input = argBytes(0);
+            const expected = argBytes(1);
+            const actual = newBuffer();
+            if (appendSha256Hex(&input, &mut actual) && bytesEqual(&expected, &actual)) { return 42; }
+            return 1;
+        }
+    "#).unwrap();
+    let doom = env!("CARGO_BIN_EXE_doom");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let emitted = Command::new(doom)
+        .arg("run")
+        .arg(root.join("compiler/emit.dm"))
+        .args(["--", "emit"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&portable)
+        .arg("--std-dir")
+        .arg(root.join("std"))
+        .output()
+        .unwrap();
+    assert!(emitted.status.success(), "{emitted:?}");
+    let test = |mut command: Command| {
+        let run = command
+            .args([
+                "abc",
+                "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(run.status.code(), Some(42), "{run:?}");
+    };
+    for path in [&source, &portable] {
+        let mut command = Command::new(doom);
+        command.arg("run").arg(path).arg("--");
+        test(command);
+    }
+    if cfg!(all(
+        feature = "native",
+        any(
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(target_os = "linux", target_arch = "x86_64")
+        )
+    )) {
+        for backend in ["cranelift", "llvm"] {
+            let path = dir.path().join(backend);
+            let built = Command::new(doom)
+                .arg("build")
+                .arg(&portable)
+                .args(["--backend", backend, "-o"])
+                .arg(&path)
+                .output()
+                .unwrap();
+            assert!(built.status.success(), "{built:?}");
+            test(Command::new(path));
+        }
+    }
+}

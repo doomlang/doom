@@ -57,6 +57,7 @@ pub(crate) fn build(
                 .map_err(|error| format!("{}: {error}", library.display()))?,
         );
     }
+    crate::native::configure_checksum(program, &mut command);
     let compiled = command
         .arg("-o")
         .arg(&result)
@@ -123,6 +124,7 @@ extern struct doom_buffer *doom_m5_arg(int32_t);
 extern int32_t doom_m5_arg_count(void);
 extern int32_t doom_m5_println(const char *);
 extern int32_t doom_m5_print_bytes(const struct doom_buffer *);
+extern int32_t doom_m5_sha256(const struct doom_buffer *, struct doom_buffer *);
 extern int32_t doom_m5_try_canonical_path(const struct doom_buffer *, struct doom_buffer *);
 extern int32_t doom_m5_try_read_file(const struct doom_buffer *, int32_t, struct doom_buffer *);
 extern int32_t doom_m5_try_write_file(const struct doom_buffer *, const struct doom_buffer *);
@@ -362,6 +364,11 @@ fn lower_instruction(
             "  DOOM_CHECK((uint32_t)r{src} <= 255);\n  DOOM_CHECK(fputc(r{src}, r{file}) >= 0);"
         )
         .unwrap(),
+        Op::Sha256Bytes {
+            dest,
+            input,
+            output,
+        } => writeln!(out, "  r{dest} = doom_m5_sha256(r{input}, r{output});").unwrap(),
         Op::TryCanonicalPath { dest, path, output } => writeln!(
             out,
             "  r{dest} = doom_m5_try_canonical_path(r{path}, r{output});"

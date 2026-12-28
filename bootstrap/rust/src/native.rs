@@ -35,6 +35,20 @@ pub(crate) fn needs_runtime(program: &Program) -> bool {
     })
 }
 
+pub(crate) fn configure_checksum(program: &Program, command: &mut Command) {
+    if program
+        .functions
+        .iter()
+        .flat_map(|f| &f.code)
+        .any(|instruction| matches!(instruction.op, Op::Sha256Bytes { .. }))
+    {
+        command.arg("-DDOOM_SHA256");
+        if cfg!(target_os = "linux") {
+            command.arg("-lcrypto");
+        }
+    }
+}
+
 pub fn build(
     program: &Program,
     output: &Path,
@@ -79,6 +93,7 @@ pub fn build(
                     .map_err(|error| format!("{}: {error}", library.display()))?,
             );
         }
+        configure_checksum(program, &mut command);
         let result = command
             .arg("-o")
             .arg(&binary)
@@ -339,6 +354,7 @@ struct BufferRuntime {
     len: FuncId,
     path: FuncId,
     canonical: FuncId,
+    sha256: FuncId,
     try_canonical_path: FuncId,
     try_read_file: FuncId,
     try_write_file: FuncId,
@@ -376,6 +392,7 @@ impl BufferRuntime {
             len: symbol("doom_m5_len", &[ptr], Some(int))?,
             path: symbol("doom_m5_path", &[ptr], Some(ptr))?,
             canonical: symbol("doom_m5_canonical", &[ptr], Some(ptr))?,
+            sha256: symbol("doom_m5_sha256", &[ptr, ptr], Some(int))?,
             try_canonical_path: symbol("doom_m5_try_canonical_path", &[ptr, ptr], Some(int))?,
             try_read_file: symbol("doom_m5_try_read_file", &[ptr, int, ptr], Some(int))?,
             try_write_file: symbol("doom_m5_try_write_file", &[ptr, ptr], Some(int))?,
@@ -656,6 +673,18 @@ impl Lower<'_, '_> {
                 let buffer = self.runtime_call(self.buffers.unwrap().new, &[]);
                 self.builder.ins().trapz(buffer, IO_TRAP);
                 (dest, buffer)
+            }
+            Op::Sha256Bytes {
+                dest,
+                input,
+                output,
+            } => {
+                let input = self.builder.use_var(var(input));
+                let output = self.builder.use_var(var(output));
+                (
+                    dest,
+                    self.runtime_call(self.buffers.unwrap().sha256, &[input, output]),
+                )
             }
             Op::TryCanonicalPath { dest, path, output } => {
                 let path = self.builder.use_var(var(path));

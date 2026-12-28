@@ -56,6 +56,11 @@ pub(crate) enum Op {
     MoveOwner(Register, Register),
     ReadFile(Register, Register),
     WriteFile(Register, Register),
+    Sha256Bytes {
+        dest: Register,
+        input: Register,
+        output: Register,
+    },
     TryCanonicalPath {
         dest: Register,
         path: Register,
@@ -604,6 +609,17 @@ impl Lower<'_> {
                     }
                     Resolution::ReadFile(slot) => {
                         self.emit(id, Op::ReadFile(dest.unwrap(), slot));
+                        return dest;
+                    }
+                    Resolution::Sha256Bytes { input, output } => {
+                        self.emit(
+                            id,
+                            Op::Sha256Bytes {
+                                dest: dest.unwrap(),
+                                input,
+                                output,
+                            },
+                        );
                         return dest;
                     }
                     Resolution::TryCanonicalPath { path, output } => {

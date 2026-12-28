@@ -172,6 +172,32 @@ pub fn run_with_fuel(program: &Program, args: &[OsString], budget: usize) -> Res
                 let file = open_file(path, *write, instruction.span)?;
                 frame.files.insert(*dest, file);
             }
+            Op::Sha256Bytes {
+                dest,
+                input,
+                output,
+            } => {
+                use sha2::{Digest, Sha256};
+                let output_len = frame.buffers[output].len();
+                let status = if output_len > MAX_BUFFER - 32 {
+                    FileStatus::LimitExceeded
+                } else {
+                    let bytes = &frame.buffers[input];
+                    fuel = fuel
+                        .checked_sub(bytes.len())
+                        .ok_or_else(|| trap("VM instruction budget exceeded"))?;
+                    let digest = Sha256::digest(bytes.as_slice());
+                    let output = Rc::get_mut(frame.buffers.get_mut(output).unwrap())
+                        .expect("verified unique owner");
+                    if output.try_reserve(digest.len()).is_err() {
+                        FileStatus::Io
+                    } else {
+                        output.extend_from_slice(&digest);
+                        FileStatus::Ok
+                    }
+                };
+                frame.write(*dest, Value::I32(status as i32));
+            }
             Op::TryCanonicalPath { dest, path, output } => {
                 let path = runtime_path(&frame.buffers[path])
                     .ok_or(FileStatus::InvalidInput)

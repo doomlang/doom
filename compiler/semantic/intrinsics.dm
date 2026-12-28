@@ -22,6 +22,7 @@ export function standardModule(source: &ByteBuffer, start: i32, end: i32): i32 {
     if (length == 7 && pack(&source, start + 4, end) == 1636854) { return 14; } // csv
     if (length == 10 && pack(&source, start + 4, end) == 3395672373625) { return 15; } // binary
     if (length == 10 && pack(&source, start + 4, end) == 3978712429298) { return 16; } // semver
+    if (length == 12 && pack(&source, start + 4, end) == 56192939360844525) { return 17; } // checksum
     return 0;
 }
 
@@ -66,6 +67,7 @@ export function intrinsic(source: &ByteBuffer, name: Token, module: i32): Intrin
     if (module == 260 && named(&source, name, 10, 63555409630248180, 13043)) { return descriptor(29, 1, 0); } // printBytes
     if (module == 260 && named(&source, name, 7, 496526637741678, 0)) { return descriptor(27, 1, 0); } // println
     if (module == 258) {
+        if (named(&source, name, 11, 65199987909042553, 1913587)) { return descriptor(33, 2, 2); } // sha256Bytes
         if (named(&source, name, 8, 55111080057075572, 0)) { return descriptor(26, 0, 2); } // argCount
         if (named(&source, name, 9, 62372804346622821, 114)) { return descriptor(15, 0, 2000002); } // newBuffer
         if (named(&source, name, 8, 63568945652595301, 0)) { return descriptor(16, 2, 0); } // pushByte

@@ -293,3 +293,27 @@ int32_t doom_m5_try_canonical_path(const struct doom_buffer *path,
     free(resolved);
     return status;
 }
+
+#ifdef DOOM_SHA256
+#if defined(__APPLE__)
+#include <CommonCrypto/CommonDigest.h>
+#else
+#include <openssl/sha.h>
+#endif
+
+int32_t doom_m5_sha256(const struct doom_buffer *input, struct doom_buffer *output) {
+    if (output->length > max_bytes - 32) return file_limit;
+    unsigned char digest[32];
+    const unsigned char *data = input->length ? input->data : (const unsigned char *)"";
+#if defined(__APPLE__)
+    if (!CC_SHA256(data, (CC_LONG)input->length, digest)) return file_io;
+#else
+    if (!SHA256(data, input->length, digest)) return file_io;
+#endif
+    if (!reserve(output, output->length + sizeof(digest))) return file_io;
+    memcpy(output->data + output->length, digest, sizeof(digest));
+    output->length += sizeof(digest);
+    output->data[output->length] = 0;
+    return file_ok;
+}
+#endif

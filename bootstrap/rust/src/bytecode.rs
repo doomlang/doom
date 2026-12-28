@@ -11,7 +11,7 @@ use crate::{
 
 const MAGIC: &[u8] = b"DVM\0";
 const LINK_MAGIC: &[u8] = b"DLI\0";
-const VERSION: u32 = 17;
+const VERSION: u32 = 18;
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 const ABSENT: u32 = u32::MAX;
 const OPERATORS: &[Kind] = &[
@@ -210,6 +210,16 @@ fn encode_op(bytes: &mut Vec<u8>, op: &Op) {
         Op::ArgumentCount(dest) => {
             bytes.push(26);
             word(bytes, dest);
+        }
+        Op::Sha256Bytes {
+            dest,
+            input,
+            output,
+        } => {
+            bytes.push(33);
+            for register in [dest, input, output] {
+                word(bytes, register);
+            }
         }
         Op::TryCanonicalPath { dest, path, output } => {
             bytes.push(32);
@@ -589,6 +599,11 @@ impl<'a> Reader<'a> {
             32 if version >= 17 => Op::TryCanonicalPath {
                 dest: self.word()?,
                 path: self.word()?,
+                output: self.word()?,
+            },
+            33 if version >= 18 => Op::Sha256Bytes {
+                dest: self.word()?,
+                input: self.word()?,
                 output: self.word()?,
             },
             _ => return Err("unknown bytecode opcode"),
