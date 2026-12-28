@@ -19,6 +19,7 @@ pub enum Type {
     Array(u32),
     Slice(u32),
     File,
+    FileStream,
     Buffer,
     BufferRef,
     BufferMut,
@@ -36,6 +37,7 @@ impl std::fmt::Display for Type {
             Self::Array(_) => "array",
             Self::Slice(_) => "[]i32",
             Self::File => "File",
+            Self::FileStream => "FileStream",
             Self::Buffer => "ByteBuffer",
             Self::BufferRef => "&ByteBuffer",
             Self::BufferMut => "&mut ByteBuffer",
@@ -45,7 +47,7 @@ impl std::fmt::Display for Type {
 
 impl Type {
     pub(crate) fn owned(self) -> bool {
-        matches!(self, Self::File | Self::Buffer)
+        matches!(self, Self::File | Self::FileStream | Self::Buffer)
     }
 
     pub(crate) fn readable_buffer(self) -> bool {
@@ -73,6 +75,10 @@ pub(crate) enum Resolution {
     Field(u32),
     OpenFile { path: u32, write: bool },
     ReadFile(u32),
+    OpenStream { path: u32, write: bool },
+    StreamStatus(u32),
+    ReadChunk { stream: u32, output: u32 },
+    WriteChunk { stream: u32, input: u32 },
     WriteFile(u32),
     TryReadFile { path: u32, output: u32 },
     Sha256Parts { input: u32, output: u32 },
@@ -200,6 +206,10 @@ pub(crate) enum ImportTarget {
 enum Builtin {
     CanonicalPath,
     OpenRead,
+    OpenStream(bool),
+    StreamStatus,
+    ReadChunk,
+    WriteChunk,
     OpenWrite,
     ReadByte,
     WriteByte,
@@ -238,6 +248,11 @@ impl Builtin {
             (ImportTarget::Simd, "bitOr") => Some(Self::SimdBinary(SimdOp::Or)),
             (ImportTarget::Simd, "bitXor") => Some(Self::SimdBinary(SimdOp::Xor)),
             (ImportTarget::Filesystem, "canonicalPath") => Some(Self::CanonicalPath),
+            (ImportTarget::Filesystem, "tryOpenRead") => Some(Self::OpenStream(false)),
+            (ImportTarget::Filesystem, "tryOpenWrite") => Some(Self::OpenStream(true)),
+            (ImportTarget::Filesystem, "streamStatus") => Some(Self::StreamStatus),
+            (ImportTarget::Filesystem, "tryReadChunk") => Some(Self::ReadChunk),
+            (ImportTarget::Filesystem, "tryWriteChunk") => Some(Self::WriteChunk),
             (ImportTarget::Filesystem, "openRead") => Some(Self::OpenRead),
             (ImportTarget::Filesystem, "openWrite") => Some(Self::OpenWrite),
             (ImportTarget::Filesystem, "readByte") => Some(Self::ReadByte),
@@ -826,7 +841,7 @@ impl Checker<'_, '_> {
                 id,
                 format!(
                     "use of moved {} '{name}'",
-                    if local.ty == Type::File {
+                    if matches!(local.ty, Type::File | Type::FileStream) {
                         "file"
                     } else {
                         "buffer"
@@ -1124,6 +1139,29 @@ impl Checker<'_, '_> {
                     },
                 ))
             }
+            (Builtin::OpenStream(write), [path]) => Ok((
+                Type::FileStream,
+                Resolution::OpenStream {
+                    path: self.buffer(*path)?,
+                    write,
+                },
+            )),
+            (Builtin::StreamStatus, [owner]) => {
+                Ok((Type::I32, Resolution::StreamStatus(self.stream(*owner)?)))
+            }
+            (Builtin::ReadChunk, [owner, limit, output]) => {
+                let stream = self.stream(*owner)?;
+                self.expression(*limit, Some(Type::I32))?;
+                let output = self.writable_buffer(*output)?;
+                Ok((Type::I32, Resolution::ReadChunk { stream, output }))
+            }
+            (Builtin::WriteChunk, [owner, input, start, end]) => {
+                let stream = self.stream(*owner)?;
+                let input = self.buffer(*input)?;
+                self.expression(*start, Some(Type::I32))?;
+                self.expression(*end, Some(Type::I32))?;
+                Ok((Type::I32, Resolution::WriteChunk { stream, input }))
+            }
             (Builtin::ReadByte, [owner]) => {
                 Ok((Type::I32, Resolution::ReadFile(self.file(*owner)?)))
             }
@@ -1314,6 +1352,14 @@ impl Checker<'_, '_> {
         let local = self.local(id)?;
         if local.ty != Type::File {
             return Err(self.error(id, "expected an owned file binding"));
+        }
+        Ok(local.slot)
+    }
+
+    fn stream(&self, id: NodeId) -> Result<u32, Diagnostic> {
+        let local = self.local(id)?;
+        if local.ty != Type::FileStream {
+            return Err(self.error(id, "expected an owned file stream binding"));
         }
         Ok(local.slot)
     }

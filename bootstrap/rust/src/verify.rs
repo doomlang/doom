@@ -39,6 +39,7 @@ pub fn verify(program: &Program) -> Result<(), String> {
                         | Type::I64
                         | Type::Bool
                         | Type::File
+                        | Type::FileStream
                         | Type::Buffer
                         | Type::BufferRef
                         | Type::BufferMut
@@ -257,6 +258,48 @@ pub fn verify(program: &Program) -> Result<(), String> {
                             && read(*source)? == ty(*dest)?,
                     )?;
                     consumed = Some(*source);
+                    Some(*dest)
+                }
+                Op::OpenStream { dest, path, .. } => {
+                    require(
+                        ty(*dest)? == Type::FileStream
+                            && !state[*dest as usize]
+                            && read(*path)?.readable_buffer(),
+                    )?;
+                    Some(*dest)
+                }
+                Op::StreamStatus(dest, stream) => {
+                    require(ty(*dest)? == Type::I32 && read(*stream)? == Type::FileStream)?;
+                    Some(*dest)
+                }
+                Op::ReadChunk {
+                    dest,
+                    stream,
+                    limit,
+                    output,
+                } => {
+                    require(
+                        ty(*dest)? == Type::I32
+                            && read(*stream)? == Type::FileStream
+                            && read(*limit)? == Type::I32
+                            && read(*output)?.writable_buffer(),
+                    )?;
+                    Some(*dest)
+                }
+                Op::WriteChunk {
+                    dest,
+                    stream,
+                    input,
+                    start,
+                    end,
+                } => {
+                    require(
+                        ty(*dest)? == Type::I32
+                            && read(*stream)? == Type::FileStream
+                            && read(*input)?.readable_buffer()
+                            && read(*start)? == Type::I32
+                            && read(*end)? == Type::I32,
+                    )?;
                     Some(*dest)
                 }
                 Op::ReadFile(dest, file) => {

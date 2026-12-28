@@ -11,7 +11,7 @@ use crate::{
 
 const MAGIC: &[u8] = b"DVM\0";
 const LINK_MAGIC: &[u8] = b"DLI\0";
-const VERSION: u32 = 22;
+const VERSION: u32 = 23;
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 const ABSENT: u32 = u32::MAX;
 const OPERATORS: &[Kind] = &[
@@ -39,6 +39,7 @@ fn type_tag(ty: Type) -> u8 {
         Type::Buffer => 5,
         Type::BufferRef => 6,
         Type::BufferMut => 7,
+        Type::FileStream => 9,
         _ => unreachable!("aggregate lowered to scalar registers"),
     }
 }
@@ -162,6 +163,39 @@ fn encode_op(bytes: &mut Vec<u8>, op: &Op) {
             bytes.push(9);
             for operand in [dest, base, length, index] {
                 word(bytes, operand);
+            }
+        }
+        Op::OpenStream { dest, path, write } => {
+            bytes.push(if write { 39 } else { 38 });
+            word(bytes, dest);
+            word(bytes, path);
+        }
+        Op::StreamStatus(dest, stream) => {
+            bytes.push(42);
+            word(bytes, dest);
+            word(bytes, stream);
+        }
+        Op::ReadChunk {
+            dest,
+            stream,
+            limit,
+            output,
+        } => {
+            bytes.push(43);
+            for register in [dest, stream, limit, output] {
+                word(bytes, register);
+            }
+        }
+        Op::WriteChunk {
+            dest,
+            stream,
+            input,
+            start,
+            end,
+        } => {
+            bytes.push(44);
+            for register in [dest, stream, input, start, end] {
+                word(bytes, register);
             }
         }
         Op::OpenFile {
@@ -485,6 +519,7 @@ impl<'a> Reader<'a> {
             5 if version >= 6 => Ok(Type::Buffer),
             6 if version >= 8 => Ok(Type::BufferRef),
             7 if version >= 9 => Ok(Type::BufferMut),
+            9 if version >= 23 => Ok(Type::FileStream),
             _ => Err("unknown bytecode type"),
         }
     }
@@ -510,7 +545,8 @@ impl<'a> Reader<'a> {
     }
 
     fn op(&mut self, version: u32) -> Result<Op, &'static str> {
-        Ok(match self.byte()? {
+        let opcode = self.byte()?;
+        Ok(match opcode {
             0 => {
                 let dest = self.word()?;
                 let value = match self.ty(version)? {
@@ -649,6 +685,25 @@ impl<'a> Reader<'a> {
                 input: self.word()?,
             },
             37 if version >= 22 => Op::TryCreateDirectory(self.word()?, self.word()?),
+            38 | 39 if version >= 23 => Op::OpenStream {
+                dest: self.word()?,
+                path: self.word()?,
+                write: opcode == 39,
+            },
+            42 if version >= 23 => Op::StreamStatus(self.word()?, self.word()?),
+            43 if version >= 23 => Op::ReadChunk {
+                dest: self.word()?,
+                stream: self.word()?,
+                limit: self.word()?,
+                output: self.word()?,
+            },
+            44 if version >= 23 => Op::WriteChunk {
+                dest: self.word()?,
+                stream: self.word()?,
+                input: self.word()?,
+                start: self.word()?,
+                end: self.word()?,
+            },
             _ => return Err("unknown bytecode opcode"),
         })
     }

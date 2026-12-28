@@ -28,7 +28,9 @@ use crate::{
 
 pub(crate) fn needs_runtime(program: &Program) -> bool {
     program.functions.iter().any(|f| {
-        f.registers.iter().any(|ty| ty.readable_buffer())
+        f.registers
+            .iter()
+            .any(|ty| ty.readable_buffer() || *ty == Type::FileStream)
             || f.code.iter().any(|instruction| {
                 matches!(instruction.op, Op::ArgumentCount(_) | Op::PrintLine(_))
             })
@@ -374,7 +376,12 @@ fn cl_type(ty: Type) -> cranelift_codegen::ir::Type {
     match ty {
         Type::Bool => types::I8,
         Type::I32 => types::I32,
-        Type::I64 | Type::File | Type::Buffer | Type::BufferRef | Type::BufferMut => types::I64,
+        Type::I64
+        | Type::File
+        | Type::FileStream
+        | Type::Buffer
+        | Type::BufferRef
+        | Type::BufferMut => types::I64,
         _ => unreachable!(),
     }
 }
@@ -399,6 +406,11 @@ struct BufferRuntime {
     canonical: FuncId,
     sha256_parts: FuncId,
     sha256: FuncId,
+    stream_open: FuncId,
+    stream_status: FuncId,
+    stream_read: FuncId,
+    stream_write: FuncId,
+    stream_drop: FuncId,
     try_create_dir: FuncId,
     try_list_dir: FuncId,
     try_canonical_path: FuncId,
@@ -441,6 +453,11 @@ impl BufferRuntime {
             canonical: symbol("doom_m5_canonical", &[ptr], Some(ptr))?,
             sha256_parts: symbol("doom_m5_sha256_parts", &[ptr, ptr], Some(int))?,
             sha256: symbol("doom_m5_sha256", &[ptr, ptr], Some(int))?,
+            stream_open: symbol("doom_m5_stream_open", &[ptr, int], Some(ptr))?,
+            stream_status: symbol("doom_m5_stream_status", &[ptr], Some(int))?,
+            stream_read: symbol("doom_m5_stream_read", &[ptr, int, ptr], Some(int))?,
+            stream_write: symbol("doom_m5_stream_write", &[ptr, ptr, int, int], Some(int))?,
+            stream_drop: symbol("doom_m5_stream_drop", &[ptr], None)?,
             try_create_dir: symbol("doom_m5_try_create_dir", &[ptr], Some(int))?,
             try_list_dir: symbol("doom_m5_try_list_dir", &[ptr, ptr], Some(int))?,
             try_canonical_path: symbol("doom_m5_try_canonical_path", &[ptr, ptr], Some(int))?,
@@ -882,6 +899,46 @@ impl Lower<'_, '_> {
                     self.runtime_call(self.buffers.unwrap().len, &[buffer]),
                 )
             }
+            Op::OpenStream { dest, path, write } => {
+                let path = self.builder.use_var(var(path));
+                let mode = self.builder.ins().iconst(types::I32, i64::from(write));
+                (
+                    dest,
+                    self.runtime_call(self.buffers.unwrap().stream_open, &[path, mode]),
+                )
+            }
+            Op::StreamStatus(dest, stream) => {
+                let stream = self.builder.use_var(var(stream));
+                (
+                    dest,
+                    self.runtime_call(self.buffers.unwrap().stream_status, &[stream]),
+                )
+            }
+            Op::ReadChunk {
+                dest,
+                stream,
+                limit,
+                output,
+            } => {
+                let args = [stream, limit, output].map(|reg| self.builder.use_var(var(reg)));
+                (
+                    dest,
+                    self.runtime_call(self.buffers.unwrap().stream_read, &args),
+                )
+            }
+            Op::WriteChunk {
+                dest,
+                stream,
+                input,
+                start,
+                end,
+            } => {
+                let args = [stream, input, start, end].map(|reg| self.builder.use_var(var(reg)));
+                (
+                    dest,
+                    self.runtime_call(self.buffers.unwrap().stream_write, &args),
+                )
+            }
             Op::RuntimePath {
                 dest,
                 buffer,
@@ -924,11 +981,17 @@ impl Lower<'_, '_> {
             }
             Op::DropOwner(owner) => {
                 let value = self.builder.use_var(var(owner));
-                if self.function.registers[owner as usize] == Type::Buffer {
-                    self.emit_call(self.buffers.unwrap().drop, &[value]);
-                } else {
-                    let result = self.runtime_call(self.filesystem.unwrap().close, &[value]);
-                    self.builder.ins().trapnz(result, IO_TRAP);
+                match self.function.registers[owner as usize] {
+                    Type::Buffer => {
+                        self.emit_call(self.buffers.unwrap().drop, &[value]);
+                    }
+                    Type::FileStream => {
+                        self.emit_call(self.buffers.unwrap().stream_drop, &[value]);
+                    }
+                    _ => {
+                        let result = self.runtime_call(self.filesystem.unwrap().close, &[value]);
+                        self.builder.ins().trapnz(result, IO_TRAP);
+                    }
                 }
                 return false;
             }

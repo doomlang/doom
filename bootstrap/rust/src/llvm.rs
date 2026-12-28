@@ -126,6 +126,11 @@ extern int32_t doom_m5_println(const char *);
 extern int32_t doom_m5_print_bytes(const struct doom_buffer *);
 extern int32_t doom_m5_sha256_parts(const struct doom_buffer *, struct doom_buffer *);
 extern int32_t doom_m5_sha256(const struct doom_buffer *, struct doom_buffer *);
+extern int64_t doom_m5_stream_open(const struct doom_buffer *, int32_t);
+extern int32_t doom_m5_stream_status(int64_t);
+extern int32_t doom_m5_stream_read(int64_t, int32_t, struct doom_buffer *);
+extern int32_t doom_m5_stream_write(int64_t, const struct doom_buffer *, int32_t, int32_t);
+extern void doom_m5_stream_drop(int64_t);
 extern int32_t doom_m5_try_create_dir(const struct doom_buffer *);
 extern int32_t doom_m5_try_list_dir(const struct doom_buffer *, struct doom_buffer *);
 extern int32_t doom_m5_try_canonical_path(const struct doom_buffer *, struct doom_buffer *);
@@ -213,7 +218,7 @@ fn lower(program: &Program, executable: bool) -> Result<String, String> {
 fn c_type(ty: Type) -> &'static str {
     match ty {
         Type::I32 => "int32_t",
-        Type::I64 => "int64_t",
+        Type::I64 | Type::FileStream => "int64_t",
         Type::Bool => "uint8_t",
         Type::File => "FILE *",
         Type::Buffer | Type::BufferMut => "struct doom_buffer *",
@@ -358,6 +363,36 @@ fn lower_instruction(
             writeln!(out, "  const char *path_{pc} = doom_m5_path(r{buffer});\n  DOOM_CHECK(path_{pc} != NULL);").unwrap();
             emit_open(out, dest, &format!("path_{pc}"), write);
         }
+        Op::OpenStream { dest, path, write } => writeln!(
+            out,
+            "  r{dest} = doom_m5_stream_open(r{path}, {});",
+            i32::from(write)
+        )
+        .unwrap(),
+        Op::StreamStatus(dest, stream) => {
+            writeln!(out, "  r{dest} = doom_m5_stream_status(r{stream});").unwrap()
+        }
+        Op::ReadChunk {
+            dest,
+            stream,
+            limit,
+            output,
+        } => writeln!(
+            out,
+            "  r{dest} = doom_m5_stream_read(r{stream}, r{limit}, r{output});"
+        )
+        .unwrap(),
+        Op::WriteChunk {
+            dest,
+            stream,
+            input,
+            start,
+            end,
+        } => writeln!(
+            out,
+            "  r{dest} = doom_m5_stream_write(r{stream}, r{input}, r{start}, r{end});"
+        )
+        .unwrap(),
         Op::ReadFile(dest, file) => writeln!(
             out,
             "  r{dest} = fgetc(r{file});\n  DOOM_CHECK(!ferror(r{file}));"
@@ -413,13 +448,11 @@ fn lower_instruction(
             "  r{dest} = doom_m5_try_replace_file(r{path}, r{input});"
         )
         .unwrap(),
-        Op::DropOwner(reg) => {
-            if function.registers[reg as usize] == Type::File {
-                writeln!(out, "  DOOM_CHECK(!fclose(r{reg}));").unwrap();
-            } else {
-                writeln!(out, "  doom_m5_drop(r{reg});").unwrap();
-            }
-        }
+        Op::DropOwner(reg) => match function.registers[reg as usize] {
+            Type::File => writeln!(out, "  DOOM_CHECK(!fclose(r{reg}));").unwrap(),
+            Type::FileStream => writeln!(out, "  doom_m5_stream_drop(r{reg});").unwrap(),
+            _ => writeln!(out, "  doom_m5_drop(r{reg});").unwrap(),
+        },
         Op::NewBuffer(dest) => emit_buffer(out, dest, "doom_m5_new()"),
         Op::ArgumentCount(dest) => writeln!(out, "  r{dest} = doom_m5_arg_count();").unwrap(),
         Op::PrintBytes(buffer) => {

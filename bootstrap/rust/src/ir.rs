@@ -55,6 +55,25 @@ pub(crate) enum Op {
     },
     MoveOwner(Register, Register),
     ReadFile(Register, Register),
+    OpenStream {
+        dest: Register,
+        path: Register,
+        write: bool,
+    },
+    StreamStatus(Register, Register),
+    ReadChunk {
+        dest: Register,
+        stream: Register,
+        limit: Register,
+        output: Register,
+    },
+    WriteChunk {
+        dest: Register,
+        stream: Register,
+        input: Register,
+        start: Register,
+        end: Register,
+    },
     WriteFile(Register, Register),
     Sha256Parts {
         dest: Register,
@@ -361,6 +380,11 @@ impl Lower<'_> {
                             path: self.checked.literals[path as usize].clone(),
                             write,
                         },
+                        Resolution::OpenStream { path, write } => Op::OpenStream {
+                            dest: slot,
+                            path,
+                            write,
+                        },
                         Resolution::NewBuffer => Op::NewBuffer(slot),
                         Resolution::CanonicalPath(path) => Op::CanonicalPath(slot, path),
                         Resolution::Argument => {
@@ -621,6 +645,38 @@ impl Lower<'_> {
                     }
                     Resolution::BufferLen(slot) => {
                         self.emit(id, Op::BufferLen(dest.unwrap(), slot));
+                        return dest;
+                    }
+                    Resolution::StreamStatus(stream) => {
+                        self.emit(id, Op::StreamStatus(dest.unwrap(), stream));
+                        return dest;
+                    }
+                    Resolution::ReadChunk { stream, output } => {
+                        let limit = self.value(tree.children(args)[1]);
+                        self.emit(
+                            id,
+                            Op::ReadChunk {
+                                dest: dest.unwrap(),
+                                stream,
+                                limit,
+                                output,
+                            },
+                        );
+                        return dest;
+                    }
+                    Resolution::WriteChunk { stream, input } => {
+                        let start = self.value(tree.children(args)[2]);
+                        let end = self.value(tree.children(args)[3]);
+                        self.emit(
+                            id,
+                            Op::WriteChunk {
+                                dest: dest.unwrap(),
+                                stream,
+                                input,
+                                start,
+                                end,
+                            },
+                        );
                         return dest;
                     }
                     Resolution::ReadFile(slot) => {

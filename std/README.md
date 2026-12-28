@@ -22,7 +22,7 @@ backends. Import either kind using its `std/...` name.
 | `std/json` | Parse JSON documents and encode or decode UTF-8 string tokens | [DOOM source](json.dm) |
 | `std/toml` | Scan and decode basic and literal TOML strings | [DOOM source](toml.dm) |
 | `std/bytes` | Program arguments and owned, growable byte buffers | Compiler intrinsics with [native buffer support](../runtime/bytes.c) |
-| `std/fs` | `openRead`, `openWrite`, `readByte`, `writeByte`, `canonicalPath`, `tryReadFile`, `tryWriteFile`, `tryCanonicalPath` | Compiler intrinsics for owned file handles and paths |
+| `std/fs` | `openRead`, `openWrite`, `readByte`, `writeByte`, `canonicalPath`, `tryReadFile`, `tryWriteFile`, `tryCanonicalPath`, recoverable streams | Compiler intrinsics for owned file handles and paths |
 | `std/io` | `println`, `printBytes` | Standard output intrinsics |
 | `std/simd` | `i32x4`, `addWrap`, `bitAnd`, `bitOr`, `bitXor`, `lane` | Four-lane integer operations with native lowering and a scalar VM implementation |
 
@@ -55,6 +55,12 @@ supported bytecode versions.
   requires a fresh path. A write failure after creation can leave a partial
   file. The older `readBounded` and `writeNew` helpers trap on I/O errors.
   See the [status codes and I/O contract](../docs/adr/0018-recoverable-file-operations.md).
+- For larger files, open an owned stream with `tryOpenRead` or
+  `tryOpenWrite`, then check `streamStatus`. Use `tryReadChunk` to append
+  bytes and `tryWriteChunk` to write a byte range. These operations return
+  byte counts or negative statuses. A zero read means EOF. A short write
+  advances by the returned count. Handles close on scope exit. See the
+  [streaming contract](../docs/adr/0026-recoverable-file-streams.md).
 - Hex encoding emits lowercase digits. Decoding accepts either case and
   preserves the destination buffer on malformed input.
 - Use `nextScalar` to walk UTF-8 by byte offset. Stop at the buffer length.

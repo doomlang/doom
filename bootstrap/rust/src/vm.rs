@@ -30,6 +30,7 @@ struct Frame {
     dest: Option<Register>,
     registers: Vec<Option<Value>>,
     files: HashMap<Register, File>,
+    streams: HashMap<Register, Result<File, FileStatus>>,
     buffers: HashMap<Register, Rc<Vec<u8>>>,
     exclusive: Vec<(Register, Register)>,
 }
@@ -42,6 +43,7 @@ impl Frame {
             dest,
             registers: vec![None; function.registers.len()],
             files: HashMap::new(),
+            streams: HashMap::new(),
             buffers: HashMap::new(),
             exclusive: Vec::new(),
         }
@@ -171,6 +173,77 @@ pub fn run_with_fuel(program: &Program, args: &[OsString], budget: usize) -> Res
                     .ok_or_else(|| trap("file path must be 1 to 4096 UTF-8 bytes without NUL"))?;
                 let file = open_file(path, *write, instruction.span)?;
                 frame.files.insert(*dest, file);
+            }
+            Op::OpenStream { dest, path, write } => {
+                let stream = runtime_path(&frame.buffers[path])
+                    .ok_or(FileStatus::InvalidInput)
+                    .and_then(|path| open_host_file(path, *write).map_err(FileStatus::from));
+                frame.streams.insert(*dest, stream);
+            }
+            Op::StreamStatus(dest, stream) => {
+                let status = match frame.streams[stream] {
+                    Ok(_) => FileStatus::Ok,
+                    Err(status) => status,
+                };
+                frame.write(*dest, Value::I32(status as i32));
+            }
+            Op::ReadChunk {
+                dest,
+                stream,
+                limit,
+                output,
+            } => {
+                let Value::I32(limit) = frame.read(*limit) else {
+                    unreachable!()
+                };
+                let result = match frame.streams.get_mut(stream).unwrap() {
+                    Err(status) => -(*status as i32),
+                    Ok(file) => {
+                        let output = Rc::get_mut(frame.buffers.get_mut(output).unwrap())
+                            .expect("verified unique owner");
+                        match usize::try_from(limit)
+                            .ok()
+                            .filter(|&limit| limit > 0 && limit <= MAX_BUFFER - output.len())
+                        {
+                            Some(limit) => {
+                                fuel = fuel
+                                    .checked_sub(limit)
+                                    .ok_or_else(|| trap("VM instruction budget exceeded"))?;
+                                read_stream(file, output, limit)
+                            }
+                            None => -(FileStatus::InvalidInput as i32),
+                        }
+                    }
+                };
+                frame.write(*dest, Value::I32(result));
+            }
+            Op::WriteChunk {
+                dest,
+                stream,
+                input,
+                start,
+                end,
+            } => {
+                let (Value::I32(start), Value::I32(end)) = (frame.read(*start), frame.read(*end))
+                else {
+                    unreachable!()
+                };
+                let result = match frame.streams.get_mut(stream).unwrap() {
+                    Err(status) => -(*status as i32),
+                    Ok(file) => {
+                        let input = &frame.buffers[input];
+                        if start < 0 || end <= start || end as usize > input.len() {
+                            -(FileStatus::InvalidInput as i32)
+                        } else {
+                            let bytes = &input[start as usize..end as usize];
+                            fuel = fuel
+                                .checked_sub(bytes.len())
+                                .ok_or_else(|| trap("VM instruction budget exceeded"))?;
+                            write_stream(file, bytes)
+                        }
+                    }
+                };
+                frame.write(*dest, Value::I32(result));
             }
             Op::Sha256Parts {
                 dest,
@@ -380,6 +453,8 @@ pub fn run_with_fuel(program: &Program, args: &[OsString], budget: usize) -> Res
             Op::MoveOwner(dest, source) => {
                 if let Some(file) = frame.files.remove(source) {
                     frame.files.insert(*dest, file);
+                } else if let Some(stream) = frame.streams.remove(source) {
+                    frame.streams.insert(*dest, stream);
                 } else {
                     let buffer = frame.buffers.remove(source).unwrap();
                     frame.buffers.insert(*dest, buffer);
@@ -424,6 +499,8 @@ pub fn run_with_fuel(program: &Program, args: &[OsString], budget: usize) -> Res
             Op::DropOwner(file) => {
                 if let Some(file) = frame.files.remove(file) {
                     drop(file);
+                } else if let Some(stream) = frame.streams.remove(file) {
+                    drop(stream);
                 } else {
                     drop(frame.buffers.remove(file).unwrap());
                 }
@@ -754,13 +831,51 @@ fn write_new_file(path: &str, bytes: &[u8]) -> FileStatus {
     result.map_or_else(FileStatus::from, |_| FileStatus::Ok)
 }
 
-fn open_file(path: &str, write: bool, span: crate::source::Span) -> Result<File, RunError> {
-    let opened = if write {
+fn read_stream(file: &mut File, output: &mut Vec<u8>, limit: usize) -> i32 {
+    if output.try_reserve(limit).is_err() {
+        return -(FileStatus::Io as i32);
+    }
+    let start = output.len();
+    output.resize(start + limit, 0);
+    let read = loop {
+        match file.read(&mut output[start..]) {
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            result => break result,
+        }
+    };
+    match read {
+        Ok(count) => {
+            output.truncate(start + count);
+            count as i32
+        }
+        Err(error) => {
+            output.truncate(start);
+            -(FileStatus::from(error) as i32)
+        }
+    }
+}
+
+fn write_stream(file: &mut File, bytes: &[u8]) -> i32 {
+    loop {
+        match file.write(bytes) {
+            Ok(0) => return -(FileStatus::Io as i32),
+            Ok(count) => return count as i32,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return -(FileStatus::from(error) as i32),
+        }
+    }
+}
+
+fn open_host_file(path: &str, write: bool) -> std::io::Result<File> {
+    if write {
         OpenOptions::new().write(true).create_new(true).open(path)
     } else {
         File::open(path)
-    };
-    opened.map_err(|error| {
+    }
+}
+
+fn open_file(path: &str, write: bool, span: crate::source::Span) -> Result<File, RunError> {
+    open_host_file(path, write).map_err(|error| {
         RunError::Trap(Diagnostic::new(
             span,
             format!("cannot open '{path}': {error}"),
