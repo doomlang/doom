@@ -1,7 +1,6 @@
-import { appendSha256Hex } from "std/checksum";
 import { byteAt, byteLength, newBuffer, pushI32LE, setI32LE, truncateBytes } from "std/bytes";
 import { isDigit } from "std/ascii";
-import { validVersion, validRequirement } from "std/semver";
+import { validVersion, validRequirement, matchesRequirement } from "std/semver";
 import { validUtf8Bytes } from "std/utf8";
 import { readWord } from "../frontend/arena.dm";
 import { MetadataToken, metadataToken, bareKey, keyCode } from "./metadata_tokens.dm";
@@ -72,11 +71,12 @@ function entryPath(bytes: &ByteBuffer, begin: i32, end: i32): bool {
         byteAt(bytes, end - 2) == 100 && byteAt(bytes, end - 1) == 109;
 }
 
-function inlineDependency(bytes: &ByteBuffer, opening: MetadataToken): i32 {
+function inlineDependency(bytes: &ByteBuffer, opening: MetadataToken, requirements: &mut ByteBuffer): i32 {
     if (opening.kind != 123) { return -opening.start - 1; }
     let pos = opening.end;
     let location = 0;
-    let version = false;
+    let versionStart = 0;
+    let versionLength = 0;
     while (true) {
         const key = metadataToken(&bytes, pos);
         const kind = keyCode(&bytes, key);
@@ -86,19 +86,26 @@ function inlineDependency(bytes: &ByteBuffer, opening: MetadataToken): i32 {
         if (value.kind != 2) { return -value.start - 1; }
         const begin = value.start + 1;
         const end = value.end - 1;
-        if (kind == 5 && !version && validRequirement(&bytes, begin, end)) { version = true; }
+        if (kind == 5 && versionLength == 0 && validRequirement(&bytes, begin, end)) {
+            versionStart = begin;
+            versionLength = end - begin;
+        }
         else if (location == 0 && ((kind == 8 && validName(&bytes, begin, end)) ||
             ((kind == 6 || kind == 7) && relativePath(&bytes, begin, end)))) { location = kind; }
         else { return -key.start - 1; }
         const tail = metadataToken(&bytes, value.end);
-        if (tail.kind == 125 && location != 0 && (location == 6 || version)) { return tail.end; }
+        if (tail.kind == 125 && location != 0 && (location == 6 || versionLength != 0)) {
+            pushI32LE(requirements, versionStart);
+            pushI32LE(requirements, versionLength);
+            return tail.end;
+        }
         if (tail.kind != 44) { return -tail.start - 1; }
         pos = tail.end;
     }
     return -1;
 }
 
-export function validateManifest(bytes: &ByteBuffer, aliases: &mut ByteBuffer, identity: &mut ByteBuffer): Validation {
+export function validateManifest(bytes: &ByteBuffer, aliases: &mut ByteBuffer, identity: &mut ByteBuffer, requirements: &mut ByteBuffer): Validation {
     if (!validUtf8Bytes(&bytes)) { return result(false, 0); }
     let pos = 0;
     let section = 0;
@@ -121,7 +128,7 @@ export function validateManifest(bytes: &ByteBuffer, aliases: &mut ByteBuffer, i
             const value = metadataToken(&bytes, eq.end);
             if (section == 2) {
                 if (!addAlias(&bytes, bareKey(&bytes, key), &mut aliases)) { return result(false, key.start); }
-                pos = inlineDependency(&bytes, value);
+                pos = inlineDependency(&bytes, value, &mut requirements);
                 if (pos < 0) { return result(false, -pos - 1); }
             } else {
                 if (section != 1 || value.kind != 2) { return result(false, key.start); }
@@ -208,7 +215,9 @@ function validGraph(nodes: &mut ByteBuffer, edges: &ByteBuffer): bool {
     return visited * 12 == byteLength(nodes);
 }
 
-function rootAliases(lock: &ByteBuffer, locked: &ByteBuffer, manifest: &ByteBuffer, declared: &ByteBuffer): bool {
+function rootDependencies(lock: &ByteBuffer, locked: &ByteBuffer, manifest: &ByteBuffer,
+                          declared: &ByteBuffer, requirements: &ByteBuffer, targets: &ByteBuffer,
+                          versions: &ByteBuffer): bool {
     if (byteLength(locked) != byteLength(declared)) { return false; }
     let i = 0;
     while (i < byteLength(locked)) {
@@ -217,19 +226,28 @@ function rootAliases(lock: &ByteBuffer, locked: &ByteBuffer, manifest: &ByteBuff
             !sameRange(&lock, readWord(&locked, i), readWord(&locked, i + 4),
             &manifest, readWord(&declared, j), readWord(&declared, j + 4))) { j = j + 8; }
         if (j == byteLength(declared)) { return false; }
+        const count = readWord(&requirements, j + 4);
+        if (count > 0) {
+            const req = readWord(&requirements, j);
+            const target = readWord(&targets, i / 2) * 8;
+            const start = readWord(&versions, target);
+            if (!matchesRequirement(&manifest, req, req + count, &lock,
+                start, start + readWord(&versions, target + 4))) { return false; }
+        }
         i = i + 8;
     }
     return true;
 }
 
 export function validateLock(bytes: &ByteBuffer, manifest: &ByteBuffer, declared: &ByteBuffer,
-                             identity: &ByteBuffer): Validation {
+                             identity: &ByteBuffer, requirements: &ByteBuffer, hashes: &ByteBuffer): Validation {
     if (!validUtf8Bytes(&bytes)) { return result(false, 0); }
-    const manifestHash = newBuffer();
-    if (!appendSha256Hex(&manifest, &mut manifestHash)) { return result(false, 0); }
     const aliases = newBuffer();
     const nodes = newBuffer();
     const edges = newBuffer();
+    const lockedRoot = newBuffer();
+    const rootTargets = newBuffer();
+    const versions = newBuffer();
     let pos = 0;
     let section = 0;
     let fields = 0;
@@ -238,9 +256,11 @@ export function validateLock(bytes: &ByteBuffer, manifest: &ByteBuffer, declared
         const key = metadataToken(&bytes, pos);
         pos = key.end;
         if (key.kind == 0) {
-            if (section != 2) { return result(false, key.start); }
-            if (byteLength(nodes) == 12 && !rootAliases(&bytes, &aliases, &manifest, &declared)) { return result(false, key.start); }
-            return result(validGraph(&mut nodes, &edges), key.start);
+            if (section != 2 || (byteLength(hashes) > 64 && byteLength(hashes) / 64 != byteLength(nodes) / 12)) {
+                return result(false, key.start);
+            }
+            return result(validGraph(&mut nodes, &edges) &&
+                rootDependencies(&bytes, &lockedRoot, &manifest, &declared, &requirements, &rootTargets, &versions), key.start);
         }
         if (key.kind == 91) {
             const table = metadataToken(&bytes, pos);
@@ -252,8 +272,9 @@ export function validateLock(bytes: &ByteBuffer, manifest: &ByteBuffer, declared
                 if (keyCode(&bytes, name) != 1 || close.kind != 93 || last.kind != 93 || last.start != close.end) {
                     return result(false, name.start);
                 }
-                if (byteLength(nodes) == 12 && !rootAliases(&bytes, &aliases, &manifest, &declared)) { return result(false, key.start); }
                 truncateBytes(aliases, 0);
+                pushI32LE(versions, 0);
+                pushI32LE(versions, 0);
                 pushI32LE(nodes, byteLength(edges));
                 pushI32LE(nodes, byteLength(edges));
                 pushI32LE(nodes, 0);
@@ -281,6 +302,12 @@ export function validateLock(bytes: &ByteBuffer, manifest: &ByteBuffer, declared
             } else if (section == 2) {
                 const id = packageId(&bytes, value);
                 if (id < 0 || !addAlias(&bytes, bareKey(&bytes, key), &mut aliases)) { return result(false, key.start); }
+                if (byteLength(nodes) == 12) {
+                    const alias = bareKey(&bytes, key);
+                    pushI32LE(lockedRoot, alias.start);
+                    pushI32LE(lockedRoot, alias.end - alias.start);
+                    pushI32LE(rootTargets, id);
+                }
                 pushI32LE(edges, id);
                 setI32LE(nodes, byteLength(nodes) - 8, byteLength(edges));
             } else {
@@ -293,15 +320,18 @@ export function validateLock(bytes: &ByteBuffer, manifest: &ByteBuffer, declared
                 if (kind == 5 && validVersion(&bytes, begin, end)) { bit = 4; }
                 if (kind == 10 && digest(&bytes, begin, end)) { bit = 8; }
                 if (bit == 0 || flag(fields, bit)) { return result(false, key.start); }
-                if (byteLength(nodes) == 12 && bit == 2 &&
-                    !sameRange(&bytes, begin, end - begin, &manifestHash, 0, byteLength(manifestHash))) {
-                    return result(false, begin);
-                }
+                const hash = (byteLength(nodes) / 12 - 1) * 64;
+                if (bit == 2 && hash < byteLength(hashes) &&
+                    !sameRange(&bytes, begin, end - begin, &hashes, hash, 64)) { return result(false, begin); }
                 if (byteLength(nodes) == 12 && (bit == 1 || bit == 4)) {
                     let index = 0;
                     if (bit == 4) { index = 8; }
                     if (!sameRange(&bytes, begin, end - begin, &manifest, readWord(&identity, index),
                         readWord(&identity, index + 4))) { return result(false, value.start); }
+                }
+                if (bit == 4) {
+                    setI32LE(versions, byteLength(versions) - 8, begin);
+                    setI32LE(versions, byteLength(versions) - 4, end - begin);
                 }
                 fields = fields + bit;
             }

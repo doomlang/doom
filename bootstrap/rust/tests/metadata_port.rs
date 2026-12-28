@@ -51,6 +51,43 @@ fn doom_validates_generated_package_metadata_and_rejects_bad_graphs() {
             .output()
             .unwrap()
     };
+    let verify_all = || {
+        Command::new(doom)
+            .arg("run")
+            .arg(&artifact)
+            .args(["--", "validate-package"])
+            .arg(&manifest)
+            .arg(&lock)
+            .arg(lib.join("doom.toml"))
+            .output()
+            .unwrap()
+    };
+    let valid_all = verify_all();
+    assert!(valid_all.status.success(), "{valid_all:?}");
+    let dependency = lib.join("doom.toml");
+    let original = fs::read_to_string(&dependency).unwrap();
+    fs::write(&dependency, format!("{original}# changed after locking\n")).unwrap();
+    let stale = verify_all();
+    assert_eq!(stale.status.code(), Some(3), "{stale:?}");
+    fs::write(&dependency, original).unwrap();
+
+    let selected = Command::new(doom)
+        .arg("run")
+        .arg(&artifact)
+        .args([
+            "--",
+            "select-version",
+            "^1",
+            "1.1.0",
+            "2.0.0",
+            "1.2.0-rc.1",
+            "1.1.1+2",
+            "1.1.1+10",
+        ])
+        .output()
+        .unwrap();
+    assert!(selected.status.success(), "{selected:?}");
+    assert_eq!(selected.stdout, b"1.1.1+10\n");
     let valid = validate();
     assert!(valid.status.success(), "{valid:?}");
     for bad in [
@@ -68,6 +105,10 @@ fn doom_validates_generated_package_metadata_and_rejects_bad_graphs() {
     }
     fs::write(&manifest, source).unwrap();
     for bad in [
+        locked
+            .rsplit_once("version = \"1.0.0\"")
+            .map(|(before, after)| format!("{before}version = \"2.0.0\"{after}"))
+            .unwrap(),
         locked.replace("version = 1", "version = 2"),
         locked.replace("lib = 1", "lib = 99"),
         locked.replace("lib = 1", "lib = 0"),

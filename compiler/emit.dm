@@ -1,3 +1,5 @@
+import { appendSha256Hex } from "std/checksum";
+import { compareVersions, matchesRequirement, validRequirement, validVersion } from "std/semver";
 import { validateManifest, validateLock, Validation } from "./package/metadata.dm";
 import { appendI32 } from "std/num";
 import { argBytes, argCount, newBuffer, byteAt, byteLength, pushI32LE, pushByte } from "std/bytes";
@@ -105,7 +107,7 @@ function metadataError(path: &ByteBuffer, error: Validation): i32 {
     return 3;
 }
 
-function validatePackage(): i32 {
+function validatePackage(count: i32): i32 {
     const manifestPath = argBytes(1);
     const lockPath = argBytes(2);
     const manifest = newBuffer();
@@ -116,14 +118,62 @@ function validatePackage(): i32 {
     }
     const declared = newBuffer();
     const identity = newBuffer();
+    const requirements = newBuffer();
     pushI32LE(identity, 0);
     pushI32LE(identity, 0);
     pushI32LE(identity, 0);
     pushI32LE(identity, 0);
-    const checked = validateManifest(&manifest, &mut declared, &mut identity);
+    const checked = validateManifest(&manifest, &mut declared, &mut identity, &mut requirements);
     if (!checked.valid) { return metadataError(&manifestPath, checked); }
-    const locked = validateLock(&lock, &manifest, &declared, &identity);
+    const hashes = newBuffer();
+    if (!appendSha256Hex(&manifest, &mut hashes)) { return 3; }
+    let index = 3;
+    while (index < count) {
+        const path = argBytes(index);
+        const input = newBuffer();
+        if (tryReadFile(path, 1048576, input) != 0 || !appendSha256Hex(&input, &mut hashes)) {
+            printBytes(path);
+            println(": error: could not read or hash dependency manifest");
+            return 3;
+        }
+        index = index + 1;
+    }
+    const locked = validateLock(&lock, &manifest, &declared, &identity, &requirements, &hashes);
     if (!locked.valid) { return metadataError(&lockPath, locked); }
+    return 0;
+}
+
+function selectVersion(count: i32): i32 {
+    const requirement = argBytes(1);
+    const length = byteLength(requirement);
+    if (!validRequirement(&requirement, 0, length)) {
+        println("doomc: invalid version requirement");
+        return 3;
+    }
+    let best = -1;
+    let index = 2;
+    while (index < count) {
+        const candidate = argBytes(index);
+        if (!validVersion(&candidate, 0, byteLength(candidate))) {
+            println("doomc: invalid candidate version");
+            return 3;
+        }
+        if (matchesRequirement(&requirement, 0, length, &candidate, 0, byteLength(candidate))) {
+            if (best < 0) { best = index; }
+            else {
+                const prior = argBytes(best);
+                if (compareVersions(&candidate, &prior) > 0) { best = index; }
+            }
+        }
+        index = index + 1;
+    }
+    if (best < 0) {
+        println("doomc: no version matches the requirement");
+        return 3;
+    }
+    const selected = argBytes(best);
+    printBytes(selected);
+    println("");
     return 0;
 }
 
@@ -131,7 +181,8 @@ function usage(): void {
     println("DOOM self-hosted compiler");
     println("  doomc check (INPUT | --package-plan FILE.dpm) [--std-dir DIR]");
     println("  doomc emit [--kind bytecode|link-ir] (INPUT | --package-plan FILE.dpm) -o OUTPUT [--std-dir DIR]");
-    println("  doomc validate-package MANIFEST LOCKFILE");
+    println("  doomc validate-package MANIFEST LOCKFILE [DEPENDENCY_MANIFEST...]");
+    println("  doomc select-version REQUIREMENT CANDIDATE...");
     println("  doomc --help");
     println("  doomc --version");
 }
@@ -180,8 +231,12 @@ function main(): i32 {
         return 0;
     }
     if (named(0, 16, 66858444264077925, 25828688808932325)) {
-        if (count != 3) { return badArguments(); }
-        return validatePackage();
+        if (count < 3 || count > 130) { return badArguments(); }
+        return validatePackage(count);
+    }
+    if (named(0, 14, 65187185514321654, 3501178124270)) {
+        if (count < 3) { return badArguments(); }
+        return selectVersion(count);
     }
     if (checking) {
         if (count < 2) { return badArguments(); }
