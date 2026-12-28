@@ -12,6 +12,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "doom_runtime.h"
+
 enum { max_bytes = 1024 * 1024 };
 
 struct doom_buffer {

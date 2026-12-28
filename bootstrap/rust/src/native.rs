@@ -61,6 +61,16 @@ pub(crate) fn configure_checksum(program: &Program, command: &mut Command) {
     }
 }
 
+pub(crate) fn stage_runtime(directory: &Path) -> std::io::Result<PathBuf> {
+    let source = directory.join("doom-bytes.c");
+    std::fs::write(&source, include_str!("../../../runtime/bytes.c"))?;
+    std::fs::write(
+        directory.join("doom_runtime.h"),
+        include_str!("../../../runtime/doom_runtime.h"),
+    )?;
+    Ok(source)
+}
+
 pub fn build(
     program: &Program,
     output: &Path,
@@ -90,9 +100,7 @@ pub fn build(
         let mut command = Command::new(&cc);
         command.arg(source);
         if needs_runtime(program) {
-            let runtime = directory.path().join("doom-bytes.c");
-            std::fs::write(&runtime, include_str!("../../../runtime/bytes.c"))
-                .map_err(|error| error.to_string())?;
+            let runtime = stage_runtime(directory.path()).map_err(|error| error.to_string())?;
             command
                 .arg("-std=c11")
                 .arg(if optimized { "-O2" } else { "-O0" })

@@ -10,7 +10,7 @@ use std::{
 use crate::{
     ir::{Function, Op, Program, Value},
     lexer::Kind::{self, *},
-    native::{needs_runtime, validate_host},
+    native::{needs_runtime, stage_runtime, validate_host},
     semantic::Type,
     syntax::Abi,
     verify::verify,
@@ -45,10 +45,7 @@ pub(crate) fn build(
     }
     command.arg(input);
     if needs_runtime(program) {
-        let runtime = temp.path().join("bytes.c");
-        std::fs::write(&runtime, include_str!("../../../runtime/bytes.c"))
-            .map_err(|error| error.to_string())?;
-        command.arg(runtime);
+        command.arg(stage_runtime(temp.path()).map_err(|error| error.to_string())?);
     }
     for library in libraries {
         command.arg(
@@ -108,7 +105,8 @@ pub(crate) fn optimized_ir(program: &Program) -> Result<String, String> {
     String::from_utf8(compiled.stdout).map_err(|error| error.to_string())
 }
 
-const PREAMBLE: &str = r#"
+const PREAMBLE: &str = concat!(
+    r#"
 #ifndef __clang__
 #error DOOM's LLVM backend requires Clang
 #endif
@@ -118,39 +116,12 @@ const PREAMBLE: &str = r#"
 
 typedef uint32_t doom_u32x4 __attribute__((vector_size(16)));
 
-struct doom_buffer;
-extern void doom_m5_set_args(int32_t, char **);
-extern struct doom_buffer *doom_m5_arg(int32_t);
-extern int32_t doom_m5_arg_count(void);
-extern int32_t doom_m5_println(const char *);
-extern int32_t doom_m5_append_literal(struct doom_buffer *, const char *);
-extern int32_t doom_m5_print_bytes(const struct doom_buffer *);
-extern int32_t doom_m5_sha256_parts(const struct doom_buffer *, struct doom_buffer *);
-extern int32_t doom_m5_sha256(const struct doom_buffer *, struct doom_buffer *);
-extern int64_t doom_m5_stream_open(const struct doom_buffer *, int32_t);
-extern int32_t doom_m5_stream_status(int64_t);
-extern int32_t doom_m5_stream_read(int64_t, int32_t, struct doom_buffer *);
-extern int32_t doom_m5_stream_write(int64_t, const struct doom_buffer *, int32_t, int32_t);
-extern void doom_m5_stream_drop(int64_t);
-extern int32_t doom_m5_try_create_dir(const struct doom_buffer *);
-extern int32_t doom_m5_try_list_dir(const struct doom_buffer *, struct doom_buffer *);
-extern int32_t doom_m5_try_canonical_path(const struct doom_buffer *, struct doom_buffer *);
-extern int32_t doom_m5_try_read_file(const struct doom_buffer *, int32_t, struct doom_buffer *);
-extern int32_t doom_m5_try_replace_file(const struct doom_buffer *, const struct doom_buffer *);
-extern int32_t doom_m5_try_write_file(const struct doom_buffer *, const struct doom_buffer *);
-extern struct doom_buffer *doom_m5_new(void);
-extern void doom_m5_drop(struct doom_buffer *);
-extern int32_t doom_m5_push(struct doom_buffer *, int32_t);
-extern int32_t doom_m5_word(struct doom_buffer *, int32_t);
-extern int32_t doom_m5_set_word(struct doom_buffer *, int32_t, int32_t);
-extern int32_t doom_m5_truncate(struct doom_buffer *, int32_t);
-extern int32_t doom_m5_at(const struct doom_buffer *, int32_t);
-extern int32_t doom_m5_len(const struct doom_buffer *);
-extern const char *doom_m5_path(const struct doom_buffer *);
-extern struct doom_buffer *doom_m5_canonical(const struct doom_buffer *);
-
+"#,
+    include_str!("../../../runtime/doom_runtime.h"),
+    r#"
 #define DOOM_CHECK(ok) do { if (!(ok)) __builtin_trap(); } while (0)
-"#;
+"#
+);
 
 fn lower(program: &Program, executable: bool) -> Result<String, String> {
     verify(program)?;
