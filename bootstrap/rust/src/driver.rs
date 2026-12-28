@@ -141,16 +141,32 @@ fn dispatch(tool: &str, args: &[OsString]) -> Result<i32, String> {
                 require_extension(output, "dvm")?;
                 return package(PackageAction::Emit(output), directory);
             }
+            if action == "publish" {
+                let (directory, flags) = package_directory(options);
+                let options = package_compiler_options(flags)?;
+                if !options.remaining.is_empty() {
+                    return Err(help(tool, Some("pkg"))?);
+                }
+                let release = match options.compiler {
+                    Some(compiler) => crate::registry::publish_with(|stage, registry| {
+                        let mut command = std::process::Command::new(compiler);
+                        command
+                            .args(["pkg", "stage-release"])
+                            .arg(directory)
+                            .arg(stage)
+                            .arg(registry);
+                        invoke_package_compiler(&mut command, options.std_dir)
+                    })?,
+                    None => crate::registry::publish(directory)?,
+                };
+                print_output(&format!("published {}", release.display()))?;
+                return Ok(0);
+            }
             let directory = match options {
                 [] => Path::new("."),
                 [directory] => Path::new(directory),
                 _ => return Err(help(tool, Some("pkg"))?),
             };
-            if action == "publish" {
-                let release = crate::registry::publish(directory)?;
-                print_output(&format!("published {}", release.display()))?;
-                return Ok(0);
-            }
             let action = match action.to_str() {
                 Some("lock") => PackageAction::Lock,
                 Some("check") => PackageAction::Check,
@@ -377,7 +393,6 @@ fn emit_llvm_ir(tool: &str, file: &Path, options: &[OsString]) -> Result<i32, St
     }
 }
 
-#[cfg(feature = "native")]
 fn package_directory(options: &[OsString]) -> (&Path, &[OsString]) {
     match options {
         [directory, flags @ ..] if !directory.as_encoded_bytes().starts_with(b"-") => {
@@ -387,14 +402,12 @@ fn package_directory(options: &[OsString]) -> (&Path, &[OsString]) {
     }
 }
 
-#[cfg(feature = "native")]
 struct PackageCompilerOptions<'a> {
     compiler: Option<&'a Path>,
     std_dir: Option<&'a Path>,
     remaining: Vec<OsString>,
 }
 
-#[cfg(feature = "native")]
 fn package_compiler_options(mut flags: &[OsString]) -> Result<PackageCompilerOptions<'_>, String> {
     let mut compiler = None;
     let mut std_dir = None;
@@ -439,7 +452,6 @@ fn package_compiler_options(mut flags: &[OsString]) -> Result<PackageCompilerOpt
     })
 }
 
-#[cfg(feature = "native")]
 fn invoke_package_compiler(
     command: &mut std::process::Command,
     std_dir: Option<&Path>,

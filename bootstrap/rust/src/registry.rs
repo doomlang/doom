@@ -94,6 +94,37 @@ fn at(path: &Path, error: impl std::fmt::Display) -> String {
     format!("{}: error: {error}", path.display())
 }
 
+fn destination(registry: &Path, name: &str, version: &str) -> Result<PathBuf, String> {
+    let namespace = registry.join(name);
+    match fs::create_dir(&namespace) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(at(&namespace, error)),
+    }
+    if !fs::symlink_metadata(&namespace).is_ok_and(|metadata| metadata.is_dir()) {
+        return Err(at(&namespace, "expected a registry directory"));
+    }
+    let destination = namespace.join(version);
+    if destination.symlink_metadata().is_ok() {
+        return Err(at(&destination, "version already published"));
+    }
+    Ok(destination)
+}
+
+fn stage_directory(directory: &Path) -> Result<tempfile::TempDir, String> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".publish-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // The filesystem and publisher's umask control registry reader access.
+        builder.permissions(fs::Permissions::from_mode(0o755));
+    }
+    builder
+        .tempdir_in(directory)
+        .map_err(|error| at(directory, error))
+}
+
 pub(crate) fn publish(source: &Path) -> Result<PathBuf, String> {
     let release = Release::read(source)?;
     let manifest = release
@@ -103,30 +134,8 @@ pub(crate) fn publish(source: &Path) -> Result<PathBuf, String> {
         .ok_or_else(|| at(source, "expected a regular doom.toml manifest"))?;
     let (name, version) = crate::package::release_identity(&manifest.1)
         .map_err(|error| at(&source.join("doom.toml"), error))?;
-    let namespace = configured()?.join(name);
-    match fs::create_dir(&namespace) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(at(&namespace, error)),
-    }
-    if !fs::symlink_metadata(&namespace).is_ok_and(|metadata| metadata.is_dir()) {
-        return Err(at(&namespace, "expected a registry directory"));
-    }
-    let destination = namespace.join(version.to_string());
-    if destination.symlink_metadata().is_ok() {
-        return Err(at(&destination, "version already published"));
-    }
-    let mut builder = tempfile::Builder::new();
-    builder.prefix(".publish-");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        // The filesystem and publisher's umask control registry reader access.
-        builder.permissions(fs::Permissions::from_mode(0o755));
-    }
-    let stage = builder
-        .tempdir_in(&namespace)
-        .map_err(|error| at(&namespace, error))?;
+    let destination = destination(&configured()?, &name, &version.to_string())?;
+    let stage = stage_directory(destination.parent().unwrap())?;
     for (relative, bytes) in release.files {
         let path = stage.path().join(relative);
         fs::create_dir_all(path.parent().unwrap()).map_err(|error| at(&path, error))?;
@@ -139,6 +148,30 @@ pub(crate) fn publish(source: &Path) -> Result<PathBuf, String> {
         .map_err(|error| error.render(&sources))?;
     // A competing publication always installs a nonempty directory. A
     // directory rename cannot replace it, so only one publication wins.
+    fs::rename(stage.path(), &destination).map_err(|error| at(&destination, error))?;
+    Ok(destination)
+}
+
+pub(crate) fn publish_with(
+    stage_release: impl FnOnce(&Path, &Path) -> Result<(), String>,
+) -> Result<PathBuf, String> {
+    let registry = configured()?;
+    let stage = stage_directory(&registry)?;
+    stage_release(stage.path(), &registry)?;
+    let manifest = stage.path().join("doom.toml");
+    if !fs::symlink_metadata(&manifest).is_ok_and(|metadata| metadata.is_file()) {
+        return Err(at(&manifest, "expected a regular staged manifest"));
+    }
+    let mut bytes = Vec::new();
+    File::open(&manifest)
+        .and_then(|file| file.take((MAX_FILE + 1) as u64).read_to_end(&mut bytes))
+        .map_err(|error| at(&manifest, error))?;
+    if bytes.len() > MAX_FILE {
+        return Err(at(&manifest, "staged manifest exceeds 1 MiB"));
+    }
+    let (name, version) =
+        crate::package::release_identity(&bytes).map_err(|error| at(&manifest, error))?;
+    let destination = destination(&registry, &name, &version.to_string())?;
     fs::rename(stage.path(), &destination).map_err(|error| at(&destination, error))?;
     Ok(destination)
 }

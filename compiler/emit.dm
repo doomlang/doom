@@ -1,6 +1,7 @@
+import { stageRelease } from "./package/publication.dm";
 import { writeFileAtomic } from "std/files";
 import { appendBytes } from "std/buffer";
-import { generateLock, generatePackagePlan } from "./package/lock_writer.dm";
+import { generateLock, generatePackagePlan, generateFreshPlan } from "./package/lock_writer.dm";
 import { verifyRegistry } from "./package/registry.dm";
 import { discoverVersion } from "./package/discovery.dm";
 import { appendSha256Hex } from "std/checksum";
@@ -307,11 +308,32 @@ function defaultLockPath(directory: &ByteBuffer, path: &mut ByteBuffer): bool {
     return true;
 }
 
+function stagePackage(count: i32): i32 {
+    if (count < 5) { return 1; }
+    const standard = stdOption(5, count);
+    if (standard.argument < -1) { return 1; }
+    const source = argBytes(2);
+    const stage = argBytes(3);
+    const registry = argBytes(4);
+    if (!stageRelease(&source, &stage)) {
+        println("doomc: could not stage a versioned registry package");
+        return 3;
+    }
+    const plan = newBuffer();
+    const entry = newBuffer();
+    if (!generateFreshPlan(&stage, &registry, &mut plan) || !appendPackageEntry(&plan, 0, &mut entry)) {
+        println("doomc: could not resolve the staged registry package");
+        return 3;
+    }
+    return compileSource(&entry, &plan, -1, standard, true);
+}
+
 function packageCommand(count: i32): i32 {
     if (count == 1 || (count == 2 && helpFlag(1))) {
         packageUsage();
         return 0;
     }
+    if (named(1, 13, 65252778794776933, 29204445669)) { return stagePackage(count); }
     let action = 0;
     if (named(1, 4, 228323819, 0)) { action = 1; } // lock
     if (named(1, 4, 236663022, 0)) { action = 2; } // plan
