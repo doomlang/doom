@@ -1,6 +1,6 @@
 import { argBytes, byteLength, newBuffer } from "std/bytes";
 import { bytesEqual } from "std/buffer";
-import { decodeTomlString } from "std/toml";
+import { decodeTomlString, tomlMultiline, tomlStringEnd } from "std/toml";
 
 function main(): i32 {
     const input = argBytes(0);
@@ -18,5 +18,7 @@ function main(): i32 {
     const decoded = newBuffer();
     if (decodeTomlString(&multiline, 0, byteLength(multiline), &mut decoded) < 0 ||
         !bytesEqual(&decoded, &multilineExpected)) { return 4; }
+    if (tomlMultiline(&multiline, 0, -2147483648) ||
+        tomlStringEnd(&multiline, -1, byteLength(multiline)) >= 0) { return 5; }
     return 42;
 }

@@ -28,7 +28,7 @@ function newlineEnd(input: &ByteBuffer, pos: i32, end: i32): i32 {
 }
 
 export function tomlMultiline(input: &ByteBuffer, start: i32, end: i32): bool {
-    if (start < 0 || end > byteLength(input) || start > end - 3) { return false; }
+    if (start < 0 || end < 3 || end > byteLength(input) || start > end - 3) { return false; }
     const quote = byteAt(input, start);
     return (quote == 34 || quote == 39) && byteAt(input, start + 1) == quote && byteAt(input, start + 2) == quote;
 }
