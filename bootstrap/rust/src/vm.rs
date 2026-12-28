@@ -409,6 +409,25 @@ pub fn run_with_fuel(program: &Program, args: &[OsString], budget: usize) -> Res
                 let count = i32::try_from(args.len()).map_err(|_| trap("too many arguments"))?;
                 frame.registers[*dest as usize] = Some(Value::I32(count));
             }
+            Op::AppendLiteral { dest, output, text } => {
+                let output = Rc::get_mut(frame.buffers.get_mut(output).unwrap())
+                    .expect("verified unique owner");
+                let fits = text.len() <= MAX_BUFFER - output.len();
+                let appended = if fits {
+                    fuel = fuel
+                        .checked_sub(text.len())
+                        .ok_or_else(|| trap("VM instruction budget exceeded"))?;
+                    if output.try_reserve(text.len()).is_ok() {
+                        output.extend_from_slice(text.as_bytes());
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                frame.write(*dest, Value::Bool(appended));
+            }
             Op::PrintLine(_) | Op::PrintBytes(_) => {
                 use std::io::Write;
                 let (bytes, newline) = match &instruction.op {

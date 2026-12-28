@@ -118,6 +118,11 @@ pub(crate) enum Op {
     ArgumentCount(Register),
     PrintLine(String),
     PrintBytes(Register),
+    AppendLiteral {
+        dest: Register,
+        output: Register,
+        text: String,
+    },
     CanonicalPath(Register, Register),
     RuntimePath {
         dest: Register,
@@ -768,6 +773,17 @@ impl Lower<'_> {
                     }
                     Resolution::ArgumentCount => {
                         self.emit(id, Op::ArgumentCount(dest.unwrap()));
+                        return dest;
+                    }
+                    Resolution::AppendLiteral { output, literal } => {
+                        self.emit(
+                            id,
+                            Op::AppendLiteral {
+                                dest: dest.unwrap(),
+                                output,
+                                text: self.checked.literals[literal as usize].clone(),
+                            },
+                        );
                         return dest;
                     }
                     Resolution::PrintBytes(slot) => {

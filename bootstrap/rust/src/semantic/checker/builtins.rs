@@ -180,6 +180,21 @@ impl Checker<'_, '_> {
             (Builtin::PrintBytes, [buffer]) => {
                 Ok((Type::Void, Resolution::PrintBytes(self.buffer(*buffer)?)))
             }
+            (Builtin::AppendLiteral, [output, literal]) => {
+                let output = self.writable_buffer(*output)?;
+                let node = self.tree.node(*literal);
+                if !matches!(node.kind, NodeKind::StringLiteral) {
+                    return Err(self.error(*literal, "expected a string literal"));
+                }
+                let quoted = self.source.slice(node.span).unwrap();
+                let text = &quoted[1..quoted.len() - 1];
+                if text.len() > 4096 {
+                    return Err(self.error(*literal, "string literal exceeds 4096 bytes"));
+                }
+                let literal = self.literals.len() as u32;
+                self.literals.push(text.into());
+                Ok((Type::Bool, Resolution::AppendLiteral { output, literal }))
+            }
             (Builtin::PrintLine, [literal]) => {
                 let node = self.tree.node(*literal);
                 if !matches!(node.kind, NodeKind::StringLiteral) {

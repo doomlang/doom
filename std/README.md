@@ -38,6 +38,11 @@ writes the exact buffer contents to stdout without consuming it or appending
 a newline. `println("literal")` writes a literal followed by a newline.
 See the [CLI example](../examples/cli.dm).
 
+`appendLiteral(output, "text")` appends the UTF-8 bytes of a literal to
+a writable byte buffer. It accepts literals up to 4096 bytes and returns
+false without changing the buffer if allocation fails or the text would
+exceed its capacity. Literal appends use bytecode version 24.
+
 `printBytes` is available in bytecode version 15. Use a current bootstrap
 to run artifacts that contain it. The current VM continues to read older
 supported bytecode versions.

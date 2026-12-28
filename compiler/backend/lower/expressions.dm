@@ -7,6 +7,7 @@ import { functionAt, reverseChildren, isTemplate, specialize, typeInFunction, su
 import { Emission, invalid, emitted, allocate, binding, copy, load, allocateValue, copyValue, branch, operator, resource, sequenceLength, sequenceBinding, lengthName, appendBytes } from "./registers.dm";
 
 function intrinsicResult(op: i32): i32 {
+    if (op == 45) { return 1; }
     if (op == 51) { return 2; }
     if (op >= 50 && op <= 55) { return 2000005; }
     if (op == 15 || op == 19 || op == 25) { return 2000002; }
@@ -70,6 +71,26 @@ function intrinsicCall(source: &ByteBuffer, arena: &ByteBuffer, symbols: &ByteBu
     if (op >= 50 && op <= 55) {
         return simdCall(&source, &arena, &symbols, &mut functions, &mut signatures, &layouts,
             &mut code, &mut registers, &children, node, op, count, depth);
+    }
+    if (op == 45) {
+        if (node.children != 3) { return invalid(); }
+        const output = resource(&source, &arena, &symbols, readWord(&children, 4));
+        const text = readNode(&arena, readWord(&children, 0));
+        if (output.value < 0 || !writableBuffer(output.type) || text.kind != 3 || text.end - text.start - 2 > 4096) {
+            return invalid();
+        }
+        const dest = allocate(&mut registers, 1);
+        span(&mut code, node.start, node.end);
+        pushByte(code, 45);
+        pushI32LE(code, dest);
+        pushI32LE(code, output.value);
+        pushI32LE(code, text.end - text.start - 2);
+        let i = text.start + 1;
+        while (i < text.end - 1) {
+            pushByte(code, byteAt(source, i));
+            i = i + 1;
+        }
+        return emitted(dest, 1, count + 1);
     }
     let parameters = 1;
     if (op == 15 || op == 26) { parameters = 0; }

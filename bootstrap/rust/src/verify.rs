@@ -410,6 +410,13 @@ pub fn verify(program: &Program) -> Result<(), String> {
                     require(read(*buffer)?.readable_buffer())?;
                     None
                 }
+                Op::AppendLiteral { dest, output, text } => {
+                    require(ty(*dest)? == Type::Bool && read(*output)?.writable_buffer())?;
+                    if text.len() > 4096 || text.as_bytes().contains(&0) {
+                        return Err(error("invalid buffer literal"));
+                    }
+                    Some(*dest)
+                }
                 Op::PrintLine(text) => {
                     if text.len() > 4096 || text.as_bytes().contains(&0) {
                         return Err("invalid println literal".into());

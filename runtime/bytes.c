@@ -99,6 +99,15 @@ static int reserve(struct doom_buffer *buffer, size_t length) {
     return 1;
 }
 
+int32_t doom_m5_append_literal(struct doom_buffer *buffer, const char *text) {
+    size_t length = strlen(text);
+    if (!length) return 1;
+    if (!reserve(buffer, buffer->length + length)) return 0;
+    memcpy(buffer->data + buffer->length, text, length + 1);
+    buffer->length += length;
+    return 1;
+}
+
 int32_t doom_m5_push(struct doom_buffer *buffer, int32_t byte) {
     if (byte < 0 || byte > 255 || !reserve(buffer, buffer->length + 1)) return -1;
     buffer->data[buffer->length++] = (unsigned char)byte;

@@ -340,7 +340,10 @@ pub fn object_bytes(
         context.func.name = UserFuncName::user(0, id.as_u32());
         let mut paths = HashMap::new();
         for (pc, instruction) in function.code.iter().enumerate() {
-            if let Op::OpenFile { path, .. } | Op::PrintLine(path) = &instruction.op {
+            if let Op::OpenFile { path, .. }
+            | Op::PrintLine(path)
+            | Op::AppendLiteral { text: path, .. } = &instruction.op
+            {
                 paths.insert(pc, c_string(&mut module, path)?);
             }
         }

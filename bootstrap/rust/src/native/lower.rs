@@ -292,6 +292,16 @@ impl Lower<'_, '_> {
                 dest,
                 self.runtime_call(self.buffers.unwrap().arg_count, &[]),
             ),
+            Op::AppendLiteral { dest, output, .. } => {
+                let output = self.builder.use_var(var(output));
+                let text = self.data_address(self.paths[&pc]);
+                let result =
+                    self.runtime_call(self.buffers.unwrap().append_literal, &[output, text]);
+                (
+                    dest,
+                    self.builder.ins().icmp_imm(IntCC::NotEqual, result, 0),
+                )
+            }
             Op::PrintBytes(buffer) => {
                 let buffer = self.builder.use_var(var(buffer));
                 let status = self.runtime_call(self.buffers.unwrap().print_bytes, &[buffer]);

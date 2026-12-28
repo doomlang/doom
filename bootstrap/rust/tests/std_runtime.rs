@@ -636,3 +636,75 @@ fn json_document_parser_emits_preorder_ranges_and_rejects_malformed_input() {
         }
     }
 }
+
+#[test]
+fn utf8_literals_append_transactionally_through_both_compilers() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let source = root.join("bootstrap/rust/tests/fixtures/append_literal.dm");
+    let artifact = dir.path().join("literal.dvm");
+    let doom = env!("CARGO_BIN_EXE_doom");
+    let emitted = Command::new(doom)
+        .arg("run")
+        .arg(root.join("compiler/emit.dm"))
+        .args(["--fuel", "250000000", "--", "emit"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&artifact)
+        .arg("--std-dir")
+        .arg(root.join("std"))
+        .output()
+        .unwrap();
+    assert!(emitted.status.success(), "{emitted:?}");
+    let check = |mut command: Command| {
+        let run = command.output().unwrap();
+        assert!(run.status.success(), "{run:?}");
+        assert_eq!(run.stdout, "DOOM café".as_bytes());
+    };
+    for program in [&source, &artifact] {
+        let mut command = Command::new(doom);
+        command.arg("run").arg(program).args(["--fuel", "40000000"]);
+        check(command);
+    }
+    if cfg!(all(
+        feature = "native",
+        any(
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(target_os = "linux", target_arch = "x86_64")
+        )
+    )) {
+        for backend in ["cranelift", "llvm"] {
+            let executable = dir.path().join(backend);
+            let built = Command::new(doom)
+                .arg("build")
+                .arg(&artifact)
+                .args(["--backend", backend, "-o"])
+                .arg(&executable)
+                .output()
+                .unwrap();
+            assert!(built.status.success(), "{built:?}");
+            check(Command::new(executable));
+        }
+    }
+
+    let invalid = dir.path().join("not-literal.dm");
+    std::fs::write(
+        &invalid,
+        r#"
+        import { appendLiteral, newBuffer } from "std/bytes";
+        function main(): i32 {
+            const out = newBuffer();
+            if (appendLiteral(out, 42)) { return 1; }
+            return 0;
+        }
+    "#,
+    )
+    .unwrap();
+    let checked = Command::new(doom)
+        .arg("check")
+        .arg(invalid)
+        .output()
+        .unwrap();
+    assert!(!checked.status.success(), "{checked:?}");
+    assert!(String::from_utf8_lossy(&checked.stderr).contains("expected a string literal"));
+}

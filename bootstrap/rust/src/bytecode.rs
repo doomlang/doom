@@ -11,7 +11,7 @@ use crate::{
 
 const MAGIC: &[u8] = b"DVM\0";
 const LINK_MAGIC: &[u8] = b"DLI\0";
-const VERSION: u32 = 23;
+const VERSION: u32 = 24;
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 const ABSENT: u32 = u32::MAX;
 const OPERATORS: &[Kind] = &[
@@ -304,6 +304,17 @@ fn encode_op(bytes: &mut Vec<u8>, op: &Op) {
             for register in [dest, path, input] {
                 word(bytes, register);
             }
+        }
+        Op::AppendLiteral {
+            dest,
+            output,
+            ref text,
+        } => {
+            bytes.push(45);
+            word(bytes, dest);
+            word(bytes, output);
+            word(bytes, text.len() as u32);
+            bytes.extend(text.as_bytes());
         }
         Op::PrintBytes(buffer) => {
             bytes.push(29);
@@ -637,6 +648,21 @@ impl<'a> Reader<'a> {
                 Op::PrintLine(text.into())
             }
             29 if version >= 15 => Op::PrintBytes(self.word()?),
+            45 if version >= 24 => {
+                let dest = self.word()?;
+                let output = self.word()?;
+                let size = self.word()? as usize;
+                if size > 4096 {
+                    return Err("string literal exceeds 4096 bytes");
+                }
+                let text =
+                    std::str::from_utf8(self.take(size)?).map_err(|_| "invalid literal UTF-8")?;
+                Op::AppendLiteral {
+                    dest,
+                    output,
+                    text: text.into(),
+                }
+            }
             28 if version >= 14 => {
                 use crate::ir::SimdOp;
                 let op = match self.byte()? {
