@@ -227,6 +227,12 @@ fn successive_doom_compiler_generations_are_reproducible() {
             ][..],
             &b""[..],
         ),
+        (
+            "bootstrap/rust/tests/fixtures/json_document.dm",
+            0,
+            &["--", r#"["é",true]"#][..],
+            b"2 0 11 4\n3 1 5 3\n5 6 10 4\n",
+        ),
         ("examples/slices.dm", 42, &[][..], &b""[..]),
         (
             "bootstrap/rust/tests/fixtures/loop_control.dm",
