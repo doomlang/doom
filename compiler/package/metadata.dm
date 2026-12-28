@@ -1,3 +1,4 @@
+import { appendSha256Hex } from "std/checksum";
 import { byteAt, byteLength, newBuffer, pushI32LE, setI32LE, truncateBytes } from "std/bytes";
 import { isDigit } from "std/ascii";
 import { validVersion, validRequirement } from "std/semver";
@@ -224,6 +225,8 @@ function rootAliases(lock: &ByteBuffer, locked: &ByteBuffer, manifest: &ByteBuff
 export function validateLock(bytes: &ByteBuffer, manifest: &ByteBuffer, declared: &ByteBuffer,
                              identity: &ByteBuffer): Validation {
     if (!validUtf8Bytes(&bytes)) { return result(false, 0); }
+    const manifestHash = newBuffer();
+    if (!appendSha256Hex(&manifest, &mut manifestHash)) { return result(false, 0); }
     const aliases = newBuffer();
     const nodes = newBuffer();
     const edges = newBuffer();
@@ -290,6 +293,10 @@ export function validateLock(bytes: &ByteBuffer, manifest: &ByteBuffer, declared
                 if (kind == 5 && validVersion(&bytes, begin, end)) { bit = 4; }
                 if (kind == 10 && digest(&bytes, begin, end)) { bit = 8; }
                 if (bit == 0 || flag(fields, bit)) { return result(false, key.start); }
+                if (byteLength(nodes) == 12 && bit == 2 &&
+                    !sameRange(&bytes, begin, end - begin, &manifestHash, 0, byteLength(manifestHash))) {
+                    return result(false, begin);
+                }
                 if (byteLength(nodes) == 12 && (bit == 1 || bit == 4)) {
                     let index = 0;
                     if (bit == 4) { index = 8; }

@@ -57,6 +57,7 @@ fn doom_validates_generated_package_metadata_and_rejects_bad_graphs() {
         source.replace("entry = 'main.dm'", "entry = '/main.dm'"),
         source.replace("name = \"app\"", "name = \"other\""),
         source.replace("\"1.0.0\"", "\"01.0.0\""),
+        format!("{source}# changed after locking\n"),
         source.replace("^1", ">=, 2"),
         format!("{source}lib = {{ path = \"../lib\" }}\n"),
         format!("{source}\0invalid"),
