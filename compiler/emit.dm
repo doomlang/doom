@@ -1,3 +1,6 @@
+import { appendBytes } from "std/buffer";
+import { generateLock } from "./package/lock_writer.dm";
+import { verifyRegistry } from "./package/registry.dm";
 import { discoverVersion } from "./package/discovery.dm";
 import { appendSha256Hex } from "std/checksum";
 import { compareVersions, matchesRequirement, validRequirement, validVersion } from "std/semver";
@@ -120,11 +123,14 @@ function validatePackage(count: i32): i32 {
     const declared = newBuffer();
     const identity = newBuffer();
     const requirements = newBuffer();
+    const locations = newBuffer();
     pushI32LE(identity, 0);
     pushI32LE(identity, 0);
     pushI32LE(identity, 0);
     pushI32LE(identity, 0);
-    const checked = validateManifest(&manifest, &mut declared, &mut identity, &mut requirements);
+    pushI32LE(identity, 0);
+    pushI32LE(identity, 0);
+    const checked = validateManifest(&manifest, &mut declared, &mut identity, &mut requirements, &mut locations);
     if (!checked.valid) { return metadataError(&manifestPath, checked); }
     const hashes = newBuffer();
     if (!appendSha256Hex(&manifest, &mut hashes)) { return 3; }
@@ -193,6 +199,36 @@ function discover(): i32 {
     return 0;
 }
 
+function verifyRelease(): i32 {
+    const directory = argBytes(1);
+    const expected = argBytes(2);
+    if (!verifyRegistry(&directory, &expected)) {
+        println("doomc: registry release checksum mismatch or unreadable release");
+        return 3;
+    }
+    return 0;
+}
+
+function writeLock(count: i32): i32 {
+    const root = argBytes(1);
+    const path = argBytes(2);
+    const registry = newBuffer();
+    if (count == 4) {
+        const target = argBytes(3);
+        appendBytes(&target, &mut registry);
+    }
+    const output = newBuffer();
+    if (!generateLock(&root, &registry, &mut output)) {
+        println("doomc: could not resolve and lock package graph");
+        return 3;
+    }
+    if (tryWriteFile(path, output) != 0) {
+        println("doomc: could not create lockfile");
+        return 3;
+    }
+    return 0;
+}
+
 function usage(): void {
     println("DOOM self-hosted compiler");
     println("  doomc check (INPUT | --package-plan FILE.dpm) [--std-dir DIR]");
@@ -200,6 +236,8 @@ function usage(): void {
     println("  doomc validate-package MANIFEST LOCKFILE [DEPENDENCY_MANIFEST...]");
     println("  doomc select-version REQUIREMENT CANDIDATE...");
     println("  doomc discover-version REQUIREMENT DIRECTORY");
+    println("  doomc verify-registry DIRECTORY SHA256");
+    println("  doomc lock-package DIRECTORY OUTPUT [REGISTRY]");
     println("  doomc --help");
     println("  doomc --version");
 }
@@ -258,6 +296,14 @@ function main(): i32 {
     if (named(0, 16, 56760768405549810, 25855218570393582)) {
         if (count != 3) { return badArguments(); }
         return discover();
+    }
+    if (named(0, 15, 66876242613130994, 447770179484025)) {
+        if (count != 3) { return badArguments(); }
+        return verifyRelease();
+    }
+    if (named(0, 12, 61290208565145827, 225997797)) {
+        if (count < 3 || count > 4) { return badArguments(); }
+        return writeLock(count);
     }
     if (checking) {
         if (count < 2) { return badArguments(); }

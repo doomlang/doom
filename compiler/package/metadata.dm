@@ -71,10 +71,12 @@ function entryPath(bytes: &ByteBuffer, begin: i32, end: i32): bool {
         byteAt(bytes, end - 2) == 100 && byteAt(bytes, end - 1) == 109;
 }
 
-function inlineDependency(bytes: &ByteBuffer, opening: MetadataToken, requirements: &mut ByteBuffer): i32 {
+function inlineDependency(bytes: &ByteBuffer, opening: MetadataToken, requirements: &mut ByteBuffer, locations: &mut ByteBuffer): i32 {
     if (opening.kind != 123) { return -opening.start - 1; }
     let pos = opening.end;
     let location = 0;
+    let locationStart = 0;
+    let locationLength = 0;
     let versionStart = 0;
     let versionLength = 0;
     while (true) {
@@ -91,12 +93,19 @@ function inlineDependency(bytes: &ByteBuffer, opening: MetadataToken, requiremen
             versionLength = end - begin;
         }
         else if (location == 0 && ((kind == 8 && validName(&bytes, begin, end)) ||
-            ((kind == 6 || kind == 7) && relativePath(&bytes, begin, end)))) { location = kind; }
+            ((kind == 6 || kind == 7) && relativePath(&bytes, begin, end)))) {
+            location = kind;
+            locationStart = begin;
+            locationLength = end - begin;
+        }
         else { return -key.start - 1; }
         const tail = metadataToken(&bytes, value.end);
         if (tail.kind == 125 && location != 0 && (location == 6 || versionLength != 0)) {
             pushI32LE(requirements, versionStart);
             pushI32LE(requirements, versionLength);
+            pushI32LE(locations, location);
+            pushI32LE(locations, locationStart);
+            pushI32LE(locations, locationLength);
             return tail.end;
         }
         if (tail.kind != 44) { return -tail.start - 1; }
@@ -105,7 +114,7 @@ function inlineDependency(bytes: &ByteBuffer, opening: MetadataToken, requiremen
     return -1;
 }
 
-export function validateManifest(bytes: &ByteBuffer, aliases: &mut ByteBuffer, identity: &mut ByteBuffer, requirements: &mut ByteBuffer): Validation {
+export function validateManifest(bytes: &ByteBuffer, aliases: &mut ByteBuffer, identity: &mut ByteBuffer, requirements: &mut ByteBuffer, locations: &mut ByteBuffer): Validation {
     if (!validUtf8Bytes(&bytes)) { return result(false, 0); }
     let pos = 0;
     let section = 0;
@@ -128,7 +137,7 @@ export function validateManifest(bytes: &ByteBuffer, aliases: &mut ByteBuffer, i
             const value = metadataToken(&bytes, eq.end);
             if (section == 2) {
                 if (!addAlias(&bytes, bareKey(&bytes, key), &mut aliases)) { return result(false, key.start); }
-                pos = inlineDependency(&bytes, value, &mut requirements);
+                pos = inlineDependency(&bytes, value, &mut requirements, &mut locations);
                 if (pos < 0) { return result(false, -pos - 1); }
             } else {
                 if (section != 1 || value.kind != 2) { return result(false, key.start); }
@@ -143,6 +152,10 @@ export function validateManifest(bytes: &ByteBuffer, aliases: &mut ByteBuffer, i
                 if (bit == 1) {
                     setI32LE(identity, 0, begin);
                     setI32LE(identity, 4, end - begin);
+                }
+                if (bit == 2) {
+                    setI32LE(identity, 16, begin);
+                    setI32LE(identity, 20, end - begin);
                 }
                 if (bit == 4) {
                     setI32LE(identity, 8, begin);
