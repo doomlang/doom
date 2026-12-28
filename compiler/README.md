@@ -121,6 +121,22 @@ in memory. Use `pkg plan -o FILE.dpm` when you need the file, and
 The earlier `lock-package`, `plan-package`, and `validate-package`
 commands remain available.
 
+## Build and publish packages with the DOOM frontend
+
+```sh
+./target/debug/doom pkg build path/to/app --compiler "$boot_dir/doomc" \
+    --std-dir std --release -o "$boot_dir/app"
+
+DOOM_REGISTRY=/path/to/local-registry ./target/debug/doom pkg publish path/to/app \
+    --compiler "$boot_dir/doomc" --std-dir std
+```
+
+The build command uses the selected compiler to emit link IR. The driver
+then verifies the artifact and invokes the native backend. Publication
+uses the DOOM compiler to prepare and check the staged release. The
+driver installs the entire release in one directory rename.
+See the [native package and publication ADR](../docs/adr/0025-doom-native-packages-and-publication.md).
+
 ## Generate locks and verify registry releases
 
 ```sh

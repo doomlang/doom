@@ -266,6 +266,11 @@ Use a registry directory managed by trusted publishers. Hosting and
 authentication are outside the filesystem workflow.
 See the [package ADR](docs/adr/0015-local-packages.md) for publication rules.
 
+Build or publish through the DOOM-written frontend by passing
+`--compiler ./doomc` to `doom pkg build` or `doom pkg publish`.
+See [native package builds and publication](compiler/README.md#build-and-publish-packages-with-the-doom-frontend)
+for the compiler build, registry configuration, and output options.
+
 ## Use the scalar C ABI
 
 Declare foreign functions inside `extern "C" { ... }` and call them from an
