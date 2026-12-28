@@ -87,6 +87,11 @@ pub(crate) enum Op {
         path: Register,
         input: Register,
     },
+    TryReplaceFile {
+        dest: Register,
+        path: Register,
+        input: Register,
+    },
     DropOwner(Register),
     NewBuffer(Register),
     Argument(Register, Register),
@@ -682,6 +687,17 @@ impl Lower<'_> {
                         self.emit(
                             id,
                             Op::TryWriteFile {
+                                dest: dest.unwrap(),
+                                path,
+                                input,
+                            },
+                        );
+                        return dest;
+                    }
+                    Resolution::TryReplaceFile { path, input } => {
+                        self.emit(
+                            id,
+                            Op::TryReplaceFile {
                                 dest: dest.unwrap(),
                                 path,
                                 input,

@@ -318,4 +318,12 @@ fn doom_package_cli_locks_checks_and_emits_without_an_intermediate_plan_file() {
     let stale = package(&["emit", "-o", "stale.dvm"]);
     assert_eq!(stale.status.code(), Some(3), "{stale:?}");
     assert!(!app.join("stale.dvm").exists());
+    let updated = package(&["lock", "--replace"]);
+    assert!(updated.status.success(), "{updated:?}");
+    assert_ne!(fs::read(&lock).unwrap(), expected);
+    assert!(package(&["verify"]).status.success());
+    fs::write(&manifest, "[package]\nname = \"broken\"\n").unwrap();
+    let before = fs::read(&lock).unwrap();
+    assert_eq!(package(&["lock", "--replace"]).status.code(), Some(3));
+    assert_eq!(fs::read(&lock).unwrap(), before);
 }

@@ -80,6 +80,7 @@ pub(crate) enum Resolution {
     TryListDir { path: u32, output: u32 },
     TryCanonicalPath { path: u32, output: u32 },
     TryWriteFile { path: u32, input: u32 },
+    TryReplaceFile { path: u32, input: u32 },
     PrintLine(u32),
     PrintBytes(u32),
     ArgumentCount,
@@ -207,6 +208,7 @@ enum Builtin {
     TryCanonicalPath,
     TryReadFile,
     TryWriteFile,
+    TryReplaceFile,
     NewBuffer,
     Argument,
     ArgumentCount,
@@ -241,6 +243,7 @@ impl Builtin {
             (ImportTarget::Filesystem, "tryListDir") => Some(Self::TryListDir),
             (ImportTarget::Filesystem, "tryCanonicalPath") => Some(Self::TryCanonicalPath),
             (ImportTarget::Filesystem, "tryReadFile") => Some(Self::TryReadFile),
+            (ImportTarget::Filesystem, "tryReplaceFile") => Some(Self::TryReplaceFile),
             (ImportTarget::Filesystem, "tryWriteFile") => Some(Self::TryWriteFile),
             (ImportTarget::Io, "println") => Some(Self::PrintLine),
             (ImportTarget::Io, "printBytes") => Some(Self::PrintBytes),
@@ -1205,6 +1208,11 @@ impl Checker<'_, '_> {
                 let path = self.buffer(*path)?;
                 let input = self.buffer(*input)?;
                 Ok((Type::I32, Resolution::TryWriteFile { path, input }))
+            }
+            (Builtin::TryReplaceFile, [path, input]) => {
+                let path = self.buffer(*path)?;
+                let input = self.buffer(*input)?;
+                Ok((Type::I32, Resolution::TryReplaceFile { path, input }))
             }
             (Builtin::CanonicalPath, [path]) => {
                 Ok((Type::Buffer, Resolution::CanonicalPath(self.buffer(*path)?)))

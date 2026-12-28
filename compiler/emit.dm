@@ -1,3 +1,4 @@
+import { writeFileAtomic } from "std/files";
 import { appendBytes } from "std/buffer";
 import { generateLock, generatePackagePlan } from "./package/lock_writer.dm";
 import { verifyRegistry } from "./package/registry.dm";
@@ -242,6 +243,7 @@ struct PackageOptions {
     registry: i32;
     standard: i32;
     native: bool;
+    replace: bool;
 }
 
 function packageOptions(count: i32, action: i32): PackageOptions {
@@ -251,6 +253,7 @@ function packageOptions(count: i32, action: i32): PackageOptions {
     let standard = -1;
     let native = false;
     let kind = false;
+    let replace = false;
     let cursor = 2;
     let valid = true;
     if (cursor < count) {
@@ -261,6 +264,12 @@ function packageOptions(count: i32, action: i32): PackageOptions {
         }
     }
     while (cursor < count) {
+        if (named(cursor, 9, 25534604355776739, 101)) {
+            if (action != 1 || replace) { valid = false; break; }
+            replace = true;
+            cursor = cursor + 1;
+            continue;
+        }
         if (cursor + 1 == count) { valid = false; break; }
         if (named(cursor, 2, 5871, 0) && output < 0 && (action == 1 || action == 2 || action == 5)) { output = cursor + 1; }
         else if (named(cursor, 10, 25534604336855540, 14713) && registry < 0) { registry = cursor + 1; }
@@ -275,12 +284,12 @@ function packageOptions(count: i32, action: i32): PackageOptions {
     if ((action == 2 || action == 5) && output < 0) { valid = false; }
     return PackageOptions {
         valid: valid, directory: directory, output: output, registry: registry,
-        standard: standard, native: native,
+        standard: standard, native: native, replace: replace,
     };
 }
 
 function packageUsage(): void {
-    println("  doomc pkg lock [DIRECTORY] [-o LOCKFILE] [--registry DIR]");
+    println("  doomc pkg lock [DIRECTORY] [-o LOCKFILE] [--replace] [--registry DIR]");
     println("  doomc pkg plan [DIRECTORY] -o FILE.dpm [--registry DIR]");
     println("  doomc pkg verify [DIRECTORY] [--registry DIR]");
     println("  doomc pkg check [DIRECTORY] [--registry DIR] [--std-dir DIR]");
@@ -352,7 +361,10 @@ function packageCommand(count: i32): i32 {
         const argument = argBytes(options.output);
         appendBytes(&argument, &mut output);
     }
-    if (tryWriteFile(output, artifact) != 0) {
+    let published = 0;
+    if (options.replace) { published = writeFileAtomic(&output, &artifact); }
+    else { published = tryWriteFile(output, artifact); }
+    if (published != 0) {
         printBytes(output);
         println(": error: could not create package metadata output");
         return 3;

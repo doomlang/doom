@@ -1,6 +1,6 @@
 import { readU32LE } from "std/binary";
 import { byteAt, byteLength, pushByte, truncateBytes } from "std/bytes";
-import { tryListDir, openRead, openWrite, readByte, writeByte, tryReadFile, tryWriteFile } from "std/fs";
+import { tryReplaceFile, tryListDir, openRead, openWrite, readByte, writeByte, tryReadFile, tryWriteFile } from "std/fs";
 
 // Append up to limit bytes. If the file exceeds the limit, restore output.
 export function readBounded(path: &ByteBuffer, limit: i32, output: &mut ByteBuffer): bool {
@@ -74,4 +74,10 @@ export function directoryEntry(entries: &ByteBuffer, offset: i32): DirectoryEntr
         }
     }
     return DirectoryEntry { kind: 0, begin: offset, end: offset };
+}
+
+
+// Publish a complete new file at path, replacing an existing entry atomically.
+export function writeFileAtomic(path: &ByteBuffer, contents: &ByteBuffer): i32 {
+    return tryReplaceFile(path, contents);
 }

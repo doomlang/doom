@@ -334,6 +334,14 @@ pub fn verify(program: &Program) -> Result<(), String> {
                     )?;
                     Some(*dest)
                 }
+                Op::TryReplaceFile { dest, path, input } => {
+                    require(
+                        ty(*dest)? == Type::I32
+                            && read(*path)?.readable_buffer()
+                            && read(*input)?.readable_buffer(),
+                    )?;
+                    Some(*dest)
+                }
                 Op::DropOwner(file) => {
                     require(read(*file)?.owned())?;
                     consumed = Some(*file);

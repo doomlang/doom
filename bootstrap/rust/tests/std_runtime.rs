@@ -316,3 +316,83 @@ fn standard_file_checksum_streams_large_files_and_preserves_output_on_failure() 
         .unwrap();
     assert_eq!(stdout.status.code(), Some(42), "{stdout:?}");
 }
+
+#[test]
+fn atomic_file_writer_replaces_complete_files_and_cleans_up_failed_publication() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("replace.dm");
+    let path = dir.path().join("destination");
+    let invalid = dir.path().join("directory");
+    std::fs::create_dir(&invalid).unwrap();
+    std::fs::write(
+        &source,
+        r#"
+        import { argBytes } from "std/bytes";
+        import { writeFileAtomic } from "std/files";
+        function main(): i32 {
+            const path = argBytes(0);
+            const bytes = argBytes(1);
+            const invalid = argBytes(2);
+            if (writeFileAtomic(&path, &bytes) != 0) { return 1; }
+            if (writeFileAtomic(&invalid, &bytes) == 0) { return 2; }
+            return 42;
+        }
+    "#,
+    )
+    .unwrap();
+    let doom = env!("CARGO_BIN_EXE_doom");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let emitted = dir.path().join("replace.dvm");
+    let compiled = Command::new(doom)
+        .arg("run")
+        .arg(root.join("compiler/emit.dm"))
+        .args(["--", "emit"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&emitted)
+        .arg("--std-dir")
+        .arg(root.join("std"))
+        .output()
+        .unwrap();
+    assert!(compiled.status.success(), "{compiled:?}");
+    let test = |mut command: Command| {
+        std::fs::write(&path, "original larger contents").unwrap();
+        let response = command
+            .arg(&path)
+            .arg("new")
+            .arg(&invalid)
+            .output()
+            .unwrap();
+        assert_eq!(response.status.code(), Some(42), "{response:?}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        assert!(invalid.is_dir());
+        assert!(!dir.path().read_dir().unwrap().any(|entry| {
+            let name = entry.unwrap().file_name();
+            name.to_string_lossy().starts_with(".doom-write-")
+                || name.to_string_lossy().starts_with(".tmp")
+        }));
+    };
+    let mut vm = Command::new(doom);
+    vm.arg("run").arg(&emitted).arg("--");
+    test(vm);
+    if cfg!(all(
+        feature = "native",
+        any(
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(target_os = "linux", target_arch = "x86_64")
+        )
+    )) {
+        for backend in ["cranelift", "llvm"] {
+            let binary = dir.path().join(backend);
+            let built = Command::new(doom)
+                .arg("build")
+                .arg(&emitted)
+                .args(["--backend", backend, "-o"])
+                .arg(&binary)
+                .output()
+                .unwrap();
+            assert!(built.status.success(), "{built:?}");
+            test(Command::new(binary));
+        }
+    }
+}

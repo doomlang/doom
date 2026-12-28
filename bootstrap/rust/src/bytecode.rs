@@ -11,7 +11,7 @@ use crate::{
 
 const MAGIC: &[u8] = b"DVM\0";
 const LINK_MAGIC: &[u8] = b"DLI\0";
-const VERSION: u32 = 20;
+const VERSION: u32 = 21;
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 const ABSENT: u32 = u32::MAX;
 const OPERATORS: &[Kind] = &[
@@ -256,6 +256,12 @@ fn encode_op(bytes: &mut Vec<u8>, op: &Op) {
         }
         Op::TryWriteFile { dest, path, input } => {
             bytes.push(31);
+            for register in [dest, path, input] {
+                word(bytes, register);
+            }
+        }
+        Op::TryReplaceFile { dest, path, input } => {
+            bytes.push(36);
             for register in [dest, path, input] {
                 word(bytes, register);
             }
@@ -631,6 +637,11 @@ impl<'a> Reader<'a> {
                 dest: self.word()?,
                 input: self.word()?,
                 output: self.word()?,
+            },
+            36 if version >= 21 => Op::TryReplaceFile {
+                dest: self.word()?,
+                path: self.word()?,
+                input: self.word()?,
             },
             _ => return Err("unknown bytecode opcode"),
         })

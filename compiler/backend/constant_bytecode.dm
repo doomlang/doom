@@ -8,7 +8,7 @@ export function span(output: &mut ByteBuffer, start: i32, end: i32): void {
 }
 
 export function bytecodeVersion(): i32 {
-    return 20;
+    return 21;
 }
 
 export function mainHeader(output: &mut ByteBuffer, registers: i32, instructions: i32): void {

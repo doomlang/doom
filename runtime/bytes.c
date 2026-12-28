@@ -253,14 +253,7 @@ int32_t doom_m5_try_read_file(const struct doom_buffer *path, int32_t limit,
     return status;
 }
 
-int32_t doom_m5_try_write_file(const struct doom_buffer *path,
-                               const struct doom_buffer *input) {
-    const char *name = doom_m5_path(path);
-    if (!name) return file_invalid;
-    int fd;
-    do { fd = open(name, O_WRONLY | O_CREAT | O_EXCL, 0666); } while (fd < 0 && errno == EINTR);
-    if (fd < 0) return file_error(errno);
-
+static enum file_status write_file_contents(int fd, const struct doom_buffer *input) {
     enum file_status status = file_ok;
     size_t written = 0;
     while (written < input->length) {
@@ -273,6 +266,36 @@ int32_t doom_m5_try_write_file(const struct doom_buffer *path,
         written += (size_t)count;
     }
     if (close(fd) < 0 && status == file_ok) status = file_error(errno);
+    return status;
+}
+
+int32_t doom_m5_try_write_file(const struct doom_buffer *path,
+                               const struct doom_buffer *input) {
+    const char *name = doom_m5_path(path);
+    if (!name) return file_invalid;
+    int fd;
+    do { fd = open(name, O_WRONLY | O_CREAT | O_EXCL, 0666); } while (fd < 0 && errno == EINTR);
+    if (fd < 0) return file_error(errno);
+
+    return write_file_contents(fd, input);
+}
+
+int32_t doom_m5_try_replace_file(const struct doom_buffer *path,
+                                 const struct doom_buffer *input) {
+    const char *name = doom_m5_path(path);
+    if (!name) return file_invalid;
+    const char *slash = strrchr(name, '/');
+    const size_t parent = slash ? (size_t)(slash - name) + 1 : 0;
+    const char suffix[] = ".doom-write-XXXXXX";
+    char staged[4096 + sizeof(suffix)];
+    memcpy(staged, name, parent);
+    memcpy(staged + parent, suffix, sizeof(suffix));
+    int fd = mkstemp(staged);
+    if (fd < 0) return file_error(errno);
+
+    enum file_status status = write_file_contents(fd, input);
+    if (status == file_ok && rename(staged, name) < 0) status = file_error(errno);
+    if (status != file_ok) unlink(staged);
     return status;
 }
 

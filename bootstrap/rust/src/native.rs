@@ -227,6 +227,10 @@ pub(crate) fn validate_host(program: &Program, executable: bool) -> Result<(), S
                     "read",
                     "write",
                     "close",
+                    "mkstemp",
+                    "rename",
+                    "unlink",
+                    "strrchr",
                     "__error",
                     "__errno_location",
                     "puts",
@@ -397,6 +401,7 @@ struct BufferRuntime {
     try_list_dir: FuncId,
     try_canonical_path: FuncId,
     try_read_file: FuncId,
+    try_replace_file: FuncId,
     try_write_file: FuncId,
 }
 
@@ -437,6 +442,7 @@ impl BufferRuntime {
             try_list_dir: symbol("doom_m5_try_list_dir", &[ptr, ptr], Some(int))?,
             try_canonical_path: symbol("doom_m5_try_canonical_path", &[ptr, ptr], Some(int))?,
             try_read_file: symbol("doom_m5_try_read_file", &[ptr, int, ptr], Some(int))?,
+            try_replace_file: symbol("doom_m5_try_replace_file", &[ptr, ptr], Some(int))?,
             try_write_file: symbol("doom_m5_try_write_file", &[ptr, ptr], Some(int))?,
         })
     }
@@ -776,6 +782,14 @@ impl Lower<'_, '_> {
                 (
                     dest,
                     self.runtime_call(self.buffers.unwrap().try_write_file, &[path, input]),
+                )
+            }
+            Op::TryReplaceFile { dest, path, input } => {
+                let path = self.builder.use_var(var(path));
+                let input = self.builder.use_var(var(input));
+                (
+                    dest,
+                    self.runtime_call(self.buffers.unwrap().try_replace_file, &[path, input]),
                 )
             }
             Op::CanonicalPath(dest, source) => {

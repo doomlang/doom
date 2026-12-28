@@ -129,6 +129,7 @@ extern int32_t doom_m5_sha256(const struct doom_buffer *, struct doom_buffer *);
 extern int32_t doom_m5_try_list_dir(const struct doom_buffer *, struct doom_buffer *);
 extern int32_t doom_m5_try_canonical_path(const struct doom_buffer *, struct doom_buffer *);
 extern int32_t doom_m5_try_read_file(const struct doom_buffer *, int32_t, struct doom_buffer *);
+extern int32_t doom_m5_try_replace_file(const struct doom_buffer *, const struct doom_buffer *);
 extern int32_t doom_m5_try_write_file(const struct doom_buffer *, const struct doom_buffer *);
 extern struct doom_buffer *doom_m5_new(void);
 extern void doom_m5_drop(struct doom_buffer *);
@@ -401,6 +402,11 @@ fn lower_instruction(
         Op::TryWriteFile { dest, path, input } => writeln!(
             out,
             "  r{dest} = doom_m5_try_write_file(r{path}, r{input});"
+        )
+        .unwrap(),
+        Op::TryReplaceFile { dest, path, input } => writeln!(
+            out,
+            "  r{dest} = doom_m5_try_replace_file(r{path}, r{input});"
         )
         .unwrap(),
         Op::DropOwner(reg) => {

@@ -291,13 +291,17 @@ pub fn run_with_fuel(program: &Program, args: &[OsString], budget: usize) -> Res
                 };
                 frame.write(*dest, Value::I32(status as i32));
             }
-            Op::TryWriteFile { dest, path, input } => {
+            Op::TryWriteFile { dest, path, input } | Op::TryReplaceFile { dest, path, input } => {
                 let status = if let Some(path) = runtime_path(&frame.buffers[path]) {
                     let bytes = &frame.buffers[input];
                     fuel = fuel
                         .checked_sub(bytes.len())
                         .ok_or_else(|| trap("VM instruction budget exceeded"))?;
-                    write_new_file(path, bytes)
+                    if matches!(instruction.op, Op::TryReplaceFile { .. }) {
+                        replace_file(path, bytes)
+                    } else {
+                        write_new_file(path, bytes)
+                    }
                 } else {
                     FileStatus::InvalidInput
                 };
@@ -716,6 +720,21 @@ fn read_bounded_file(
         output.try_reserve(count).map_err(|_| FileStatus::Io)?;
         output.extend_from_slice(&bytes[..count]);
     }
+}
+
+fn replace_file(path: &str, bytes: &[u8]) -> FileStatus {
+    let path = std::path::Path::new(path);
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let write = || -> std::io::Result<()> {
+        let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+        staged.write_all(bytes)?;
+        staged.persist(path).map_err(|error| error.error)?;
+        Ok(())
+    };
+    write().map_or_else(FileStatus::from, |_| FileStatus::Ok)
 }
 
 fn write_new_file(path: &str, bytes: &[u8]) -> FileStatus {
