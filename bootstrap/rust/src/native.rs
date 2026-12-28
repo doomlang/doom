@@ -164,18 +164,32 @@ pub(crate) fn validate_host(program: &Program, executable: bool) -> Result<(), S
         return Err("C symbol conflicts with the DOOM runtime".into());
     }
     if needs_checksum(program) {
-        let symbol = if cfg!(target_os = "macos") {
-            "CC_SHA256"
+        let symbols: &[&str] = if cfg!(target_os = "macos") {
+            &[
+                "CC_SHA256",
+                "CC_SHA256_Init",
+                "CC_SHA256_Update",
+                "CC_SHA256_Final",
+            ]
         } else {
-            "SHA256"
+            &[
+                "SHA256",
+                "EVP_sha256",
+                "EVP_MD_CTX_new",
+                "EVP_MD_CTX_free",
+                "EVP_DigestInit_ex",
+                "EVP_DigestUpdate",
+                "EVP_DigestFinal_ex",
+            ]
         };
-        if program
+        if let Some(function) = program
             .functions
             .iter()
-            .any(|f| f.abi == Abi::CExport && f.name == symbol)
+            .find(|f| f.abi == Abi::CExport && symbols.contains(&f.name.as_str()))
         {
             return Err(format!(
-                "C export '{symbol}' conflicts with the checksum runtime"
+                "C export '{}' conflicts with the checksum runtime",
+                function.name
             ));
         }
     }
