@@ -154,3 +154,106 @@ fn doom_lowers_scalar_programs_to_c11() {
     assert_eq!(rejected.status.code(), Some(3), "{rejected:?}");
     assert_eq!(fs::read_to_string(occupied).unwrap(), "existing output");
 }
+
+#[test]
+fn doom_c11_links_scalar_imports_and_exports() {
+    let dir = tempfile::tempdir().unwrap();
+    let compiler = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../compiler/emit.dm");
+    let doom = env!("CARGO_BIN_EXE_doom");
+    let source = dir.path().join("bridge.dm");
+    let generated = dir.path().join("bridge.c");
+    let bridge = dir.path().join("host.c");
+    let executable = dir.path().join("bridge");
+    fs::write(
+        &source,
+        r#"
+        extern "C" {
+            function scale(value: i64, factor: c_int): i64;
+            function observe(value: c_int): void;
+        }
+        export extern "C" unsafe function run_scale(value: i64): i64 {
+            observe(-7);
+            return scale(value, 3);
+        }
+        export extern "C" function reset(): void { return; }
+        export extern "C" function identity_i32(value: c_int): c_int { return value; }
+        "#,
+    )
+    .unwrap();
+    fs::write(
+        &bridge,
+        r#"
+        #include <stdint.h>
+        extern int64_t run_scale(int64_t);
+        extern int32_t identity_i32(int32_t);
+        extern void reset(void);
+        static int32_t observed;
+        int64_t scale(int64_t value, int32_t factor) { return value * factor; }
+        void observe(int32_t value) { observed = value; }
+        int main(void) {
+            reset();
+            if (run_scale(INT64_C(-4294967297)) != INT64_C(-12884901891)) return 1;
+            return observed == -7 && identity_i32(-42) == -42 ? 42 : 2;
+        }
+        "#,
+    )
+    .unwrap();
+    let emit = |input: &Path, output: &Path| {
+        Command::new(doom)
+            .arg("run")
+            .arg(&compiler)
+            .args(["--fuel", "250000000", "--", "emit", "--kind", "c-source"])
+            .arg(input)
+            .arg("-o")
+            .arg(output)
+            .output()
+            .unwrap()
+    };
+    let report = emit(&source, &generated);
+    assert!(report.status.success(), "{report:?}");
+    let linked = Command::new("cc")
+        .args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"])
+        .arg(&generated)
+        .arg(&bridge)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(linked.status.success(), "{linked:?}");
+    let status = Command::new(executable).status().unwrap();
+    assert_eq!(status.code(), Some(42));
+
+    let conflict = dir.path().join("conflict.dm");
+    fs::write(
+        &conflict,
+        r#"export extern "C" function dm_f0(): i32 { return 0; }"#,
+    )
+    .unwrap();
+    let absent = dir.path().join("conflict.c");
+    let report = emit(&conflict, &absent);
+    assert_eq!(report.status.code(), Some(3), "{report:?}");
+    assert!(!absent.exists());
+
+    let entry = dir.path().join("entry.dm");
+    let entry_c = dir.path().join("entry.c");
+    fs::write(
+        &entry,
+        r#"export extern "C" function main(): i32 { return 42; }"#,
+    )
+    .unwrap();
+    let report = emit(&entry, &entry_c);
+    assert!(report.status.success(), "{report:?}");
+    let entry_executable = dir.path().join("entry");
+    let linked = Command::new("cc")
+        .args(["-std=c11", "-Wall", "-Wextra", "-Werror"])
+        .arg(entry_c)
+        .arg("-o")
+        .arg(&entry_executable)
+        .output()
+        .unwrap();
+    assert!(linked.status.success(), "{linked:?}");
+    assert_eq!(
+        Command::new(entry_executable).status().unwrap().code(),
+        Some(42)
+    );
+}

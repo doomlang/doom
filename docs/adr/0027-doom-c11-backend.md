@@ -6,8 +6,8 @@ into C11. The C emitter reads only the stream produced during the same
 invocation. The Rust host continues to verify external DLI artifacts
 used by its own native backends.
 
-The initial emitter requires a DOOM `main(): i32` and accepts scalar
-registers, internal function calls, relative imports, control flow,
+The emitter accepts a DOOM `main(): i32` or a library without an entry
+point. It supports scalar registers, internal calls, relative imports, control flow,
 checked arithmetic and casts, stack array indexing, and literal stdout
 lines. It names functions and labels by numeric ID. Register types retain
 their checked width even though C temporaries share an `int64_t`
@@ -15,8 +15,15 @@ representation. Signed arithmetic uses GCC or Clang overflow builtins.
 Division, remainder, narrowing, and array access explicitly enforce DOOM
 traps. Literal output is represented as byte values in C.
 
+C imports and exports use the existing scalar ABI for `i32`/`c_int`,
+`i64`, and `void` results. Generated C identifiers use numeric IDs and
+assembler labels carry the external symbols. The preamble selects the
+Mach-O or ELF symbol prefix. The emitter reserves its helper names and
+stdout symbols and validates names before quoting them. A library can
+be linked with a C caller that provides the imported symbols.
+
 Source and locked packages can request C output. The host C toolchain
-compiles and links the translation unit. Unsupported IR, including C ABI
-imports and exports, buffer and file operations, SIMD, and multi-register
-returns, is rejected before creating an output file. The translation unit
-must fit in a 1 MiB bootstrap buffer.
+compiles and links the translation unit. Unsupported IR, including buffer
+and file operations, SIMD, and multi-register returns, is rejected before
+creating an output file. The translation unit must fit in a 1 MiB
+bootstrap buffer.

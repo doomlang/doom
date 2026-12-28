@@ -9,6 +9,9 @@ export struct CFunction {
     registers: i32;
     code: i32;
     instructions: i32;
+    name: i32;
+    nameLength: i32;
+    abi: i32;
 }
 
 export function linkWord(input: &ByteBuffer, offset: i32): i32 {
@@ -19,13 +22,17 @@ export function linkWord(input: &ByteBuffer, offset: i32): i32 {
 }
 
 export function functionRow(table: &ByteBuffer, index: i32): CFunction {
-    const row = index * 24;
+    const row = index * 36;
     return CFunction {
         parameters: linkWord(&table, row), result: linkWord(&table, row + 4),
         types: linkWord(&table, row + 8), registers: linkWord(&table, row + 12),
         code: linkWord(&table, row + 16), instructions: linkWord(&table, row + 20),
+        name: linkWord(&table, row + 24), nameLength: linkWord(&table, row + 28),
+        abi: linkWord(&table, row + 32),
     };
 }
+
+export function functionRows(table: &ByteBuffer): i32 { return byteLength(table) / 36; }
 
 function scalar(tag: i32): bool { return tag >= 1 && tag <= 3; }
 
@@ -66,52 +73,60 @@ export function instructionEnd(input: &ByteBuffer, offset: i32): i32 {
 // before emitting any C and stop on unsupported registers or instructions.
 export function indexLinkIr(input: &ByteBuffer, table: &mut ByteBuffer): i32 {
     if (byteLength(input) < 16 || linkWord(&input, 0) != 4803652 ||
-        linkWord(&input, 4) != bytecodeVersion()) { return -1; }
+        linkWord(&input, 4) != bytecodeVersion()) { return -2; }
     const entry = linkWord(&input, 8);
     const count = linkWord(&input, 12);
-    if (entry < 0 || entry >= count || count > byteLength(input) / 20) { return -1; }
+    if (entry < -1 || entry >= count || count < 0 || count > byteLength(input) / 20) { return -2; }
     let pos = 16;
     let id = 0;
     while (id < count) {
         const name = linkWord(&input, pos);
-        if (name <= 0 || name >= byteLength(input) - pos - 4) { return -1; }
-        pos = pos + 4 + name;
-        if (byteOrEof(input, pos) != 0) { return -1; }
+        if (name <= 0 || name >= byteLength(input) - pos - 4) { return -2; }
+        const nameStart = pos + 4;
+        pos = nameStart + name;
+        const abi = byteOrEof(input, pos);
+        if (abi < 0 || abi > 2 || (abi == 1 && id == entry)) { return -2; }
         const parameters = linkWord(&input, pos + 1);
         const results = linkWord(&input, pos + 5);
-        if (results < 0 || results > 1 || parameters < 0) { return -1; }
+        if (results < 0 || results > 1 || parameters < 0) { return -2; }
         let result = 0;
         if (results == 1) {
             result = byteOrEof(input, pos + 9);
-            if (!scalar(result)) { return -1; }
+            if (!scalar(result) || (abi != 0 && result == 1)) { return -2; }
         }
-        if (id == entry && (parameters != 0 || result != 2)) { return -1; }
+        if (id == entry && (parameters != 0 || result != 2)) { return -2; }
         const registers = linkWord(&input, pos + 9 + results);
         const types = pos + 13 + results;
-        if (registers < parameters || registers > byteLength(input) - types) { return -1; }
+        if (registers < parameters || registers > byteLength(input) - types) { return -2; }
         let i = 0;
         while (i < registers) {
-            if (!scalar(byteOrEof(input, types + i))) { return -1; }
+            const type = byteOrEof(input, types + i);
+            if (!scalar(type) || (abi != 0 && i < parameters && type == 1)) { return -2; }
             i = i + 1;
         }
         const instructions = linkWord(&input, types + registers);
         pos = types + registers + 4;
-        if (instructions <= 0 || instructions > (byteLength(input) - pos) / 17) { return -1; }
-        if (byteLength(table) > 1048552) { return -1; }
+        if (abi == 1) {
+            if (instructions != 0 || registers != parameters) { return -2; }
+        } else if (instructions <= 0 || instructions > (byteLength(input) - pos) / 17) { return -2; }
+        if (byteLength(table) > 1048540) { return -2; }
         pushI32LE(table, parameters);
         pushI32LE(table, result);
         pushI32LE(table, types);
         pushI32LE(table, registers);
         pushI32LE(table, pos);
         pushI32LE(table, instructions);
+        pushI32LE(table, nameStart);
+        pushI32LE(table, name);
+        pushI32LE(table, abi);
         i = 0;
         while (i < instructions) {
             pos = instructionEnd(&input, pos + 12);
-            if (pos < 0) { return -1; }
+            if (pos < 0) { return -2; }
             i = i + 1;
         }
         id = id + 1;
     }
-    if (pos != byteLength(input)) { return -1; }
+    if (pos != byteLength(input)) { return -2; }
     return entry;
 }

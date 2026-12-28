@@ -1,7 +1,7 @@
-import { appendLiteral, byteAt, byteLength } from "std/bytes";
+import { appendLiteral, byteAt } from "std/bytes";
 import { readU32LE } from "std/binary";
 import { appendI32 } from "std/num";
-import { CFunction, functionRow, linkWord } from "./layout.dm";
+import { CFunction, functionRow, functionRows, linkWord } from "./layout.dm";
 import { constant, functionName, labelName, registerName } from "./text.dm";
 
 function operand(out: &mut ByteBuffer, fn: CFunction, index: i32): bool {
@@ -16,7 +16,7 @@ function call(input: &ByteBuffer, pos: i32, fn: CFunction, table: &ByteBuffer, o
     const dest = linkWord(&input, pos + 1);
     const target = linkWord(&input, pos + 5);
     const count = linkWord(&input, pos + 9);
-    if (target < 0 || target >= byteLength(table) / 24) { return false; }
+    if (target < 0 || target >= functionRows(&table)) { return false; }
     const callee = functionRow(&table, target);
     if (count != callee.parameters || (dest == -1) != (callee.result == 0)) { return false; }
     if (dest != -1 && !assignment(&mut out, fn, dest)) { return false; }
@@ -61,7 +61,11 @@ export function emitInstruction(input: &ByteBuffer, pos: i32, fn: CFunction, tab
     }
     if (op == 8) {
         const value = linkWord(&input, pos + 1);
-        if (fn.result == 0) { return value == -1 && appendLiteral(out, "return 0;"); }
+        if (fn.result == 0) {
+            if (value != -1) { return false; }
+            if (fn.abi == 2) { return appendLiteral(out, "return;"); }
+            return appendLiteral(out, "return 0;");
+        }
         return appendLiteral(out, "return ") && operand(&mut out, fn, value) && appendLiteral(out, ";");
     }
 

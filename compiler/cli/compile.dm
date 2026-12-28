@@ -50,7 +50,7 @@ export function compileSource(input: &ByteBuffer, plan: &ByteBuffer, outputIndex
     if (mode == 2) {
         const c = newBuffer();
         if (!emitC11(&artifact, &mut c)) {
-            println("doomc: C11 emitter requires a scalar DOOM executable with supported operations and bounded output");
+            println("doomc: C11 emitter requires supported signatures, symbols, and operations within its output limit");
             return 3;
         }
         written = tryWriteFile(output, c);
