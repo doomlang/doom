@@ -141,6 +141,45 @@ fn doom_verifies_the_bootstrap_registry_checksum() {
             assert!(result.status.success(), "{result:?}");
         }
     }
+    let plan = app.join("registry.dpm");
+    let make_plan = |output: &Path| {
+        Command::new(doom)
+            .arg("run")
+            .arg(&source)
+            .args(["--", "plan-package"])
+            .arg(&app)
+            .arg(output)
+            .arg(&registry)
+            .output()
+            .unwrap()
+    };
+    let planned = make_plan(&plan);
+    assert!(planned.status.success(), "{planned:?}");
+    let portable = dir.path().join("registry.dvm");
+    std::fs::write(
+        app.join("main.dm"),
+        r#"import { value } from "pkg/math"; function main(): i32 { return value(); }"#,
+    )
+    .unwrap();
+    let built = Command::new(doom)
+        .arg("run")
+        .arg(&source)
+        .args(["--fuel", "150000000", "--", "emit", "--package-plan"])
+        .arg(&plan)
+        .arg("-o")
+        .arg(&portable)
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{built:?}");
+    assert_eq!(
+        Command::new(doom)
+            .arg("run")
+            .arg(portable)
+            .status()
+            .unwrap()
+            .code(),
+        Some(42)
+    );
     let verify = || {
         Command::new(doom)
             .arg("run")
@@ -156,6 +195,10 @@ fn doom_verifies_the_bootstrap_registry_checksum() {
     std::fs::write(release.join("leaf/extra.dm"), "changed").unwrap();
     let result = verify();
     assert_eq!(result.status.code(), Some(3), "{result:?}");
+    let stale = app.join("stale.dpm");
+    let rejected = make_plan(&stale);
+    assert_eq!(rejected.status.code(), Some(3), "{rejected:?}");
+    assert!(!stale.exists());
 }
 
 #[test]
@@ -210,6 +253,59 @@ fn doom_locks_versioned_and_transitive_local_dependencies() {
     assert_eq!(
         std::fs::read_to_string(lock).unwrap(),
         std::fs::read_to_string(app.join("doom.lock")).unwrap()
+    );
+
+    let newest = versions.join("1.9.0");
+    std::fs::create_dir(&newest).unwrap();
+    std::fs::write(
+        newest.join("doom.toml"),
+        "[package]\nname = \"versions\"\nentry = \"main.dm\"\nversion = \"1.9.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        newest.join("main.dm"),
+        "export function answer(): i32 { return 99; }",
+    )
+    .unwrap();
+    std::fs::write(
+        versions.join("1.1.0/main.dm"),
+        "export function answer(): i32 { return 42; }",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("main.dm"),
+        r#"import { answer } from "pkg/versions"; function main(): i32 { return answer(); }"#,
+    )
+    .unwrap();
+    let plan = app.join("ported.dpm");
+    let planned = Command::new(doom)
+        .arg("run")
+        .arg(&source)
+        .args(["--", "plan-package"])
+        .arg(&app)
+        .arg(&plan)
+        .output()
+        .unwrap();
+    assert!(planned.status.success(), "{planned:?}");
+    let portable = app.join("locked.dvm");
+    let built = Command::new(doom)
+        .arg("run")
+        .arg(&source)
+        .args(["--", "emit", "--package-plan"])
+        .arg(&plan)
+        .arg("-o")
+        .arg(&portable)
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{built:?}");
+    assert_eq!(
+        Command::new(doom)
+            .arg("run")
+            .arg(portable)
+            .status()
+            .unwrap()
+            .code(),
+        Some(42)
     );
 
     std::fs::write(local.join("doom.toml"), "[package]\nname = \"local\"\nentry = \"main.dm\"\n[dependencies]\napp = { path = \"../app\" }\n").unwrap();

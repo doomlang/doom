@@ -1,3 +1,4 @@
+import { validPackagePlan, appendPackageEntry, packageAllows } from "../frontend/package_plan.dm";
 import { directoryEntry, listDirectory } from "std/files";
 import { basenameRange, extensionRange } from "std/path";
 import { byteAt, byteLength, newBuffer, pushByte, pushI32LE, setI32LE, truncateBytes } from "std/bytes";
@@ -7,9 +8,9 @@ import { appendSha256Hex } from "std/checksum";
 import { appendI32 } from "std/num";
 import { matchesRequirement } from "std/semver";
 import { readWord } from "../frontend/arena.dm";
-import { validateManifest } from "./metadata.dm";
+import { validateManifest, validateLock, initLockPins } from "./metadata.dm";
 import { discoverVersion } from "./discovery.dm";
-import { registryDigest } from "./registry.dm";
+import { registrySnapshot } from "./registry.dm";
 
 function slash(output: &mut ByteBuffer): void {
     if (byteLength(output) > 0 && byteAt(output, byteLength(output) - 1) != 47) { pushByte(output, 47); }
@@ -119,6 +120,50 @@ function regularSource(path: &ByteBuffer): bool {
     return false;
 }
 
+function lockedTarget(lock: &ByteBuffer, pins: &ByteBuffer, owner: i32,
+                      alias: &ByteBuffer): i32 {
+    const name = newBuffer();
+    let pos = 1028;
+    while (pos < byteLength(pins)) {
+        if (readWord(&pins, pos) == owner && readWord(&pins, pos + 8) == byteLength(alias)) {
+            const start = readWord(&pins, pos + 4);
+            truncateBytes(name, 0);
+            appendRange(&lock, start, start + byteLength(alias), &mut name);
+            if (bytesEqual(&name, &alias)) { return readWord(&pins, pos + 12); }
+        }
+        pos = pos + 16;
+    }
+    return -1;
+}
+
+function planString(plan: &mut ByteBuffer, field: i32, text: &ByteBuffer, start: i32, end: i32): bool {
+    const offset = byteLength(plan);
+    if (!appendRange(&text, start, end, &mut plan)) { return false; }
+    setI32LE(plan, field, offset);
+    setI32LE(plan, field + 4, end - start);
+    return true;
+}
+
+function planRelease(plan: &mut ByteBuffer, row: i32, root: &ByteBuffer,
+                     paths: &ByteBuffer, files: &ByteBuffer): bool {
+    const table = byteLength(plan);
+    if (!repeatByte(0, byteLength(files), &mut plan)) { return false; }
+    setI32LE(plan, row + 24, table);
+    setI32LE(plan, row + 28, byteLength(files) / 8);
+    const path = newBuffer();
+    let pos = 0;
+    while (pos < byteLength(files)) {
+        const begin = readWord(&files, pos);
+        truncateBytes(path, 0);
+        appendBytes(&root, &mut path);
+        slash(&mut path);
+        if (!appendRange(&paths, begin, begin + readWord(&files, pos + 4), &mut path) ||
+            !planString(&mut plan, table + pos, &path, 0, byteLength(path))) { return false; }
+        pos = pos + 8;
+    }
+    return true;
+}
+
 function childPath(root: &ByteBuffer, registry: &ByteBuffer, manifest: &ByteBuffer, location: i32,
                    locations: &ByteBuffer, req: &ByteBuffer, path: &mut ByteBuffer,
                    expected: &mut ByteBuffer): bool {
@@ -131,7 +176,7 @@ function childPath(root: &ByteBuffer, registry: &ByteBuffer, manifest: &ByteBuff
     slash(&mut path);
     if (!appendRange(&manifest, start, start + readWord(&locations, location + 8), &mut path)) { return false; }
     if (kind != 6) {
-        if (discoverVersion(&path, &req, &mut expected) != 0) { return false; }
+        if (byteLength(expected) == 0 && discoverVersion(&path, &req, &mut expected) != 0) { return false; }
         slash(&mut path);
         if (!appendBytes(&expected, &mut path)) { return false; }
     }
@@ -141,7 +186,7 @@ function childPath(root: &ByteBuffer, registry: &ByteBuffer, manifest: &ByteBuff
 // The compact rows store path, rendered record, and registry/visit state.
 function visit(input: &ByteBuffer, registry: &ByteBuffer, expected: &ByteBuffer, req: &ByteBuffer,
                registryName: &ByteBuffer, paths: &mut ByteBuffer, rows: &mut ByteBuffer,
-               records: &mut ByteBuffer, depth: i32): i32 {
+               records: &mut ByteBuffer, depth: i32, lock: &ByteBuffer, pins: &ByteBuffer, plan: &mut ByteBuffer): i32 {
     if (depth >= 48) { return -1; }
     const root = newBuffer();
     if (tryCanonicalPath(input, root) != 0) { return -1; }
@@ -204,6 +249,18 @@ function visit(input: &ByteBuffer, registry: &ByteBuffer, expected: &ByteBuffer,
     if (tryCanonicalPath(entry, canonicalEntry) != 0 || !startsWithBytes(&canonicalEntry, &prefix) ||
         !regularSource(&canonicalEntry)) { return -1; }
 
+    const planning = byteLength(lock) > 0;
+    const planRow = 12 + row / 24 * 32;
+    let aliasTable = 0;
+    if (planning) {
+        if (row / 24 >= readWord(&pins, 0) ||
+            !planString(&mut plan, planRow, &root, 0, byteLength(root)) ||
+            !planString(&mut plan, planRow + 8, &canonicalEntry, 0, byteLength(canonicalEntry))) { return -1; }
+        aliasTable = byteLength(plan);
+        if (!repeatByte(0, byteLength(aliases) / 8 * 12, &mut plan)) { return -1; }
+        setI32LE(plan, planRow + 16, aliasTable);
+        setI32LE(plan, planRow + 20, byteLength(aliases) / 8);
+    }
     const digest = newBuffer();
     if (!appendSha256Hex(&manifest, &mut digest)) { return -1; }
     const text = newBuffer();
@@ -212,7 +269,10 @@ function visit(input: &ByteBuffer, registry: &ByteBuffer, expected: &ByteBuffer,
     if (byteLength(version) > 0) { quoted(3, &version, 0, byteLength(version), &mut text); }
     if (isRegistry == 1) {
         truncateBytes(digest, 0);
-        if (!registryDigest(&root, &mut digest)) { return -1; }
+        const releasePaths = newBuffer();
+        const releaseFiles = newBuffer();
+        if (!registrySnapshot(&root, &mut releasePaths, &mut releaseFiles, &mut digest) ||
+            (planning && !planRelease(&mut plan, planRow, &root, &releasePaths, &releaseFiles))) { return -1; }
         quoted(4, &digest, 0, byteLength(digest), &mut text);
     }
     addLiteral(5, &mut text);
@@ -229,6 +289,20 @@ function visit(input: &ByteBuffer, registry: &ByteBuffer, expected: &ByteBuffer,
         appendRange(&manifest, begin, begin + readWord(&requirements, alias + 4), &mut rule);
         const target = newBuffer();
         const selected = newBuffer();
+        let pinned = -1;
+        if (planning) {
+            const name = newBuffer();
+            const start = readWord(&aliases, alias);
+            appendRange(&manifest, start, start + readWord(&aliases, alias + 4), &mut name);
+            pinned = lockedTarget(&lock, &pins, row / 24, &name);
+            if (pinned < 0) { return -1; }
+            if (kind != 6) {
+                const version = 4 + pinned * 8;
+                const start = readWord(&pins, version);
+                const length = readWord(&pins, version + 4);
+                if (length == 0 || !appendRange(&lock, start, start + length, &mut selected)) { return -1; }
+            }
+        }
         if (!childPath(&root, &registry, &manifest, loc, &locations, &rule, &mut target, &mut selected)) {
             return -1;
         }
@@ -237,9 +311,14 @@ function visit(input: &ByteBuffer, registry: &ByteBuffer, expected: &ByteBuffer,
             const start = readWord(&locations, loc + 4);
             appendRange(&manifest, start, start + readWord(&locations, loc + 8), &mut registryTarget);
         }
-        const id = visit(&target, &registry, &selected, &rule, &registryTarget, &mut paths, &mut rows, &mut records, depth + 1);
-        if (id < 0) { return -1; }
+        const id = visit(&target, &registry, &selected, &rule, &registryTarget, &mut paths, &mut rows, &mut records, depth + 1, &lock, &pins, &mut plan);
+        if (id < 0 || (planning && id != pinned)) { return -1; }
         const start = readWord(&aliases, alias);
+        if (planning) {
+            const field = aliasTable + cursor / 4 * 12;
+            if (!planString(&mut plan, field, &manifest, start, start + readWord(&aliases, alias + 4))) { return -1; }
+            setI32LE(plan, field + 8, id);
+        }
         appendRange(&manifest, start, start + readWord(&aliases, alias + 4), &mut text);
         addLiteral(6, &mut text);
         appendI32(id, &mut text);
@@ -253,14 +332,15 @@ function visit(input: &ByteBuffer, registry: &ByteBuffer, expected: &ByteBuffer,
     return row / 24;
 }
 
-export function generateLock(root: &ByteBuffer, registry: &ByteBuffer, output: &mut ByteBuffer): bool {
+function resolve(root: &ByteBuffer, registry: &ByteBuffer, output: &mut ByteBuffer,
+                 lock: &ByteBuffer, pins: &ByteBuffer, plan: &mut ByteBuffer): bool {
     const namespace = newBuffer();
     if (byteLength(registry) > 0 && tryCanonicalPath(registry, namespace) != 0) { return false; }
     const paths = newBuffer();
     const rows = newBuffer();
     const records = newBuffer();
     const empty = newBuffer();
-    if (visit(&root, &namespace, &empty, &empty, &empty, &mut paths, &mut rows, &mut records, 0) != 0 ||
+    if (visit(&root, &namespace, &empty, &empty, &empty, &mut paths, &mut rows, &mut records, 0, &lock, &pins, &mut plan) != 0 ||
         byteLength(records) > 1048576 - 12) { return false; }
     addLiteral(7, &mut output);
     let row = 0;
@@ -268,6 +348,58 @@ export function generateLock(root: &ByteBuffer, registry: &ByteBuffer, output: &
         const start = readWord(&rows, row + 8);
         if (!appendRange(&records, start, start + readWord(&rows, row + 12), &mut output)) { return false; }
         row = row + 24;
+    }
+    return true;
+}
+
+export function generateLock(root: &ByteBuffer, registry: &ByteBuffer, output: &mut ByteBuffer): bool {
+    const empty = newBuffer();
+    const unused = newBuffer();
+    return resolve(&root, &registry, &mut output, &empty, &empty, &mut unused);
+}
+
+export function generatePackagePlan(root: &ByteBuffer, registry: &ByteBuffer, plan: &mut ByteBuffer): bool {
+    const path = newBuffer();
+    if (!appendBytes(&root, &mut path) || byteLength(path) > 4096) { return false; }
+    slash(&mut path);
+    const rootLength = byteLength(path);
+    addLiteral(0, &mut path);
+    const manifest = newBuffer();
+    if (tryReadFile(path, 1048576, manifest) != 0) { return false; }
+    truncateBytes(path, rootLength);
+    const lockName = [100, 111, 111, 109, 46, 108, 111, 99, 107];
+    let i = 0;
+    while (i < lockName.length) { pushByte(path, lockName[i]); i = i + 1; }
+    const lock = newBuffer();
+    if (tryReadFile(path, 1048576, lock) != 0) { return false; }
+    const names = newBuffer();
+    const identity = newBuffer();
+    const requirements = newBuffer();
+    const locations = newBuffer();
+    const hashes = newBuffer();
+    const pins = newBuffer();
+    repeatByte(0, 24, &mut identity);
+    initLockPins(&mut pins);
+    if (!validateManifest(&manifest, &mut names, &mut identity, &mut requirements, &mut locations).valid ||
+        !appendSha256Hex(&manifest, &mut hashes) ||
+        !validateLock(&lock, &manifest, &names, &identity, &requirements, &hashes, &mut pins).valid) { return false; }
+    const count = readWord(&pins, 0);
+    pushByte(plan, 68);
+    pushByte(plan, 80);
+    pushByte(plan, 77);
+    pushByte(plan, 0);
+    pushI32LE(plan, 1);
+    pushI32LE(plan, count);
+    if (!repeatByte(0, count * 32, &mut plan)) { return false; }
+    const regenerated = newBuffer();
+    if (!resolve(&root, &registry, &mut regenerated, &lock, &pins, &mut plan) ||
+        !bytesEqual(&regenerated, &lock) || !validPackagePlan(&plan)) { return false; }
+    const entry = newBuffer();
+    let id = 0;
+    while (id < count) {
+        truncateBytes(entry, 0);
+        if (!appendPackageEntry(&plan, id, &mut entry) || !packageAllows(&plan, &entry, id)) { return false; }
+        id = id + 1;
     }
     return true;
 }

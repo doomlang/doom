@@ -252,8 +252,14 @@ function rootDependencies(lock: &ByteBuffer, locked: &ByteBuffer, manifest: &Byt
     return true;
 }
 
+// Package count, 128 version ranges, then scoped alias records.
+export function initLockPins(pins: &mut ByteBuffer): void {
+    let i = 0;
+    while (i < 257) { pushI32LE(pins, 0); i = i + 1; }
+}
+
 export function validateLock(bytes: &ByteBuffer, manifest: &ByteBuffer, declared: &ByteBuffer,
-                             identity: &ByteBuffer, requirements: &ByteBuffer, hashes: &ByteBuffer): Validation {
+                             identity: &ByteBuffer, requirements: &ByteBuffer, hashes: &ByteBuffer, pins: &mut ByteBuffer): Validation {
     if (!validUtf8Bytes(&bytes)) { return result(false, 0); }
     const aliases = newBuffer();
     const nodes = newBuffer();
@@ -272,6 +278,7 @@ export function validateLock(bytes: &ByteBuffer, manifest: &ByteBuffer, declared
             if (section != 2 || (byteLength(hashes) > 64 && byteLength(hashes) / 64 != byteLength(nodes) / 12)) {
                 return result(false, key.start);
             }
+            setI32LE(pins, 0, byteLength(nodes) / 12);
             return result(validGraph(&mut nodes, &edges) &&
                 rootDependencies(&bytes, &lockedRoot, &manifest, &declared, &requirements, &rootTargets, &versions), key.start);
         }
@@ -321,6 +328,11 @@ export function validateLock(bytes: &ByteBuffer, manifest: &ByteBuffer, declared
                     pushI32LE(lockedRoot, alias.end - alias.start);
                     pushI32LE(rootTargets, id);
                 }
+                const alias = bareKey(&bytes, key);
+                pushI32LE(pins, byteLength(nodes) / 12 - 1);
+                pushI32LE(pins, alias.start);
+                pushI32LE(pins, alias.end - alias.start);
+                pushI32LE(pins, id);
                 pushI32LE(edges, id);
                 setI32LE(nodes, byteLength(nodes) - 8, byteLength(edges));
             } else {
@@ -343,6 +355,8 @@ export function validateLock(bytes: &ByteBuffer, manifest: &ByteBuffer, declared
                         readWord(&identity, index + 4))) { return result(false, value.start); }
                 }
                 if (bit == 4) {
+                    setI32LE(pins, byteLength(versions) - 4, begin);
+                    setI32LE(pins, byteLength(versions), end - begin);
                     setI32LE(versions, byteLength(versions) - 8, begin);
                     setI32LE(versions, byteLength(versions) - 4, end - begin);
                 }

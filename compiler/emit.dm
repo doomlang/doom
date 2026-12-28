@@ -1,10 +1,10 @@
 import { appendBytes } from "std/buffer";
-import { generateLock } from "./package/lock_writer.dm";
+import { generateLock, generatePackagePlan } from "./package/lock_writer.dm";
 import { verifyRegistry } from "./package/registry.dm";
 import { discoverVersion } from "./package/discovery.dm";
 import { appendSha256Hex } from "std/checksum";
 import { compareVersions, matchesRequirement, validRequirement, validVersion } from "std/semver";
-import { validateManifest, validateLock, Validation } from "./package/metadata.dm";
+import { validateManifest, validateLock, initLockPins, Validation } from "./package/metadata.dm";
 import { appendI32 } from "std/num";
 import { argBytes, argCount, newBuffer, byteAt, byteLength, pushI32LE, pushByte } from "std/bytes";
 import { printBytes, println } from "std/io";
@@ -145,7 +145,9 @@ function validatePackage(count: i32): i32 {
         }
         index = index + 1;
     }
-    const locked = validateLock(&lock, &manifest, &declared, &identity, &requirements, &hashes);
+    const pins = newBuffer();
+    initLockPins(&mut pins);
+    const locked = validateLock(&lock, &manifest, &declared, &identity, &requirements, &hashes, &mut pins);
     if (!locked.valid) { return metadataError(&lockPath, locked); }
     return 0;
 }
@@ -209,7 +211,7 @@ function verifyRelease(): i32 {
     return 0;
 }
 
-function writeLock(count: i32): i32 {
+function writePackageMetadata(count: i32, plan: bool): i32 {
     const root = argBytes(1);
     const path = argBytes(2);
     const registry = newBuffer();
@@ -218,12 +220,15 @@ function writeLock(count: i32): i32 {
         appendBytes(&target, &mut registry);
     }
     const output = newBuffer();
-    if (!generateLock(&root, &registry, &mut output)) {
-        println("doomc: could not resolve and lock package graph");
+    let generated = false;
+    if (plan) { generated = generatePackagePlan(&root, &registry, &mut output); }
+    else { generated = generateLock(&root, &registry, &mut output); }
+    if (!generated) {
+        println("doomc: could not resolve package graph or verify locked package metadata");
         return 3;
     }
     if (tryWriteFile(path, output) != 0) {
-        println("doomc: could not create lockfile");
+        println("doomc: could not create package metadata output");
         return 3;
     }
     return 0;
@@ -238,6 +243,7 @@ function usage(): void {
     println("  doomc discover-version REQUIREMENT DIRECTORY");
     println("  doomc verify-registry DIRECTORY SHA256");
     println("  doomc lock-package DIRECTORY OUTPUT [REGISTRY]");
+    println("  doomc plan-package DIRECTORY OUTPUT [REGISTRY]");
     println("  doomc --help");
     println("  doomc --version");
 }
@@ -303,7 +309,11 @@ function main(): i32 {
     }
     if (named(0, 12, 61290208565145827, 225997797)) {
         if (count < 3 || count > 4) { return badArguments(); }
-        return writeLock(count);
+        return writePackageMetadata(count, false);
+    }
+    if (named(0, 12, 63528746325127395, 225997797)) {
+        if (count < 3 || count > 4) { return badArguments(); }
+        return writePackageMetadata(count, true);
     }
     if (checking) {
         if (count < 2) { return badArguments(); }
