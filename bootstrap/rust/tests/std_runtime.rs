@@ -522,3 +522,91 @@ fn json_strings_match_reference_and_preserve_output_on_failure() {
         }
     }
 }
+
+#[test]
+fn json_document_parser_emits_preorder_ranges_and_rejects_malformed_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let source = root.join("bootstrap/rust/tests/fixtures/json_document.dm");
+    let artifact = dir.path().join("json.dvm");
+    let doom = env!("CARGO_BIN_EXE_doom");
+    let built = Command::new(doom)
+        .arg("run")
+        .arg(root.join("compiler/emit.dm"))
+        .args(["--fuel", "250000000", "--", "emit"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&artifact)
+        .arg("--std-dir")
+        .arg(root.join("std"))
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{built:?}");
+
+    for program in [&source, &artifact] {
+        let run = |args: &[&str]| {
+            Command::new(doom)
+                .arg("run")
+                .arg(program)
+                .args(["--fuel", "40000000", "--"])
+                .args(args)
+                .output()
+                .unwrap()
+        };
+        let report = run(&[r#" {"k":[true,false,null,-0.5E+2,"é"],"k":{}} "#]);
+        assert!(report.status.success(), "{report:?}");
+        assert_eq!(
+            std::str::from_utf8(&report.stdout).unwrap(),
+            concat!(
+                "1 1 44 11\n",
+                "3 2 5 3\n",
+                "2 6 36 9\n",
+                "5 7 11 5\n",
+                "6 12 17 6\n",
+                "7 18 22 7\n",
+                "4 23 30 8\n",
+                "3 31 35 9\n",
+                "3 37 40 10\n",
+                "1 41 43 11\n",
+            ),
+        );
+        for valid in [
+            "[]",
+            "1e999999999999999",
+            "0",
+            "-1",
+            "42.0",
+            " \t\r\nnull\n",
+        ] {
+            let parsed = run(&[valid]);
+            assert!(parsed.status.success(), "{valid}: {parsed:?}");
+        }
+        for (invalid, offset) in [
+            ("", "0"),
+            ("[1,]", "3"),
+            ("{\"x\":}", "5"),
+            ("{\"x\":0,}", "7"),
+            ("{\"x\" 0}", "5"),
+            ("01", "1"),
+            ("-01", "2"),
+            ("2.", "2"),
+            ("2e-", "3"),
+            ("+2", "0"),
+            ("true false", "5"),
+            ("tru", "3"),
+            ("nullx", "4"),
+            (r#"{"a":"\uD800"}"#, "6"),
+        ] {
+            let rejected = run(&[invalid]);
+            assert_eq!(rejected.status.code(), Some(1), "{invalid}: {rejected:?}");
+            assert_eq!(rejected.stdout, offset.as_bytes(), "{invalid}");
+        }
+        let deep = format!("{}0{}", "[".repeat(65), "]".repeat(65));
+        let rejected = run(&[&deep]);
+        assert_eq!(rejected.status.code(), Some(3), "{rejected:?}");
+        assert_eq!(rejected.stdout, b"64");
+        let full = run(&["[1]", "full"]);
+        assert_eq!(full.status.code(), Some(2), "{full:?}");
+        assert_eq!(full.stdout, b"1");
+    }
+}

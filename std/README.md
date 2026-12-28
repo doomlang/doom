@@ -19,7 +19,7 @@ backends. Import either kind using its `std/...` name.
 | `std/binary` | Checked reads and appends of unsigned 16-bit and 32-bit words in either byte order | [DOOM source](binary.dm) |
 | `std/semver` | Validate, match, and order semantic versions | [DOOM source](semver.dm) |
 | `std/checksum` | Hash buffers, files, or ordered byte and file parts with SHA-256 | [DOOM source](checksum.dm) |
-| `std/json` | Encode and decode JSON string tokens using UTF-8 byte buffers | [DOOM source](json.dm) |
+| `std/json` | Parse JSON documents and encode or decode UTF-8 string tokens | [DOOM source](json.dm) |
 | `std/toml` | Scan and decode basic and literal TOML strings | [DOOM source](toml.dm) |
 | `std/bytes` | Program arguments and owned, growable byte buffers | Compiler intrinsics with [native buffer support](../runtime/bytes.c) |
 | `std/fs` | `openRead`, `openWrite`, `readByte`, `writeByte`, `canonicalPath`, `tryReadFile`, `tryWriteFile`, `tryCanonicalPath` | Compiler intrinsics for owned file handles and paths |
@@ -72,8 +72,20 @@ supported bytecode versions.
   of one quoted token within the supplied range. Status 0 returns the
   byte offset after the closing quote. Status 1 locates malformed input,
   including unpaired surrogate escapes. Status 2 indicates insufficient
-  space. Both operations preserve the destination on failure. The codec
-  operates on string tokens. Object, array, and number parsing remain open.
+  space. Both operations preserve the destination on failure.
+- Use `parseJson(input, start, end, tree)` to parse a complete JSON document.
+  Query the preorder tree with `jsonNodeAt(tree, index)`. Record kinds 1
+  through 7 represent object, array, string, number, true, false, and null.
+  An out-of-range index returns kind 0. Each record has a half-open source
+  span and a `next` index past its subtree. Object children alternate key
+  strings and values, preserving duplicate keys and input order. Number
+  spans retain the exact decimal spelling. String spans include the quotes
+  and can be passed to `readJsonString` for decoding.
+- Start a JSON tree with an empty buffer. Further parses append at the next
+  record index. A successful parse returns status 0 and the end offset.
+  Errors return the byte offset and status 1 for invalid input, 2 for a full
+  tree, or 3 for more than 64 nested containers. The tree is preserved on
+  failure. Each node uses 16 bytes, including object keys.
 - Start an integer vector with an empty `ByteBuffer`. Initialize and mutate
   it through `std/i32vec`, which stores signed `i32` values in little-endian
   order and checks indices and element alignment.
