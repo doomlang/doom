@@ -39,5 +39,6 @@ the VM instruction budget remains a trap.
 
 The existing owned `File` operations retain their trapping interfaces.
 The bounded API does not expose a handle whose validity would depend on
-a status code. Streaming recoverable handles and language-level result
-types are separate design work.
+a status code. [Recoverable file streams](0026-recoverable-file-streams.md)
+provide a separate scoped streaming API. Language-level result types
+remain open.

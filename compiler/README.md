@@ -65,8 +65,9 @@ before lowering, so forward and recursive calls work. It checks `i32`,
 `i64`, `bool`, `void`, scalar-field nominal structs, and the scoped buffer
 borrows used by the bootstrap. It lowers blocks, guards, short-circuit
 operators, loops with `break` and `continue`, and returns. It emits buffer
-and file operations used by its own source, plus `std/simd` operations for
-copyable `i32x4` values. It supports inferred local const `i32` arrays and
+and file operations used by its own source, including DVM and DLI 23
+recoverable streams. It also emits `std/simd` operations for copyable
+`i32x4` values. It supports inferred local const `i32` arrays and
 read-only local slice views with checked indexing. Explicit single-parameter
 generic calls specialize copyable scalars and nominal structs. The compiler
 caches instances across calls, including recursion and imported templates.

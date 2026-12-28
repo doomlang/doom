@@ -14,12 +14,12 @@ Milestone scope follows the
 | M1 Bootstrap frontend | 5/5 (100%) | Spans and diagnostics, lexer, parser, name resolution, static typing of MVP fixtures | |
 | M2 Bytecode and VM | 4/4 (100%) | Typed register IR, versioned bytecode, verification, recursive VM programs | |
 | M3 Native and C ABI | 4/4 (100%) | Cranelift objects, host executables, bidirectional scalar C ABI, VM/native parity tests | |
-| M4 Systems and core library | 4/6 (67%) | Scalar structs, read-only local slices, scoped ownership, byte file I/O | General allocator APIs, broader core library |
+| M4 Systems and core library | 4/6 (67%) | Scalar structs, read-only local slices, scoped ownership, bounded and streaming file I/O | General allocator APIs, broader core library |
 | M5 Initial self-hosting | 4/4 (100%) | Compile own sources, stage 1 builds stage 2, stage 2 reproduces stage 3, fixture parity | Further feature parity and native emission are ongoing compiler-port work |
 | M6 Optimized native | 8/8 (100%) | LLVM release backend, optimized LLVM SSA inspection, ThinLTO on macOS, backend semantic parity tests, reproducible bootstrap benchmark, block-local SSA passes, explicit generic functions, portable four-lane integer SIMD | Further SSA, generics, and SIMD work is listed below |
 | M7 Parallel and incremental | 5/5 (100%) | File-level dependency resolution, persistent bytecode and per-source token caches, invalidation tested against clean builds, deterministic multicore function lowering, measured SIMD lexer comment scanning | |
 | M8 GPU compiler research | 4/4 (100%) | Optional WGSL trivia classification, CPU parity on Apple GPU, crossover measurements on one host, opt-in adaptive scheduling with CPU recovery | |
-| M9 Ecosystem | 4/5 (80%) | Package workflow, stdio language server diagnostics and formatting, conservative indentation formatter, source libraries for byte buffers, ASCII text, numeric conversion, POSIX paths, recoverable file I/O, integer vectors, hex, UTF-8, CSV, JSON strings, and binary word codecs | Debugger |
+| M9 Ecosystem | 4/5 (80%) | Package workflow, stdio language server diagnostics and formatting, conservative indentation formatter, source libraries for byte buffers, ASCII text, numeric conversion, POSIX paths, recoverable file I/O, integer vectors, hex, UTF-8, CSV, JSON parsing, and binary word codecs | Debugger |
 | M10 Advanced language | 0/5 (0%) | | Async, reflection, native GPU kernels, wider targets, freestanding builds |
 
 The [DOOM-written compiler](compiler/README.md) exposes a CLI and produces
@@ -42,7 +42,7 @@ backend comparison on one workload.
   operations as needed.
 - Extend the DOOM compiler's lowering coverage and refine semantic
   diagnostics to highlight individual expressions and declarations.
-- Specify general allocation, strings, collections, and recoverable
-  streaming file handles for further standard library work.
+- Specify general allocation, strings, and collections for further
+  standard library work.
 - Move more of the native driver and registry installation workflow behind DOOM-owned interfaces.
 - Expand native execution checks and benchmarks across supported hosts.

@@ -129,8 +129,12 @@ See the [roadmap](ROADMAP.md) for milestone checkpoints and progress.
   registry releases in DOOM before host installation. `std/files` provides
   recoverable directory creation for the staging path.
 
-- `std/json` provides checked UTF-8 JSON string encoding and decoding.
-  `doomc pkg graph` prints the verified compiler package plan as JSON.
+- `std/json` parses complete documents into source-range trees and provides
+  checked UTF-8 JSON string encoding and decoding. `doomc pkg graph` prints
+  the verified compiler package plan as JSON.
+- Both compilers support recoverable streaming handles in DVM and DLI 23.
+  A parity test copies 1.2 MB through the VM and both native backends.
+  The DOOM compiler reads its own source through these chunk operations.
 
 ## Limits
 
@@ -146,19 +150,20 @@ errors report the failed phase. The DOOM compiler limits project source bytes an
 to 1 MiB each and diagnoses either limit before a buffer overflow. The
 current maximum size of a `ByteBuffer` is 1 MiB. The runtime
 still traps on I/O errors in the legacy owned-handle API. Recoverable
-streaming handles, general allocation, richer strings and collections,
-networking, and threading remain open. Native object-only output using
-the bootstrap runtime still needs an external linkage contract. Cross-block
-SSA optimization, generic inference, and interface constraints remain open.
+streams report open and chunk errors. Scope cleanup closes their handles
+and does not report close errors. General allocation, richer strings and
+collections, networking, and threading remain open. Native object-only
+output using the bootstrap runtime still needs an external linkage contract.
+Cross-block SSA optimization, generic inference, and interface constraints
+remain open.
 
 ## Validation
 
-- Debug and release each passed 104 tests. The VM-only configuration passed
-  90, including its own reproducible compiler bootstrap.
-- The macOS ARM64 `doomc` smoke test used a DOOM-emitted compiler build. It
-  compiled Fibonacci to a program that returned 55 and emitted a valid
-  package graph. Native syntax utilities reported the arena limit and
-  exited 3 without creating an artifact.
+- Debug and release each passed 107 tests. The VM-only configuration passed
+  93, including its own reproducible compiler bootstrap.
+- The rebuilt macOS ARM64 `doomc` reproduced its own bytecode and
+  compiled the JSON and stream-copy fixtures. The native syntax tool read
+  a source file exactly 1 MiB long and reported the correct end offset.
 - The reproducibility test compares complete stage 2, stage 3, and native
   stage 4 outputs when native support is present. It runs the Rust
   bootstrap and both DOOM-written generations on the same fixtures,

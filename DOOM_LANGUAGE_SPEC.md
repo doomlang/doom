@@ -185,9 +185,11 @@ unsafe function writeRegister(address: usize, value: u32): void {
 Define pointer provenance, alignment, initialization, aliasing, atomics, volatile access and data races before optimizing unsafe code. Native threads, synchronization, atomics and explicit shared ownership; data-race freedom in safe code is a goal. Async/await and selectable executors later; no mandatory event loop. Freestanding mode must permit custom entry points, no allocator, no OS, no mandatory runtime, explicit panic handler and target-specific hardware intrinsics.
 
 The bootstrap provides owned file handles through `std/fs`. They move between
-inferred const bindings in the same block and close on scope exit. This is
-the first resource-ownership subset. The general reference and destruction
-model remains open.
+inferred const bindings in the same block and close on scope exit.
+Recoverable file streams use the same ownership rules and expose bounded
+chunk reads and writes with explicit status codes. See the [streaming
+ADR](docs/adr/0026-recoverable-file-streams.md). The general reference and
+destruction model remains open.
 
 ## 7. C interoperability and targets
 

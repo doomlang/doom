@@ -33,6 +33,7 @@ handle only for the duration of a call. Lowering emits cleanup in reverse
 binding order on block fallthrough and early return. The verifier checks
 live file owners at joins and backward edges, and rejects returns that
 leave owned files open. VM traps drop call frames and close their files.
-Native traps terminate the process through the host mechanism. General
-destructors, branching ownership transfers, and recoverable I/O errors
+Native traps terminate the process through the host mechanism.
+[Recoverable file streams](0026-recoverable-file-streams.md) reuse these
+ownership rules. General destructors and branching ownership transfers
 remain pending.
