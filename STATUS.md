@@ -127,6 +127,9 @@ See the [roadmap](ROADMAP.md) for milestone checkpoints and progress.
   registry releases in DOOM before host installation. `std/files` provides
   recoverable directory creation for the staging path.
 
+- `std/json` provides checked UTF-8 JSON string encoding and decoding.
+  `doomc pkg graph` prints the verified compiler package plan as JSON.
+
 ## Limits
 
 The DOOM-written frontend emits portable bytecode and scalar C link IR.

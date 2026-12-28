@@ -58,7 +58,7 @@ fn doom_verifies_the_bootstrap_registry_checksum() {
     let dir = tempfile::tempdir().unwrap();
     let registry = dir.path().join("registry");
     let release = registry.join("math/1.0.0");
-    let app = dir.path().join("app");
+    let app = dir.path().join("app-\"é");
     std::fs::create_dir_all(release.join("leaf")).unwrap();
     std::fs::create_dir(&app).unwrap();
     std::fs::write(app.join("doom.toml"), "[package]\nname = \"app\"\nentry = \"main.dm\"\n[dependencies]\nmath = { registry = \"math\", version = \"^1\" }\n").unwrap();
@@ -141,6 +141,52 @@ fn doom_verifies_the_bootstrap_registry_checksum() {
             assert!(result.status.success(), "{result:?}");
         }
     }
+    let graph = || {
+        Command::new(doom)
+            .arg("run")
+            .arg(&source)
+            .args(["--", "pkg", "graph"])
+            .arg(&app)
+            .arg("--registry")
+            .arg(&registry)
+            .output()
+            .unwrap()
+    };
+    let report = graph();
+    assert!(report.status.success(), "{report:?}");
+    assert_eq!(report.stdout, graph().stdout);
+    let canonical = std::fs::canonicalize(&release).unwrap();
+    let files = [
+        "doom.toml",
+        "large-a.dm",
+        "large-b.dm",
+        "leaf/extra.dm",
+        "leaf-extra.dm",
+        "leaf.dm",
+        "main.dm",
+    ]
+    .map(|file| canonical.join(file));
+    let app_root = std::fs::canonicalize(&app).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&report.stdout).unwrap(),
+        serde_json::json!({
+            "packages": [
+                {
+                    "root": app_root,
+                    "entry": app_root.join("main.dm"),
+                    "imports": {"math": 1},
+                    "registryFiles": [],
+                },
+                {
+                    "root": canonical,
+                    "entry": canonical.join("main.dm"),
+                    "imports": {},
+                    "registryFiles": files,
+                }
+            ]
+        })
+    );
+
     let plan = app.join("registry.dpm");
     let make_plan = |output: &Path| {
         Command::new(doom)
@@ -195,6 +241,9 @@ fn doom_verifies_the_bootstrap_registry_checksum() {
     std::fs::write(release.join("leaf/extra.dm"), "changed").unwrap();
     let result = verify();
     assert_eq!(result.status.code(), Some(3), "{result:?}");
+    let rejected_graph = graph();
+    assert_eq!(rejected_graph.status.code(), Some(3), "{rejected_graph:?}");
+    assert!(serde_json::from_slice::<serde_json::Value>(&rejected_graph.stdout).is_err());
     let stale = app.join("stale.dpm");
     let rejected = make_plan(&stale);
     assert_eq!(rejected.status.code(), Some(3), "{rejected:?}");

@@ -1,3 +1,4 @@
+import { renderPackageGraph } from "./package/graph.dm";
 import { stageRelease } from "./package/publication.dm";
 import { writeFileAtomic } from "std/files";
 import { appendBytes } from "std/buffer";
@@ -293,6 +294,7 @@ function packageUsage(): void {
     println("  doomc pkg lock [DIRECTORY] [-o LOCKFILE] [--replace] [--registry DIR]");
     println("  doomc pkg plan [DIRECTORY] -o FILE.dpm [--registry DIR]");
     println("  doomc pkg verify [DIRECTORY] [--registry DIR]");
+    println("  doomc pkg graph [DIRECTORY] [--registry DIR]");
     println("  doomc pkg check [DIRECTORY] [--registry DIR] [--std-dir DIR]");
     println("  doomc pkg emit [DIRECTORY] -o OUTPUT [--kind bytecode|link-ir] [--registry DIR] [--std-dir DIR]");
 }
@@ -340,6 +342,7 @@ function packageCommand(count: i32): i32 {
     if (named(1, 6, 4081801917305, 0)) { action = 3; } // verify
     if (named(1, 5, 26794881515, 0)) { action = 4; } // check
     if (named(1, 4, 213611764, 0)) { action = 5; } // emit
+    if (named(1, 5, 27889530984, 0)) { action = 6; } // graph
     if (action == 0) { packageUsage(); return 1; }
     if (count == 3 && helpFlag(2)) { packageUsage(); return 0; }
     const options = packageOptions(count, action);
@@ -370,6 +373,15 @@ function packageCommand(count: i32): i32 {
         return 3;
     }
     if (action == 3) { return 0; }
+    if (action == 6) {
+        const json = newBuffer();
+        if (!renderPackageGraph(&artifact, &mut json)) {
+            println("doomc: could not encode package graph as JSON");
+            return 3;
+        }
+        printBytes(json);
+        return 0;
+    }
     if (action == 4 || action == 5) {
         const entry = newBuffer();
         if (!appendPackageEntry(&artifact, 0, &mut entry)) { return 3; }
@@ -402,7 +414,7 @@ function usage(): void {
     println("  doomc select-version REQUIREMENT CANDIDATE...");
     println("  doomc discover-version REQUIREMENT DIRECTORY");
     println("  doomc verify-registry DIRECTORY SHA256");
-    println("  doomc pkg [lock|plan|verify|check|emit]");
+    println("  doomc pkg [lock|plan|verify|graph|check|emit]");
     println("  doomc lock-package DIRECTORY OUTPUT [REGISTRY]");
     println("  doomc plan-package DIRECTORY OUTPUT [REGISTRY]");
     println("  doomc --help");

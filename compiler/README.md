@@ -110,6 +110,7 @@ for accepted TOML syntax and diagnostic behavior.
 ```sh
 "$boot_dir/doomc" pkg lock path/to/app
 "$boot_dir/doomc" pkg verify path/to/app
+"$boot_dir/doomc" pkg graph path/to/app
 "$boot_dir/doomc" pkg check path/to/app --std-dir std
 "$boot_dir/doomc" pkg emit path/to/app -o "$boot_dir/app.dvm" --std-dir std
 ```
@@ -120,6 +121,14 @@ in memory. Use `pkg plan -o FILE.dpm` when you need the file, and
 `pkg lock --replace` when you intend to update an existing lock.
 The earlier `lock-package`, `plan-package`, and `validate-package`
 commands remain available.
+
+`pkg graph` verifies the lock and prints a JSON object with a `packages`
+array. Package zero is the root. Each record contains canonical absolute
+`root` and `entry` paths, an `imports` map from local alias to target array
+index, and `registryFiles`, the verified file inventory for registry packages.
+Local packages have an empty inventory. The report takes its ordering from
+the compiler plan. It requires UTF-8 paths and must fit in a 1 MiB buffer.
+Scripts should check the command's exit status before parsing stdout.
 
 ## Build and publish packages with the DOOM frontend
 
