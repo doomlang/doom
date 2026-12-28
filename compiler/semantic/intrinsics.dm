@@ -26,6 +26,7 @@ export function standardModule(source: &ByteBuffer, start: i32, end: i32): i32 {
     if (length == 8 && pack(&source, start + 4, end) == 245102316) { return 18; } // toml
     if (length == 8 && pack(&source, start + 4, end) == 224196590) { return 19; } // json
     if (length == 10 && pack(&source, start + 4, end) == 3393535433524) { return 20; } // base64
+    if (length == 7 && pack(&source, start + 4, end) == 1931625) { return 21; } // uri
     return 0;
 }
 

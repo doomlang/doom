@@ -764,3 +764,61 @@ fn base64_codecs_handle_vectors_binary_and_rollback() {
         }
     }
 }
+
+#[test]
+fn uri_components_escape_bytes_and_preserve_the_output_on_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let source = root.join("bootstrap/rust/tests/fixtures/uri_component.dm");
+    let artifact = dir.path().join("uri.dvm");
+    let doom = env!("CARGO_BIN_EXE_doom");
+    let emitted = Command::new(doom)
+        .arg("run")
+        .arg(root.join("compiler/emit.dm"))
+        .args(["--fuel", "250000000", "--", "emit"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&artifact)
+        .arg("--std-dir")
+        .arg(root.join("std"))
+        .output()
+        .unwrap();
+    assert!(emitted.status.success(), "{emitted:?}");
+    let test = |command: &dyn Fn() -> Command| {
+        let run = |operation, input| command().args([operation, input]).output().unwrap();
+        for (text, escaped) in [
+            ("", ""),
+            ("AZaz09-._~", "AZaz09-._~"),
+            ("a/b? café+#%", "a%2Fb%3F%20caf%C3%A9%2B%23%25"),
+        ] {
+            let encoded = run("encode", text);
+            assert!(encoded.status.success(), "{encoded:?}");
+            assert_eq!(encoded.stdout, escaped.as_bytes());
+            let decoded = run("decode", escaped);
+            assert!(decoded.status.success(), "{decoded:?}");
+            assert_eq!(decoded.stdout, format!("!{text}").as_bytes());
+        }
+        let decoded = run("decode", "%2f+%252f%00%ff");
+        assert!(decoded.status.success(), "{decoded:?}");
+        assert_eq!(decoded.stdout, b"!/+%2f\0\xff");
+        for bad in ["%", "abc%a", "a%0gb", "%41%zz"] {
+            let rejected = run("decode", bad);
+            assert_eq!(rejected.status.code(), Some(2), "{bad}: {rejected:?}");
+            assert_eq!(rejected.stdout, b"!");
+        }
+        for (mode, input) in [("binary", ""), ("full", "ab")] {
+            let result = run(mode, input);
+            assert!(result.status.success(), "{result:?}");
+        }
+    };
+    for program in [&source, &artifact] {
+        test(&|| {
+            let mut command = Command::new(doom);
+            command
+                .arg("run")
+                .arg(program)
+                .args(["--fuel", "40000000", "--"]);
+            command
+        });
+    }
+}

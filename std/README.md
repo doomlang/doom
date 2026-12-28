@@ -15,6 +15,7 @@ backends. Import either kind using its `std/...` name.
 | `std/i32vec` | Push, pop, index, update, and swap signed integers in a growable buffer | [DOOM source](i32vec.dm) |
 | `std/hex` | Encode and decode binary buffers as ASCII hex | [DOOM source](hex.dm) |
 | `std/base64` | Encode and decode canonical padded base64 | [DOOM source](base64.dm) |
+| `std/uri` | Encode and decode percent escapes for URI components | [DOOM source](uri.dm) |
 | `std/utf8` | Validate UTF-8 and decode or append Unicode scalar values | [DOOM source](utf8.dm) |
 | `std/csv` | Read and append comma-separated fields, including multiline quoted values | [DOOM source](csv.dm) |
 | `std/binary` | Checked reads and appends of unsigned 16-bit and 32-bit words in either byte order | [DOOM source](binary.dm) |
@@ -73,6 +74,10 @@ supported bytecode versions.
   requires canonical padding and pad bits and rejects whitespace. Both
   operations preserve the destination and return false for malformed input
   or insufficient buffer space.
+- `std/uri` works on bytes. Encoding escapes everything outside the URI
+  unreserved set. Decoding consumes percent escapes once and preserves
+  literal plus signs. Malformed escapes or insufficient buffer space
+  leave the destination unchanged.
 - Use `nextScalar` to walk UTF-8 by byte offset. Stop at the buffer length.
   A malformed sequence returns `valid: false` and leaves the offset unchanged.
   `appendScalar` accepts Unicode scalar values and preserves the buffer on failure.
