@@ -105,6 +105,22 @@ remaining manifests after the lockfile in lockfile order.
 See the [metadata validation ADR](../docs/adr/0021-doom-package-validation.md)
 for accepted TOML syntax and diagnostic behavior.
 
+## Use the DOOM package CLI
+
+```sh
+"$boot_dir/doomc" pkg lock path/to/app
+"$boot_dir/doomc" pkg verify path/to/app
+"$boot_dir/doomc" pkg check path/to/app --std-dir std
+"$boot_dir/doomc" pkg emit path/to/app -o "$boot_dir/app.dvm" --std-dir std
+```
+
+Omit the directory to use the current one. Pass `--registry DIR` for
+filesystem registry dependencies. `pkg emit` and `pkg check` use a plan
+in memory. Use `pkg plan -o FILE.dpm` when you need the file, and
+`pkg lock --replace` when you intend to update an existing lock.
+The earlier `lock-package`, `plan-package`, and `validate-package`
+commands remain available.
+
 ## Generate locks and verify registry releases
 
 ```sh

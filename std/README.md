@@ -11,7 +11,7 @@ backends. Import either kind using its `std/...` name.
 | `std/text` | ASCII case conversion, trimming, and delimiter-separated field ranges | [DOOM source](text.dm) |
 | `std/num` | Checked signed decimal parsing and formatting for `i32` and `i64` | [DOOM source](num.dm) |
 | `std/path` | POSIX basename and extension ranges, validated component appends | [DOOM source](path.dm) |
-| `std/files` | Bounded reads, exclusive writes, and checked directory listing | [DOOM source](files.dm) |
+| `std/files` | Bounded reads, exclusive and atomic writes, and checked directory listing | [DOOM source](files.dm) |
 | `std/i32vec` | Push, pop, index, update, and swap signed integers in a growable buffer | [DOOM source](i32vec.dm) |
 | `std/hex` | Encode and decode binary buffers as ASCII hex | [DOOM source](hex.dm) |
 | `std/utf8` | Validate UTF-8 and decode or append Unicode scalar values | [DOOM source](utf8.dm) |
@@ -19,6 +19,7 @@ backends. Import either kind using its `std/...` name.
 | `std/binary` | Checked reads and appends of unsigned 16-bit and 32-bit words in either byte order | [DOOM source](binary.dm) |
 | `std/semver` | Validate, match, and order semantic versions | [DOOM source](semver.dm) |
 | `std/checksum` | Hash buffers, files, or ordered byte and file parts with SHA-256 | [DOOM source](checksum.dm) |
+| `std/toml` | Scan and decode basic and literal TOML strings | [DOOM source](toml.dm) |
 | `std/bytes` | Program arguments and owned, growable byte buffers | Compiler intrinsics with [native buffer support](../runtime/bytes.c) |
 | `std/fs` | `openRead`, `openWrite`, `readByte`, `writeByte`, `canonicalPath`, `tryReadFile`, `tryWriteFile`, `tryCanonicalPath` | Compiler intrinsics for owned file handles and paths |
 | `std/io` | `println`, `printBytes` | Standard output intrinsics |

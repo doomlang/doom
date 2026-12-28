@@ -116,6 +116,12 @@ See the [roadmap](ROADMAP.md) for milestone checkpoints and progress.
   selections, and verifies manifest and release checksums before export.
   `std/checksum` hashes files and ordered byte and file parts.
 
+- DOOM package manifests accept dotted keys, dependency subtables, escaped
+  keys and values, and multiline strings. `std/toml` provides the string
+  decoder. The grouped `doomc pkg` CLI supports locking, plan generation,
+  verification, checking, and emission. Explicit re-locking uses
+  `std/files.writeFileAtomic`.
+
 ## Limits
 
 The DOOM-written frontend emits portable bytecode and scalar C link IR.
@@ -136,8 +142,8 @@ SSA optimization, generic inference, and interface constraints remain open.
 
 ## Validation
 
-- Debug and release each passed 98 tests. The VM-only configuration passed
-  85, including its own reproducible compiler bootstrap.
+- Debug and release each passed 101 tests. The VM-only configuration passed
+  88, including its own reproducible compiler bootstrap.
 - The reproducibility test compares complete stage 2, stage 3, and native
   stage 4 outputs when native support is present. It runs the Rust
   bootstrap and both DOOM-written generations on the same fixtures,

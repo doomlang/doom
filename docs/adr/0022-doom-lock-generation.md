@@ -10,7 +10,8 @@ directory records.
 
 `doomc lock-package DIRECTORY OUTPUT [REGISTRY]` reads the root manifest
 and resolves its path, version-directory, and filesystem-registry
-dependencies in DOOM. An explicitly supplied registry path enables
+dependencies in DOOM. The grouped `doomc pkg lock` command also supports
+atomic replacement through `--replace`. An explicitly supplied registry path enables
 registry dependencies. The resolver canonicalizes package roots, sorts
 aliases, validates selected manifest versions, detects cycles, and
 deduplicates packages. It emits version 1 lockfiles with the same field
