@@ -124,13 +124,14 @@ function validatePackage(count: i32): i32 {
     const identity = newBuffer();
     const requirements = newBuffer();
     const locations = newBuffer();
+    const values = newBuffer();
     pushI32LE(identity, 0);
     pushI32LE(identity, 0);
     pushI32LE(identity, 0);
     pushI32LE(identity, 0);
     pushI32LE(identity, 0);
     pushI32LE(identity, 0);
-    const checked = validateManifest(&manifest, &mut declared, &mut identity, &mut requirements, &mut locations);
+    const checked = validateManifest(&manifest, &mut declared, &mut identity, &mut requirements, &mut locations, &mut values);
     if (!checked.valid) { return metadataError(&manifestPath, checked); }
     const hashes = newBuffer();
     if (!appendSha256Hex(&manifest, &mut hashes)) { return 3; }
@@ -147,7 +148,7 @@ function validatePackage(count: i32): i32 {
     }
     const pins = newBuffer();
     initLockPins(&mut pins);
-    const locked = validateLock(&lock, &manifest, &declared, &identity, &requirements, &hashes, &mut pins);
+    const locked = validateLock(&lock, &values, &declared, &identity, &requirements, &hashes, &mut pins);
     if (!locked.valid) { return metadataError(&lockPath, locked); }
     return 0;
 }

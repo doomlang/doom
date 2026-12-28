@@ -126,3 +126,116 @@ fn doom_validates_generated_package_metadata_and_rejects_bad_graphs() {
         assert!(String::from_utf8_lossy(&failure.stdout).contains("doom.lock:"));
     }
 }
+
+#[test]
+fn doom_package_parser_accepts_dotted_keys_subtables_and_escape_sequences() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    let lib = dir.path().join("lib");
+    fs::create_dir(&app).unwrap();
+    fs::create_dir(&lib).unwrap();
+    fs::write(
+        lib.join("doom.toml"),
+        "[package]\nname = 'lib'\nentry = 'main.dm'\nversion = '1.2.0'\n",
+    )
+    .unwrap();
+    fs::write(
+        lib.join("main.dm"),
+        "export function answer(): i32 { return 42; }",
+    )
+    .unwrap();
+    fs::write(
+        app.join("main.dm"),
+        r#"import { answer } from "pkg/lib"; function main(): i32 { return answer(); }"#,
+    )
+    .unwrap();
+    let doom = env!("CARGO_BIN_EXE_doom");
+    let compiler = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../compiler/emit.dm");
+    let command = |action: &str| {
+        let mut run = Command::new(doom);
+        run.arg("run").arg(&compiler).args(["--", action]);
+        run
+    };
+    let manifest = app.join("doom.toml");
+    let cases = [
+        r#"
+[package]
+name = "a\u0070p"
+"e\u006etry" = "main\u002edm"
+[dependencies."l\u0069b"]
+path = "../l\u0069b"
+version = "^1"
+"#,
+        r#"
+package.name = 'app'
+package.entry = 'main.dm'
+dependencies.lib.path = '../lib'
+dependencies.lib.version = '^1'
+"#,
+        r#"
+[package]
+name = 'app'
+entry = 'main.dm'
+[dependencies]
+lib.path = '../lib'
+lib.version = '^1'
+"#,
+    ];
+    for (index, text) in cases.into_iter().enumerate() {
+        fs::write(&manifest, text).unwrap();
+        let generated = Command::new(doom)
+            .args(["pkg", "lock"])
+            .arg(&app)
+            .output()
+            .unwrap();
+        assert!(generated.status.success(), "case {index}: {generated:?}");
+        let lock = app.join(format!("ported-{index}.lock"));
+        let emitted = command("lock-package")
+            .arg(&app)
+            .arg(&lock)
+            .output()
+            .unwrap();
+        assert!(emitted.status.success(), "case {index}: {emitted:?}");
+        assert_eq!(
+            fs::read(&lock).unwrap(),
+            fs::read(app.join("doom.lock")).unwrap()
+        );
+        let plan = app.join(format!("plan-{index}.dpm"));
+        let planned = command("plan-package")
+            .arg(&app)
+            .arg(&plan)
+            .output()
+            .unwrap();
+        assert!(planned.status.success(), "case {index}: {planned:?}");
+        let checked = command("check")
+            .arg("--package-plan")
+            .arg(&plan)
+            .output()
+            .unwrap();
+        assert!(checked.status.success(), "case {index}: {checked:?}");
+    }
+
+    for (index, extra) in [
+        "[dependencies]\nlib.path = '../lib'\nlib.path = '../lib'\n",
+        "[dependencies]\nlib = { path = '../lib' }\n[dependencies.lib]\nversion = '^1'\n",
+        "[dependencies.lib]\nregistry = 'lib'\n",
+        "[dependencies.lib]\npath = \"../l\\qib\"\n",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        fs::write(
+            &manifest,
+            format!("[package]\nname = 'app'\nentry = 'main.dm'\n{extra}"),
+        )
+        .unwrap();
+        let lock = app.join(format!("invalid-{index}.lock"));
+        let rejected = command("lock-package")
+            .arg(&app)
+            .arg(&lock)
+            .output()
+            .unwrap();
+        assert_eq!(rejected.status.code(), Some(3), "{rejected:?}");
+        assert!(!lock.exists());
+    }
+}

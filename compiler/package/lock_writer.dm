@@ -201,14 +201,15 @@ function visit(input: &ByteBuffer, registry: &ByteBuffer, expected: &ByteBuffer,
     const identity = newBuffer();
     const requirements = newBuffer();
     const locations = newBuffer();
+    const values = newBuffer();
     repeatByte(0, 24, &mut identity);
-    if (!validateManifest(&manifest, &mut aliases, &mut identity, &mut requirements, &mut locations).valid) { return -1; }
+    if (!validateManifest(&manifest, &mut aliases, &mut identity, &mut requirements, &mut locations, &mut values).valid) { return -1; }
     const name = newBuffer();
     const nameStart = readWord(&identity, 0);
-    appendRange(&manifest, nameStart, nameStart + readWord(&identity, 4), &mut name);
+    appendRange(&values, nameStart, nameStart + readWord(&identity, 4), &mut name);
     const version = newBuffer();
     const verStart = readWord(&identity, 8);
-    appendRange(&manifest, verStart, verStart + readWord(&identity, 12), &mut version);
+    appendRange(&values, verStart, verStart + readWord(&identity, 12), &mut version);
     if (byteLength(expected) > 0 && !bytesEqual(&expected, &version)) { return -1; }
     if (byteLength(req) > 0 && !matchesRequirement(&req, 0, byteLength(req), &version, 0, byteLength(version))) { return -1; }
     let isRegistry = 0;
@@ -244,7 +245,7 @@ function visit(input: &ByteBuffer, registry: &ByteBuffer, expected: &ByteBuffer,
     const prefix = newBuffer();
     appendBytes(&entry, &mut prefix);
     const entryStart = readWord(&identity, 16);
-    if (!appendRange(&manifest, entryStart, entryStart + readWord(&identity, 20), &mut entry)) { return -1; }
+    if (!appendRange(&values, entryStart, entryStart + readWord(&identity, 20), &mut entry)) { return -1; }
     const canonicalEntry = newBuffer();
     if (tryCanonicalPath(entry, canonicalEntry) != 0 || !startsWithBytes(&canonicalEntry, &prefix) ||
         !regularSource(&canonicalEntry)) { return -1; }
@@ -277,7 +278,7 @@ function visit(input: &ByteBuffer, registry: &ByteBuffer, expected: &ByteBuffer,
     }
     addLiteral(5, &mut text);
     const order = newBuffer();
-    orderAliases(&manifest, &aliases, &mut order);
+    orderAliases(&values, &aliases, &mut order);
     let cursor = 0;
     while (cursor < byteLength(order)) {
         const alias = readWord(&order, cursor);
@@ -286,14 +287,14 @@ function visit(input: &ByteBuffer, registry: &ByteBuffer, expected: &ByteBuffer,
         if (isRegistry == 1 && kind != 8) { return -1; }
         const rule = newBuffer();
         const begin = readWord(&requirements, alias);
-        appendRange(&manifest, begin, begin + readWord(&requirements, alias + 4), &mut rule);
+        appendRange(&values, begin, begin + readWord(&requirements, alias + 4), &mut rule);
         const target = newBuffer();
         const selected = newBuffer();
         let pinned = -1;
         if (planning) {
             const name = newBuffer();
             const start = readWord(&aliases, alias);
-            appendRange(&manifest, start, start + readWord(&aliases, alias + 4), &mut name);
+            appendRange(&values, start, start + readWord(&aliases, alias + 4), &mut name);
             pinned = lockedTarget(&lock, &pins, row / 24, &name);
             if (pinned < 0) { return -1; }
             if (kind != 6) {
@@ -303,23 +304,23 @@ function visit(input: &ByteBuffer, registry: &ByteBuffer, expected: &ByteBuffer,
                 if (length == 0 || !appendRange(&lock, start, start + length, &mut selected)) { return -1; }
             }
         }
-        if (!childPath(&root, &registry, &manifest, loc, &locations, &rule, &mut target, &mut selected)) {
+        if (!childPath(&root, &registry, &values, loc, &locations, &rule, &mut target, &mut selected)) {
             return -1;
         }
         const registryTarget = newBuffer();
         if (kind == 8) {
             const start = readWord(&locations, loc + 4);
-            appendRange(&manifest, start, start + readWord(&locations, loc + 8), &mut registryTarget);
+            appendRange(&values, start, start + readWord(&locations, loc + 8), &mut registryTarget);
         }
         const id = visit(&target, &registry, &selected, &rule, &registryTarget, &mut paths, &mut rows, &mut records, depth + 1, &lock, &pins, &mut plan);
         if (id < 0 || (planning && id != pinned)) { return -1; }
         const start = readWord(&aliases, alias);
         if (planning) {
             const field = aliasTable + cursor / 4 * 12;
-            if (!planString(&mut plan, field, &manifest, start, start + readWord(&aliases, alias + 4))) { return -1; }
+            if (!planString(&mut plan, field, &values, start, start + readWord(&aliases, alias + 4))) { return -1; }
             setI32LE(plan, field + 8, id);
         }
-        appendRange(&manifest, start, start + readWord(&aliases, alias + 4), &mut text);
+        appendRange(&values, start, start + readWord(&aliases, alias + 4), &mut text);
         addLiteral(6, &mut text);
         appendI32(id, &mut text);
         pushByte(text, 10);
@@ -376,13 +377,14 @@ export function generatePackagePlan(root: &ByteBuffer, registry: &ByteBuffer, pl
     const identity = newBuffer();
     const requirements = newBuffer();
     const locations = newBuffer();
+    const values = newBuffer();
     const hashes = newBuffer();
     const pins = newBuffer();
     repeatByte(0, 24, &mut identity);
     initLockPins(&mut pins);
-    if (!validateManifest(&manifest, &mut names, &mut identity, &mut requirements, &mut locations).valid ||
+    if (!validateManifest(&manifest, &mut names, &mut identity, &mut requirements, &mut locations, &mut values).valid ||
         !appendSha256Hex(&manifest, &mut hashes) ||
-        !validateLock(&lock, &manifest, &names, &identity, &requirements, &hashes, &mut pins).valid) { return false; }
+        !validateLock(&lock, &values, &names, &identity, &requirements, &hashes, &mut pins).valid) { return false; }
     const count = readWord(&pins, 0);
     pushByte(plan, 68);
     pushByte(plan, 80);

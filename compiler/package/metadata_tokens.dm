@@ -43,7 +43,13 @@ export function metadataToken(bytes: &ByteBuffer, start: i32): MetadataToken {
         while (pos < length) {
             const b = byteAt(bytes, pos);
             if (b == c) { return token(2, first, pos + 1); }
-            if ((b < 32 && b != 9) || b == 127 || (c == 34 && b == 92)) { return token(-1, pos, pos); }
+            if ((b < 32 && b != 9) || b == 127) { return token(-1, pos, pos); }
+            if (c == 34 && b == 92) {
+                pos = pos + 1;
+                if (pos == length || byteAt(bytes, pos) == 10 || byteAt(bytes, pos) == 13) {
+                    return token(-1, pos, pos);
+                }
+            }
             pos = pos + 1;
         }
         return token(-1, pos, pos);

@@ -1,4 +1,6 @@
-import { byteAt, byteLength, newBuffer, pushI32LE, setI32LE, truncateBytes } from "std/bytes";
+import { appendRange } from "std/buffer";
+import { decodeTomlString } from "std/toml";
+import { byteAt, byteLength, newBuffer, pushByte, pushI32LE, setI32LE, truncateBytes } from "std/bytes";
 import { isDigit } from "std/ascii";
 import { validVersion, validRequirement, matchesRequirement } from "std/semver";
 import { validUtf8Bytes } from "std/utf8";
@@ -63,7 +65,15 @@ function addAlias(bytes: &ByteBuffer, key: MetadataToken, aliases: &mut ByteBuff
 }
 
 function relativePath(bytes: &ByteBuffer, begin: i32, end: i32): bool {
-    return end > begin && byteAt(bytes, begin) != 47 && byteAt(bytes, end - 1) != 47;
+    if (end <= begin || end - begin > 4096 || byteAt(bytes, begin) == 47 || byteAt(bytes, end - 1) == 47) {
+        return false;
+    }
+    let pos = begin;
+    while (pos < end) {
+        if (byteAt(bytes, pos) == 0) { return false; }
+        pos = pos + 1;
+    }
+    return true;
 }
 
 function entryPath(bytes: &ByteBuffer, begin: i32, end: i32): bool {
@@ -71,98 +81,200 @@ function entryPath(bytes: &ByteBuffer, begin: i32, end: i32): bool {
         byteAt(bytes, end - 2) == 100 && byteAt(bytes, end - 1) == 109;
 }
 
-function inlineDependency(bytes: &ByteBuffer, opening: MetadataToken, requirements: &mut ByteBuffer, locations: &mut ByteBuffer): i32 {
+struct KeyPath {
+    count: i32;
+    first: i32;
+    middle: i32;
+    lastStart: i32;
+    lastEnd: i32;
+    cursor: i32;
+}
+
+function decode(bytes: &ByteBuffer, item: MetadataToken, values: &mut ByteBuffer): MetadataToken {
+    const start = byteLength(values);
+    let ok = false;
+    if (item.kind == 2) { ok = decodeTomlString(&bytes, item.start, item.end, &mut values) >= 0; }
+    else if (item.kind == 1) { ok = appendRange(&bytes, item.start, item.end, &mut values); }
+    let kind = -1;
+    if (ok) { kind = 1; }
+    return MetadataToken { kind: kind, start: start, end: byteLength(values) };
+}
+
+function keyPath(bytes: &ByteBuffer, first: MetadataToken, values: &mut ByteBuffer): KeyPath {
+    let value = decode(&bytes, first, &mut values);
+    let count = 1;
+    let a = 0;
+    let b = 0;
+    let cursor = first.end;
+    while (value.kind == 1) {
+        const dot = metadataToken(&bytes, cursor);
+        if (dot.kind != 46) {
+            return KeyPath { count: count, first: a, middle: b, lastStart: value.start, lastEnd: value.end, cursor: cursor };
+        }
+        if (count == 3) { break; }
+        if (count == 1) { a = keyCode(&values, value); }
+        b = value.start;
+        const next = metadataToken(&bytes, dot.end);
+        cursor = next.end;
+        value = decode(&bytes, next, &mut values);
+        count = count + 1;
+    }
+    return KeyPath { count: 0, first: 0, middle: 0, lastStart: 0, lastEnd: 0, cursor: cursor };
+}
+
+function dependencySlot(values: &ByteBuffer, alias: MetadataToken, mode: i32,
+                         aliases: &mut ByteBuffer, modes: &mut ByteBuffer,
+                         requirements: &mut ByteBuffer, locations: &mut ByteBuffer): i32 {
+    const existing = aliasIndex(&values, alias, &aliases);
+    if (existing >= 0) {
+        if (mode == 3 && byteAt(modes, existing / 8) == 3) { return existing; }
+        return -1;
+    }
+    if (!addAlias(&values, alias, &mut aliases)) { return -1; }
+    pushByte(modes, mode);
+    pushI32LE(requirements, 0);
+    pushI32LE(requirements, 0);
+    pushI32LE(locations, 0);
+    pushI32LE(locations, 0);
+    pushI32LE(locations, 0);
+    return byteLength(aliases) - 8;
+}
+
+function dependencyField(values: &ByteBuffer, kind: i32, value: MetadataToken, slot: i32,
+                          requirements: &mut ByteBuffer, locations: &mut ByteBuffer): bool {
+    if (value.kind != 1) { return false; }
+    const length = value.end - value.start;
+    const loc = slot / 8 * 12;
+    if (kind == 5 && readWord(&requirements, slot + 4) == 0 &&
+        validRequirement(&values, value.start, value.end)) {
+        setI32LE(requirements, slot, value.start);
+        setI32LE(requirements, slot + 4, length);
+        return true;
+    }
+    if (readWord(&locations, loc) == 0 &&
+        ((kind == 8 && validName(&values, value.start, value.end)) ||
+        ((kind == 6 || kind == 7) && relativePath(&values, value.start, value.end)))) {
+        setI32LE(locations, loc, kind);
+        setI32LE(locations, loc + 4, value.start);
+        setI32LE(locations, loc + 8, length);
+        return true;
+    }
+    return false;
+}
+
+function inlineDependency(bytes: &ByteBuffer, opening: MetadataToken, slot: i32, values: &mut ByteBuffer,
+                          requirements: &mut ByteBuffer, locations: &mut ByteBuffer): i32 {
     if (opening.kind != 123) { return -opening.start - 1; }
     let pos = opening.end;
-    let location = 0;
-    let locationStart = 0;
-    let locationLength = 0;
-    let versionStart = 0;
-    let versionLength = 0;
     while (true) {
         const key = metadataToken(&bytes, pos);
-        const kind = keyCode(&bytes, key);
+        const decoded = decode(&bytes, key, &mut values);
+        const kind = keyCode(&values, decoded);
         const eq = metadataToken(&bytes, key.end);
         if (eq.kind != 61) { return -eq.start - 1; }
-        const value = metadataToken(&bytes, eq.end);
-        if (value.kind != 2) { return -value.start - 1; }
-        const begin = value.start + 1;
-        const end = value.end - 1;
-        if (kind == 5 && versionLength == 0 && validRequirement(&bytes, begin, end)) {
-            versionStart = begin;
-            versionLength = end - begin;
-        }
-        else if (location == 0 && ((kind == 8 && validName(&bytes, begin, end)) ||
-            ((kind == 6 || kind == 7) && relativePath(&bytes, begin, end)))) {
-            location = kind;
-            locationStart = begin;
-            locationLength = end - begin;
-        }
-        else { return -key.start - 1; }
-        const tail = metadataToken(&bytes, value.end);
-        if (tail.kind == 125 && location != 0 && (location == 6 || versionLength != 0)) {
-            pushI32LE(requirements, versionStart);
-            pushI32LE(requirements, versionLength);
-            pushI32LE(locations, location);
-            pushI32LE(locations, locationStart);
-            pushI32LE(locations, locationLength);
-            return tail.end;
-        }
+        const item = metadataToken(&bytes, eq.end);
+        if (item.kind != 2) { return -item.start - 1; }
+        const value = decode(&bytes, item, &mut values);
+        if (!dependencyField(&values, kind, value, slot, &mut requirements, &mut locations)) { return -key.start - 1; }
+        const tail = metadataToken(&bytes, item.end);
+        if (tail.kind == 125) { return tail.end; }
         if (tail.kind != 44) { return -tail.start - 1; }
         pos = tail.end;
     }
     return -1;
 }
 
-export function validateManifest(bytes: &ByteBuffer, aliases: &mut ByteBuffer, identity: &mut ByteBuffer, requirements: &mut ByteBuffer, locations: &mut ByteBuffer): Validation {
+function packageField(values: &ByteBuffer, kind: i32, value: MetadataToken, fields: i32, identity: &mut ByteBuffer): i32 {
+    if (value.kind != 1) { return 0; }
+    let bit = 0;
+    let slot = 0;
+    if (kind == 3 && validName(&values, value.start, value.end)) { bit = 1; }
+    if (kind == 4 && entryPath(&values, value.start, value.end)) { bit = 2; slot = 16; }
+    if (kind == 5 && validVersion(&values, value.start, value.end)) { bit = 4; slot = 8; }
+    if (bit == 0 || flag(fields, bit)) { return 0; }
+    setI32LE(identity, slot, value.start);
+    setI32LE(identity, slot + 4, value.end - value.start);
+    return bit;
+}
+
+function completeDependencies(requirements: &ByteBuffer, locations: &ByteBuffer): bool {
+    let slot = 0;
+    while (slot < byteLength(requirements)) {
+        const kind = readWord(&locations, slot / 8 * 12);
+        if (kind == 0 || (kind != 6 && readWord(&requirements, slot + 4) == 0)) { return false; }
+        slot = slot + 8;
+    }
+    return true;
+}
+
+export function validateManifest(bytes: &ByteBuffer, aliases: &mut ByteBuffer, identity: &mut ByteBuffer,
+                                 requirements: &mut ByteBuffer, locations: &mut ByteBuffer, values: &mut ByteBuffer): Validation {
     if (!validUtf8Bytes(&bytes)) { return result(false, 0); }
+    const modes = newBuffer();
     let pos = 0;
     let section = 0;
     let sections = 0;
+    let dotted = 0;
     let fields = 0;
+    let active = -1;
     while (true) {
         const key = metadataToken(&bytes, pos);
-        if (key.kind == 0) { return result(flag(fields, 1) && flag(fields, 2), key.start); }
+        if (key.kind == 0) {
+            return result(flag(fields, 1) && flag(fields, 2) && completeDependencies(&requirements, &locations), key.start);
+        }
         pos = key.end;
         if (key.kind == 91) {
             const table = metadataToken(&bytes, pos);
-            section = keyCode(&bytes, table);
-            const close = metadataToken(&bytes, table.end);
-            if (close.kind != 93 || section < 1 || section > 2 || flag(sections, section)) { return result(false, table.start); }
-            sections = sections + section;
+            const path = keyPath(&bytes, table, &mut values);
+            const finalKey = MetadataToken { kind: 1, start: path.lastStart, end: path.lastEnd };
+            const close = metadataToken(&bytes, path.cursor);
+            if (close.kind != 93) { return result(false, close.start); }
+            if (path.count == 2 && path.first == 2) {
+                active = dependencySlot(&values, finalKey, 2, &mut aliases, &mut modes, &mut requirements, &mut locations);
+                if (active < 0) { return result(false, table.start); }
+                section = 3;
+            } else {
+                section = keyCode(&values, finalKey);
+                if (path.count != 1 || section < 1 || section > 2 || flag(sections, section) || flag(dotted, section)) {
+                    return result(false, table.start);
+                }
+                sections = sections + section;
+            }
             pos = close.end;
         } else if (key.kind != 10) {
-            const eq = metadataToken(&bytes, pos);
-            if (eq.kind != 61) { return result(false, eq.start); }
-            const value = metadataToken(&bytes, eq.end);
-            if (section == 2) {
-                if (!addAlias(&bytes, bareKey(&bytes, key), &mut aliases)) { return result(false, key.start); }
-                pos = inlineDependency(&bytes, value, &mut requirements, &mut locations);
+            const path = keyPath(&bytes, key, &mut values);
+            const finalKey = MetadataToken { kind: 1, start: path.lastStart, end: path.lastEnd };
+            const kind = keyCode(&values, finalKey);
+            const eq = metadataToken(&bytes, path.cursor);
+            if (path.count == 0 || eq.kind != 61) { return result(false, key.start); }
+            const item = metadataToken(&bytes, eq.end);
+            if ((section == 2 && path.count == 1) || (section == 0 && path.count == 2 && path.first == 2)) {
+                if (section == 0 && !flag(dotted, 2)) { dotted = dotted + 2; }
+                const slot = dependencySlot(&values, finalKey, 1, &mut aliases, &mut modes, &mut requirements, &mut locations);
+                if (slot < 0) { return result(false, key.start); }
+                pos = inlineDependency(&bytes, item, slot, &mut values, &mut requirements, &mut locations);
                 if (pos < 0) { return result(false, -pos - 1); }
             } else {
-                if (section != 1 || value.kind != 2) { return result(false, key.start); }
-                const begin = value.start + 1;
-                const end = value.end - 1;
-                const kind = keyCode(&bytes, key);
-                let bit = 0;
-                if (kind == 3 && validName(&bytes, begin, end)) { bit = 1; }
-                if (kind == 4 && entryPath(&bytes, begin, end)) { bit = 2; }
-                if (kind == 5 && validVersion(&bytes, begin, end)) { bit = 4; }
-                if (bit == 0 || flag(fields, bit)) { return result(false, key.start); }
-                if (bit == 1) {
-                    setI32LE(identity, 0, begin);
-                    setI32LE(identity, 4, end - begin);
+                if (item.kind != 2) { return result(false, item.start); }
+                const value = decode(&bytes, item, &mut values);
+                if ((section == 1 && path.count == 1) || (section == 0 && path.count == 2 && path.first == 1)) {
+                    if (section == 0 && !flag(dotted, 1)) { dotted = dotted + 1; }
+                    const bit = packageField(&values, kind, value, fields, &mut identity);
+                    if (bit == 0) { return result(false, key.start); }
+                    fields = fields + bit;
+                } else {
+                    let slot = -1;
+                    if (section == 3 && path.count == 1) { slot = active; }
+                    if ((section == 2 && path.count == 2) || (section == 0 && path.count == 3 && path.first == 2)) {
+                        if (section == 0 && !flag(dotted, 2)) { dotted = dotted + 2; }
+                        const alias = MetadataToken { kind: 1, start: path.middle, end: path.lastStart };
+                        slot = dependencySlot(&values, alias, 3, &mut aliases, &mut modes, &mut requirements, &mut locations);
+                    }
+                    if (slot < 0 || !dependencyField(&values, kind, value, slot, &mut requirements, &mut locations)) {
+                        return result(false, key.start);
+                    }
                 }
-                if (bit == 2) {
-                    setI32LE(identity, 16, begin);
-                    setI32LE(identity, 20, end - begin);
-                }
-                if (bit == 4) {
-                    setI32LE(identity, 8, begin);
-                    setI32LE(identity, 12, end - begin);
-                }
-                fields = fields + bit;
-                pos = value.end;
+                pos = item.end;
             }
         }
         if (key.kind != 10) { pos = lineEnd(&bytes, pos); }
