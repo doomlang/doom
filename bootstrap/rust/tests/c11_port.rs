@@ -294,6 +294,13 @@ fn doom_c11_lowers_buffer_intrinsics_and_program_arguments() {
             0,
             "DOOM café",
         ),
+        (
+            "json",
+            "bootstrap/rust/tests/fixtures/json_document.dm",
+            &[r#"{"x":[1,true]}"#][..],
+            0,
+            "1 0 14 6\n3 1 4 3\n2 5 13 6\n4 6 7 5\n5 8 12 6\n",
+        ),
     ] {
         let c = dir.path().join(format!("{name}.c"));
         let executable = dir.path().join(name);
@@ -427,6 +434,25 @@ fn doom_c11_lowers_legacy_files_streams_and_checksums() {
         .unwrap();
     assert_eq!(result.status.code(), Some(42), "{result:?}");
     assert_eq!(fs::read(output).unwrap(), bytes);
+
+    let bounded = build(
+        &root.join("bootstrap/rust/tests/fixtures/recoverable_files.dm"),
+        "bounded",
+        false,
+    );
+    let small = dir.path().join("small.bin");
+    let missing = dir.path().join("missing-bounded");
+    let new_file = dir.path().join("bounded-copy");
+    fs::write(&small, [0, 1, 2, 255]).unwrap();
+    let result = Command::new(bounded)
+        .arg(small)
+        .arg(missing)
+        .arg(&new_file)
+        .arg(dir.path().join("input-big.bin"))
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(42), "{result:?}");
+    assert_eq!(fs::read(new_file).unwrap(), [58, 0, 1, 2, 255]);
 
     let checksum = build(&checksum_source, "checksum", true);
     let input = dir.path().join("checksum-input");

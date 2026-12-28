@@ -14,6 +14,10 @@ export function functionName(output: &mut ByteBuffer, index: i32): bool {
     return appendLiteral(output, "dm_f") && appendI32(index, &mut output);
 }
 
+export function resultType(output: &mut ByteBuffer, index: i32): bool {
+    return appendLiteral(output, "struct dm_result") && appendI32(index, &mut output);
+}
+
 export function labelName(output: &mut ByteBuffer, index: i32): bool {
     return appendLiteral(output, "dm_pc") && appendI32(index, &mut output);
 }

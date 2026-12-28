@@ -2,7 +2,7 @@ import { appendLiteral, byteAt, newBuffer, setI32LE } from "std/bytes";
 import { appendRange, repeatByte } from "std/buffer";
 import { appendI32 } from "std/num";
 import { CFunction, functionRow, functionRows, indexLinkIr, instructionEnd, linkWord } from "./layout.dm";
-import { endLine, functionName, labelName, preamble } from "./text.dm";
+import { endLine, functionName, labelName, preamble, resultType } from "./text.dm";
 import { emitInstruction } from "./instructions.dm";
 import { filePreamble } from "./files.dm";
 import { allowedSymbol, scalarType } from "./linkage.dm";
@@ -10,7 +10,9 @@ import { internalType, operand, pointerTag } from "./registers.dm";
 
 function signature(input: &ByteBuffer, out: &mut ByteBuffer, id: i32, fn: CFunction, external: bool): bool {
     if (!external && !appendLiteral(out, "static __attribute__((unused)) ")) { return false; }
-    if (fn.abi == 0) {
+    if (fn.results > 1) {
+        if (!resultType(&mut out, id)) { return false; }
+    } else if (fn.abi == 0) {
         if (!appendLiteral(out, "int64_t")) { return false; }
     } else if (!scalarType(&mut out, fn.result)) { return false; }
     if (!appendLiteral(out, " ") || !functionName(&mut out, id) || !appendLiteral(out, "(")) { return false; }
@@ -77,7 +79,7 @@ function body(input: &ByteBuffer, table: &ByteBuffer, out: &mut ByteBuffer, id: 
         if (linkWord(&marks, i * 4) == 1) {
             if (!labelName(&mut out, i) || !appendLiteral(out, ":") || !endLine(&mut out)) { return false; }
         }
-        if (!appendLiteral(out, "    ") || !emitInstruction(&input, pos + 12, fn, &table, &mut out)
+        if (!appendLiteral(out, "    ") || !emitInstruction(&input, pos + 12, id, fn, &table, &mut out)
             || !endLine(&mut out)) { return false; }
         pos = instructionEnd(&input, pos + 12);
         i = i + 1;
@@ -97,6 +99,12 @@ export function emitC11(input: &ByteBuffer, out: &mut ByteBuffer): bool {
     while (i < count) {
         const fn = functionRow(&table, i);
         const external = fn.abi != 0 && i != entry;
+        if (fn.results > 1) {
+            if (!resultType(&mut out, i) || !appendLiteral(out, " { int64_t v[")
+                || !appendI32(fn.results, &mut out) || !appendLiteral(out, "]; };") || !endLine(&mut out)) {
+                return false;
+            }
+        }
         if (!allowedSymbol(&input, fn, runtime) || !signature(&input, &mut out, i, fn, external)) { return false; }
         if (external) {
             if (!appendLiteral(out, " __asm__(DM_SYMBOL ") || !repeatByte(34, 1, &mut out)

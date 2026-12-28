@@ -5,6 +5,7 @@ import { bytecodeVersion } from "../constant_bytecode.dm";
 export struct CFunction {
     parameters: i32;
     result: i32;
+    results: i32;
     types: i32;
     registers: i32;
     code: i32;
@@ -22,17 +23,17 @@ export function linkWord(input: &ByteBuffer, offset: i32): i32 {
 }
 
 export function functionRow(table: &ByteBuffer, index: i32): CFunction {
-    const row = 4 + index * 36;
+    const row = 4 + index * 40;
     return CFunction {
         parameters: linkWord(&table, row), result: linkWord(&table, row + 4),
         types: linkWord(&table, row + 8), registers: linkWord(&table, row + 12),
         code: linkWord(&table, row + 16), instructions: linkWord(&table, row + 20),
         name: linkWord(&table, row + 24), nameLength: linkWord(&table, row + 28),
-        abi: linkWord(&table, row + 32),
+        abi: linkWord(&table, row + 32), results: linkWord(&table, row + 36),
     };
 }
 
-export function functionRows(table: &ByteBuffer): i32 { return (byteLength(table) - 4) / 36; }
+export function functionRows(table: &ByteBuffer): i32 { return (byteLength(table) - 4) / 40; }
 
 function scalar(tag: i32): bool { return tag >= 1 && tag <= 3; }
 
@@ -115,13 +116,16 @@ export function indexLinkIr(input: &ByteBuffer, table: &mut ByteBuffer): i32 {
         if (abi < 0 || abi > 2 || (abi == 1 && id == entry)) { return -2; }
         const parameters = linkWord(&input, pos + 1);
         const results = linkWord(&input, pos + 5);
-        if (results < 0 || results > 1 || parameters < 0) { return -2; }
+        if (results < 0 || results > 64 || parameters < 0 || (abi != 0 && results > 1)) { return -2; }
         let result = 0;
-        if (results == 1) {
-            result = byteOrEof(input, pos + 9);
-            if (!scalar(result) || (abi != 0 && result == 1)) { return -2; }
+        if (results > 0) { result = byteOrEof(input, pos + 9); }
+        let field = 0;
+        while (field < results) {
+            const type = byteOrEof(input, pos + 9 + field);
+            if (!scalar(type) || (abi != 0 && type == 1)) { return -2; }
+            field = field + 1;
         }
-        if (id == entry && (parameters != 0 || result != 2)) { return -2; }
+        if (id == entry && (parameters != 0 || results != 1 || result != 2)) { return -2; }
         const registers = linkWord(&input, pos + 9 + results);
         const types = pos + 13 + results;
         if (registers < parameters || registers > byteLength(input) - types) { return -2; }
@@ -138,7 +142,7 @@ export function indexLinkIr(input: &ByteBuffer, table: &mut ByteBuffer): i32 {
         if (abi == 1) {
             if (instructions != 0 || registers != parameters) { return -2; }
         } else if (instructions <= 0 || instructions > (byteLength(input) - pos) / 17) { return -2; }
-        if (byteLength(table) > 1048540) { return -2; }
+        if (byteLength(table) > 1048536) { return -2; }
         pushI32LE(table, parameters);
         pushI32LE(table, result);
         pushI32LE(table, types);
@@ -148,6 +152,7 @@ export function indexLinkIr(input: &ByteBuffer, table: &mut ByteBuffer): i32 {
         pushI32LE(table, nameStart);
         pushI32LE(table, name);
         pushI32LE(table, abi);
+        pushI32LE(table, results);
         i = 0;
         while (i < instructions) {
             if (byteOrEof(input, pos + 12) == 26) { usesRuntime = true; }

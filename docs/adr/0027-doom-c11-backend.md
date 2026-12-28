@@ -29,6 +29,6 @@ with `runtime/bytes.c`. Buffer and legacy file registers use typed C
 pointers. Stream tokens use the runtime's signed integer representation.
 The executable wrapper initializes arguments before entering DOOM code.
 For programs using checksum intrinsics, compile the runtime with
-`-DDOOM_SHA256` and add `-lcrypto` on Linux. Unsupported IR, including
-SIMD and multi-register returns, is rejected before creating an output
+`-DDOOM_SHA256` and add `-lcrypto` on Linux. Internal structs return as C structs of scalar register values.
+Unsupported IR, including SIMD, is rejected before creating an output
 file. The translation unit must fit in a 1 MiB bootstrap buffer.
