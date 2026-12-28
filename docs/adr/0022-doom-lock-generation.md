@@ -23,7 +23,6 @@ continue to support the full existing TOML and source-validation workflow.
 registry fingerprint against a supplied lockfile digest. It hashes the
 registry domain prefix and component-sorted path and content records
 with little-endian lengths. It rejects symlinks in the scanned release
-and ignores hidden entries and `target`. This version's digest framing
-must fit in a 1 MiB buffer. The Rust registry reader supports larger
-releases. The verifier takes an expected digest explicitly, and existing
-package-plan commands retain their Rust lockfile and registry checks.
+and ignores hidden entries and `target`. The verifier takes an expected
+digest explicitly. See the [streaming and package plan ADR](0023-streaming-checksums-and-package-plans.md)
+for checksum limits and locked plan generation.

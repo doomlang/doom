@@ -24,3 +24,7 @@ compiler checks plan bounds, applies the longest enclosing package root
 after canonicalizing source paths, and checks the registry file allowlist.
 It reports unresolved aliases and forbids relative imports across package
 boundaries. It does not rehash registry contents after plan export.
+
+
+The DOOM compiler also exports plans with `doomc plan-package`. See
+[locked plan generation in DOOM](0023-streaming-checksums-and-package-plans.md).

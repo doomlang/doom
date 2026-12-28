@@ -44,5 +44,5 @@ backend comparison on one workload.
   diagnostics to highlight individual expressions and declarations.
 - Specify general allocation, strings, collections, and recoverable
   streaming file handles for further standard library work.
-- Integrate DOOM package locking and registry verification with package-plan generation, and support larger releases through streaming checksums.
+- Broaden the DOOM package manifest parser and support additional package workflows through the DOOM CLI.
 - Expand native execution checks and benchmarks across supported hosts.

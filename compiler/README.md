@@ -121,18 +121,23 @@ ADR](../docs/adr/0022-doom-lock-generation.md) for limits.
 
 ## Use locked packages
 
-The Rust driver validates TOML manifests, SemVer requirements, and
-`doom.lock`, then writes a host-specific package plan. The DOOM compiler
-resolves `pkg/ALIAS` within the importing package and checks that relative
+Either compiler can export a host-specific package plan for a locked
+project. The DOOM writer validates its manifest subset, preserves pinned
+versions, and recomputes registry and manifest checksums. The DOOM
+module loader resolves `pkg/ALIAS` within the importing package and checks that relative
 imports remain in that package. Registry imports are restricted to the
 plan's file lists. Generate a fresh plan for each build that needs to
 verify registry content and manifest changes.
 
 ```sh
-./target/debug/doom pkg plan path/to/app -o "$boot_dir/app.dpm"
+"$boot_dir/doomc" plan-package path/to/app "$boot_dir/app.dpm"
 "$boot_dir/doomc" check --package-plan "$boot_dir/app.dpm" --std-dir std
 "$boot_dir/doomc" emit --package-plan "$boot_dir/app.dpm" -o "$boot_dir/app.dvm" --std-dir std
 ```
+
+Append the registry directory as the last argument to `plan-package`
+when the graph uses registry dependencies. The output path must be fresh.
+See the [streaming and package plan ADR](../docs/adr/0023-streaming-checksums-and-package-plans.md).
 
 Both compilers can use the [standard library](../std/README.md). The
 DOOM compiler also accepts `--kind link-ir` with `--package-plan` for

@@ -18,7 +18,7 @@ backends. Import either kind using its `std/...` name.
 | `std/csv` | Read and append comma-separated fields, including multiline quoted values | [DOOM source](csv.dm) |
 | `std/binary` | Checked reads and appends of unsigned 16-bit and 32-bit words in either byte order | [DOOM source](binary.dm) |
 | `std/semver` | Validate, match, and order semantic versions | [DOOM source](semver.dm) |
-| `std/checksum` | Append lowercase hexadecimal SHA-256 digests | [DOOM source](checksum.dm) |
+| `std/checksum` | Hash buffers, files, or ordered byte and file parts with SHA-256 | [DOOM source](checksum.dm) |
 | `std/bytes` | Program arguments and owned, growable byte buffers | Compiler intrinsics with [native buffer support](../runtime/bytes.c) |
 | `std/fs` | `openRead`, `openWrite`, `readByte`, `writeByte`, `canonicalPath`, `tryReadFile`, `tryWriteFile`, `tryCanonicalPath` | Compiler intrinsics for owned file handles and paths |
 | `std/io` | `println`, `printBytes` | Standard output intrinsics |
@@ -78,3 +78,9 @@ printf '30\n-5\n17\n' > "$input_dir/numbers.txt"
 ./target/debug/doom run examples/sum_file.dm -- "$input_dir/numbers.txt"
 # 42
 ```
+
+
+Use `appendFileSha256Hex(path, output)` for a regular file up to 16 MiB.
+Use `appendChecksumBytes` and `appendChecksumFile` to describe an ordered
+stream, then `appendStreamSha256Hex` to hash it. The stream keeps file
+contents out of the byte buffer and preserves the output on failure.
