@@ -11,7 +11,7 @@ backends. Import either kind using its `std/...` name.
 | `std/text` | ASCII case conversion, trimming, and delimiter-separated field ranges | [DOOM source](text.dm) |
 | `std/num` | Checked signed decimal parsing and formatting for `i32` and `i64` | [DOOM source](num.dm) |
 | `std/path` | POSIX basename and extension ranges, validated component appends | [DOOM source](path.dm) |
-| `std/files` | Bounded reads and exclusive creation of new files | [DOOM source](files.dm) |
+| `std/files` | Bounded reads, exclusive writes, and checked directory listing | [DOOM source](files.dm) |
 | `std/i32vec` | Push, pop, index, update, and swap signed integers in a growable buffer | [DOOM source](i32vec.dm) |
 | `std/hex` | Encode and decode binary buffers as ASCII hex | [DOOM source](hex.dm) |
 | `std/utf8` | Validate UTF-8 and decode or append Unicode scalar values | [DOOM source](utf8.dm) |

@@ -19,7 +19,7 @@ boot_dir=$(mktemp -d)
 ./target/debug/doom build compiler/emit.dm --release -o "$boot_dir/doomc"
 "$boot_dir/doomc" --help
 "$boot_dir/doomc" emit compiler/emit.dm -o "$boot_dir/stage2.dvm" --std-dir std
-./target/debug/doom run "$boot_dir/stage2.dvm" --fuel 400000000 -- \
+./target/debug/doom run "$boot_dir/stage2.dvm" --fuel 800000000 -- \
     emit compiler/emit.dm -o "$boot_dir/stage3.dvm" --std-dir std
 cmp "$boot_dir/stage2.dvm" "$boot_dir/stage3.dvm"
 ./target/debug/doom run "$boot_dir/stage3.dvm" -- \
@@ -35,7 +35,7 @@ through bytecode lowering without writing an output file. Use
 `--std-ascii FILE` and the earlier positional form `INPUT OUTPUT [STD_ASCII]`
 resolve other source modules relative to the supplied ASCII file.
 Use `doom emit --kind bytecode` to build stage 1
-with the Rust bootstrap and run it with `doom run … --fuel 400000000` for
+with the Rust bootstrap and run it with `doom run … --fuel 800000000` for
 a VM-only bootstrap.
 
 To run stage 3 as a native compiler and verify stage 4 directly:
@@ -102,10 +102,22 @@ remaining manifests after the lockfile in lockfile order.
 # 1.4.0
 ```
 
-The Rust driver still discovers version candidates, generates lockfiles,
-and verifies registry release contents.
 See the [metadata validation ADR](../docs/adr/0021-doom-package-validation.md)
 for accepted TOML syntax and diagnostic behavior.
+
+## Generate locks and verify registry releases
+
+```sh
+"$boot_dir/doomc" discover-version '^1.2' path/to/version-directory
+"$boot_dir/doomc" lock-package path/to/app path/to/app/doom.lock
+"$boot_dir/doomc" lock-package path/to/app path/to/app/doom.lock path/to/registry
+"$boot_dir/doomc" verify-registry path/to/registry/pkg/1.2.0 EXPECTED_SHA256
+```
+
+Use a fresh output path for either lock command. Pass a registry directory
+when the graph uses registry dependencies. The standalone verifier takes
+the expected `release_sha256` from the lockfile. See the [lock generation
+ADR](../docs/adr/0022-doom-lock-generation.md) for limits.
 
 ## Use locked packages
 

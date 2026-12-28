@@ -26,8 +26,8 @@ version requirements.
 Version ordering and requirement matching live in `std/semver`. The
 `doomc select-version` command chooses the highest matching version from
 its supplied candidates, including the Rust resolver's deterministic
-build-metadata tie-break. Candidate discovery, lock generation, and
-registry release source checks remain in the Rust driver.
+build-metadata tie-break. See the [lock generation ADR](0022-doom-lock-generation.md)
+for directory discovery, lock generation, and release verification in DOOM.
 
 `std/checksum` uses the existing Rust SHA-256 library in the VM and the
 platform crypto library in native programs. macOS uses CommonCrypto and

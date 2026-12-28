@@ -44,5 +44,5 @@ backend comparison on one workload.
   diagnostics to highlight individual expressions and declarations.
 - Specify general allocation, strings, collections, and recoverable
   streaming file handles for further standard library work.
-- Port package candidate discovery, lock generation, and registry release verification to DOOM.
+- Integrate DOOM package locking and registry verification with package-plan generation, and support larger releases through streaming checksums.
 - Expand native execution checks and benchmarks across supported hosts.

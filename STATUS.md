@@ -108,12 +108,17 @@ See the [roadmap](ROADMAP.md) for milestone checkpoints and progress.
 - `std/semver` validates, matches, and orders versions. The DOOM CLI selects
   the highest matching candidate and `std/checksum` exposes SHA-256.
 
+- DOOM discovers candidate directories, generates deterministic version 1
+  lockfiles for path, version-directory, and filesystem-registry graphs,
+  and verifies registry release checksums for releases whose framing fits
+  in 1 MiB. `std/files` provides checked directory listing and entry decoding.
+
 ## Limits
 
 The DOOM-written frontend emits portable bytecode and scalar C link IR.
 The Rust driver supplies the verifier, VM, native backends, header
-generation, package discovery, lockfile generation, and registry snapshot
-verification.
+generation, and the existing package-plan workflow. The DOOM package
+commands support a subset of TOML and bounded registry release framing.
 The DOOM compiler resolves imports from an exported plan and uses the
 registry validation performed when the plan was generated.
 Function-body diagnostics point to the declaration and declaration-level
@@ -127,8 +132,8 @@ SSA optimization, generic inference, and interface constraints remain open.
 
 ## Validation
 
-- Debug and release each passed 94 tests. The VM-only configuration passed
-  81, including its own reproducible compiler bootstrap.
+- Debug and release each passed 97 tests. The VM-only configuration passed
+  84, including its own reproducible compiler bootstrap.
 - The reproducibility test compares complete stage 2, stage 3, and native
   stage 4 outputs when native support is present. It runs the Rust
   bootstrap and both DOOM-written generations on the same fixtures,
