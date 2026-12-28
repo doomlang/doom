@@ -338,3 +338,103 @@ fn doom_c11_lowers_buffer_intrinsics_and_program_arguments() {
     assert_eq!(report.status.code(), Some(3), "{report:?}");
     assert!(!rejected.exists());
 }
+
+#[test]
+fn doom_c11_lowers_legacy_files_streams_and_checksums() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let doom = env!("CARGO_BIN_EXE_doom");
+    let compiler = root.join("compiler/emit.dm");
+    let checksum_source = dir.path().join("checksum.dm");
+    fs::write(&checksum_source, r#"
+        import { argBytes, newBuffer } from "std/bytes";
+        import { appendSha256Hex, appendFileSha256Hex } from "std/checksum";
+        import { bytesEqual } from "std/buffer";
+        function main(): i32 {
+            const path = argBytes(0);
+            const bytes = argBytes(1);
+            const memory = newBuffer();
+            const file = newBuffer();
+            if (!appendSha256Hex(&bytes, &mut memory) || !appendFileSha256Hex(&path, &mut file)) { return 1; }
+            if (!bytesEqual(&memory, &file)) { return 2; }
+            return 42;
+        }
+    "#).unwrap();
+    let build = |source: &Path, name: &str, digest: bool| {
+        let c = dir.path().join(format!("{name}.c"));
+        let executable = dir.path().join(name);
+        let lowered = Command::new(doom)
+            .arg("run")
+            .arg(&compiler)
+            .args(["--fuel", "250000000", "--", "emit", "--kind", "c-source"])
+            .arg(source)
+            .arg("-o")
+            .arg(&c)
+            .arg("--std-dir")
+            .arg(root.join("std"))
+            .output()
+            .unwrap();
+        assert!(lowered.status.success(), "{name}: {lowered:?}");
+        let mut cc = Command::new("cc");
+        cc.args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-I"])
+            .arg(root.join("runtime"))
+            .arg(c)
+            .arg(root.join("runtime/bytes.c"));
+        if digest {
+            cc.arg("-DDOOM_SHA256");
+            if cfg!(target_os = "linux") {
+                cc.arg("-lcrypto");
+            }
+        }
+        let linked = cc.arg("-o").arg(&executable).output().unwrap();
+        assert!(linked.status.success(), "{name}: {linked:?}");
+        executable
+    };
+
+    let legacy = build(&root.join("examples/file_io.dm"), "legacy", false);
+    fs::write(dir.path().join("input.bin"), [255]).unwrap();
+    let result = Command::new(legacy)
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(fs::read(dir.path().join("output.bin")).unwrap(), [255]);
+
+    let paths = build(&root.join("examples/runtime_paths.dm"), "paths", false);
+    let output_prefix = dir.path().join("paths-copy");
+    let result = Command::new(paths)
+        .arg(dir.path().join("input.bin"))
+        .arg(output_prefix)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(fs::read(dir.path().join("paths-copy.o")).unwrap(), [255]);
+
+    let streams = build(
+        &root.join("bootstrap/rust/tests/fixtures/file_stream.dm"),
+        "streams",
+        false,
+    );
+    let input = dir.path().join("input-big.bin");
+    let output = dir.path().join("output-big.bin");
+    let bytes: Vec<u8> = (0..=255).cycle().take(1_200_000).collect();
+    fs::write(&input, &bytes).unwrap();
+    let result = Command::new(streams)
+        .arg(input)
+        .arg(&output)
+        .arg(dir.path().join("missing"))
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(42), "{result:?}");
+    assert_eq!(fs::read(output).unwrap(), bytes);
+
+    let checksum = build(&checksum_source, "checksum", true);
+    let input = dir.path().join("checksum-input");
+    fs::write(&input, "abc").unwrap();
+    let result = Command::new(checksum)
+        .arg(input)
+        .arg("abc")
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(42), "{result:?}");
+}

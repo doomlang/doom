@@ -39,8 +39,11 @@ function scalar(tag: i32): bool { return tag >= 1 && tag <= 3; }
 // Number of register operands, including the result if present.
 export function runtimeWords(op: i32): i32 {
     if (op == 14 || op == 15 || op == 26 || op == 29) { return 1; }
-    if (op == 16 || op == 18 || op == 19 || op == 21 || op == 24) { return 2; }
-    if (op == 17 || op == 22 || op == 23) { return 3; }
+    if (op == 12 || op == 13 || op == 16 || op == 18 || op == 19 || op == 21
+        || op == 24 || op == 25 || (op >= 37 && op <= 39) || op == 42) { return 2; }
+    if (op == 17 || op == 22 || op == 23 || (op >= 31 && op <= 36)) { return 3; }
+    if (op == 30 || op == 43) { return 4; }
+    if (op == 44) { return 5; }
     return 0;
 }
 
@@ -72,6 +75,12 @@ export function instructionEnd(input: &ByteBuffer, offset: i32): i32 {
         const length = linkWord(&input, offset + 1);
         if (length < 0 || length > 4096) { return -1; }
         size = 5 + length;
+    } else if (op == 10) {
+        const length = linkWord(&input, offset + 6);
+        if (length <= 0 || length > 4096) { return -1; }
+        size = 10 + length;
+    } else if (op == 20) {
+        size = 10;
     } else if (op == 45) {
         const length = linkWord(&input, offset + 9);
         if (length < 0 || length > 4096) { return -1; }
@@ -119,7 +128,7 @@ export function indexLinkIr(input: &ByteBuffer, table: &mut ByteBuffer): i32 {
         let i = 0;
         while (i < registers) {
             const type = byteOrEof(input, types + i);
-            if (!scalar(type) && (type < 5 || type > 7)) { return -2; }
+            if (!scalar(type) && (type < 4 || (type > 7 && type != 9))) { return -2; }
             if (abi != 0 && i < parameters && type != 2 && type != 3) { return -2; }
             if (type >= 4) { usesRuntime = true; }
             i = i + 1;

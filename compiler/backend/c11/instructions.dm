@@ -6,6 +6,7 @@ import { byteString, constant, functionName, labelName } from "./text.dm";
 
 import { operand, assignment } from "./registers.dm";
 import { emitRuntime } from "./runtime.dm";
+import { emitLegacyFile } from "./files.dm";
 
 function call(input: &ByteBuffer, pos: i32, fn: CFunction, table: &ByteBuffer, out: &mut ByteBuffer): bool {
     const dest = linkWord(&input, pos + 1);
@@ -36,6 +37,9 @@ export function emitInstruction(input: &ByteBuffer, pos: i32, fn: CFunction, tab
                                 out: &mut ByteBuffer): bool {
     const op = byteAt(input, pos);
     if (op == 5) { return call(&input, pos, fn, &table, &mut out); }
+    if (op == 10 || op == 12 || op == 13 || op == 20) {
+        return emitLegacyFile(&input, pos, fn, &mut out);
+    }
     if (runtimeWords(op) > 0 || op == 45) { return emitRuntime(&input, pos, fn, &mut out); }
     if (op == 27) { return printLine(&input, pos, &mut out); }
     if (op == 7) {

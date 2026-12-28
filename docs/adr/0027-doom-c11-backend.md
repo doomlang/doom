@@ -25,8 +25,10 @@ be linked with a C caller that provides the imported symbols.
 Source and locked packages can request C output. The host C toolchain
 compiles and links the translation unit. Programs that use buffers or
 program arguments include the shared `doom_runtime.h` header and link
-with `runtime/bytes.c`. Resource registers use C pointer types. The
-executable wrapper initializes arguments before entering DOOM code.
-Unsupported IR, including file operations, SIMD, and multi-register
-returns, is rejected before creating an output file. The translation
-unit must fit in a 1 MiB bootstrap buffer.
+with `runtime/bytes.c`. Buffer and legacy file registers use typed C
+pointers. Stream tokens use the runtime's signed integer representation.
+The executable wrapper initializes arguments before entering DOOM code.
+For programs using checksum intrinsics, compile the runtime with
+`-DDOOM_SHA256` and add `-lcrypto` on Linux. Unsupported IR, including
+SIMD and multi-register returns, is rejected before creating an output
+file. The translation unit must fit in a 1 MiB bootstrap buffer.
