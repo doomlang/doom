@@ -32,6 +32,8 @@ The DOOM-written CLI supports `--help`, `--version`, `check INPUT`, and
 `emit [--kind bytecode|link-ir|c-source] INPUT -o OUTPUT`. The `check` command validates
 through bytecode lowering without writing an output file. Use
 `--std-dir std` to locate source-level imports such as `std/num`.
+For `check` and `emit`, options may appear before or after the input.
+Use `--` before an input path beginning with a dash.
 `--std-ascii FILE` and the earlier positional form `INPUT OUTPUT [STD_ASCII]`
 resolve other source modules relative to the supplied ASCII file.
 Use `doom emit --kind bytecode` to build stage 1

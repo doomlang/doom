@@ -147,6 +147,19 @@ fn successive_doom_compiler_generations_are_reproducible() {
             std::fs::read(&stage3).unwrap(),
             std::fs::read(c11.join("doomc.dvm")).unwrap()
         );
+        let fixture = c11.join("binary.dvm");
+        let emitted = Command::new(c11.join("doomc"))
+            .args(["emit", "--std-dir"])
+            .arg(root.join("std"))
+            .arg("-o")
+            .arg(&fixture)
+            .arg(root.join("bootstrap/rust/tests/fixtures/std_binary.dm"))
+            .args(["--kind", "bytecode"])
+            .output()
+            .unwrap();
+        assert!(emitted.status.success(), "{emitted:?}");
+        let executed = Command::new(doom).arg("run").arg(fixture).output().unwrap();
+        assert_eq!(executed.status.code(), Some(42), "{executed:?}");
     }
 
     let mut translations = Vec::new();

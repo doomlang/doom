@@ -2,7 +2,7 @@ import { argCount } from "std/bytes";
 import { println } from "std/io";
 import { StdLocation } from "./frontend/modules.dm";
 import { compile } from "./cli/compile.dm";
-import { named, stdOption, helpFlag } from "./cli/arguments.dm";
+import { named, compileOptions, helpFlag } from "./cli/arguments.dm";
 import { validatePackage, selectVersion, discover, verifyRelease, writePackageMetadata, packageCommand } from "./cli/packages.dm";
 
 function usage(): void {
@@ -24,10 +24,6 @@ function badArguments(): i32 {
     println("doomc: invalid arguments");
     usage();
     return 1;
-}
-
-function packageFlag(index: i32): bool {
-    return named(index, 14, 25534534535278823, 3482649833710); // --package-plan
 }
 
 function main(): i32 {
@@ -71,35 +67,11 @@ function main(): i32 {
         return writePackageMetadata(count, true);
     }
     if (named(0, 3, 1848807, 0)) { return packageCommand(count); }
-    if (checking) {
-        if (count < 2) { return badArguments(); }
-        let input = 1;
-        const package = packageFlag(input);
-        if (package) { input = input + 1; }
-        if (input >= count) { return badArguments(); }
-        const stdLocation = stdOption(input + 1, count);
-        if (stdLocation.argument < -1) { return badArguments(); }
-        return compile(input, -1, stdLocation, 1, package);
-    }
-    if (emitting) {
-        if (count < 4) { return badArguments(); }
-        let input = 1;
-        let mode = 0;
-        if (named(1, 6, 1558493951844, 0)) {
-            if (count < 6) { return badArguments(); }
-            if (named(2, 7, 478626548774130, 0)) { mode = 1; } // link-ir
-            else if (named(2, 8, 55933938895204837, 0)) { mode = 2; } // c-source
-            else if (!named(2, 8, 55705272114213477, 0)) { return badArguments(); }
-            input = 3;
-        }
-        if (input >= count) { return badArguments(); }
-        const package = packageFlag(input);
-        if (package) { input = input + 1; }
-        if (input + 2 >= count) { return badArguments(); }
-        if (!(named(input + 1, 2, 5871, 0) || named(input + 1, 8, 25534505579985652, 0))) { return badArguments(); }
-        const stdLocation = stdOption(input + 3, count);
-        if (stdLocation.argument < -1) { return badArguments(); }
-        return compile(input, input + 2, stdLocation, mode, package);
+    if (checking || emitting) {
+        const options = compileOptions(count, emitting);
+        if (options.input < 0) { return badArguments(); }
+        const standard = StdLocation { argument: options.stdArgument, directory: options.stdDirectory };
+        return compile(options.input, options.output, standard, options.mode, options.packagePlan);
     }
 
     // Keep the positional invocation used by earlier bootstrap generations.

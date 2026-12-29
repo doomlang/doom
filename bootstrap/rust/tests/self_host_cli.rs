@@ -20,7 +20,9 @@ fn self_hosted_frontend_accepts_command_line_subcommands() {
 
     let command = || {
         let mut run = Command::new(doom);
-        run.arg("run").arg(&compiler).arg("--");
+        run.arg("run")
+            .arg(&compiler)
+            .args(["--fuel", "40000000", "--"]);
         run
     };
     for options in [
@@ -82,6 +84,24 @@ fn self_hosted_frontend_accepts_command_line_subcommands() {
         .unwrap();
     assert_eq!(invalid_kind.status.code(), Some(1));
     assert!(!output.exists());
+
+    for flags in [
+        &["--unknown"][..],
+        &["--kind", "bytecode", "--kind", "c-source"],
+        &["--std-dir", "std", "--std-ascii", "std/ascii.dm"],
+        &["--package-plan", "plan.dpm"],
+    ] {
+        let response = command()
+            .arg("emit")
+            .arg(&example)
+            .arg("-o")
+            .arg(&output)
+            .args(flags)
+            .output()
+            .unwrap();
+        assert_eq!(response.status.code(), Some(1), "{flags:?}: {response:?}");
+        assert!(!output.exists());
+    }
 
     let checked = command().arg("check").arg(&example).output().unwrap();
     assert!(checked.status.success(), "{checked:?}");
@@ -217,6 +237,32 @@ fn self_hosted_frontend_accepts_command_line_subcommands() {
     assert!(emitted.status.success(), "{emitted:?}");
     let evaluated = Command::new(doom).arg("run").arg(output).output().unwrap();
     assert_eq!(evaluated.status.code(), Some(55), "{evaluated:?}");
+
+    let standard = root.join("std");
+    let dashed = directory.join("-binary.dm");
+    std::fs::copy(
+        root.join("bootstrap/rust/tests/fixtures/std_binary.dm"),
+        dashed,
+    )
+    .unwrap();
+    let reordered_output = directory.join("binary.dvm");
+    let emitted = command()
+        .current_dir(&directory)
+        .args(["emit", "--std-dir"])
+        .arg(&standard)
+        .arg("--output")
+        .arg(&reordered_output)
+        .args(["--kind", "bytecode", "--", "-binary.dm"])
+        .output()
+        .unwrap();
+    assert!(emitted.status.success(), "{emitted:?}");
+    let evaluated = Command::new(doom)
+        .arg("run")
+        .arg(reordered_output)
+        .output()
+        .unwrap();
+    assert_eq!(evaluated.status.code(), Some(42), "{evaluated:?}");
+
     let library = directory.join("library.dm");
     let library_output = directory.join("library.dvm");
     std::fs::write(&library, "export function answer(): i32 { return 42; }").unwrap();
