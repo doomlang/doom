@@ -67,3 +67,45 @@ export function appendU32LE(value: i64, output: &mut ByteBuffer): bool {
 export function appendU32BE(value: i64, output: &mut ByteBuffer): bool {
     return appendUnsigned(value, 4, true, &mut output);
 }
+
+// Interpret the high word as signed before widening and combining it.
+function readI64(bytes: &ByteBuffer, offset: i32, bigEndian: bool): BinaryWord {
+    if (offset < 0 || offset > byteLength(bytes) - 8) {
+        return BinaryWord { valid: false, value: 0 };
+    }
+    const first = readUnsigned(&bytes, offset, 4, bigEndian);
+    const second = readUnsigned(&bytes, offset + 4, 4, bigEndian);
+    let high = second.value;
+    let low = first.value;
+    if (bigEndian) { high = first.value; low = second.value; }
+    if (high >= 2147483648) { high = high - 4294967296; }
+    return BinaryWord { valid: true, value: high * 4294967296 + low };
+}
+
+export function readI64LE(bytes: &ByteBuffer, offset: i32): BinaryWord {
+    return readI64(&bytes, offset, false);
+}
+
+export function readI64BE(bytes: &ByteBuffer, offset: i32): BinaryWord {
+    return readI64(&bytes, offset, true);
+}
+
+function appendI64(value: i64, bigEndian: bool, output: &mut ByteBuffer): bool {
+    if (8 > 1048576 - byteLength(output)) { return false; }
+    let low = value % 4294967296;
+    let high = value / 4294967296;
+    if (low < 0) { low = low + 4294967296; high = high - 1; }
+    if (high < 0) { high = high + 4294967296; }
+    if (bigEndian) {
+        return appendU32BE(high, &mut output) && appendU32BE(low, &mut output);
+    }
+    return appendU32LE(low, &mut output) && appendU32LE(high, &mut output);
+}
+
+export function appendI64LE(value: i64, output: &mut ByteBuffer): bool {
+    return appendI64(value, false, &mut output);
+}
+
+export function appendI64BE(value: i64, output: &mut ByteBuffer): bool {
+    return appendI64(value, true, &mut output);
+}
