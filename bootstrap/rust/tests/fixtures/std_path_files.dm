@@ -1,6 +1,6 @@
-import { argBytes, byteAt, byteLength, newBuffer, pushByte } from "std/bytes";
+import { appendLiteral, argBytes, byteAt, byteLength, newBuffer, pushByte, truncateBytes } from "std/bytes";
 import { bytesEqual } from "std/buffer";
-import { appendComponent, basenameRange, extensionRange } from "std/path";
+import { appendComponent, basenameRange, directoryPrefixLength, extensionRange, parentRange } from "std/path";
 import { readBounded, writeNew } from "std/files";
 
 function main(): i32 {
@@ -20,6 +20,18 @@ function main(): i32 {
     const extension = extensionRange(&path);
     if (base.begin != 0 || base.end != byteLength(path) || extension.end - extension.begin != 3) { return 4; }
     if (appendComponent(&input, &mut path)) { return 5; } // input contains a slash
+    const sample = newBuffer();
+    if (!appendLiteral(sample, "/a//b/")) { return 6; }
+    const parent = parentRange(&sample);
+    if (parent.begin != 0 || parent.end != 2 || directoryPrefixLength(&sample) != 6) { return 7; }
+    truncateBytes(sample, 2);
+    if (parentRange(&sample).end != 1 || directoryPrefixLength(&sample) != 1) { return 8; }
+    truncateBytes(sample, 1);
+    if (parentRange(&sample).end != 1 || directoryPrefixLength(&sample) != 1) { return 9; }
+    truncateBytes(sample, 0);
+    if (parentRange(&sample).end != 0 || directoryPrefixLength(&sample) != 0) { return 10; }
+    if (!appendLiteral(sample, "leaf") || parentRange(&sample).end != 0
+        || directoryPrefixLength(&sample) != 0) { return 11; }
     writeNew(&path, &copy);
     return 42;
 }

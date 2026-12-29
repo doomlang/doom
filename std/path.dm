@@ -15,6 +15,24 @@ export function basenameRange(path: &ByteBuffer): PathRange {
     return PathRange { begin: begin, end: end };
 }
 
+// Return the byte length through the final slash, or zero when absent.
+// The prefix can be copied directly before a sibling path component.
+export function directoryPrefixLength(path: &ByteBuffer): i32 {
+    let end = byteLength(path);
+    while (end > 0 && byteAt(path, end - 1) != 47) { end = end - 1; }
+    return end;
+}
+
+// Return the lexical parent range. A leaf without a parent yields an
+// empty range. An absolute path with no other parent yields the root.
+export function parentRange(path: &ByteBuffer): PathRange {
+    const base = basenameRange(&path);
+    let end = base.begin;
+    while (end > 0 && byteAt(path, end - 1) == 47) { end = end - 1; }
+    if (end == 0 && byteLength(path) > 0 && byteAt(path, 0) == 47) { end = 1; }
+    return PathRange { begin: 0, end: end };
+}
+
 export function extensionRange(path: &ByteBuffer): PathRange {
     const base = basenameRange(&path);
     let dot = base.end - 1;

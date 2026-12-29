@@ -10,7 +10,7 @@ backends. Import either kind using its `std/...` name.
 | `std/buffer` | Compare, search, and append byte ranges or repeated bytes | [DOOM source](buffer.dm) |
 | `std/text` | ASCII case conversion, trimming, delimiter-separated field ranges, and byte offsets to line positions | [DOOM source](text.dm) |
 | `std/num` | Checked signed decimal parsing and formatting for `i32` and `i64` | [DOOM source](num.dm) |
-| `std/path` | POSIX basename and extension ranges, validated component appends | [DOOM source](path.dm) |
+| `std/path` | POSIX basename, parent, extension, and directory-prefix positions, validated component appends | [DOOM source](path.dm) |
 | `std/files` | Bounded reads, streaming copies, exclusive and atomic writes, and checked directory listing and creation | [DOOM source](files.dm) |
 | `std/i32vec` | Push, pop, index, update, and swap signed integers in a growable buffer | [DOOM source](i32vec.dm) |
 | `std/hex` | Encode and decode binary buffers as ASCII hex | [DOOM source](hex.dm) |
