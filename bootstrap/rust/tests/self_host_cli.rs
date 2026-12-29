@@ -171,7 +171,7 @@ fn self_hosted_frontend_accepts_command_line_subcommands() {
         assert_eq!(rejected.status.code(), Some(3), "{rejected:?}");
         let diagnostic = String::from_utf8_lossy(&rejected.stdout);
         assert!(
-            diagnostic.contains("import-diagnostics.dm:19: error:"),
+            diagnostic.contains("import-diagnostics.dm:1:20: error:"),
             "{diagnostic}"
         );
         assert!(diagnostic.contains(expected), "{diagnostic}");
@@ -179,13 +179,13 @@ fn self_hosted_frontend_accepts_command_line_subcommands() {
 
     let imported = directory.join("malformed-module.dm");
     let importing = directory.join("importing.dm");
-    std::fs::write(&imported, "@").unwrap();
+    std::fs::write(&imported, "// first\r\n  @").unwrap();
     std::fs::write(&importing, r#"import { f } from "./malformed-module";"#).unwrap();
     let rejected = command().arg("check").arg(importing).output().unwrap();
     assert_eq!(rejected.status.code(), Some(2), "{rejected:?}");
     assert!(
         String::from_utf8_lossy(&rejected.stdout)
-            .contains("malformed-module.dm:0: error: invalid syntax"),
+            .contains("malformed-module.dm:2:3: error: invalid syntax"),
         "{rejected:?}"
     );
 
@@ -198,7 +198,7 @@ fn self_hosted_frontend_accepts_command_line_subcommands() {
     assert_eq!(rejected.status.code(), Some(3), "{rejected:?}");
     assert!(
         String::from_utf8_lossy(&rejected.stdout)
-            .contains("malformed-module.dm:17: error: type checking or bytecode lowering failed"),
+            .contains("malformed-module.dm:2:17: error: type checking or bytecode lowering failed"),
         "{rejected:?}"
     );
 

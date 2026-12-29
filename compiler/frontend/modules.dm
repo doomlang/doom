@@ -1,6 +1,7 @@
 import { argBytes, byteAt, byteLength, newBuffer, pushByte, pushI32LE, setI32LE } from "std/bytes";
 import { printBytes, println } from "std/io";
 import { appendI32 } from "std/num";
+import { linePosition } from "std/text";
 import { tryCanonicalPath } from "std/fs";
 import { readNode, readWord, syntaxArenaLimit } from "./arena.dm";
 import { parseModule } from "./parser.dm";
@@ -33,19 +34,23 @@ function appendRange(source: &ByteBuffer, begin: i32, end: i32, target: &mut Byt
     }
 }
 
-function diagnosticLocation(path: &ByteBuffer, offset: i32): void {
-    const suffix = newBuffer();
-    pushByte(suffix, 58); // Colon before the zero-based byte offset.
-    appendI32(offset, &mut suffix);
+function diagnosticLocation(path: &ByteBuffer, source: &ByteBuffer, start: i32, offset: i32): void {
     printBytes(path);
+    const position = linePosition(&source, start, offset);
+    if (!position.valid) { return; }
+    const suffix = newBuffer();
+    pushByte(suffix, 58);
+    appendI32(position.line, &mut suffix);
+    pushByte(suffix, 58);
+    appendI32(position.column, &mut suffix);
     printBytes(suffix);
 }
 
-export function printModuleLocation(paths: &ByteBuffer, modules: &ByteBuffer, id: i32, offset: i32): void {
+export function printModuleLocation(paths: &ByteBuffer, modules: &ByteBuffer, source: &ByteBuffer, id: i32, offset: i32): void {
     const module = moduleAt(&modules, id);
     const path = newBuffer();
     appendRange(&paths, module.path, module.path + module.length, &mut path);
-    diagnosticLocation(&path, offset - module.source);
+    diagnosticLocation(&path, &source, module.source, offset);
 }
 
 function samePath(paths: &ByteBuffer, module: Module, path: &ByteBuffer): bool {
@@ -160,7 +165,7 @@ function visit(path: &ByteBuffer, paths: &mut ByteBuffer, sources: &mut ByteBuff
         return -5;
     }
     if (parsed < 0) {
-        diagnosticLocation(&canonical, -parsed - 1);
+        diagnosticLocation(&canonical, &input, 0, -parsed - 1);
         println(": error: invalid syntax");
         return -2;
     }
@@ -209,13 +214,13 @@ function visit(path: &ByteBuffer, paths: &mut ByteBuffer, sources: &mut ByteBuff
         let target = -5;
         if (standard == 3 || standard >= 6) {
             if (standardLibrary.argument < 0) {
-                diagnosticLocation(&canonical, pathStart);
+                diagnosticLocation(&canonical, &input, 0, pathStart);
                 println(": error: source standard module requires --std-dir DIR");
                 return -5;
             }
             const location = argBytes(standardLibrary.argument);
             if (byteLength(location) == 0 || byteLength(location) > 4096) {
-                diagnosticLocation(&canonical, pathStart);
+                diagnosticLocation(&canonical, &input, 0, pathStart);
                 println(": error: invalid standard library location");
                 return -5;
             }
@@ -231,13 +236,13 @@ function visit(path: &ByteBuffer, paths: &mut ByteBuffer, sources: &mut ByteBuff
         } else if (packageSpecifier(&input, pathStart, pathEnd)) {
             const package = packageTarget(&plan, owner, &input, pathStart + 4, pathEnd);
             if (package < 0) {
-                diagnosticLocation(&canonical, pathStart);
+                diagnosticLocation(&canonical, &input, 0, pathStart);
                 println(": error: package dependency is not declared in this scope or no package plan was supplied");
                 return -5;
             }
             const childPath = newBuffer();
             if (!appendPackageEntry(&plan, package, &mut childPath)) {
-                diagnosticLocation(&canonical, pathStart);
+                diagnosticLocation(&canonical, &input, 0, pathStart);
                 println(": error: could not read package entry path from the plan");
                 return -5;
             }
@@ -246,12 +251,12 @@ function visit(path: &ByteBuffer, paths: &mut ByteBuffer, sources: &mut ByteBuff
         } else {
             const childPath = newBuffer();
             if (owner < 0 && byteLength(plan) > 0) {
-                diagnosticLocation(&canonical, pathStart);
+                diagnosticLocation(&canonical, &input, 0, pathStart);
                 println(": error: standard modules in a package build must import via std/");
                 return -5;
             }
             if (!relativePath(&canonical, &input, pathStart, pathEnd, &mut childPath)) {
-                diagnosticLocation(&canonical, pathStart);
+                diagnosticLocation(&canonical, &input, 0, pathStart);
                 println(": error: expected a relative .dm import path no longer than 4096 bytes");
                 return -5;
             }

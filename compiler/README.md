@@ -86,9 +86,10 @@ point. Executable programs use `function main(): i32`.
 
 The DOOM-written CLI reports a diagnostic when project sources exceed its
 1 MiB bootstrap buffer, including internal module separators. It reports
-missing sources, imports, and output creation failures. Syntax errors
-include the source path and zero-based byte offset. Function lowering
-failures point to the affected function's name. The emitter returns 2 for
+missing sources, imports, and output creation failures. Syntax, import,
+and function lowering diagnostics include the source path, one-based
+line, and one-based byte column. Function lowering failures point to
+the affected function's name. The emitter returns 2 for
 syntax failures and 3 for I/O, resolution, checking, or lowering failures.
 
 ## Validate package metadata
