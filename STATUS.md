@@ -231,6 +231,15 @@ remain open.
   The Debian candidate's Rust binaries reference glibc 2.39 symbols and
   its native DOOM compiler links to `libcrypto.so.3`. Older Linux
   distributions need a separate compatibility check.
+- Debian 12 ARM64 passed 115 release tests and the relocated bundle smoke
+  checks under hardware-accelerated QEMU. Cranelift and LLVM both emitted
+  native AArch64 executables. The release manifest reports the build host's
+  glibc version and the highest glibc symbol version imported by each binary.
+  The Debian 12 ARM64 bundle imports symbols through glibc 2.34, and its
+  compiler reproduced the same C11 and bytecode as the macOS ARM64 build.
+- `std/path` provides lexical parent ranges and directory-prefix lengths.
+  The DOOM module loader uses the prefix helper and reports a resolved
+  standard-library path over 4096 bytes at the import site.
 - Rust formatting, Clippy, Rust 1.88.0 compatibility, and C11 runtime
   syntax checks passed.
 - The default VM budget is 10 million instructions. Compiler regeneration

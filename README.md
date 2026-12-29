@@ -19,7 +19,8 @@ cargo test --locked --workspace
 
 See the [release checklist](docs/release-checklist.md) for host and
 self-host verification. To assemble and test a local release candidate
-on macOS ARM64 or Linux x86-64, run `./tools/stage-release.sh target/doom-candidate`
+on macOS ARM64, Linux x86-64, or Linux ARM64, run
+`./tools/stage-release.sh target/doom-candidate`
 from a checkout with committed release inputs.
 
 ## Check and run a program
@@ -147,7 +148,7 @@ for Cranelift or `DOOM_CLANG` to select the Clang executable for LLVM. Builds
 require a new output path. See the [LLVM ADR](docs/adr/0008-llvm-release.md)
 and [native benchmark](benchmarks/README.md).
 
-The native backend supports macOS ARM64 and Linux x86-64 hosts. Build with
+The native backends support macOS ARM64, Linux x86-64, and Linux ARM64. Build with
 `cargo build --locked --workspace --no-default-features` for the frontend and
 VM without native backends.
 

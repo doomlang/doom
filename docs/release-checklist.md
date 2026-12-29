@@ -1,7 +1,7 @@
 # Bootstrap release checks
 
-Run these checks from a clean checkout on macOS ARM64 and Linux x86-64.
-The bootstrap workflow runs the test suites on both hosts. Install the Rust
+Run these checks from a clean checkout on macOS ARM64, Linux x86-64, and
+Linux ARM64. The bootstrap workflow covers those architectures. Install the Rust
 toolchain, Clang, and the host linker first.
 
 ```sh

@@ -39,7 +39,7 @@ backend comparison on one workload.
 
 - Resolve licensing and branding for public distribution and choose a
   minimum Linux distribution baseline. The candidate smoke checks ran on
-  macOS ARM64 and in a Debian 13 x86-64 guest. Follow the
+  macOS ARM64, Debian 13 x86-64, and Debian 12 ARM64. Follow the
   [release checklist](docs/release-checklist.md).
 
 - Measure multicore scaling and extend caching beyond token streams to checked declarations.
