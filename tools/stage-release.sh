@@ -57,6 +57,14 @@ cp "$root/docs/release-bundle.md" "$bundle/README.md"
     printf 'Revision %s\nTarget %s\n' "$revision" "$target"
     rustc --version
     "${CC:-cc}" --version
+    if [ "$(uname -s)" = Linux ]; then
+        getconf GNU_LIBC_VERSION
+        for name in doom doom-bootstrap doomc; do
+            versions=$(LC_ALL=C readelf --wide --version-info "$bundle/bin/$name")
+            latest=$(printf '%s\n' "$versions" | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sort -V | tail -n 1)
+            printf '%s highest glibc symbol version: %s\n' "$name" "${latest:-none}"
+        done
+    fi
 } > "$bundle/BUILD-INFO.txt"
 "$root/tools/smoke-release.sh" "$bundle"
 cp -R "$bundle/." "$output/"

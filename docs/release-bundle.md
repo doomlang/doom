@@ -4,6 +4,9 @@ This bundle contains the Rust `doom` driver and `doom-bootstrap`, the
 DOOM-written `doomc` compiler, its portable bytecode in `libexec/`, and
 the `std/`, `runtime/`, `examples/`, and `compiler/` source trees.
 `BUILD-INFO.txt` records the source revision, target, and toolchain versions.
+On Linux it also records the build host's glibc version and the highest
+glibc symbol version imported by each executable. The Linux native
+`doomc` uses OpenSSL's `libcrypto.so.3` for package checksums.
 
 Use the bundle built for your host. Run the following commands from its
 root directory.
