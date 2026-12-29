@@ -1,7 +1,7 @@
-import { argBytes, newBuffer, pushByte } from "std/bytes";
+import { appendLiteral, argBytes, byteLength, newBuffer, pushByte } from "std/bytes";
 import { bytesEqual, appendRange } from "std/buffer";
 import { appendI32, appendI64, parseI32, parseI64 } from "std/num";
-import { trimAscii, appendUpperAscii, appendLowerAscii, equalAsciiFold, fieldRange } from "std/text";
+import { trimAscii, appendUpperAscii, appendLowerAscii, equalAsciiFold, fieldRange, linePosition } from "std/text";
 
 function main(): i32 {
     const minimumText = argBytes(0);
@@ -27,5 +27,19 @@ function main(): i32 {
     const lower = newBuffer();
     if (!appendUpperAscii(&trimmed, &mut upper) || !appendLowerAscii(&upper, &mut lower)) { return 8; }
     if (!equalAsciiFold(&upper, &trimmed) || bytesEqual(&upper, &lower)) { return 9; }
+
+    const lines = newBuffer();
+    if (!appendLiteral(lines, "header")) { return 10; }
+    pushByte(lines, 10);
+    if (!appendLiteral(lines, "é")) { return 11; }
+    pushByte(lines, 13);
+    pushByte(lines, 10);
+    if (!appendLiteral(lines, "last")) { return 12; }
+    const narrow = linePosition(&lines, 7, 9);
+    const end = linePosition(&lines, 7, byteLength(lines));
+    if (!narrow.valid || narrow.line != 1 || narrow.column != 3) { return 13; }
+    if (!end.valid || end.line != 2 || end.column != 5) { return 14; }
+    if (linePosition(&lines, -1, 0).valid || linePosition(&lines, 7, 6).valid
+        || linePosition(&lines, 7, byteLength(lines) + 1).valid) { return 15; }
     return 42;
 }

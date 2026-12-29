@@ -7,6 +7,31 @@ export struct TextRange {
     end: i32;
 }
 
+export struct LinePosition {
+    valid: bool;
+    line: i32;
+    column: i32;
+}
+
+// Locate a byte offset after start. Each LF starts a new line.
+// Both coordinates are one-based and the column counts bytes.
+export function linePosition(text: &ByteBuffer, start: i32, offset: i32): LinePosition {
+    if (start < 0 || offset < start || offset > byteLength(text)) {
+        return LinePosition { valid: false, line: 0, column: 0 };
+    }
+    let line = 1;
+    let lineStart = start;
+    let i = start;
+    while (i < offset) {
+        if (byteAt(text, i) == 10) {
+            line = line + 1;
+            lineStart = i + 1;
+        }
+        i = i + 1;
+    }
+    return LinePosition { valid: true, line: line, column: offset - lineStart + 1 };
+}
+
 export function asciiUpper(byte: i32): i32 {
     if (byte >= 97 && byte <= 122) { return byte - 32; }
     return byte;

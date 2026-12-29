@@ -8,7 +8,7 @@ backends. Import either kind using its `std/...` name.
 |---|---|---|
 | `std/ascii` | `isSpace`, `isDigit`, `isIdentifierStart`, `isIdentifierContinue` | [DOOM source](ascii.dm) |
 | `std/buffer` | Compare, search, and append byte ranges or repeated bytes | [DOOM source](buffer.dm) |
-| `std/text` | ASCII case conversion, trimming, and delimiter-separated field ranges | [DOOM source](text.dm) |
+| `std/text` | ASCII case conversion, trimming, delimiter-separated field ranges, and byte offsets to line positions | [DOOM source](text.dm) |
 | `std/num` | Checked signed decimal parsing and formatting for `i32` and `i64` | [DOOM source](num.dm) |
 | `std/path` | POSIX basename and extension ranges, validated component appends | [DOOM source](path.dm) |
 | `std/files` | Bounded reads, streaming copies, exclusive and atomic writes, and checked directory listing and creation | [DOOM source](files.dm) |
