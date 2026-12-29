@@ -27,6 +27,7 @@ if [ -n "$inputs" ]; then
     exit 2
 fi
 revision=$(git rev-parse --verify HEAD)
+mkdir -p "$(dirname "$output")"
 mkdir "$output"
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
