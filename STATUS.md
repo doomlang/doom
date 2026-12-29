@@ -133,20 +133,25 @@ See the [roadmap](ROADMAP.md) for milestone checkpoints and progress.
   checked UTF-8 JSON string encoding and decoding. `doomc pkg graph` prints
   the verified compiler package plan as JSON.
 - Both compilers support recoverable streaming handles in DVM and DLI 23.
-  A parity test copies 1.2 MB through the VM and both native backends.
+  A parity test copies 1.2 MB through the VM, Cranelift, and LLVM.
   The DOOM compiler reads its own source through these chunk operations.
+  `std/files.copyFileNew` uses the same streams for bounded-memory copies
+  into a new destination. VM and C11 tests check large and empty files,
+  invalid chunk sizes, missing sources, and existing destinations.
 
 - The DOOM-written C11 backend emits executables and libraries with scalar
   C linkage, internal struct returns, portable SIMD, and bootstrap runtime
   operations. It streams its own compiler translation unit to the host C
   toolchain. The resulting compiler reproduces that translation unit.
-- `tools/bootstrap-c11.sh` builds from a C11-capable seed, verifies that
-  the resulting compiler reproduces the same C, and emits portable
-  bytecode. An optional reference checks the bytecode before publication.
-  The self-host test supplies its VM-generated compiler as that reference.
+- `tools/bootstrap-c11.sh` builds from a C11-capable native or DVM seed,
+  verifies that the resulting compiler reproduces the same C, and emits
+  portable bytecode. An optional reference checks the bytecode before publication.
+  The self-host test supplies its VM-generated compiler as that reference
+  and also runs the seed in the VM when native support is disabled.
 - C11 function emission indexes opcode offsets and branch targets together,
   then reuses that table to render labels and instructions. The emitter
-  names conflicting symbols before creating an output file.
+  names conflicting symbols and failed sections before creating an output
+  file. Section failures in a function declaration or body include its name.
 - `std/binary` supports signed 16-bit, 32-bit, and 64-bit words in either
   byte order. The C11 emitter uses the signed little-endian readers for
   its DLI offsets, operands, and constants.
@@ -182,11 +187,11 @@ remain open.
 
 ## Validation
 
-- Debug and release each passed 114 tests. The VM-only configuration passed
-  100, including its own reproducible compiler bootstrap.
-- The rebuilt macOS ARM64 `doomc` was compiled from C11 emitted by DOOM.
-  It reproduced its own C translation unit and emitted the same bytecode
-  as the previous compiler. The integration suite checks C linkage and
+- Debug and release each passed 116 tests. The VM-only configuration passed
+  102, including a reproducible native C11 bootstrap from a bytecode seed.
+- The rebuilt macOS ARM64 `doomc` was compiled from C11 emitted by a
+  portable DOOM seed. It reproduced its own C translation unit and matched
+  the seed bytecode. The integration suite checks C linkage and
   runtime behavior, including struct returns, streams, and SIMD traps.
 - The reproducibility test compares complete stage 2, stage 3, and native
   stage 4 outputs when native support is present. It runs the Rust
@@ -194,8 +199,9 @@ remain open.
   including source library modules.
 - Rust formatting, Clippy, Rust 1.88.0 compatibility, and C11 runtime
   syntax checks passed.
-- The default VM budget is 10 million instructions. The bootstrap test opts
-  into a larger explicit budget for compiler regeneration.
+- The default VM budget is 10 million instructions. Compiler regeneration
+  uses a larger explicit budget. The C11 bootstrap script defaults to
+  2 billion instructions when running its seed in the VM.
 - Development host and native test execution are macOS ARM64. Linux x86-64
   passed a cross-target compilation check. ThinLTO was tested locally with
   Apple Clang and the macOS linker.

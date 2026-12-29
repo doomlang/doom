@@ -37,5 +37,6 @@ The emitter preflights every section before creating a new output file.
 It then streams the preamble, declarations, function bodies, and entry
 wrapper in order. Each section must fit in a 1 MiB buffer. The full
 translation unit can exceed that size. The input DLI must still fit in
-its bootstrap buffer. A host write failure after file creation can leave
-a partial file.
+its bootstrap buffer. When section rendering fails, the diagnostic names
+the section and identifies the function for a declaration or body. A
+host write failure after file creation can leave a partial file.

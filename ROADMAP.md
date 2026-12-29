@@ -25,8 +25,10 @@ Milestone scope follows the
 The [DOOM-written compiler](compiler/README.md) exposes a CLI and produces
 portable bytecode for its bootstrap subset, including local const arrays
 and read-only slices. The DOOM-written C11 backend supports scalar C linkage and the bootstrap
-runtime, and can translate its own compiler sources for GCC or Clang. The Rust driver executes bytecode in
-the VM and supplies Cranelift and LLVM for native builds. Both frontends specialize
+runtime, and can translate its own compiler sources for GCC or Clang.
+The [bootstrap script](tools/bootstrap-c11.sh) also accepts a DOOM bytecode
+seed running in the VM. The Rust driver executes bytecode in the VM and
+supplies Cranelift and LLVM for native builds. Both frontends specialize
 explicit generics and check scalar C signatures. The DOOM module loader
 resolves locked package aliases using a package plan from the Rust driver.
 The [native benchmark](benchmarks/README.md) records the current optimized
@@ -45,6 +47,8 @@ backend comparison on one workload.
   diagnostics to highlight individual expressions and declarations.
 - Specify general allocation, strings, and collections for further
   standard library work.
+- Split large C11 function bodies into smaller emission chunks and test
+  translation units that approach the bootstrap DLI limit.
 - Evaluate native C11 bootstrap portability beyond the tested host configurations.
 - Move the registry installation workflow behind DOOM-owned interfaces.
 - Expand native execution checks and benchmarks across supported hosts.
