@@ -32,28 +32,35 @@ function signature(input: &ByteBuffer, out: &mut ByteBuffer, id: i32, fn: CFunct
     return appendLiteral(out, ")");
 }
 
-function markTargets(input: &ByteBuffer, fn: CFunction, marks: &mut ByteBuffer): bool {
-    if (!repeatByte(0, fn.instructions * 4, &mut marks)) { return false; }
+// Each word holds an opcode byte offset and a low bit marking a jump target.
+function indexBody(input: &ByteBuffer, fn: CFunction, rows: &mut ByteBuffer): bool {
+    if (!repeatByte(0, fn.instructions * 4, &mut rows)) { return false; }
     let pos = fn.code;
     let i = 0;
     while (i < fn.instructions) {
-        const op = byteAt(input, pos + 12);
+        const opcode = pos + 12;
+        const row = i * 4;
+        setI32LE(rows, row, opcode * 2 + linkWord(&rows, row) % 2);
+        const op = byteAt(input, opcode);
         if (op == 6 || op == 7) {
-            let at = pos + 13;
-            if (op == 6) { at = pos + 18; }
+            let at = opcode + 1;
+            if (op == 6) { at = opcode + 6; }
             const target = linkWord(&input, at);
             if (target < 0 || target >= fn.instructions) { return false; }
-            setI32LE(marks, target * 4, 1);
+            const targetRow = target * 4;
+            const current = linkWord(&rows, targetRow);
+            setI32LE(rows, targetRow, current - current % 2 + 1);
         }
-        pos = instructionEnd(&input, pos + 12);
+        pos = instructionEnd(&input, opcode);
+        if (pos < 0) { return false; }
         i = i + 1;
     }
     return true;
 }
 
 function body(input: &ByteBuffer, table: &ByteBuffer, out: &mut ByteBuffer, id: i32, fn: CFunction, external: bool): bool {
-    const marks = newBuffer();
-    if (!markTargets(&input, fn, &mut marks) || !signature(&input, &mut out, id, fn, external)
+    const rows = newBuffer();
+    if (!indexBody(&input, fn, &mut rows) || !signature(&input, &mut out, id, fn, external)
         || !appendLiteral(out, " {") || !endLine(&mut out)) { return false; }
     if (fn.registers > 0) {
         if (!appendLiteral(out, "    int64_t r[") || !appendI32(fn.registers, &mut out)
@@ -76,15 +83,14 @@ function body(input: &ByteBuffer, table: &ByteBuffer, out: &mut ByteBuffer, id: 
             || !appendI32(i, &mut out) || !appendLiteral(out, ";") || !endLine(&mut out)) { return false; }
         i = i + 1;
     }
-    let pos = fn.code;
     i = 0;
     while (i < fn.instructions) {
-        if (linkWord(&marks, i * 4) == 1) {
+        const row = linkWord(&rows, i * 4);
+        if (row % 2 == 1) {
             if (!labelName(&mut out, i) || !appendLiteral(out, ":") || !endLine(&mut out)) { return false; }
         }
-        if (!appendLiteral(out, "    ") || !emitInstruction(&input, pos + 12, id, fn, &table, &mut out)
+        if (!appendLiteral(out, "    ") || !emitInstruction(&input, row / 2, id, fn, &table, &mut out)
             || !endLine(&mut out)) { return false; }
-        pos = instructionEnd(&input, pos + 12);
         i = i + 1;
     }
     return appendLiteral(out, "    __builtin_trap();") && endLine(&mut out)
