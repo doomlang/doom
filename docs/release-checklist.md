@@ -19,9 +19,10 @@ compiler stages and executes programs compiled by both. For manual
 verification, follow the [bootstrap instructions](../compiler/README.md).
 
 Stage a local bundle on each supported host. The staging script builds the
-Rust driver, regenerates the DOOM compiler through C11, checks the C and
-bytecode against the bootstrap, and smoke-tests the bundle from another
-working directory. Use a new output directory.
+Rust driver and emits the initial compiler as bytecode. The DOOM compiler
+then regenerates its bytecode in the VM and builds a native compiler through
+C11. The script compares both generations' output and smoke-tests the
+bundle from another working directory. Use a new output directory.
 
 ```sh
 ./tools/stage-release.sh target/doom-candidate

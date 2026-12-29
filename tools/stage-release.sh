@@ -35,9 +35,11 @@ trap 'exit 1' HUP INT TERM
 build=$root/target
 cargo build --locked --release --workspace --target "$target" --target-dir "$build"
 binaries=$build/$target/release
-"$binaries/doom" build compiler/emit.dm --release -o "$work/stage1"
-"$work/stage1" emit compiler/emit.dm --std-dir std -o "$work/reference.dvm"
-"$root/tools/bootstrap-c11.sh" "$work/stage1" "$work/c11" "$work/reference.dvm"
+"$binaries/doom" emit --kind bytecode compiler/emit.dm -o "$work/stage1.dvm"
+"$binaries/doom" run "$work/stage1.dvm" --fuel 800000000 -- \
+    emit compiler/emit.dm --std-dir std -o "$work/reference.dvm"
+"$root/tools/bootstrap-c11.sh" --vm "$binaries/doom" "$work/reference.dvm" \
+    "$work/c11" "$work/reference.dvm"
 
 bundle=$work/bundle
 mkdir -p "$bundle/bin" "$bundle/libexec"
