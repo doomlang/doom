@@ -152,9 +152,16 @@ See the [roadmap](ROADMAP.md) for milestone checkpoints and progress.
   then reuses that table to render labels and instructions. The emitter
   names conflicting symbols and failed sections before creating an output
   file. Section failures in a function declaration or body include its name.
+  Function bodies stream in chunks and can exceed 1 MiB. A parity fixture
+  checks forward and backward branches across those chunks.
+- The DOOM-written `check` and `emit` commands accept options in any order
+  relative to the input. They reject duplicate options and accept `--` before
+  a path beginning with a dash.
 - `std/binary` supports signed 16-bit, 32-bit, and 64-bit words in either
   byte order. The C11 emitter uses the signed little-endian readers for
   its DLI offsets, operands, and constants.
+- `std/varint` reads and writes canonical LEB128 using the signed and
+  nonnegative `i64` ranges for signed and unsigned encodings respectively.
 - Both compilers support UTF-8 literal appends in DVM and DLI 24.
   `std/base64` encodes and decodes canonical padded base64. `std/uri`
   handles percent encoding and decoding of URI components.
@@ -166,7 +173,8 @@ See the [roadmap](ROADMAP.md) for milestone checkpoints and progress.
 
 The DOOM-written compiler emits portable bytecode, scalar C link IR, and
 C11 for executables and libraries. Its C11 backend requires a host C
-toolchain and bounds each emitted section to 1 MiB. The Rust driver supplies
+toolchain and bounds the input DLI and each emission chunk to 1 MiB.
+The Rust driver supplies
 the verifier, VM, Cranelift and LLVM backends, header generation, and the
 reference package driver. The DOOM package commands
 support a subset of TOML, and checksum part descriptors are limited to
@@ -190,13 +198,19 @@ remain open.
 - Debug and release each passed 116 tests. The VM-only configuration passed
   102, including a reproducible native C11 bootstrap from a bytecode seed.
 - The rebuilt macOS ARM64 `doomc` was compiled from C11 emitted by a
-  portable DOOM seed. It reproduced its own C translation unit and matched
-  the seed bytecode. The integration suite checks C linkage and
-  runtime behavior, including struct returns, streams, and SIMD traps.
+  DOOM seed. It reproduced its own C translation unit and matched
+  the reference bytecode. The rebuilt compiler emitted the same C for
+  Fibonacci as the previous compiler. The native and VM compiler
+  generations also matched on C output for the large-body fixture. The
+  integration suite checks C linkage and runtime behavior, including
+  struct returns, streams, and SIMD traps.
 - The reproducibility test compares complete stage 2, stage 3, and native
   stage 4 outputs when native support is present. It runs the Rust
   bootstrap and both DOOM-written generations on the same fixtures,
   including source library modules.
+- The LEB128 regression checks canonical encodings, range limits, rejected
+  encodings, and buffer rollback on both the VM and C11. The C11 build
+  also matched an independent encoder on 1,381 boundary and seeded random values.
 - Rust formatting, Clippy, Rust 1.88.0 compatibility, and C11 runtime
   syntax checks passed.
 - The default VM budget is 10 million instructions. Compiler regeneration

@@ -19,13 +19,14 @@ Milestone scope follows the
 | M6 Optimized native | 8/8 (100%) | LLVM release backend, optimized LLVM SSA inspection, ThinLTO on macOS, backend semantic parity tests, reproducible bootstrap benchmark, block-local SSA passes, explicit generic functions, portable four-lane integer SIMD | Further SSA, generics, and SIMD work is listed below |
 | M7 Parallel and incremental | 5/5 (100%) | File-level dependency resolution, persistent bytecode and per-source token caches, invalidation tested against clean builds, deterministic multicore function lowering, measured SIMD lexer comment scanning | |
 | M8 GPU compiler research | 4/4 (100%) | Optional WGSL trivia classification, CPU parity on Apple GPU, crossover measurements on one host, opt-in adaptive scheduling with CPU recovery | |
-| M9 Ecosystem | 4/5 (80%) | Package workflow, stdio language server diagnostics and formatting, conservative indentation formatter, source libraries for byte buffers, ASCII text, numeric conversion, POSIX paths, recoverable file I/O, integer vectors, hex, UTF-8, CSV, JSON parsing, base64, URI components, and binary word codecs | Debugger |
+| M9 Ecosystem | 4/5 (80%) | Package workflow, stdio language server diagnostics and formatting, conservative indentation formatter, source libraries for byte buffers, ASCII text, numeric conversion, POSIX paths, recoverable file I/O, integer vectors, hex, UTF-8, CSV, JSON parsing, base64, URI components, binary word codecs, and LEB128 | Debugger |
 | M10 Advanced language | 0/5 (0%) | | Async, reflection, native GPU kernels, wider targets, freestanding builds |
 
 The [DOOM-written compiler](compiler/README.md) exposes a CLI and produces
 portable bytecode for its bootstrap subset, including local const arrays
 and read-only slices. The DOOM-written C11 backend supports scalar C linkage and the bootstrap
 runtime, and can translate its own compiler sources for GCC or Clang.
+It streams C11 function bodies larger than the individual byte buffer limit.
 The [bootstrap script](tools/bootstrap-c11.sh) also accepts a DOOM bytecode
 seed running in the VM. The Rust driver executes bytecode in the VM and
 supplies Cranelift and LLVM for native builds. Both frontends specialize
@@ -47,8 +48,8 @@ backend comparison on one workload.
   diagnostics to highlight individual expressions and declarations.
 - Specify general allocation, strings, and collections for further
   standard library work.
-- Split large C11 function bodies into smaller emission chunks and test
-  translation units that approach the bootstrap DLI limit.
+- Test large C11 translation units near the bootstrap DLI limit and extend
+  diagnostics for oversized declarations and individual instructions.
 - Evaluate native C11 bootstrap portability beyond the tested host configurations.
 - Move the registry installation workflow behind DOOM-owned interfaces.
 - Expand native execution checks and benchmarks across supported hosts.
