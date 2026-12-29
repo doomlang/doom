@@ -27,15 +27,26 @@ doom=$bundle/bin/doom
 doomc=$bundle/bin/doomc
 std=$bundle/std
 examples=$bundle/examples
-"$doom" --version
-"$bundle/bin/doom-bootstrap" --version
-"$doomc" --version
+driver_version=$("$doom" --version)
+bootstrap_version=$("$bundle/bin/doom-bootstrap" --version)
+compiler_version=$("$doomc" --version)
+version=${driver_version#doom }
+if [ "$bootstrap_version" != "doom-bootstrap $version" ] || \
+    [ "$compiler_version" != "doomc $version (DOOM compiler)" ]; then
+    printf 'Release tool versions disagree: %s, %s, %s\n' \
+        "$driver_version" "$bootstrap_version" "$compiler_version" >&2
+    exit 1
+fi
+printf '%s\n' "$driver_version" "$bootstrap_version" "$compiler_version"
 expect_exit 55 "$doom" run "$examples/fibonacci.dm"
 "$doom" build "$examples/fibonacci.dm" --release -o fibonacci
 expect_exit 55 ./fibonacci
 "$doomc" emit "$examples/modules/main.dm" -o modules.dvm
 expect_exit 42 "$doom" run modules.dvm
-"$doom" run "$bundle/libexec/doomc.dvm" -- --version > portable-version
+portable=$bundle/libexec/doomc.dvm
+"$doom" run "$portable" --fuel 40000000 -- emit "$examples/modules/main.dm" -o modules-portable.dvm
+cmp modules.dvm modules-portable.dvm
+"$doom" run "$portable" -- --version > portable-version
 "$doomc" --version > native-version
 cmp native-version portable-version
 
