@@ -138,6 +138,31 @@ function section(input: &ByteBuffer, table: &ByteBuffer, entry: i32, index: i32,
         && appendLiteral(out, "(); }") && endLine(&mut out);
 }
 
+function reportSection(input: &ByteBuffer, table: &ByteBuffer, index: i32, out: &mut ByteBuffer): i32 {
+    truncateBytes(out, 0);
+    if (!appendLiteral(out, "doomc: C11 could not emit ")) { return -1; }
+    const count = functionRows(&table);
+    if (index == -1) {
+        if (!appendLiteral(out, "the preamble")) { return -1; }
+    } else if (index == count * 2) {
+        if (!appendLiteral(out, "the entry wrapper")) { return -1; }
+    } else {
+        let id = index;
+        if (index < count) {
+            if (!appendLiteral(out, "the declaration of ")) { return -1; }
+        } else {
+            id = index - count;
+            if (!appendLiteral(out, "the body of ")) { return -1; }
+        }
+        const fn = functionRow(&table, id);
+        if (!appendRange(&input, fn.name, fn.name + fn.nameLength, &mut out)) { return -1; }
+    }
+    if (!appendLiteral(out, " within supported operations and the 1 MiB section limit")) { return -1; }
+    printBytes(out);
+    println("");
+    return -2;
+}
+
 // Preflight every section before creating the destination. Each section
 // fits in one buffer, while the translation unit can be larger.
 export function writeC11(input: &ByteBuffer, path: &ByteBuffer): i32 {
@@ -162,7 +187,9 @@ export function writeC11(input: &ByteBuffer, path: &ByteBuffer): i32 {
     }
     index = -1;
     while (index <= last) {
-        if (!section(&input, &table, entry, index, &mut chunk)) { return -1; }
+        if (!section(&input, &table, entry, index, &mut chunk)) {
+            return reportSection(&input, &table, index, &mut chunk);
+        }
         truncateBytes(chunk, 0);
         index = index + 1;
     }

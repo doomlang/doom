@@ -480,3 +480,35 @@ fn doom_c11_lowers_legacy_files_streams_and_checksums() {
         .unwrap();
     assert_eq!(result.status.code(), Some(42), "{result:?}");
 }
+
+#[test]
+fn c11_section_failure_names_function_before_creating_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let compiler = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../compiler/emit.dm");
+    let source = dir.path().join("large.dm");
+    let output = dir.path().join("large.c");
+    let line = format!("println(\"{}\");\n", "z".repeat(4096));
+    fs::write(
+        &source,
+        format!(
+            "import {{ println }} from \"std/io\";\nfunction oversized(): void {{\n{}}}\nfunction main(): i32 {{ return 0; }}",
+            line.repeat(70)
+        ),
+    )
+    .unwrap();
+
+    let result = Command::new(env!("CARGO_BIN_EXE_doom"))
+        .arg("run")
+        .arg(compiler)
+        .args(["--fuel", "800000000", "--", "emit", "--kind", "c-source"])
+        .arg(source)
+        .arg("-o")
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(!result.status.success(), "{result:?}");
+    let message = String::from_utf8_lossy(&result.stdout);
+    assert!(message.contains("the body of oversized"), "{result:?}");
+    assert!(message.contains("1 MiB section limit"), "{result:?}");
+    assert!(!output.exists());
+}
