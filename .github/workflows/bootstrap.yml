@@ -19,3 +19,4 @@ jobs:
       - run: cargo +stable test --locked --workspace --no-default-features
       - run: cargo +stable clippy --locked --workspace --all-targets --no-default-features -- -D warnings
       - run: cc -std=c11 -Wall -Wextra -Werror -fsyntax-only runtime/bytes.c
+      - run: ./tools/stage-release.sh target/doom-candidate

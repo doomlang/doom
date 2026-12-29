@@ -1,0 +1,59 @@
+#!/bin/sh
+# Stage a local release candidate for the current host.
+set -eu
+
+if [ "$#" -ne 1 ]; then
+    echo "Usage: stage-release.sh NEW_OUTPUT_DIRECTORY" >&2
+    exit 2
+fi
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+case $1 in
+    /*) output=$1 ;;
+    *) output=$PWD/$1 ;;
+esac
+case "$(uname -s):$(uname -m)" in
+    Darwin:arm64) target=aarch64-apple-darwin ;;
+    Linux:x86_64) target=x86_64-unknown-linux-gnu ;;
+    *) echo "Release candidates support macOS ARM64 and Linux x86-64" >&2; exit 2 ;;
+esac
+
+cd "$root"
+# The bundled compiler sources and the compiler built from the checkout
+# must correspond to the same revision.
+inputs=$(git status --porcelain --untracked-files=all -- \
+    Cargo.toml Cargo.lock bootstrap/rust compiler runtime std examples)
+if [ -n "$inputs" ]; then
+    echo "Commit release inputs before staging a candidate" >&2
+    exit 2
+fi
+revision=$(git rev-parse --verify HEAD)
+mkdir "$output"
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+
+build=$root/target
+cargo build --locked --release --workspace --target "$target" --target-dir "$build"
+binaries=$build/$target/release
+"$binaries/doom" build compiler/emit.dm --release -o "$work/stage1"
+"$work/stage1" emit compiler/emit.dm --std-dir std -o "$work/reference.dvm"
+"$root/tools/bootstrap-c11.sh" "$work/stage1" "$work/c11" "$work/reference.dvm"
+
+bundle=$work/bundle
+mkdir -p "$bundle/bin" "$bundle/libexec"
+cp "$binaries/doom" "$binaries/doom-bootstrap" "$bundle/bin/"
+cp "$work/c11/doomc" "$bundle/bin/doomc"
+cp "$work/c11/doomc.dvm" "$bundle/libexec/doomc.dvm"
+git archive "$revision" std runtime examples compiler > "$work/sources.tar"
+tar -xf "$work/sources.tar" -C "$bundle"
+cp "$root/docs/release-bundle.md" "$bundle/README.md"
+{
+    "$bundle/bin/doom" --version
+    "$bundle/bin/doomc" --version
+    printf 'Revision %s\nTarget %s\n' "$revision" "$target"
+    rustc --version
+    "${CC:-cc}" --version
+} > "$bundle/BUILD-INFO.txt"
+"$root/tools/smoke-release.sh" "$bundle"
+cp -R "$bundle/." "$output/"
+printf '%s\n' "$output"
