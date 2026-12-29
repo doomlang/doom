@@ -1,6 +1,7 @@
 import { readU32LE } from "std/binary";
-import { byteAt, byteLength, pushByte, truncateBytes } from "std/bytes";
-import { tryMakeDir, tryReplaceFile, tryListDir, openRead, openWrite, readByte, writeByte, tryReadFile, tryWriteFile } from "std/fs";
+import { byteAt, byteLength, newBuffer, pushByte, truncateBytes } from "std/bytes";
+import { tryMakeDir, tryReplaceFile, tryListDir, openRead, openWrite, readByte, writeByte, tryReadFile, tryWriteFile,
+    tryOpenRead, tryOpenWrite, streamStatus, tryReadChunk, tryWriteChunk } from "std/fs";
 
 // Append up to limit bytes. If the file exceeds the limit, restore output.
 export function readBounded(path: &ByteBuffer, limit: i32, output: &mut ByteBuffer): bool {
@@ -49,6 +50,42 @@ export function readFile(path: &ByteBuffer, limit: i32, output: &mut ByteBuffer)
 // Return the portable status for exclusive creation and writing.
 export function writeFileNew(path: &ByteBuffer, input: &ByteBuffer): i32 {
     return tryWriteFile(path, input);
+}
+
+export struct FileCopy {
+    status: i32;
+    copied: i64;
+}
+
+// Create the destination exclusively and copy with a reusable buffer.
+// On a transfer error the destination may contain the reported prefix.
+export function copyFileNew(source: &ByteBuffer, destination: &ByteBuffer, chunkSize: i32): FileCopy {
+    if (chunkSize <= 0 || chunkSize > 1048576) { return FileCopy { status: 4, copied: 0 }; }
+    const input = tryOpenRead(source);
+    const readStatus = streamStatus(input);
+    if (readStatus != 0) { return FileCopy { status: readStatus, copied: 0 }; }
+    const output = tryOpenWrite(destination);
+    const writeStatus = streamStatus(output);
+    if (writeStatus != 0) { return FileCopy { status: writeStatus, copied: 0 }; }
+
+    const chunk = newBuffer();
+    let copied: i64 = 0;
+    while (true) {
+        const count = tryReadChunk(input, chunkSize, chunk);
+        if (count < 0) { return FileCopy { status: -count, copied: copied }; }
+        if (count == 0) { return FileCopy { status: 0, copied: copied }; }
+        if (copied > 9223372036854775807 - (count as i64)) { return FileCopy { status: 5, copied: copied }; }
+        let offset = 0;
+        while (offset < count) {
+            const written = tryWriteChunk(output, chunk, offset, count);
+            if (written < 0) { return FileCopy { status: -written, copied: copied + (offset as i64) }; }
+            if (written == 0) { return FileCopy { status: 6, copied: copied + (offset as i64) }; }
+            offset = offset + written;
+        }
+        copied = copied + (count as i64);
+        truncateBytes(chunk, 0);
+    }
+    return FileCopy { status: 6, copied: copied };
 }
 
 

@@ -135,3 +135,61 @@ fn streams_follow_lexical_ownership() {
         );
     }
 }
+
+#[test]
+fn standard_library_copies_files_through_vm_and_c11() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let source = root.join("bootstrap/rust/tests/fixtures/std_file_copy.dm");
+    let doom = env!("CARGO_BIN_EXE_doom");
+    let input = dir.path().join("input.bin");
+    let payload: Vec<u8> = (0..=255).cycle().take(1_200_000).collect();
+    fs::write(&input, &payload).unwrap();
+    let empty = dir.path().join("empty.bin");
+    fs::write(&empty, []).unwrap();
+    let missing = dir.path().join("missing.bin");
+
+    let verify = |mut command: Command, name: &str| {
+        let target = dir.path().join(format!("{name}.bin"));
+        let empty_target = dir.path().join(format!("{name}-empty.bin"));
+        let result = command
+            .args([&input, &target, &missing, &empty, &empty_target])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(42), "{name}: {result:?}");
+        assert_eq!(fs::read(target).unwrap(), payload);
+        assert!(fs::read(empty_target).unwrap().is_empty());
+        assert_eq!(fs::read(&input).unwrap(), payload);
+    };
+    let mut vm = Command::new(doom);
+    vm.arg("run").arg(&source).arg("--");
+    verify(vm, "vm");
+
+    if cfg!(any(target_os = "linux", target_os = "macos")) {
+        let c = dir.path().join("copy.c");
+        let binary = dir.path().join("copy");
+        let emitted = Command::new(doom)
+            .arg("run")
+            .arg(root.join("compiler/emit.dm"))
+            .args(["--fuel", "250000000", "--", "emit", "--kind", "c-source"])
+            .arg(&source)
+            .arg("-o")
+            .arg(&c)
+            .arg("--std-dir")
+            .arg(root.join("std"))
+            .output()
+            .unwrap();
+        assert!(emitted.status.success(), "{emitted:?}");
+        let linked = Command::new("cc")
+            .args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-I"])
+            .arg(root.join("runtime"))
+            .arg(c)
+            .arg(root.join("runtime/bytes.c"))
+            .arg("-o")
+            .arg(&binary)
+            .output()
+            .unwrap();
+        assert!(linked.status.success(), "{linked:?}");
+        verify(Command::new(binary), "c11");
+    }
+}

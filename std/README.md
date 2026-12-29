@@ -11,7 +11,7 @@ backends. Import either kind using its `std/...` name.
 | `std/text` | ASCII case conversion, trimming, and delimiter-separated field ranges | [DOOM source](text.dm) |
 | `std/num` | Checked signed decimal parsing and formatting for `i32` and `i64` | [DOOM source](num.dm) |
 | `std/path` | POSIX basename and extension ranges, validated component appends | [DOOM source](path.dm) |
-| `std/files` | Bounded reads, exclusive and atomic writes, and checked directory listing and creation | [DOOM source](files.dm) |
+| `std/files` | Bounded reads, streaming copies, exclusive and atomic writes, and checked directory listing and creation | [DOOM source](files.dm) |
 | `std/i32vec` | Push, pop, index, update, and swap signed integers in a growable buffer | [DOOM source](i32vec.dm) |
 | `std/hex` | Encode and decode binary buffers as ASCII hex | [DOOM source](hex.dm) |
 | `std/base64` | Encode and decode canonical padded base64 | [DOOM source](base64.dm) |
@@ -48,6 +48,12 @@ exceed its capacity. Literal appends use bytecode version 24.
 `printBytes` is available in bytecode version 15. Use a current bootstrap
 to run artifacts that contain it. The current VM continues to read older
 supported bytecode versions.
+
+`std/files.copyFileNew(source, destination, chunkSize)` opens the source
+and creates a new destination exclusively. It accepts chunk sizes from
+1 byte through 1 MiB and can copy files larger than a single byte buffer.
+It returns `FileCopy` with a portable status and an `i64` count of bytes
+written. A transfer failure may leave that prefix at the destination.
 
 ## Working with the source modules
 
