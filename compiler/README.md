@@ -1,7 +1,7 @@
 # The DOOM compiler port
 
 The compiler in this directory builds itself as portable DOOM bytecode and
-generates C11 for scalar executables. The Rust bootstrap supplies the reference
+generates C11 for executables and libraries. The Rust bootstrap supplies the reference
 frontend, Cranelift and LLVM code generation, and the VM.
 
 Build the compiler CLI from `compiler/emit.dm`. The `compiler/main.dm` and
@@ -187,18 +187,32 @@ Both compilers can use the [standard library](../std/README.md). The
 DOOM compiler also accepts `--kind link-ir` with `--package-plan` for
 packages with C imports or exports.
 
-## Build a scalar executable through the DOOM C11 emitter
+## Build through the DOOM C11 emitter
 
 ```sh
 "$boot_dir/doomc" emit --kind c-source examples/fibonacci.dm -o target/fibonacci.c
 cc -std=c11 -O2 target/fibonacci.c -o target/fibonacci
 ```
 
-The example exits with status 55. The DOOM compiler generates the C
-translation unit, and GCC or Clang compiles and links it. The same
-`--kind c-source` option works with `pkg emit` for locked packages.
-See the [C11 emitter ADR](../docs/adr/0027-doom-c11-backend.md) for
-supported operations and limits.
+The example exits with status 55. The same `--kind c-source` option works
+with `pkg emit` for locked packages. The emitter supports scalar C imports
+and exports. Add C sources or objects to the linker invocation when the
+program imports external functions. An emitted library can be linked with
+a C caller.
+
+Programs using buffers, files, or command-line arguments link the shared
+runtime. For example, on macOS, build the compiler's own translation unit
+with these commands.
+
+```sh
+"$boot_dir/doomc" emit --kind c-source compiler/emit.dm -o target/doomc.c --std-dir std
+cc -std=c11 -O2 -DDOOM_SHA256 -I runtime target/doomc.c runtime/bytes.c -o target/doomc-c11
+```
+
+Add `-lcrypto` on Linux for the compiler's checksum operations. The
+self-host test builds the C11 compiler and compares its regenerated
+translation unit byte for byte. See the [C11 emitter ADR](../docs/adr/0027-doom-c11-backend.md)
+for linkage and size limits.
 
 ## Link C imports and exports
 

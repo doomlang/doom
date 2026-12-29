@@ -136,11 +136,13 @@ See the [roadmap](ROADMAP.md) for milestone checkpoints and progress.
   A parity test copies 1.2 MB through the VM and both native backends.
   The DOOM compiler reads its own source through these chunk operations.
 
-- The DOOM-written C11 backend builds scalar executables from source or
-  locked packages. It handles checked arithmetic, calls, array indexing,
-  and literal output. GCC or Clang compiles and links the translation unit.
+- The DOOM-written C11 backend emits executables and libraries with scalar
+  C linkage, internal struct returns, portable SIMD, and bootstrap runtime
+  operations. It streams its own compiler translation unit to the host C
+  toolchain. The resulting compiler reproduces that translation unit.
 - Both compilers support UTF-8 literal appends in DVM and DLI 24.
-  `std/base64` encodes and decodes canonical padded base64.
+  `std/base64` encodes and decodes canonical padded base64. `std/uri`
+  handles percent encoding and decoding of URI components.
 - Rust semantic checking, Cranelift lowering, and VM host-file routines
   have separate modules. DOOM expression and statement lowering and CLI
   command implementations also reside in separate modules.
@@ -148,8 +150,8 @@ See the [roadmap](ROADMAP.md) for milestone checkpoints and progress.
 ## Limits
 
 The DOOM-written compiler emits portable bytecode, scalar C link IR, and
-C11 for scalar executables. Its C11 backend does not support C ABI linkage,
-SIMD, runtime resources, or multi-register returns. The Rust driver supplies
+C11 for executables and libraries. Its C11 backend requires a host C
+toolchain and bounds each emitted section to 1 MiB. The Rust driver supplies
 the verifier, VM, Cranelift and LLVM backends, header generation, and the
 reference package driver. The DOOM package commands
 support a subset of TOML, and checksum part descriptors are limited to
@@ -170,12 +172,12 @@ remain open.
 
 ## Validation
 
-- Debug and release each passed 110 tests. The VM-only configuration passed
-  96, including its own reproducible compiler bootstrap.
-- The rebuilt macOS ARM64 `doomc` reproduced its own bytecode and emitted
-  a C11 Fibonacci program that returned 55. Stages 2 and 3 emit identical
-  Fibonacci C source. The integration suite checks executables generated
-  by the C11 emitter against VM behavior, including arithmetic traps.
+- Debug and release each passed 114 tests. The VM-only configuration passed
+  100, including its own reproducible compiler bootstrap.
+- The rebuilt macOS ARM64 `doomc` was compiled from C11 emitted by DOOM.
+  It reproduced its own C translation unit and emitted the same bytecode
+  as the previous compiler. The integration suite checks C linkage and
+  runtime behavior, including struct returns, streams, and SIMD traps.
 - The reproducibility test compares complete stage 2, stage 3, and native
   stage 4 outputs when native support is present. It runs the Rust
   bootstrap and both DOOM-written generations on the same fixtures,
