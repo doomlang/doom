@@ -141,12 +141,15 @@ See the [roadmap](ROADMAP.md) for milestone checkpoints and progress.
   operations. It streams its own compiler translation unit to the host C
   toolchain. The resulting compiler reproduces that translation unit.
 - `tools/bootstrap-c11.sh` builds from a C11-capable seed, verifies that
-  the resulting compiler reproduces the same C, and publishes the
-  executable in a fresh directory. The bootstrap test also compares
-  that executable's bytecode with the VM generation.
-- `std/binary` supports signed 64-bit words in either byte order. The
-  C11 emitter uses the little-endian decoder for DLI constants and names
-  conflicting runtime or generated symbols before creating an output file.
+  the resulting compiler reproduces the same C, and emits portable
+  bytecode. An optional reference checks the bytecode before publication.
+  The self-host test supplies its VM-generated compiler as that reference.
+- C11 function emission indexes opcode offsets and branch targets together,
+  then reuses that table to render labels and instructions. The emitter
+  names conflicting symbols before creating an output file.
+- `std/binary` supports signed 16-bit, 32-bit, and 64-bit words in either
+  byte order. The C11 emitter uses the signed little-endian readers for
+  its DLI offsets, operands, and constants.
 - Both compilers support UTF-8 literal appends in DVM and DLI 24.
   `std/base64` encodes and decodes canonical padded base64. `std/uri`
   handles percent encoding and decoding of URI components.
