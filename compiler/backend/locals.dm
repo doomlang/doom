@@ -37,7 +37,8 @@ function visibleFunctions(module: i32, functions: &ByteBuffer, imports: &ByteBuf
 }
 
 function encodeFunction(source: &ByteBuffer, arena: &ByteBuffer, functions: &mut ByteBuffer,
-                        signatures: &mut ByteBuffer, layouts: &ByteBuffer, imports: &ByteBuffer, definition: FunctionSymbol, artifact: &mut ByteBuffer, native: bool): bool {
+                        signatures: &mut ByteBuffer, layouts: &ByteBuffer, imports: &ByteBuffer,
+                        definition: FunctionSymbol, artifact: &mut ByteBuffer, native: bool): i32 {
     const symbols = newBuffer();
     pushI32LE(symbols, definition.module);
     pushI32LE(symbols, definition.typeName);
@@ -55,7 +56,7 @@ function encodeFunction(source: &ByteBuffer, arena: &ByteBuffer, functions: &mut
     while (parameter < definition.parameters) {
         const node = readNode(&arena, readWord(&parameters, (firstParam - parameter) * 4));
         const name = nextToken(&source, node.start);
-        if (binding(&source, &symbols, name) >= floor) { return false; }
+        if (binding(&source, &symbols, name) >= floor) { return -1; }
         const type = readWord(&signatures, definition.parameterStart + parameter * 4);
         addBinding(&mut symbols, name, allocateValue(&mut registers, &layouts, type), type, false);
         parameter = parameter + 1;
@@ -68,10 +69,10 @@ function encodeFunction(source: &ByteBuffer, arena: &ByteBuffer, functions: &mut
         const noLoop = LoopContext { header: 0, floor: -1 };
         const lowered = block(&source, &arena, &mut functions, &mut signatures, &layouts, &mut symbols, &mut code, &mut registers,
             definition.node - 1, 0, definition.result, floor, 0, noLoop, &mut exits);
-        if (lowered.instructions < 0) { return false; }
+        if (lowered.instructions < 0) { return -1; }
         instructions = lowered.instructions;
         if (lowered.fallsThrough) {
-            if (definition.result != 0) { return false; }
+            if (definition.result != 0) { return -1; }
             const body = readNode(&arena, definition.node - 1);
             span(&mut code, body.start, body.end);
             pushByte(code, 8);
@@ -79,8 +80,21 @@ function encodeFunction(source: &ByteBuffer, arena: &ByteBuffer, functions: &mut
             instructions = instructions + 1;
         }
     }
-    const nameLength = byteLength(artifact);
-    pushI32LE(artifact, definition.length);
+    const results = typeWidth(&layouts, definition.result);
+    let nameLength = definition.length;
+    if (definition.replacement > 0) {
+        nameLength = nameLength + 2; // The specialization separator.
+        let replacement = definition.replacement;
+        while (replacement > 0) {
+            nameLength = nameLength + 1;
+            replacement = replacement / 10;
+        }
+    }
+    let recordSize = 20 + nameLength + results + byteLength(registers) + byteLength(code);
+    if (native) { recordSize = recordSize + 1; }
+    if (recordSize > 1048576 - byteLength(artifact)) { return -2; }
+
+    pushI32LE(artifact, nameLength);
     let name = 0;
     while (name < definition.length) {
         pushByte(artifact, byteAt(source, definition.name + name));
@@ -89,12 +103,10 @@ function encodeFunction(source: &ByteBuffer, arena: &ByteBuffer, functions: &mut
     if (definition.replacement > 0) {
         pushByte(artifact, 95);
         pushByte(artifact, 95);
-        if (!appendI32(definition.replacement, &mut artifact)) { return false; }
-        setI32LE(artifact, nameLength, byteLength(artifact) - nameLength - 4);
+        if (!appendI32(definition.replacement, &mut artifact)) { return -1; }
     }
     if (native) { pushByte(artifact, definition.abi); }
     pushI32LE(artifact, paramRegisters);
-    const results = typeWidth(&layouts, definition.result);
     pushI32LE(artifact, results);
     let resultIndex = 0;
     while (resultIndex < results) {
@@ -105,7 +117,7 @@ function encodeFunction(source: &ByteBuffer, arena: &ByteBuffer, functions: &mut
     appendBytes(&registers, &mut artifact);
     pushI32LE(artifact, instructions);
     appendBytes(&code, &mut artifact);
-    return true;
+    return 0;
 }
 
 export struct EncodingResult {
@@ -113,6 +125,7 @@ export struct EncodingResult {
     module: i32;
     offset: i32;
     requiresNative: bool;
+    exceedsArtifact: bool;
 }
 
 export function encodeLocals(source: &ByteBuffer, arena: &ByteBuffer, modules: &ByteBuffer,
@@ -121,7 +134,9 @@ export function encodeLocals(source: &ByteBuffer, arena: &ByteBuffer, modules: &
     const signatures = newBuffer();
     const imports = newBuffer();
     const layouts = newBuffer();
-    const invalidProject = EncodingResult { valid: false, module: -1, offset: 0, requiresNative: false };
+    const invalidProject = EncodingResult {
+        valid: false, module: -1, offset: 0, requiresNative: false, exceedsArtifact: false,
+    };
     if (!collectLayouts(&source, &arena, &modules, &edges, &mut layouts)) { return invalidProject; }
     const entry = collectFunctions(&source, &arena, &modules, &layouts, &mut functions, &mut signatures);
     if (entry < -1 || !resolveImports(&source, &arena, &functions, &edges, &layouts, &mut imports)) {
@@ -143,13 +158,22 @@ export function encodeLocals(source: &ByteBuffer, arena: &ByteBuffer, modules: &
     while (index < functionCount(&functions)) {
         const definition = functionAt(&functions, index);
         if (!native && definition.abi == 1) {
-            return EncodingResult { valid: false, module: definition.module, offset: definition.name, requiresNative: true };
+            return EncodingResult {
+                valid: false, module: definition.module, offset: definition.name, requiresNative: true, exceedsArtifact: false,
+            };
         }
-        if (!isTemplate(definition) && !encodeFunction(&source, &arena, &mut functions, &mut signatures, &layouts, &imports, definition, &mut artifact, native)) {
-            return EncodingResult { valid: false, module: definition.module, offset: definition.name, requiresNative: false };
+        if (!isTemplate(definition)) {
+            const status = encodeFunction(&source, &arena, &mut functions, &mut signatures, &layouts, &imports,
+                definition, &mut artifact, native);
+            if (status < 0) {
+                return EncodingResult {
+                    valid: false, module: definition.module, offset: definition.name,
+                    requiresNative: false, exceedsArtifact: status == -2,
+                };
+            }
         }
         index = index + 1;
     }
     setI32LE(artifact, 12, codeCount(&functions));
-    return EncodingResult { valid: true, module: -1, offset: 0, requiresNative: false };
+    return EncodingResult { valid: true, module: -1, offset: 0, requiresNative: false, exceedsArtifact: false };
 }

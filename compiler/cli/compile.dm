@@ -36,7 +36,8 @@ export function compileSource(input: &ByteBuffer, plan: &ByteBuffer, outputIndex
         if (!encoding.valid) {
             if (encoding.module >= 0) {
                 printModuleLocation(&paths, &modules, encoding.module, encoding.offset);
-                if (encoding.requiresNative) { println(": error: C import requires emit --kind link-ir"); }
+                if (encoding.exceedsArtifact) { println(": error: program artifact exceeds the 1 MiB bootstrap buffer"); }
+                else if (encoding.requiresNative) { println(": error: C import requires emit --kind link-ir"); }
                 else { println(": error: type checking or bytecode lowering failed in this function"); }
             } else {
                 println("doomc: type checking or bytecode lowering failed during declaration or import resolution");

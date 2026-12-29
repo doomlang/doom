@@ -160,6 +160,8 @@ fn successive_doom_compiler_generations_are_reproducible() {
         assert!(emitted.status.success(), "{emitted:?}");
         let executed = Command::new(doom).arg("run").arg(fixture).output().unwrap();
         assert_eq!(executed.status.code(), Some(42), "{executed:?}");
+
+        check_artifact_capacity(&root, &c11.join("doomc"), &directory);
     }
 
     let mut translations = Vec::new();
@@ -351,6 +353,56 @@ fn successive_doom_compiler_generations_are_reproducible() {
     }
 
     std::fs::remove_dir_all(directory).unwrap();
+}
+
+fn check_artifact_capacity(root: &Path, compiler: &Path, directory: &Path) {
+    let input = directory.join("capacity.dm");
+    let dli = directory.join("capacity.dli");
+    let c = directory.join("capacity.c");
+    let line = format!("println(\"{}\");\n", "z".repeat(4096));
+    let mut source = String::from("import { println } from \"std/io\";\n");
+    for index in 0..4 {
+        source.push_str(&format!(
+            "function large{index}(): void {{\n{}}}\n",
+            line.repeat(60)
+        ));
+    }
+    source.push_str("function main(): i32 { return 0; }\n");
+    std::fs::write(&input, &source).unwrap();
+    let emit = |kind, output: &Path| {
+        Command::new(compiler)
+            .args(["emit", "--kind", kind])
+            .arg(&input)
+            .arg("-o")
+            .arg(output)
+            .arg("--std-dir")
+            .arg(root.join("std"))
+            .output()
+            .unwrap()
+    };
+    let linked = emit("link-ir", &dli);
+    assert!(linked.status.success(), "{linked:?}");
+    let size = std::fs::metadata(dli).unwrap().len();
+    assert!((950_000..=1_048_576).contains(&size), "{size}");
+    let generated = emit("c-source", &c);
+    assert!(generated.status.success(), "{generated:?}");
+    assert!(std::fs::metadata(c).unwrap().len() > 3 * 1_048_576);
+
+    source.push_str(&format!(
+        "function oversizedArtifact(): void {{ {} }}",
+        "0;".repeat(4000)
+    ));
+    assert!(source.len() < 1_048_576);
+    std::fs::write(&input, source).unwrap();
+    let rejected = directory.join("oversized.c");
+    let result = emit("c-source", &rejected);
+    assert_eq!(result.status.code(), Some(3), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stdout)
+            .contains("program artifact exceeds the 1 MiB bootstrap buffer"),
+        "{result:?}"
+    );
+    assert!(!rejected.exists());
 }
 
 #[test]
