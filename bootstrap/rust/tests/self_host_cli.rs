@@ -177,6 +177,21 @@ fn self_hosted_frontend_accepts_command_line_subcommands() {
         assert!(diagnostic.contains(expected), "{diagnostic}");
     }
 
+    std::fs::write(&importing, r#"import { f } from "std/json";"#).unwrap();
+    let rejected = command()
+        .arg("check")
+        .arg(&importing)
+        .args(["--std-dir", &"a".repeat(4096)])
+        .output()
+        .unwrap();
+    assert_eq!(rejected.status.code(), Some(3), "{rejected:?}");
+    assert!(
+        String::from_utf8_lossy(&rejected.stdout).contains(
+            "import-diagnostics.dm:1:20: error: standard library module path exceeds 4096 bytes"
+        ),
+        "{rejected:?}"
+    );
+
     let imported = directory.join("malformed-module.dm");
     let importing = directory.join("importing.dm");
     std::fs::write(&imported, "// first\r\n  @").unwrap();

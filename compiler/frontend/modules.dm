@@ -1,6 +1,7 @@
 import { argBytes, byteAt, byteLength, newBuffer, pushByte, pushI32LE, setI32LE } from "std/bytes";
 import { printBytes, println } from "std/io";
 import { appendI32 } from "std/num";
+import { directoryPrefixLength } from "std/path";
 import { linePosition } from "std/text";
 import { tryCanonicalPath } from "std/fs";
 import { readNode, readWord, syntaxArenaLimit } from "./arena.dm";
@@ -72,8 +73,7 @@ function relativePath(parent: &ByteBuffer, source: &ByteBuffer, start: i32,
         return false;
     }
     if (byteAt(source, end - 1) == 47) { return false; }
-    let directory = byteLength(parent);
-    while (directory > 0 && byteAt(parent, directory - 1) != 47) { directory = directory - 1; }
+    const directory = directoryPrefixLength(&parent);
     let dot = end - 1;
     while (dot >= start && byteAt(source, dot) != 47 && byteAt(source, dot) != 46) { dot = dot - 1; }
     const explicit = dot >= start && byteAt(source, dot) == 46;
@@ -99,17 +99,22 @@ export struct StdLocation {
 }
 
 function standardPath(location: &ByteBuffer, directory: bool, source: &ByteBuffer,
-                      start: i32, end: i32, path: &mut ByteBuffer): void {
+                      start: i32, end: i32, path: &mut ByteBuffer): bool {
     let length = byteLength(location);
-    if (!directory) {
-        while (length > 0 && byteAt(location, length - 1) != 47) { length = length - 1; }
+    let separator = 0;
+    if (directory) {
+        if (byteAt(location, length - 1) != 47) { separator = 1; }
+    } else {
+        length = directoryPrefixLength(&location);
     }
+    if (length + separator + end - start - 4 + 3 > 4096) { return false; }
     appendRange(&location, 0, length, &mut path);
-    if (directory && byteAt(location, length - 1) != 47) { pushByte(path, 47); }
+    if (separator == 1) { pushByte(path, 47); }
     appendRange(&source, start + 4, end, &mut path);
     pushByte(path, 46); // .dm
     pushByte(path, 100);
     pushByte(path, 109);
+    return true;
 }
 
 function visit(path: &ByteBuffer, paths: &mut ByteBuffer, sources: &mut ByteBuffer, arena: &mut ByteBuffer,
@@ -228,7 +233,11 @@ function visit(path: &ByteBuffer, paths: &mut ByteBuffer, sources: &mut ByteBuff
                 target = visit(&location, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, standardLibrary, &plan, -1, depth + 1);
             } else {
                 const childPath = newBuffer();
-                standardPath(&location, standardLibrary.directory, &input, pathStart, pathEnd, &mut childPath);
+                if (!standardPath(&location, standardLibrary.directory, &input, pathStart, pathEnd, &mut childPath)) {
+                    diagnosticLocation(&canonical, &input, 0, pathStart);
+                    println(": error: standard library module path exceeds 4096 bytes");
+                    return -5;
+                }
                 target = visit(&childPath, &mut paths, &mut sources, &mut arena, &mut modules, &mut edges, standardLibrary, &plan, -1, depth + 1);
             }
         } else if (standard > 0) {
