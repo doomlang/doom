@@ -105,8 +105,8 @@ fn successive_doom_compiler_generations_are_reproducible() {
         std::fs::read(&stage3).unwrap()
     );
 
+    let native_compiler = directory.join("stage3-native");
     if native {
-        let native_compiler = directory.join("stage3-native");
         let stage4 = directory.join("stage4.dvm");
         let result = Command::new(doom)
             .arg("build")
@@ -130,16 +130,23 @@ fn successive_doom_compiler_generations_are_reproducible() {
             std::fs::read(&stage3).unwrap(),
             std::fs::read(stage4).unwrap()
         );
+    }
 
+    if cfg!(any(target_os = "macos", target_os = "linux")) {
         let c11 = directory.join("c11");
-        let rebuilt = Command::new(root.join("tools/bootstrap-c11.sh"))
-            .arg(&native_compiler)
-            .arg(&c11)
-            .arg(&stage3)
-            .output()
-            .unwrap();
+        let mut bootstrap = Command::new(root.join("tools/bootstrap-c11.sh"));
+        if native {
+            bootstrap.arg(&native_compiler);
+        } else {
+            bootstrap.args(["--vm", doom]).arg(&stage3);
+        }
+        let rebuilt = bootstrap.arg(&c11).arg(&stage3).output().unwrap();
         assert!(rebuilt.status.success(), "{rebuilt:?}");
         assert!(c11.join("doomc").is_file());
+        assert_eq!(
+            std::fs::read(&stage3).unwrap(),
+            std::fs::read(c11.join("doomc.dvm")).unwrap()
+        );
     }
 
     let mut translations = Vec::new();

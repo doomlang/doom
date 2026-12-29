@@ -211,11 +211,22 @@ run this from the repository root.
 The script takes a seed with `emit --kind c-source` support and creates a
 fresh directory. It links the compiler and shared runtime using `CC`
 (default `cc`), then verifies that the new compiler reproduces the same C
-translation unit. It also emits `doomc.dvm` and accepts an optional third
-argument with a reference DVM file. When supplied, the script requires
-identical bytecode before naming the executable `doomc`. Linux builds
-link libcrypto for the compiler's checksum operations. The self-host test
-passes bytecode from the VM generation as the reference.
+translation unit. You can also use a seed DVM with a VM runner built
+without native backend support.
+
+```sh
+cargo build --locked --release --no-default-features --bin doom --target-dir target/vm-bootstrap
+./tools/bootstrap-c11.sh --vm ./target/vm-bootstrap/release/doom ./seed.dvm target/verified-vm-c11
+```
+
+Use a portable artifact from a DOOM compiler with `emit --kind c-source`
+support as `seed.dvm`. In VM mode `DOOM_BOOTSTRAP_FUEL` overrides the default instruction budget
+of 2 billion. Both commands emit `doomc.dvm` and take an optional final
+reference DVM argument. When supplied, the script requires identical
+bytecode before naming the executable `doomc`. Linux builds link libcrypto
+for the compiler's checksum operations. The self-host test passes bytecode
+from the VM generation as the reference and uses a portable seed when
+the Rust native backends are disabled.
 See the [C11 emitter ADR](../docs/adr/0027-doom-c11-backend.md) for
 linkage and size limits.
 
