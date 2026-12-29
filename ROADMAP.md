@@ -37,6 +37,10 @@ backend comparison on one workload.
 
 ## Next checkpoints
 
+- Verify the staged release bundle natively on Linux x86-64 and resolve the
+  licensing and branding decisions for public distribution. Follow the
+  [release checklist](docs/release-checklist.md).
+
 - Measure multicore scaling and extend caching beyond token streams to checked declarations.
 
 - Extend SSA optimization across basic blocks with explicit merge values.
@@ -48,8 +52,9 @@ backend comparison on one workload.
   diagnostics to highlight individual expressions and declarations.
 - Specify general allocation, strings, and collections for further
   standard library work.
-- Test large C11 translation units near the bootstrap DLI limit and extend
-  diagnostics for oversized declarations and individual instructions.
+- Extend limit diagnostics to oversized declarations and individual
+  lowering buffers. The C11 self-host test exercises a translation unit
+  whose DLI approaches the bootstrap limit.
 - Evaluate native C11 bootstrap portability beyond the tested host configurations.
 - Move the registry installation workflow behind DOOM-owned interfaces.
 - Expand native execution checks and benchmarks across supported hosts.

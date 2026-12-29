@@ -18,7 +18,9 @@ cargo test --locked --workspace
 ```
 
 See the [release checklist](docs/release-checklist.md) for host and
-self-host verification.
+self-host verification. To assemble and test a local release candidate
+on macOS ARM64 or Linux x86-64, run `./tools/stage-release.sh target/doom-candidate`
+from a checkout with committed release inputs.
 
 ## Check and run a program
 

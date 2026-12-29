@@ -154,6 +154,9 @@ See the [roadmap](ROADMAP.md) for milestone checkpoints and progress.
   file. Section failures in a function declaration or body include its name.
   Function bodies stream in chunks and can exceed 1 MiB. A parity fixture
   checks forward and backward branches across those chunks.
+- A self-host test emits C11 from link IR above 950,000 bytes. It also
+  checks that exceeding the aggregate artifact limit produces a source
+  diagnostic before the compiler opens the output.
 - The DOOM-written `check` and `emit` commands accept options in any order
   relative to the input. They reject duplicate options and accept `--` before
   a path beginning with a dash.
@@ -211,6 +214,11 @@ remain open.
 - The LEB128 regression checks canonical encodings, range limits, rejected
   encodings, and buffer rollback on both the VM and C11. The C11 build
   also matched an independent encoder on 1,381 boundary and seeded random values.
+- The [release staging tool](tools/stage-release.sh) built a macOS ARM64
+  candidate with the Rust driver, native and portable DOOM compilers,
+  standard library, runtime, and examples. The bundle smoke test verifies
+  versions, native and VM execution, bytecode parity, runtime linkage,
+  and a locked package build from outside the source checkout.
 - Rust formatting, Clippy, Rust 1.88.0 compatibility, and C11 runtime
   syntax checks passed.
 - The default VM budget is 10 million instructions. Compiler regeneration
