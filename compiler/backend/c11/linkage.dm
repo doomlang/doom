@@ -29,7 +29,7 @@ export function allowedSymbol(input: &ByteBuffer, fn: CFunction, runtime: bool):
     if (fn.abi != 2) { return true; }
     const reserved = newBuffer();
     if (!appendLiteral(reserved, "|puts|fflush|stdout|__stdoutp|")) { return false; }
-    if (runtime && !appendLiteral(reserved, "calloc|free|realloc|memchr|memcpy|strlen|realpath|open|read|write|close|mkdir|mkstemp|rename|unlink|strrchr|__error|__errno_location|fwrite|opendir|readdir|closedir|lstat|fstat|fopen|fgetc|fputc|ferror|fclose|CC_SHA256|CC_SHA256_Init|CC_SHA256_Update|CC_SHA256_Final|SHA256|EVP_sha256|EVP_MD_CTX_new|EVP_MD_CTX_free|EVP_DigestInit_ex|EVP_DigestUpdate|EVP_DigestFinal_ex|")) { return false; }
+    if (runtime && !appendLiteral(reserved, "calloc|free|realloc|memchr|memcpy|strlen|realpath|open|read|write|close|mkdir|mkstemp|rename|unlink|strrchr|__error|__errno_location|fwrite|opendir|readdir|closedir|dirfd|lstat|fstat|fstatat|strcmp|fopen|fgetc|fputc|ferror|fclose|CC_SHA256|CC_SHA256_Init|CC_SHA256_Update|CC_SHA256_Final|SHA256|EVP_sha256|EVP_MD_CTX_new|EVP_MD_CTX_free|EVP_DigestInit_ex|EVP_DigestUpdate|EVP_DigestFinal_ex|")) { return false; }
     const length = byteLength(name);
     let at = 1;
     while (at < byteLength(reserved)) {

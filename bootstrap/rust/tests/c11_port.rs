@@ -338,18 +338,22 @@ fn doom_c11_lowers_buffer_intrinsics_and_program_arguments() {
     }
 
     let conflict = dir.path().join("conflict.dm");
-    fs::write(
-        &conflict,
-        r#"
-        import { newBuffer } from "std/bytes";
-        export extern "C" function free(): void { const buf = newBuffer(); }
-    "#,
-    )
-    .unwrap();
     let rejected = dir.path().join("conflict.c");
-    let report = emit(&conflict, &rejected);
-    assert_eq!(report.status.code(), Some(3), "{report:?}");
-    assert!(!rejected.exists());
+    for symbol in ["free", "strcmp", "dirfd", "fstatat"] {
+        fs::write(
+            &conflict,
+            format!(
+                r#"
+                import {{ newBuffer }} from "std/bytes";
+                export extern "C" function {symbol}(): void {{ const buf = newBuffer(); }}
+                "#
+            ),
+        )
+        .unwrap();
+        let report = emit(&conflict, &rejected);
+        assert_eq!(report.status.code(), Some(3), "{symbol}: {report:?}");
+        assert!(!rejected.exists(), "{symbol}");
+    }
 }
 
 #[test]
