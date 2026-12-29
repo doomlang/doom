@@ -201,18 +201,22 @@ program imports external functions. An emitted library can be linked with
 a C caller.
 
 Programs using buffers, files, or command-line arguments link the shared
-runtime. For example, on macOS, build the compiler's own translation unit
-with these commands.
+runtime. To build the compiler through C11 using an existing DOOM seed,
+run this from the repository root.
 
 ```sh
-"$boot_dir/doomc" emit --kind c-source compiler/emit.dm -o target/doomc.c --std-dir std
-cc -std=c11 -O2 -DDOOM_SHA256 -I runtime target/doomc.c runtime/bytes.c -o target/doomc-c11
+./tools/bootstrap-c11.sh ./doomc target/verified-c11
 ```
 
-Add `-lcrypto` on Linux for the compiler's checksum operations. The
-self-host test builds the C11 compiler and compares its regenerated
-translation unit byte for byte. See the [C11 emitter ADR](../docs/adr/0027-doom-c11-backend.md)
-for linkage and size limits.
+The script takes a seed with `emit --kind c-source` support and creates a
+fresh directory. It links the compiler and shared runtime using `CC`
+(default `cc`), then verifies that the new compiler reproduces the same C
+translation unit before naming it `doomc`. This step uses the seed, a C
+toolchain, and the checkout sources. Linux builds link libcrypto for the
+compiler's checksum operations. The self-host test invokes the same
+script and compares the new compiler's bytecode with the VM generation.
+See the [C11 emitter ADR](../docs/adr/0027-doom-c11-backend.md) for
+linkage and size limits.
 
 ## Link C imports and exports
 

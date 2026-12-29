@@ -131,50 +131,27 @@ fn successive_doom_compiler_generations_are_reproducible() {
             std::fs::read(stage4).unwrap()
         );
 
-        let compiler_c = directory.join("stage4.c");
-        let emitted = Command::new(&native_compiler)
-            .args(["emit", "--kind", "c-source"])
+        let c11 = directory.join("c11");
+        let rebuilt = Command::new(root.join("tools/bootstrap-c11.sh"))
+            .arg(&native_compiler)
+            .arg(&c11)
+            .output()
+            .unwrap();
+        assert!(rebuilt.status.success(), "{rebuilt:?}");
+        let c11_bytecode = directory.join("c11.dvm");
+        let emitted = Command::new(c11.join("doomc"))
+            .arg("emit")
             .arg(&source)
             .arg("-o")
-            .arg(&compiler_c)
+            .arg(&c11_bytecode)
             .arg("--std-dir")
             .arg(root.join("std"))
             .output()
             .unwrap();
         assert!(emitted.status.success(), "{emitted:?}");
-        let c_compiler = directory.join("stage4-c11");
-        let mut cc = Command::new("cc");
-        cc.args([
-            "-std=c11",
-            "-O2",
-            "-Wall",
-            "-Wextra",
-            "-Werror",
-            "-DDOOM_SHA256",
-            "-I",
-        ])
-        .arg(root.join("runtime"))
-        .arg(&compiler_c)
-        .arg(root.join("runtime/bytes.c"));
-        if cfg!(target_os = "linux") {
-            cc.arg("-lcrypto");
-        }
-        let linked = cc.arg("-o").arg(&c_compiler).output().unwrap();
-        assert!(linked.status.success(), "{linked:?}");
-        let reproduced_c = directory.join("stage5.c");
-        let emitted = Command::new(c_compiler)
-            .args(["emit", "--kind", "c-source"])
-            .arg(&source)
-            .arg("-o")
-            .arg(&reproduced_c)
-            .arg("--std-dir")
-            .arg(root.join("std"))
-            .output()
-            .unwrap();
-        assert!(emitted.status.success(), "{emitted:?}");
-        assert_eq!(
-            std::fs::read(compiler_c).unwrap(),
-            std::fs::read(reproduced_c).unwrap()
+        assert!(
+            std::fs::read(&stage3).unwrap() == std::fs::read(&c11_bytecode).unwrap(),
+            "C11 compiler emitted different bytecode"
         );
     }
 
