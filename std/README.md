@@ -18,7 +18,7 @@ backends. Import either kind using its `std/...` name.
 | `std/uri` | Encode and decode percent escapes for URI components | [DOOM source](uri.dm) |
 | `std/utf8` | Validate UTF-8 and decode or append Unicode scalar values | [DOOM source](utf8.dm) |
 | `std/csv` | Read and append comma-separated fields, including multiline quoted values | [DOOM source](csv.dm) |
-| `std/binary` | Checked reads and appends of unsigned 16-bit and 32-bit words and signed 64-bit words in either byte order | [DOOM source](binary.dm) |
+| `std/binary` | Checked reads and appends of unsigned 16-bit and 32-bit words and signed 16-bit, 32-bit, and 64-bit words in either byte order | [DOOM source](binary.dm) |
 | `std/semver` | Validate, match, and order semantic versions | [DOOM source](semver.dm) |
 | `std/checksum` | Hash buffers, files, or ordered byte and file parts with SHA-256 | [DOOM source](checksum.dm) |
 | `std/json` | Parse JSON documents and encode or decode UTF-8 string tokens | [DOOM source](json.dm) |

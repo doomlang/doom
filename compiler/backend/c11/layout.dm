@@ -1,5 +1,5 @@
 import { byteOrEof, byteLength, pushI32LE, setI32LE } from "std/bytes";
-import { readU32LE } from "std/binary";
+import { readI32LE } from "std/binary";
 import { bytecodeVersion } from "../constant_bytecode.dm";
 
 export struct CFunction {
@@ -16,9 +16,8 @@ export struct CFunction {
 }
 
 export function linkWord(input: &ByteBuffer, offset: i32): i32 {
-    const word = readU32LE(&input, offset);
+    const word = readI32LE(&input, offset);
     if (!word.valid) { return -1; }
-    if (word.value > 2147483647) { return (word.value - 4294967296) as i32; }
     return word.value as i32;
 }
 

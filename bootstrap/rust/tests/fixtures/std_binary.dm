@@ -1,5 +1,5 @@
 import { byteAt, byteLength, newBuffer } from "std/bytes";
-import { appendI64BE, appendI64LE, readI64BE, readI64LE, readU16LE, readU16BE, readU32LE, readU32BE, appendU16LE, appendU16BE, appendU32LE, appendU32BE } from "std/binary";
+import { readI16BE, readI16LE, readI32BE, readI32LE, appendI16BE, appendI16LE, appendI32BE, appendI32LE, appendI64BE, appendI64LE, readI64BE, readI64LE, readU16LE, readU16BE, readU32LE, readU32BE, appendU16LE, appendU16BE, appendU32LE, appendU32BE } from "std/binary";
 
 function main(): i32 {
     const bytes = newBuffer();
@@ -26,5 +26,13 @@ function main(): i32 {
         || readI64LE(&bytes, 28).value != -4294967297
         || readI64BE(&bytes, 36).value != -1) { return 7; }
     if (readI64LE(&bytes, -1).valid || readI64BE(&bytes, 37).valid) { return 8; }
+    if (!appendI16BE(-32768, &mut bytes) || !appendI16LE(32767, &mut bytes)
+        || !appendI32BE(2147483647, &mut bytes) || !appendI32LE(-2147483648, &mut bytes)) { return 9; }
+    if (byteAt(bytes, 44) != 128 || byteAt(bytes, 46) != 255 || byteAt(bytes, 48) != 127
+        || byteAt(bytes, 55) != 128) { return 10; }
+    if (readI16BE(&bytes, 44).value != -32768 || readI16LE(&bytes, 46).value != 32767
+        || readI32BE(&bytes, 48).value != 2147483647 || readI32LE(&bytes, 52).value != -2147483648) { return 11; }
+    if (appendI16LE(32768, &mut bytes) || appendI16BE(-32769, &mut bytes)
+        || byteLength(bytes) != 56 || readI32LE(&bytes, 53).valid || readI16BE(&bytes, -1).valid) { return 12; }
     return 42;
 }
