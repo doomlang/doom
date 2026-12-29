@@ -18,7 +18,10 @@ fn successive_doom_compiler_generations_are_reproducible() {
         feature = "native",
         any(
             all(target_os = "macos", target_arch = "aarch64"),
-            all(target_os = "linux", target_arch = "x86_64"),
+            all(
+                target_os = "linux",
+                any(target_arch = "x86_64", target_arch = "aarch64")
+            ),
         )
     ));
     let bootstrap = if native {
@@ -459,7 +462,10 @@ fn cli_intrinsics_work_in_bootstrap_and_doom_emitted_bytecode() {
         feature = "native",
         any(
             all(target_os = "macos", target_arch = "aarch64"),
-            all(target_os = "linux", target_arch = "x86_64")
+            all(
+                target_os = "linux",
+                any(target_arch = "x86_64", target_arch = "aarch64")
+            )
         )
     )) {
         for backend in ["cranelift", "llvm"] {

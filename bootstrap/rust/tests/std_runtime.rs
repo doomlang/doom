@@ -39,7 +39,10 @@ fn standard_files_and_paths_work_through_both_compilers() {
         feature = "native",
         any(
             all(target_os = "macos", target_arch = "aarch64"),
-            all(target_os = "linux", target_arch = "x86_64")
+            all(
+                target_os = "linux",
+                any(target_arch = "x86_64", target_arch = "aarch64")
+            )
         )
     )) {
         for backend in ["cranelift", "llvm"] {
@@ -160,7 +163,10 @@ fn recoverable_file_operations_match_on_vm_and_native_backends() {
         feature = "native",
         any(
             all(target_os = "macos", target_arch = "aarch64"),
-            all(target_os = "linux", target_arch = "x86_64")
+            all(
+                target_os = "linux",
+                any(target_arch = "x86_64", target_arch = "aarch64")
+            )
         )
     )) {
         for backend in ["cranelift", "llvm"] {
@@ -257,7 +263,10 @@ fn sha256_matches_known_digest_in_both_compilers_and_native_backends() {
         feature = "native",
         any(
             all(target_os = "macos", target_arch = "aarch64"),
-            all(target_os = "linux", target_arch = "x86_64")
+            all(
+                target_os = "linux",
+                any(target_arch = "x86_64", target_arch = "aarch64")
+            )
         )
     )) {
         for backend in ["cranelift", "llvm"] {
@@ -379,7 +388,10 @@ fn atomic_file_writer_replaces_complete_files_and_cleans_up_failed_publication()
         feature = "native",
         any(
             all(target_os = "macos", target_arch = "aarch64"),
-            all(target_os = "linux", target_arch = "x86_64")
+            all(
+                target_os = "linux",
+                any(target_arch = "x86_64", target_arch = "aarch64")
+            )
         )
     )) {
         for backend in ["cranelift", "llvm"] {
@@ -505,7 +517,10 @@ fn json_strings_match_reference_and_preserve_output_on_failure() {
         feature = "native",
         any(
             all(target_os = "macos", target_arch = "aarch64"),
-            all(target_os = "linux", target_arch = "x86_64")
+            all(
+                target_os = "linux",
+                any(target_arch = "x86_64", target_arch = "aarch64")
+            )
         )
     )) {
         for backend in ["cranelift", "llvm"] {
@@ -619,7 +634,10 @@ fn json_document_parser_emits_preorder_ranges_and_rejects_malformed_input() {
         feature = "native",
         any(
             all(target_os = "macos", target_arch = "aarch64"),
-            all(target_os = "linux", target_arch = "x86_64")
+            all(
+                target_os = "linux",
+                any(target_arch = "x86_64", target_arch = "aarch64")
+            )
         )
     )) {
         for backend in ["cranelift", "llvm"] {
@@ -670,7 +688,10 @@ fn utf8_literals_append_transactionally_through_both_compilers() {
         feature = "native",
         any(
             all(target_os = "macos", target_arch = "aarch64"),
-            all(target_os = "linux", target_arch = "x86_64")
+            all(
+                target_os = "linux",
+                any(target_arch = "x86_64", target_arch = "aarch64")
+            )
         )
     )) {
         for backend in ["cranelift", "llvm"] {

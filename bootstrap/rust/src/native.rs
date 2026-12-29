@@ -137,10 +137,13 @@ pub(crate) fn validate_host(program: &Program, executable: bool) -> Result<(), S
     }
     if !cfg!(any(
         all(target_os = "macos", target_arch = "aarch64"),
-        all(target_os = "linux", target_arch = "x86_64"),
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
     )) {
         return Err(
-            "native compilation currently supports macOS ARM64 and Linux x86-64 hosts".into(),
+            "native compilation currently supports macOS ARM64, Linux x86-64, and Linux ARM64 hosts".into(),
         );
     }
     if executable

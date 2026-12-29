@@ -115,7 +115,10 @@ fn explicit_generic_calls_specialize_and_cache_copyable_types() {
         feature = "native",
         any(
             all(target_os = "macos", target_arch = "aarch64"),
-            all(target_os = "linux", target_arch = "x86_64")
+            all(
+                target_os = "linux",
+                any(target_arch = "x86_64", target_arch = "aarch64")
+            )
         )
     )) {
         for (backend, input) in [("cranelift", &portable), ("llvm", &source)] {
