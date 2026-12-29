@@ -1,4 +1,4 @@
-import { emitC11 } from "../backend/c11/emit.dm";
+import { writeC11 } from "../backend/c11/emit.dm";
 import { argBytes, newBuffer } from "std/bytes";
 import { printBytes, println } from "std/io";
 import { tryReadFile, tryWriteFile } from "std/fs";
@@ -48,12 +48,11 @@ export function compileSource(input: &ByteBuffer, plan: &ByteBuffer, outputIndex
     const output = argBytes(outputIndex);
     let written = 0;
     if (mode == 2) {
-        const c = newBuffer();
-        if (!emitC11(&artifact, &mut c)) {
-            println("doomc: C11 emitter requires supported signatures, symbols, and operations within its output limit");
+        written = writeC11(&artifact, &output);
+        if (written == -1) {
+            println("doomc: C11 emitter requires supported signatures, symbols, and operations within its section limit");
             return 3;
         }
-        written = tryWriteFile(output, c);
     } else {
         written = tryWriteFile(output, artifact);
     }

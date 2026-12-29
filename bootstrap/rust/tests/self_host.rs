@@ -116,7 +116,7 @@ fn successive_doom_compiler_generations_are_reproducible() {
             .output()
             .unwrap();
         assert!(result.status.success(), "{result:?}");
-        let result = Command::new(native_compiler)
+        let result = Command::new(&native_compiler)
             .arg("emit")
             .arg(&source)
             .arg("-o")
@@ -129,6 +129,52 @@ fn successive_doom_compiler_generations_are_reproducible() {
         assert_eq!(
             std::fs::read(&stage3).unwrap(),
             std::fs::read(stage4).unwrap()
+        );
+
+        let compiler_c = directory.join("stage4.c");
+        let emitted = Command::new(&native_compiler)
+            .args(["emit", "--kind", "c-source"])
+            .arg(&source)
+            .arg("-o")
+            .arg(&compiler_c)
+            .arg("--std-dir")
+            .arg(root.join("std"))
+            .output()
+            .unwrap();
+        assert!(emitted.status.success(), "{emitted:?}");
+        let c_compiler = directory.join("stage4-c11");
+        let mut cc = Command::new("cc");
+        cc.args([
+            "-std=c11",
+            "-O2",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-DDOOM_SHA256",
+            "-I",
+        ])
+        .arg(root.join("runtime"))
+        .arg(&compiler_c)
+        .arg(root.join("runtime/bytes.c"));
+        if cfg!(target_os = "linux") {
+            cc.arg("-lcrypto");
+        }
+        let linked = cc.arg("-o").arg(&c_compiler).output().unwrap();
+        assert!(linked.status.success(), "{linked:?}");
+        let reproduced_c = directory.join("stage5.c");
+        let emitted = Command::new(c_compiler)
+            .args(["emit", "--kind", "c-source"])
+            .arg(&source)
+            .arg("-o")
+            .arg(&reproduced_c)
+            .arg("--std-dir")
+            .arg(root.join("std"))
+            .output()
+            .unwrap();
+        assert!(emitted.status.success(), "{emitted:?}");
+        assert_eq!(
+            std::fs::read(compiler_c).unwrap(),
+            std::fs::read(reproduced_c).unwrap()
         );
     }
 

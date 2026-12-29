@@ -29,7 +29,13 @@ with `runtime/bytes.c`. Buffer and legacy file registers use typed C
 pointers. Stream tokens use the runtime's signed integer representation.
 The executable wrapper initializes arguments before entering DOOM code.
 For programs using checksum intrinsics, compile the runtime with
-`-DDOOM_SHA256` and add `-lcrypto` on Linux. Internal structs return as C structs of scalar register values.
-Four-lane integer SIMD operations use portable lane-by-lane C with
-wrapping and bitwise semantics. Unsupported IR is rejected before
-creating an output file. The translation unit must fit in a 1 MiB bootstrap buffer.
+`-DDOOM_SHA256` and add `-lcrypto` on Linux. Internal structs return as C
+structs of scalar register values. Four-lane integer SIMD operations use
+portable lane-by-lane C with wrapping and bitwise semantics.
+
+The emitter preflights every section before creating a new output file.
+It then streams the preamble, declarations, function bodies, and entry
+wrapper in order. Each section must fit in a 1 MiB buffer. The full
+translation unit can exceed that size. The input DLI must still fit in
+its bootstrap buffer. A host write failure after file creation can leave
+a partial file.
