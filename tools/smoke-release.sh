@@ -58,6 +58,13 @@ printf '30\n-5\n17\n' > numbers.txt
 printf '42\n' > expected
 cmp expected result
 
+"$doomc" emit --kind c-source "$examples/c_interop.dm" -o c-interop.c
+"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror \
+    c-interop.c "$examples/c_interop.c" -o c-interop
+./c-interop > c-interop-result
+printf 'C ABI round trip OK\n' > c-interop-expected
+cmp c-interop-expected c-interop-result
+
 mkdir project
 cp "$examples/fibonacci.dm" project/main.dm
 printf '[package]\nname = "release-smoke"\nentry = "main.dm"\n' > project/doom.toml

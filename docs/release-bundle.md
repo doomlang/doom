@@ -28,3 +28,12 @@ This example prints `42`. Programs using checksum intrinsics also need
 `doomc` supports a subset of the driver commands. Use `doom` for the
 VM, optimized native builds, the formatter, and the language server.
 The toolchain and bytecode formats are still evolving.
+
+The C interoperability example calls DOOM exports from C and calls back
+into an imported C function. It uses both `i64` and `c_int`.
+
+```sh
+./bin/doomc emit --kind c-source examples/c_interop.dm -o c-interop.c
+cc -std=c11 -O2 c-interop.c examples/c_interop.c -o c-interop
+./c-interop
+```
