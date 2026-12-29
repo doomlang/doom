@@ -211,10 +211,11 @@ run this from the repository root.
 The script takes a seed with `emit --kind c-source` support and creates a
 fresh directory. It links the compiler and shared runtime using `CC`
 (default `cc`), then verifies that the new compiler reproduces the same C
-translation unit before naming it `doomc`. This step uses the seed, a C
-toolchain, and the checkout sources. Linux builds link libcrypto for the
-compiler's checksum operations. The self-host test invokes the same
-script and compares the new compiler's bytecode with the VM generation.
+translation unit. It also emits `doomc.dvm` and accepts an optional third
+argument with a reference DVM file. When supplied, the script requires
+identical bytecode before naming the executable `doomc`. Linux builds
+link libcrypto for the compiler's checksum operations. The self-host test
+passes bytecode from the VM generation as the reference.
 See the [C11 emitter ADR](../docs/adr/0027-doom-c11-backend.md) for
 linkage and size limits.
 

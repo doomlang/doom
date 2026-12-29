@@ -2,8 +2,8 @@
 # Build a DOOM compiler from a seed that supports emit --kind c-source.
 set -eu
 
-if [ "$#" -ne 2 ]; then
-    echo "Usage: bootstrap-c11.sh SEED_COMPILER NEW_OUTPUT_DIRECTORY" >&2
+if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
+    echo "Usage: bootstrap-c11.sh SEED_COMPILER NEW_OUTPUT_DIRECTORY [REFERENCE.dvm]" >&2
     exit 2
 fi
 
@@ -19,6 +19,11 @@ esac
 
 if [ ! -f "$seed" ] || [ ! -x "$seed" ]; then
     echo "Seed compiler must be an executable file" >&2
+    exit 2
+fi
+reference=${3:-}
+if [ "$#" -eq 3 ] && [ ! -f "$reference" ]; then
+    echo "Bytecode reference must be an existing file" >&2
     exit 2
 fi
 case $(uname -s) in
@@ -37,5 +42,10 @@ mkdir "$output"
 "$output/stage" emit --kind c-source "$root/compiler/emit.dm" \
     -o "$output/reproduced.c" --std-dir "$root/std"
 cmp "$output/seed.c" "$output/reproduced.c"
+"$output/stage" emit "$root/compiler/emit.dm" \
+    -o "$output/doomc.dvm" --std-dir "$root/std"
+if [ -n "$reference" ]; then
+    cmp "$reference" "$output/doomc.dvm"
+fi
 mv "$output/stage" "$output/doomc"
 printf '%s\n' "$output/doomc"
