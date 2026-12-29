@@ -1,4 +1,5 @@
 import { appendLiteral, byteAt, byteLength, newBuffer, setI32LE, truncateBytes } from "std/bytes";
+import { printBytes, println } from "std/io";
 import { tryOpenWrite, streamStatus, tryWriteChunk } from "std/fs";
 import { appendRange, repeatByte } from "std/buffer";
 import { appendI32 } from "std/num";
@@ -91,14 +92,14 @@ function body(input: &ByteBuffer, table: &ByteBuffer, out: &mut ByteBuffer, id: 
 }
 
 function declaration(input: &ByteBuffer, out: &mut ByteBuffer, id: i32, fn: CFunction,
-                     external: bool, runtime: bool): bool {
+                     external: bool): bool {
     if (fn.results > 1) {
         if (!resultType(&mut out, id) || !appendLiteral(out, " { int64_t v[")
             || !appendI32(fn.results, &mut out) || !appendLiteral(out, "]; };") || !endLine(&mut out)) {
             return false;
         }
     }
-    if (!allowedSymbol(&input, fn, runtime) || !signature(&input, &mut out, id, fn, external)) { return false; }
+    if (!signature(&input, &mut out, id, fn, external)) { return false; }
     if (external) {
         if (!appendLiteral(out, " __asm__(DM_SYMBOL ") || !repeatByte(34, 1, &mut out)
             || !appendRange(&input, fn.name, fn.name + fn.nameLength, &mut out)
@@ -116,7 +117,7 @@ function section(input: &ByteBuffer, table: &ByteBuffer, entry: i32, index: i32,
     }
     if (index < count) {
         const fn = functionRow(&table, index);
-        return declaration(&input, &mut out, index, fn, fn.abi != 0 && index != entry, runtime);
+        return declaration(&input, &mut out, index, fn, fn.abi != 0 && index != entry);
     }
     if (index < count * 2) {
         const id = index - count;
@@ -137,9 +138,23 @@ export function writeC11(input: &ByteBuffer, path: &ByteBuffer): i32 {
     const table = newBuffer();
     const entry = indexLinkIr(&input, &mut table);
     if (entry < -1) { return -1; }
-    const last = functionRows(&table) * 2;
+    const count = functionRows(&table);
+    const last = count * 2;
+    const runtime = linkWord(&table, 0) == 1;
     const chunk = newBuffer();
-    let index = -1;
+    let index = 0;
+    while (index < count) {
+        const fn = functionRow(&table, index);
+        if (!allowedSymbol(&input, fn, runtime)) {
+            if (!appendLiteral(chunk, "doomc: C11 symbol conflicts with the generated program or runtime: ")
+                || !appendRange(&input, fn.name, fn.name + fn.nameLength, &mut chunk)) { return -1; }
+            printBytes(chunk);
+            println("");
+            return -2;
+        }
+        index = index + 1;
+    }
+    index = -1;
     while (index <= last) {
         if (!section(&input, &table, entry, index, &mut chunk)) { return -1; }
         truncateBytes(chunk, 0);

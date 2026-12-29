@@ -49,6 +49,7 @@ export function compileSource(input: &ByteBuffer, plan: &ByteBuffer, outputIndex
     let written = 0;
     if (mode == 2) {
         written = writeC11(&artifact, &output);
+        if (written == -2) { return 3; }
         if (written == -1) {
             println("doomc: C11 emitter requires supported signatures, symbols, and operations within its section limit");
             return 3;

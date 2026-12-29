@@ -1,5 +1,5 @@
 import { appendLiteral, byteAt } from "std/bytes";
-import { readU32LE } from "std/binary";
+import { readI64LE } from "std/binary";
 import { appendI32 } from "std/num";
 import { CFunction, functionRow, functionRows, linkWord, runtimeWords } from "./layout.dm";
 import { byteString, constant, functionName, labelName, resultType } from "./text.dm";
@@ -101,8 +101,9 @@ export function emitInstruction(input: &ByteBuffer, pos: i32, id: i32, fn: CFunc
         if (tag == 1) { value = byteAt(input, pos + 6) as i64; }
         if (tag == 2) { value = linkWord(&input, pos + 6) as i64; }
         if (tag == 3) {
-            const high = linkWord(&input, pos + 10) as i64;
-            value = high * 4294967296 + readU32LE(&input, pos + 6).value;
+            const literal = readI64LE(&input, pos + 6);
+            if (!literal.valid) { return false; }
+            value = literal.value;
         }
         if (!constant(&mut out, value)) { return false; }
     } else if (op == 1 || op == 4 || op == 11) {

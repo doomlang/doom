@@ -352,6 +352,12 @@ fn doom_c11_lowers_buffer_intrinsics_and_program_arguments() {
         .unwrap();
         let report = emit(&conflict, &rejected);
         assert_eq!(report.status.code(), Some(3), "{symbol}: {report:?}");
+        assert!(
+            String::from_utf8_lossy(&report.stdout).contains(&format!(
+                "conflicts with the generated program or runtime: {symbol}"
+            )),
+            "{report:?}"
+        );
         assert!(!rejected.exists(), "{symbol}");
     }
 }
