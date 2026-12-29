@@ -482,33 +482,61 @@ fn doom_c11_lowers_legacy_files_streams_and_checksums() {
 }
 
 #[test]
-fn c11_section_failure_names_function_before_creating_output() {
+fn c11_streams_large_function_bodies_with_cross_chunk_branches() {
     let dir = tempfile::tempdir().unwrap();
     let compiler = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../compiler/emit.dm");
     let source = dir.path().join("large.dm");
     let output = dir.path().join("large.c");
-    let line = format!("println(\"{}\");\n", "z".repeat(4096));
+    let executable = dir.path().join("large");
+    let doom = env!("CARGO_BIN_EXE_doom");
+    let payload = "z".repeat(4096);
+    let line = format!("println(\"{payload}\");\n");
     fs::write(
         &source,
         format!(
-            "import {{ println }} from \"std/io\";\nfunction oversized(): void {{\n{}}}\nfunction main(): i32 {{ return 0; }}",
-            line.repeat(70)
+            r#"import {{ println }} from "std/io";
+            function large(n: i32): i32 {{
+                let remaining = n;
+                while (remaining > 0) {{
+                    if (remaining != 2) {{
+                        {}
+                    }}
+                    remaining = remaining - 1;
+                }}
+                return 55;
+            }}
+            function main(): i32 {{ return large(3); }}"#,
+            line.repeat(70),
         ),
     )
     .unwrap();
 
-    let result = Command::new(env!("CARGO_BIN_EXE_doom"))
+    let emitted = Command::new(doom)
         .arg("run")
         .arg(compiler)
         .args(["--fuel", "800000000", "--", "emit", "--kind", "c-source"])
-        .arg(source)
+        .arg(&source)
         .arg("-o")
         .arg(&output)
         .output()
         .unwrap();
-    assert!(!result.status.success(), "{result:?}");
-    let message = String::from_utf8_lossy(&result.stdout);
-    assert!(message.contains("the body of oversized"), "{result:?}");
-    assert!(message.contains("1 MiB section limit"), "{result:?}");
-    assert!(!output.exists());
+    assert!(emitted.status.success(), "{emitted:?}");
+    let c = fs::read_to_string(&output).unwrap();
+    let (_, after_first_print) = c.split_once("DM_CHECK(puts(").unwrap();
+    let (rest_of_body, _) = after_first_print.split_once("\n}\n").unwrap();
+    assert!(rest_of_body.len() > 1024 * 1024);
+    let linked = Command::new("cc")
+        .args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"])
+        .arg(output)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(linked.status.success(), "{linked:?}");
+    let native = Command::new(executable).output().unwrap();
+    let vm = Command::new(doom).arg("run").arg(source).output().unwrap();
+    assert_eq!(native.status.code(), Some(55), "{:?}", native.status);
+    assert_eq!(native.status.code(), vm.status.code(), "{:?}", vm.status);
+    assert_eq!(native.stdout, vm.stdout);
+    assert_eq!(native.stdout, format!("{payload}\n").repeat(140).as_bytes());
 }

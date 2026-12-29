@@ -33,10 +33,13 @@ For programs using checksum intrinsics, compile the runtime with
 structs of scalar register values. Four-lane integer SIMD operations use
 portable lane-by-lane C with wrapping and bitwise semantics.
 
-The emitter preflights every section before creating a new output file.
+The emitter preflights every chunk before creating a new output file.
 It then streams the preamble, declarations, function bodies, and entry
-wrapper in order. Each section must fit in a 1 MiB buffer. The full
-translation unit can exceed that size. The input DLI must still fit in
-its bootstrap buffer. When section rendering fails, the diagnostic names
-the section and identifies the function for a declaration or body. A
-host write failure after file creation can leave a partial file.
+wrapper in order. Function bodies resume at complete declarations,
+parameter assignments, or instructions after reaching a 64 KiB soft
+threshold. Their instruction and jump target index is reused across
+chunks. A body or translation unit can exceed 1 MiB. The input DLI and
+individual emission chunks must still fit in their bootstrap buffers.
+When rendering fails, the diagnostic names the section and identifies
+the function for a declaration or body. A host write failure after file
+creation can leave a partial file.
