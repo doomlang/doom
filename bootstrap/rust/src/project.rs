@@ -444,6 +444,7 @@ fn bundled_source(specifier: &str) -> Option<(&'static str, &'static str)> {
         "std/json" => Some(("std/json.dm", include_str!("../../../std/json.dm"))),
         "std/semver" => Some(("std/semver.dm", include_str!("../../../std/semver.dm"))),
         "std/binary" => Some(("std/binary.dm", include_str!("../../../std/binary.dm"))),
+        "std/varint" => Some(("std/varint.dm", include_str!("../../../std/varint.dm"))),
         "std/csv" => Some(("std/csv.dm", include_str!("../../../std/csv.dm"))),
         "std/utf8" => Some(("std/utf8.dm", include_str!("../../../std/utf8.dm"))),
         "std/i32vec" => Some(("std/i32vec.dm", include_str!("../../../std/i32vec.dm"))),

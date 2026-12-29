@@ -19,6 +19,7 @@ backends. Import either kind using its `std/...` name.
 | `std/utf8` | Validate UTF-8 and decode or append Unicode scalar values | [DOOM source](utf8.dm) |
 | `std/csv` | Read and append comma-separated fields, including multiline quoted values | [DOOM source](csv.dm) |
 | `std/binary` | Checked reads and appends of unsigned 16-bit and 32-bit words and signed 16-bit, 32-bit, and 64-bit words in either byte order | [DOOM source](binary.dm) |
+| `std/varint` | Canonical signed and unsigned LEB128 reads and appends | [DOOM source](varint.dm) |
 | `std/semver` | Validate, match, and order semantic versions | [DOOM source](semver.dm) |
 | `std/checksum` | Hash buffers, files, or ordered byte and file parts with SHA-256 | [DOOM source](checksum.dm) |
 | `std/json` | Parse JSON documents and encode or decode UTF-8 string tokens | [DOOM source](json.dm) |
@@ -54,6 +55,12 @@ and creates a new destination exclusively. It accepts chunk sizes from
 1 byte through 1 MiB and can copy files larger than a single byte buffer.
 It returns `FileCopy` with a portable status and an `i64` count of bytes
 written. A transfer failure may leave that prefix at the destination.
+
+`std/varint` supports the full `i64` range for signed LEB128 and the
+nonnegative `i64` range for unsigned LEB128. Reads return the next offset
+on success and the original offset for truncated, out-of-range, or
+noncanonical encodings. An append that would exceed buffer capacity
+leaves the destination unchanged.
 
 ## Working with the source modules
 

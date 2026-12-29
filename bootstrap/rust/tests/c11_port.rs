@@ -307,6 +307,13 @@ fn doom_c11_lowers_buffer_intrinsics_and_program_arguments() {
             0,
             "1 0 14 6\n3 1 4 3\n2 5 13 6\n4 6 7 5\n5 8 12 6\n",
         ),
+        (
+            "varint",
+            "bootstrap/rust/tests/fixtures/std_varint.dm",
+            &[][..],
+            42,
+            "",
+        ),
     ] {
         let c = dir.path().join(format!("{name}.c"));
         let executable = dir.path().join(name);
