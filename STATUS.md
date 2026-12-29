@@ -185,7 +185,9 @@ support a subset of TOML, and checksum part descriptors are limited to
 The DOOM compiler resolves imports from an exported plan and uses the
 registry validation performed when the plan was generated.
 Function-body diagnostics point to the declaration and declaration-level
-errors report the failed phase. The DOOM compiler limits project source bytes and its syntax arena
+errors report the failed phase. Located diagnostics report one-based lines
+and byte columns using `std/text.linePosition`. The DOOM compiler limits
+project source bytes and its syntax arena
 to 1 MiB each and diagnoses either limit before a buffer overflow. The
 current maximum size of a `ByteBuffer` is 1 MiB. The runtime
 still traps on I/O errors in the legacy owned-handle API. Recoverable
@@ -216,9 +218,19 @@ remain open.
   also matched an independent encoder on 1,381 boundary and seeded random values.
 - The [release staging tool](tools/stage-release.sh) built a macOS ARM64
   candidate with the Rust driver, native and portable DOOM compilers,
-  standard library, runtime, and examples. The bundle smoke test verifies
+  standard library, runtime, and examples. Release staging now seeds the
+  C11 build with DOOM bytecode produced by a DOOM compiler running in the VM.
+  The bundle smoke test verifies
   versions, native and VM execution, bytecode parity, runtime linkage,
-  and a locked package build from outside the source checkout.
+  a bidirectional scalar C ABI example, and a locked package build from
+  outside the source checkout.
+- The same staging and relocated archive smoke checks passed on Debian
+  13 x86-64 under QEMU, using Rust 1.88.0, GCC 14.2, and Clang 19. The
+  Linux release suite passed 115 tests. The DOOM compiler generated
+  identical C11 and bytecode on macOS and Linux at revision `0cff27a`.
+  The Debian candidate's Rust binaries reference glibc 2.39 symbols and
+  its native DOOM compiler links to `libcrypto.so.3`. Older Linux
+  distributions need a separate compatibility check.
 - Rust formatting, Clippy, Rust 1.88.0 compatibility, and C11 runtime
   syntax checks passed.
 - The default VM budget is 10 million instructions. Compiler regeneration
