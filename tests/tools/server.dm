@@ -73,6 +73,20 @@ test "editor requests" {
     assert(client.at("textDocument/references", 5, 13).contains("\"line\":5"), "references");
     assert(client.at("textDocument/documentSymbol", 0, 0).contains("Point"), "symbols");
     assert(client.at("textDocument/formatting", 0, 0).startsWith("["), "formatting");
+    const renamed = (line: i32, character: i32, name: str): String => {
+        const place = `"position":{"line":${line},"character":${character}},"newName":"${name}"`;
+        return client.request("textDocument/rename", `{"textDocument":{"uri":"file:///tmp/doom-server.dm"},${place}}`);
+    };
+    const local = renamed(5, 18, "corner");
+    assert(local.contains("\"line\":4") && local.contains("\"line\":5") && local.contains("\"line\":6") && !local.contains("\"line\":2"), &local);
+    const item = renamed(1, 11, "plus");
+    assert(item.contains("\"line\":1") && item.contains("\"line\":5") && item.contains("\"newText\":\"plus\""), &item);
+    assert(renamed(4, 20, "Corner").contains("\"line\":2"), "types");
+    assert(renamed(5, 18, "add").contains("already used"), "conflicts");
+    assert(renamed(5, 18, "let").contains("not a valid name") && renamed(5, 18, "a b").contains("not a valid name"), "names");
+    const help = client.at("textDocument/signatureHelp", 5, 25);
+    assert(help.contains("\"label\":\"function add(left: i32, right: i32): i32\"") && help.contains("\"activeParameter\":1"), &help);
+    assert(client.at("textDocument/signatureHelp", 4, 4) == "null", "outside of calls");
     const changed = `"contentChanges":[{"text":${quoted(&SOURCE.replace("    point\n", "    point.\n"))}}]`;
     client.send(
         `{"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":"file:///tmp/doom-server.dm"},${changed}}}`,

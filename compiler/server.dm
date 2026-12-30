@@ -1,14 +1,16 @@
 // The language server: JSON-RPC over standard input and output. Every request
 // works on a fresh analysis of the open file, which takes a fraction of a second.
-import { Kind } from "./ast.dm";
+import { Kind, Node } from "./ast.dm";
 import { HeaderReader } from "./cimport.dm";
 import { Compiler, EntityKind, Fact } from "./compiler.dm";
 import * as driver from "./driver.dm";
 import { Entry } from "./driver.dm";
 import { format } from "./format.dm";
+import { lex, Tok } from "./lexer.dm";
 import * as lint from "./lint.dm";
 import * as packages from "./package.dm";
 import { Sources } from "./source.dm";
+import { Symbols } from "./symbols.dm";
 import { TypeKind } from "./types.dm";
 import { readSome, writeAll } from "std/io";
 import { Json } from "std/json";
@@ -16,6 +18,7 @@ import { decodeComponent, encodeComponent } from "std/uri";
 
 const PARSE_ERROR: i64 = -32700;
 const UNKNOWN_METHOD: i64 = -32601;
+const REQUEST_FAILED: i64 = -32803;
 
 const WORDS = [
     "import", "export", "from", "as", "function", "let", "const", "struct", "enum", "interface", "extend", "implements",
@@ -241,6 +244,136 @@ struct Server {
         return out;
     }
 
+    // Rename a local variable, or a declaration that is not exported.
+    // Returns why that is not possible when it could change the meaning of
+    // the program.
+    function rename(self: &Server, path: str, position: &Json, name: str): Result<Json, String> {
+        if (!isIdentifier(name)) { return Err(`'${name}' is not a valid name`); }
+        let compiler = self.analyze(path, null);
+        const target = compiler.targetAt(compiler.positionIn(path, position));
+        if (target == 0) { return Err(String.from("there is no name to rename here")); }
+        const node = compiler.ast.get(target);
+        const index = compiler.sources.fileOf(node.start);
+        const isLocal = node.kind == Kind.BindPattern || node.kind == Kind.Param;
+        const isItem = compiler.modules.length > 1 && compiler.modules[1].items.contains(&target);
+        if (compiler.sources.files[index].path != path || !isLocal && !isItem) {
+            return Err(String.from("only names that belong to this file can be renamed"));
+        }
+        if (isItem && compiler.modules[1].exports.has(&node.a)) {
+            return Err(String.from("other files can use exported names, so they are not renamed"));
+        }
+        const old = compiler.text(node.a).toString();
+        const tokens = lex(&mut compiler.sources, &mut compiler.symbols, index)
+            .mapErr((_) => String.from("the file has syntax errors"))?;
+        // Locals only matter inside their function.
+        let (first, last) = (0 as u32, 4294967295 as u32);
+        if (isLocal) {
+            for (const item of &compiler.modules[1].items) {
+                const around = compiler.ast.get(*item);
+                if (around.start <= node.start && around.end >= node.end) {
+                    first = around.start;
+                    last = around.end;
+                }
+            }
+        }
+        let places = Vector<u32>.new();
+        for (const token of &tokens) {
+            if (token.start < first || token.end > last || token.kind != Tok.Ident) { continue; }
+            const text = compiler.text(token.symbol);
+            if (text == name) { return Err(`'${name}' is already used here`); }
+            if (text != old) { continue; }
+            const meaning = compiler.meaningOf(token.start, token.end);
+            if (meaning == 0) {
+                const line = compiler.sources.locate(token.start).line;
+                return Err(`the meaning of '${old}' in line ${line} is not known`);
+            }
+            if (meaning == target) { places.push(token.start); }
+        }
+        const text = compiler.sources.files[index].text.asStr();
+        let changed = String.new();
+        let at: usize = 0;
+        let edits = Json.array();
+        for (const place of &places) {
+            const start = (*place - compiler.sources.files[index].base) as usize;
+            changed.push(text[at..start]);
+            changed.push(name);
+            at = start + old.length;
+            edits.push(object([
+                ("range", rangeOf(&compiler.sources, *place, *place + old.length as u32)),
+                ("newText", Json.from(name)),
+            ]));
+        }
+        changed.push(text[at..]);
+        if (self.analyze(path, changed).sources.errors > compiler.sources.errors) {
+            return Err(`'${name}' does not work as the new name`);
+        }
+        return Ok(object([("changes", object([(uriOf(path).asStr(), edits)]))]));
+    }
+
+    // The parameters of the call around a position.
+    function signature(self: &Server, path: str, position: &Json): Json {
+        const known = self.documents.get(path);
+        if (known == null) { return Json.Null; }
+        const text = known!.asStr();
+        const offset = offsetOf(text, position);
+        let open = offset;
+        let depth = 0;
+        let argument: i64 = 0;
+        while (true) {
+            if (open == 0 || text[open - 1] == ';') { return Json.Null; }
+            open -= 1;
+            match (text[open]) {
+                ')' | ']' | '}' => { depth += 1; },
+                '(' if (depth == 0) => { break; },
+                '(' | '[' | '{' => {
+                    if (depth == 0) { return Json.Null; }
+                    depth -= 1;
+                },
+                ',' if (depth == 0) => { argument += 1; },
+                _ => {},
+            }
+        }
+        // Analyze the function without its unfinished arguments.
+        const rest = text[offset..];
+        const line = rest.indexOf("\n") ?? rest.length;
+        // Close what the statement opened before the call.
+        let closers = String.new();
+        let nested = 0;
+        for (const i of (0..open).reverse()) {
+            const byte = text[i];
+            if (nested == 0 && (byte == ';' || byte == '{' || byte == '}')) { break; }
+            if (byte == ')' || byte == ']') { nested += 1; }
+            if (byte != '(' && byte != '[') { continue; }
+            if (nested == 0) { closers.push(byte == '(' ? ")" : "]"); } else { nested -= 1; }
+        }
+        const compiler = self.analyze(path, `${text[..open]}${closers};${rest[line..]}`);
+        const base = compiler.positionIn(path, &positionOf(text, 0));
+        const target = open == 0 ? 0 : compiler.targetAt(base + (open - 1) as u32);
+        if (target == 0) { return Json.Null; }
+        const node = compiler.ast.get(target);
+        if (node.kind != Kind.Function) { return Json.Null; }
+        const (code, comment) = declarationText(&compiler.sources, node.start, node.end);
+        let parameters = Json.array();
+        const count = compiler.ast.count(node.c);
+        for (const i of 0..count) {
+            const parameter = compiler.ast.item(node.c, i);
+            // Method calls pass the first parameter before the dot.
+            if (i == 0 && compiler.text(compiler.ast.get(parameter).a) == "self") {
+                argument += 1;
+            }
+            parameters.push(object([("label", Json.from(compiler.sourceText(parameter)))]));
+        }
+        const header = code.lastIndexOf(" {");
+        const label = header == null ? code.asStr() : code[..header!];
+        let signatures = Json.array();
+        signatures.push(object([
+            ("label", Json.from(label)), ("documentation", Json.Text(comment)), ("parameters", parameters),
+        ]));
+        return object([
+            ("signatures", signatures), ("activeSignature", Json.Int(0)), ("activeParameter", Json.Int(argument)),
+        ]);
+    }
+
     function symbols(self: &Server, path: str): Json {
         const compiler = self.analyze(path, null);
         let out = Json.array();
@@ -307,6 +440,9 @@ struct Server {
         let triggers = Json.array();
         triggers.push(Json.from("."));
         const completion = object([("triggerCharacters", triggers)]);
+        let openers = Json.array();
+        openers.push(Json.from("("));
+        openers.push(Json.from(","));
         return object([
             ("capabilities", object([
                 ("textDocumentSync", Json.Int(1)),
@@ -316,6 +452,8 @@ struct Server {
                 ("documentSymbolProvider", yes.clone()),
                 ("documentFormattingProvider", yes.clone()),
                 ("completionProvider", completion),
+                ("renameProvider", yes.clone()),
+                ("signatureHelpProvider", object([("triggerCharacters", openers)])),
             ])),
             ("serverInfo", object([("name", Json.from("doom"))])),
         ]);
@@ -337,6 +475,7 @@ struct Server {
             "textDocument/documentSymbol" => Some(self.symbols(&path)),
             "textDocument/formatting" => Some(self.formatting(&path)),
             "textDocument/completion" => Some(self.completion(&path, &position)),
+            "textDocument/signatureHelp" => Some(self.signature(&path, &position)),
             _ => null,
         };
     }
@@ -370,13 +509,30 @@ struct Server {
         }
         // Answers to the server have no method.
         if (method.length == 0) { return; }
-        const result = self.answer(&method, &params);
+        let failure = (UNKNOWN_METHOD, `unknown method '${method}'`);
+        let result: Json | null = null;
+        if (method == "textDocument/rename") {
+            const path = pathOf(&textOf(&find(&params, ["textDocument", "uri"])));
+            match (self.rename(&path, &find(&params, ["position"]), &textOf(&find(&params, ["newName"])))) {
+                Ok(edit) => { result = edit; },
+                Err(reason) => { failure = (REQUEST_FAILED, reason); },
+            }
+        } else {
+            result = self.answer(&method, &params);
+        }
         const outcome = result != null ? ("result", result!) : ("error", object([
-            ("code", Json.Int(UNKNOWN_METHOD)),
-            ("message", Json.Text(`unknown method '${method}'`)),
+            ("code", Json.Int(failure.0)),
+            ("message", Json.Text(failure.1)),
         ]));
         self.send(object([("jsonrpc", Json.from("2.0")), ("id", id!.clone()), outcome]));
     }
+}
+
+function isIdentifier(name: str): bool {
+    let sources = Sources.new();
+    const file = sources.add(String.from("name"), String.from("name"), String.from(name));
+    const tokens = lex(&mut sources, &mut Symbols.new(), file as usize).ok();
+    return tokens != null && tokens!.length > 0 && tokens![0].kind == Tok.Ident && (tokens![0].end - tokens![0].start) as usize == name.length;
 }
 
 function isWord(byte: u8): bool {
@@ -423,6 +579,61 @@ extend Compiler {
                     return entity != null && entity!.kind != EntityKind.Module ? entity!.id : 0;
                 }
             }
+        }
+        // A declaration refers to itself.
+        const file = &self.sources.files[self.sources.fileOf(at)];
+        const text = file.text.asStr();
+        let start = (at - file.base) as usize;
+        let end = start;
+        while (start > 0 && isWord(text[start - 1])) { start -= 1; }
+        while (end < text.length && isWord(text[end])) { end += 1; }
+        return start == end ? 0 : self.meaningOf(file.base + start as u32, file.base + end as u32);
+    }
+
+    // The declaration that a name in the source refers to. A name that
+    // introduces something refers to itself.
+    function meaningOf(self: &Compiler, start: u32, end: u32): u32 {
+        let best: u32 = 0;
+        let size: u32 = 4294967295;
+        for (const fact of &self.facts) {
+            // Types can have arguments after their name, members a value before it.
+            if (fact.target == 0 || fact.start != start && fact.end != end) { continue; }
+            if (fact.start <= start && fact.end >= end && fact.end - fact.start < size) {
+                best = fact.target;
+                size = fact.end - fact.start;
+            }
+        }
+        if (best != 0) { return best; }
+        for (const id of 1..self.ast.nodes.length) {
+            const node = &self.ast.nodes[id];
+            if (node.start > start || node.end < end || node.a == 0) { continue; }
+            const first = match (node.kind) {
+                BindPattern | Param | Field | TypeParam | FieldInit | Variant => node.start == start,
+                Function | Struct | Enum | Interface | Alias | Global => {
+                    self.text(node.a).length as u32 == end - start && self.nameOf(node) == start
+                },
+                _ => false,
+            };
+            if (first) { return id as u32; }
+        }
+        return 0;
+    }
+
+    // Where the name of a declaration starts.
+    private function nameOf(self: &Compiler, node: &Node): u32 {
+        const file = &self.sources.files[self.sources.fileOf(node.start)];
+        const text = file.text[(node.start - file.base) as usize..(node.end - file.base) as usize];
+        const name = self.text(node.a);
+        let at: usize = 0;
+        while (true) {
+            const found = text[at..].indexOf(name);
+            if (found == null) { return 0; }
+            const start = at + found!;
+            const end = start + name.length;
+            if ((start == 0 || !isWord(text[start - 1])) && (end == text.length || !isWord(text[end]))) {
+                return node.start + start as u32;
+            }
+            at = end;
         }
         return 0;
     }
