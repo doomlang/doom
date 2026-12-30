@@ -10,7 +10,7 @@
 // `(?i)` at the start ignores the case of ASCII letters, `(?m)` lets `^` and
 // `$` match at line breaks, and `(?s)` lets `.` match line breaks.
 import { Box } from "./box.dm";
-import { replace } from "./memory.dm";
+import { swap } from "./memory.dm";
 
 const NONE: usize = 0xFFFFFFFF;
 // Limits against patterns that need too much memory.
@@ -460,7 +460,7 @@ export struct Match {
 // States of the search at one position, in order of preference.
 struct Threads {
     states: Vector<u32>;
-    // Position at which each state was added last, plus one.
+    // Mark of the position at which each state was added last.
     seen: Vector<usize>;
     // Slots of each state.
     slots: Vector<usize>;
@@ -470,6 +470,24 @@ struct Threads {
         threads.seen.resize(states, 0);
         threads.slots.resize(states * slots, NONE);
         return threads;
+    }
+}
+
+// Memory of a search, which the next search can use again.
+struct Scratch {
+    current: Threads;
+    next: Threads;
+    slots: Vector<usize>;
+    stack: Vector<(u32, usize)>;
+    // Marks up to this one belong to earlier searches.
+    marks: usize;
+
+    function new(states: usize, slots: usize): Scratch {
+        let scratch = Scratch {
+            current: Threads.new(states, slots), next: Threads.new(states, slots), slots: Vector.new(), stack: Vector.new(), marks: 0,
+        };
+        scratch.slots.resize(slots, NONE);
+        return scratch;
     }
 }
 
@@ -549,7 +567,7 @@ export struct Regex {
 
     // Whether the pattern matches somewhere in a text.
     function matches(self: &Regex, text: str): bool {
-        return self.search(text, 0, 0) != null;
+        return self.search(text, 0, &mut Scratch.new(self.code.length, 0)) != null;
     }
 
     // The first match.
@@ -559,13 +577,21 @@ export struct Regex {
 
     // The first match that begins at an offset or later.
     function findFrom(self: &Regex, text: str, start: usize): Match | null {
-        const slots = self.search(text, start, self.names.length * 2);
+        return self.findWith(text, start, &mut self.scratch());
+    }
+
+    private function scratch(self: &Regex): Scratch {
+        return Scratch.new(self.code.length, self.names.length * 2);
+    }
+
+    private function findWith(self: &Regex, text: str, start: usize, scratch: &mut Scratch): Match | null {
+        const slots = self.search(text, start, scratch);
         return slots == null ? null : Some(Match { text: text, slots: slots! });
     }
 
     // All matches that do not overlap.
     function findAll(self: &Regex, text: str): Matches {
-        return Matches { regex: self, text: text, at: 0, last: NONE };
+        return Matches { regex: self, text: text, at: 0, last: NONE, scratch: self.scratch() };
     }
 
     // Number of groups, without the whole match.
@@ -636,25 +662,26 @@ export struct Regex {
     }
 
     // Follow all ways through the pattern at once, one character at a time.
-    private function search(self: &Regex, text: str, from: usize, slotCount: usize): Vector<usize> | null {
+    private function search(self: &Regex, text: str, from: usize, scratch: &mut Scratch): Vector<usize> | null {
         const bytes = text.bytes();
-        let current = Threads.new(self.code.length, slotCount);
-        let next = Threads.new(self.code.length, slotCount);
-        let slots = Vector<usize>.new();
-        slots.resize(slotCount, NONE);
-        let stack = Vector<(u32, usize)>.new();
+        const slotCount = scratch.slots.length;
+        // Every position of every search has its own mark.
+        const base = scratch.marks + 1;
+        scratch.marks += bytes.length + 2;
+        scratch.current.states.clear();
+        scratch.next.states.clear();
         let best: Vector<usize> | null = null;
         let at = from;
         while (true) {
-            if (current.states.isEmpty()) {
+            if (scratch.current.states.isEmpty()) {
                 if (best != null) { return best; }
                 if (!self.anywhere) { while (at < bytes.length && !self.first[bytes[at]]) { at += 1; } }
             }
             if (best == null) {
-                slots.fill(NONE);
-                self.follow(&mut current, 0, bytes, at, &mut slots, &mut stack);
+                scratch.slots.fill(NONE);
+                self.follow(&mut scratch.current, 0, bytes, at, base, &mut scratch.slots, &mut scratch.stack);
             }
-            if (current.states.isEmpty() && at >= bytes.length) { return best; }
+            if (scratch.current.states.isEmpty() && at >= bytes.length) { return best; }
             let (value, width) = (0xFFFFFFFF as u32, 1 as usize);
             if (at < bytes.length) {
                 value = bytes[at] as u32;
@@ -664,33 +691,34 @@ export struct Regex {
                     for (const i of 1..width) { value = value << 6 | (bytes[at + i] & 0x3F) as u32; }
                 }
             }
-            for (const i of 0..current.states.length) {
-                const state = current.states[i];
+            for (const i of 0..scratch.current.states.length) {
+                const state = scratch.current.states[i];
                 const step = self.code[state];
                 if (step.op == Op.Match) {
                     // Later states are less preferred than this match.
-                    best = Vector.from(current.slots[state as usize * slotCount..(state as usize + 1) * slotCount]);
+                    best = Vector.from(scratch.current.slots[state as usize * slotCount..(state as usize + 1) * slotCount]);
                     if (slotCount == 0) { return best; }
                     break;
                 }
                 const accepts = step.op == Op.Character ? step.a == value : value != 0xFFFFFFFF && self.sets[step.a].has(value);
                 if (!accepts) { continue; }
-                for (const n of 0..slotCount) { slots[n] = current.slots[state as usize * slotCount + n]; }
-                self.follow(&mut next, state + 1, bytes, at + width, &mut slots, &mut stack);
+                for (const n of 0..slotCount) { scratch.slots[n] = scratch.current.slots[state as usize * slotCount + n]; }
+                self.follow(&mut scratch.next, state + 1, bytes, at + width, base, &mut scratch.slots, &mut scratch.stack);
             }
             if (at >= bytes.length) { return best; }
             at += width;
-            const done = replace(&mut current, next);
-            next = done;
-            next.states.clear();
+            swap(&mut scratch.current, &mut scratch.next);
+            scratch.next.states.clear();
         }
     }
 
     // Add a state and everything it reaches without reading a character. The
     // stack holds states to visit, and slots to restore after them.
     private function follow(
-        self: &Regex, threads: &mut Threads, start: u32, bytes: []u8, at: usize, slots: &mut Vector<usize>, stack: &mut Vector<(u32, usize)>,
+        self: &Regex, threads: &mut Threads, start: u32, bytes: []u8, at: usize, base: usize, slots: &mut Vector<usize>,
+        stack: &mut Vector<(u32, usize)>,
     ): void {
+        const mark = base + at;
         stack.push((start, NONE));
         while (true) {
             const entry = stack.pop();
@@ -701,8 +729,8 @@ export struct Regex {
                 continue;
             }
             let state = first;
-            while (threads.seen[state] != at + 1) {
-                threads.seen[state] = at + 1;
+            while (threads.seen[state] != mark) {
+                threads.seen[state] = mark;
                 const step = self.code[state];
                 match (step.op) {
                     Jump => { state = step.a; },
@@ -756,10 +784,11 @@ export struct Matches implements Iterator<Match> {
     private at: usize;
     // End of the last match.
     private last: usize;
+    private scratch: Scratch;
 
     function next(self: &mut Matches): Match | null {
         while (self.at <= self.text.length) {
-            const found = self.regex.findFrom(self.text, self.at);
+            const found = self.regex.findWith(self.text, self.at, &mut self.scratch);
             if (found == null) {
                 self.at = self.text.length + 1;
                 return null;
