@@ -20,6 +20,7 @@ which 0028 replaced. They are kept as history.
 - [0040 Reuse finished programs and keep C units stable](0040-reuse-of-finished-work.md)
 - [0041 Run pieces of code inside the compiler and serve agents](0041-tools-for-agents.md)
 - [0042 A registry server in DOOM](0042-registry-server.md)
+- [0043 Compile with threads instead of a GPU](0043-threads-instead-of-a-gpu.md)
 
 ## History
 
