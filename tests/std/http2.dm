@@ -1,7 +1,7 @@
 import { AsyncListener, run, sleep, spawn, Workers } from "std/async";
 import { Client, Headers, Request, Response, serveAsync, ServerOptions } from "std/http";
 import { Http2, Http2Event } from "std/http2";
-import { IoError } from "std/os";
+import { IoError, system, System } from "std/os";
 import { Duration } from "std/time";
 
 // Move the bytes between both sides, and return what the second one received.
@@ -225,6 +225,7 @@ async function ignore(listener: AsyncListener): void {
 }
 
 test "a client and a server" {
+    if (system() == System.Wasi) { return; }
     const listener = AsyncListener.bind("127.0.0.1", 0).expect("a port");
     const port = listener.port().expect("a port");
     run(serveWhile(listener, port)).expect("the client");

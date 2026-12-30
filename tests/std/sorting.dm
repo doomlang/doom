@@ -23,7 +23,7 @@ test "integers of all kinds" {
                 const value = random.next() >> *shift;
                 a.push(value);
                 b.push(((random.next() >> 1) as i64 - 4611686018427387904) >> *shift);
-                c.push(value as usize);
+                c.push((value & maxValue<usize>() as u64) as usize);
                 d.push((value & 0xFFFFFFFF) as u32);
                 e.push(((random.next() >> 32) as i64 - 2147483648) as i32);
                 f.push(((value % 256) as i32 - 128) as i8);
