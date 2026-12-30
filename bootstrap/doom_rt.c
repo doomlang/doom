@@ -56,49 +56,49 @@
 #endif
 
 enum {
-    STATUS_OTHER = 1,
-    STATUS_NOT_FOUND = 2,
-    STATUS_DENIED = 3,
-    STATUS_EXISTS = 4,
-    STATUS_INVALID = 5,
-    STATUS_IS_DIRECTORY = 6,
-    STATUS_NOT_DIRECTORY = 7,
-    STATUS_NOT_EMPTY = 8,
-    STATUS_NO_SPACE = 9,
-    STATUS_INTERRUPTED = 10,
-    STATUS_BROKEN_PIPE = 11,
-    STATUS_REFUSED = 12,
-    STATUS_RESET = 13,
-    STATUS_TIMED_OUT = 14,
-    STATUS_UNSUPPORTED = 15,
-    STATUS_ADDRESS = 16,
-    STATUS_WOULD_BLOCK = 17,
+    RT_OTHER = 1,
+    RT_NOT_FOUND = 2,
+    RT_DENIED = 3,
+    RT_EXISTS = 4,
+    RT_INVALID = 5,
+    RT_IS_DIRECTORY = 6,
+    RT_NOT_DIRECTORY = 7,
+    RT_NOT_EMPTY = 8,
+    RT_NO_SPACE = 9,
+    RT_INTERRUPTED = 10,
+    RT_BROKEN_PIPE = 11,
+    RT_REFUSED = 12,
+    RT_RESET = 13,
+    RT_TIMED_OUT = 14,
+    RT_UNSUPPORTED = 15,
+    RT_ADDRESS = 16,
+    RT_WOULD_BLOCK = 17,
 };
 
 static int64_t status_of(int error) {
     switch (error) {
-    case ENOENT: return -STATUS_NOT_FOUND;
+    case ENOENT: return -RT_NOT_FOUND;
     case EACCES:
-    case EPERM: return -STATUS_DENIED;
-    case EEXIST: return -STATUS_EXISTS;
+    case EPERM: return -RT_DENIED;
+    case EEXIST: return -RT_EXISTS;
     case EINVAL:
-    case ENAMETOOLONG: return -STATUS_INVALID;
-    case EISDIR: return -STATUS_IS_DIRECTORY;
-    case ENOTDIR: return -STATUS_NOT_DIRECTORY;
+    case ENAMETOOLONG: return -RT_INVALID;
+    case EISDIR: return -RT_IS_DIRECTORY;
+    case ENOTDIR: return -RT_NOT_DIRECTORY;
 #if ENOTEMPTY != EEXIST
-    case ENOTEMPTY: return -STATUS_NOT_EMPTY;
+    case ENOTEMPTY: return -RT_NOT_EMPTY;
 #endif
-    case ENOSPC: return -STATUS_NO_SPACE;
-    case EINTR: return -STATUS_INTERRUPTED;
-    case EPIPE: return -STATUS_BROKEN_PIPE;
-    case ECONNREFUSED: return -STATUS_REFUSED;
-    case ECONNRESET: return -STATUS_RESET;
-    case ETIMEDOUT: return -STATUS_TIMED_OUT;
-    case ENOTSUP: return -STATUS_UNSUPPORTED;
+    case ENOSPC: return -RT_NO_SPACE;
+    case EINTR: return -RT_INTERRUPTED;
+    case EPIPE: return -RT_BROKEN_PIPE;
+    case ECONNREFUSED: return -RT_REFUSED;
+    case ECONNRESET: return -RT_RESET;
+    case ETIMEDOUT: return -RT_TIMED_OUT;
+    case ENOTSUP: return -RT_UNSUPPORTED;
     case EADDRINUSE:
-    case EADDRNOTAVAIL: return -STATUS_ADDRESS;
-    case EAGAIN: return -STATUS_WOULD_BLOCK;
-    default: return -STATUS_OTHER;
+    case EADDRNOTAVAIL: return -RT_ADDRESS;
+    case EAGAIN: return -RT_WOULD_BLOCK;
+    default: return -RT_OTHER;
     }
 }
 
@@ -132,21 +132,48 @@ DOOM_COLD void doom_rt_panic(doom_str message, const char *place) {
     _Exit(101);
 }
 
+// Operating system times 256 plus processor, matching std/os.dm.
+int32_t doom_rt_platform(void) {
+#if defined(__APPLE__)
+    int32_t system = 2;
+#elif defined(_WIN32)
+    int32_t system = 3;
+#elif defined(__wasi__)
+    int32_t system = 4;
+#elif defined(__linux__)
+    int32_t system = 1;
+#else
+    int32_t system = 0;
+#endif
+#if defined(__x86_64__)
+    int32_t processor = 1;
+#elif defined(__aarch64__)
+    int32_t processor = 2;
+#elif defined(__wasm32__)
+    int32_t processor = 3;
+#elif defined(__riscv) && __riscv_xlen == 64
+    int32_t processor = 4;
+#else
+    int32_t processor = 0;
+#endif
+    return system * 256 + processor;
+}
+
 // Path of the running program.
 int64_t doom_rt_executable(uint8_t *to, uintptr_t limit) {
 #if defined(_WIN32)
     DWORD count = GetModuleFileNameA(NULL, (char *)to, (DWORD)limit);
-    return count == 0 || count >= limit ? -STATUS_OTHER : (int64_t)count;
+    return count == 0 || count >= limit ? -RT_OTHER : (int64_t)count;
 #elif defined(__APPLE__)
     uint32_t size = (uint32_t)limit;
-    return _NSGetExecutablePath((char *)to, &size) == 0 ? (int64_t)strlen((const char *)to) : -STATUS_OTHER;
+    return _NSGetExecutablePath((char *)to, &size) == 0 ? (int64_t)strlen((const char *)to) : -RT_OTHER;
 #elif defined(__linux__)
     ssize_t count = readlink("/proc/self/exe", (char *)to, limit);
     return count < 0 ? status_of(errno) : (int64_t)count;
 #else
     (void)to;
     (void)limit;
-    return -STATUS_UNSUPPORTED;
+    return -RT_UNSUPPORTED;
 #endif
 }
 
@@ -232,7 +259,7 @@ static int c_path(char *out, const uint8_t *path, uintptr_t length) {
 }
 #define WITH_PATH(name)      \
     char name[PATH_LIMIT];   \
-    if (!c_path(name, path, length)) return -STATUS_INVALID
+    if (!c_path(name, path, length)) return -RT_INVALID
 
 // Mode bits: 1 read, 2 write, 4 create, 8 truncate, 16 exclusive, 32 append.
 int64_t doom_rt_open(const uint8_t *path, uintptr_t length, uint32_t mode) {
@@ -310,7 +337,7 @@ int64_t doom_rt_set_mode(const uint8_t *path, uintptr_t length, uint32_t mode) {
     WITH_PATH(name);
 #if defined(__wasi__)
     (void)mode;
-    return -STATUS_UNSUPPORTED;
+    return -RT_UNSUPPORTED;
 #else
     return chmod(name, (int)mode) < 0 ? status_of(errno) : 0;
 #endif
@@ -330,10 +357,10 @@ int64_t doom_rt_remove(const uint8_t *path, uintptr_t length, bool directory) {
 int64_t doom_rt_rename(const uint8_t *path, uintptr_t length, const uint8_t *target, uintptr_t target_length) {
     WITH_PATH(name);
     char to[PATH_LIMIT];
-    if (!c_path(to, target, target_length)) return -STATUS_INVALID;
+    if (!c_path(to, target, target_length)) return -RT_INVALID;
 #if defined(_WIN32)
     if (MoveFileExA(name, to, MOVEFILE_REPLACE_EXISTING)) return 0;
-    return GetLastError() == ERROR_FILE_NOT_FOUND ? -STATUS_NOT_FOUND : -STATUS_OTHER;
+    return GetLastError() == ERROR_FILE_NOT_FOUND ? -RT_NOT_FOUND : -RT_OTHER;
 #else
     return rename(name, to) < 0 ? status_of(errno) : 0;
 #endif
@@ -342,7 +369,7 @@ int64_t doom_rt_rename(const uint8_t *path, uintptr_t length, const uint8_t *tar
 // Paths larger than the caller's buffer report an invalid argument.
 static int64_t copy_text(const char *text, uint8_t *to, uintptr_t limit) {
     uintptr_t count = strlen(text);
-    if (count > limit) return -STATUS_INVALID;
+    if (count > limit) return -RT_INVALID;
     memcpy(to, text, count);
     return (int64_t)count;
 }
@@ -351,7 +378,7 @@ int64_t doom_rt_canonical(const uint8_t *path, uintptr_t length, uint8_t *to, ui
 #if defined(_WIN32)
     char full[PATH_LIMIT];
     if (_access(name, 0) < 0) return status_of(errno);
-    if (!_fullpath(full, name, PATH_LIMIT)) return -STATUS_INVALID;
+    if (!_fullpath(full, name, PATH_LIMIT)) return -RT_INVALID;
     for (char *at = full; *at; at++)
         if (*at == '\\') *at = '/';
     return copy_text(full, to, limit);
@@ -391,14 +418,14 @@ typedef struct {
 int64_t doom_rt_directory_open(const uint8_t *path, uintptr_t length, void **out) {
 #if defined(_WIN32)
     char pattern[PATH_LIMIT];
-    if (length + 3 >= PATH_LIMIT || !c_path(pattern, path, length)) return -STATUS_INVALID;
+    if (length + 3 >= PATH_LIMIT || !c_path(pattern, path, length)) return -RT_INVALID;
     strcat(pattern, "/*");
     directory *state = malloc(sizeof *state);
-    if (!state) return -STATUS_OTHER;
+    if (!state) return -RT_OTHER;
     state->handle = FindFirstFileA(pattern, &state->entry);
     if (state->handle == INVALID_HANDLE_VALUE) {
         free(state);
-        return -STATUS_NOT_FOUND;
+        return -RT_NOT_FOUND;
     }
     state->ready = true;
     *out = state;
@@ -486,7 +513,7 @@ int64_t doom_rt_random(uint8_t *to, uintptr_t count) {
 #elif defined(_WIN32)
     BOOLEAN(NTAPI * fill)(PVOID, ULONG) =
         (BOOLEAN(NTAPI *)(PVOID, ULONG))(void *)GetProcAddress(LoadLibraryA("advapi32.dll"), "SystemFunction036");
-    return fill && fill(to, (ULONG)count) ? 0 : -STATUS_OTHER;
+    return fill && fill(to, (ULONG)count) ? 0 : -RT_OTHER;
 #else
     int file = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
     if (file < 0) return status_of(errno);
@@ -494,7 +521,7 @@ int64_t doom_rt_random(uint8_t *to, uintptr_t count) {
         int64_t done = doom_rt_read(file, to, count);
         if (done <= 0) {
             close(file);
-            return done < 0 ? done : -STATUS_OTHER;
+            return done < 0 ? done : -RT_OTHER;
         }
         to += done;
         count -= (uintptr_t)done;
@@ -553,13 +580,13 @@ int64_t doom_rt_spawn(const uint8_t *const *argv, const uint8_t *directory_path,
     (void)argv;
     (void)directory_path;
     (void)streams;
-    return -STATUS_UNSUPPORTED;
+    return -RT_UNSUPPORTED;
 #elif defined(_WIN32)
     char command[32768];
     size_t at = 0;
     for (int index = 0; argv[index]; index++) {
         const char *text = (const char *)argv[index];
-        if (at + strlen(text) * 2 + 4 >= sizeof command) return -STATUS_INVALID;
+        if (at + strlen(text) * 2 + 4 >= sizeof command) return -RT_INVALID;
         if (index) command[at++] = ' ';
         command[at++] = '"';
         int slashes = 0;
@@ -589,7 +616,7 @@ int64_t doom_rt_spawn(const uint8_t *const *argv, const uint8_t *directory_path,
             child[index] = CreateFileA("NUL", index ? GENERIC_WRITE : GENERIC_READ, 3, &inherit, OPEN_EXISTING, 0, NULL);
         } else if (streams[index] == -3) {
             HANDLE read_end, write_end;
-            if (!CreatePipe(&read_end, &write_end, &inherit, 0)) return -STATUS_OTHER;
+            if (!CreatePipe(&read_end, &write_end, &inherit, 0)) return -RT_OTHER;
             HANDLE parent = index ? read_end : write_end;
             child[index] = index ? write_end : read_end;
             SetHandleInformation(parent, HANDLE_FLAG_INHERIT, 0);
@@ -605,7 +632,7 @@ int64_t doom_rt_spawn(const uint8_t *const *argv, const uint8_t *directory_path,
         DWORD ids[] = {STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE};
         if (child[index] != GetStdHandle(ids[index])) CloseHandle(child[index]);
     }
-    if (!started) return GetLastError() == ERROR_FILE_NOT_FOUND ? -STATUS_NOT_FOUND : -STATUS_OTHER;
+    if (!started) return GetLastError() == ERROR_FILE_NOT_FOUND ? -RT_NOT_FOUND : -RT_OTHER;
     CloseHandle(process.hThread);
     return (int64_t)(intptr_t)process.hProcess;
 #else
@@ -667,7 +694,7 @@ int64_t doom_rt_spawn(const uint8_t *const *argv, const uint8_t *directory_path,
 int64_t doom_rt_wait(int64_t process) {
 #if defined(__wasi__)
     (void)process;
-    return -STATUS_UNSUPPORTED;
+    return -RT_UNSUPPORTED;
 #elif defined(_WIN32)
     HANDLE handle = (HANDLE)(intptr_t)process;
     DWORD status = 0;
@@ -685,9 +712,9 @@ int64_t doom_rt_wait(int64_t process) {
 int64_t doom_rt_kill(int64_t process) {
 #if defined(__wasi__)
     (void)process;
-    return -STATUS_UNSUPPORTED;
+    return -RT_UNSUPPORTED;
 #elif defined(_WIN32)
-    return TerminateProcess((HANDLE)(intptr_t)process, 1) ? 0 : -STATUS_OTHER;
+    return TerminateProcess((HANDLE)(intptr_t)process, 1) ? 0 : -RT_OTHER;
 #else
     return kill((pid_t)process, SIGKILL) < 0 ? status_of(errno) : 0;
 #endif
@@ -709,9 +736,10 @@ int64_t doom_rt_thread_start(thread_entry entry, void *data, void **out) {
     (void)entry;
     (void)data;
     (void)out;
-    return -STATUS_UNSUPPORTED;
+    return -RT_UNSUPPORTED;
 }
 void doom_rt_thread_join(void *thread) { (void)thread; }
+void doom_rt_thread_detach(void *thread) { (void)thread; }
 int64_t doom_rt_cpu_count(void) { return 1; }
 void doom_rt_yield(void) {}
 void *doom_rt_mutex_new(void) { return malloc(1); }
@@ -733,6 +761,9 @@ void doom_rt_condition_notify(void *condition, bool all) {
 typedef struct {
     thread_entry entry;
     void *data;
+} thread_task;
+
+typedef struct {
 #if defined(_WIN32)
     HANDLE handle;
 #else
@@ -740,40 +771,48 @@ typedef struct {
 #endif
 } thread;
 
+static void run_task(void *state) {
+    thread_task task = *(thread_task *)state;
+    free(state);
+    task.entry(task.data);
+}
+
 #if defined(_WIN32)
 static unsigned __stdcall thread_main(void *state) {
-    ((thread *)state)->entry(((thread *)state)->data);
+    run_task(state);
     return 0;
 }
 #else
 static void *thread_main(void *state) {
-    ((thread *)state)->entry(((thread *)state)->data);
+    run_task(state);
     return NULL;
 }
 #endif
 
 int64_t doom_rt_thread_start(thread_entry entry, void *data, void **out) {
     thread *state = malloc(sizeof *state);
-    if (!state) return -STATUS_OTHER;
-    state->entry = entry;
-    state->data = data;
+    thread_task *task = malloc(sizeof *task);
+    int64_t status = -RT_OTHER;
+    if (state && task) {
+        task->entry = entry;
+        task->data = data;
 #if defined(_WIN32)
-    state->handle = (HANDLE)_beginthreadex(NULL, 0, thread_main, state, 0, NULL);
-    if (!state->handle) {
-        free(state);
-        return -STATUS_OTHER;
-    }
+        state->handle = (HANDLE)_beginthreadex(NULL, 0, thread_main, task, 0, NULL);
+        if (state->handle) status = 0;
 #else
-    pthread_attr_t attributes;
-    pthread_attr_init(&attributes);
-    pthread_attr_setstacksize(&attributes, 8u << 20);
-    int error = pthread_create(&state->handle, &attributes, thread_main, state);
-    pthread_attr_destroy(&attributes);
-    if (error) {
-        free(state);
-        return status_of(error);
-    }
+        pthread_attr_t attributes;
+        pthread_attr_init(&attributes);
+        pthread_attr_setstacksize(&attributes, 8u << 20);
+        int error = pthread_create(&state->handle, &attributes, thread_main, task);
+        pthread_attr_destroy(&attributes);
+        status = error ? status_of(error) : 0;
 #endif
+    }
+    if (status < 0) {
+        free(state);
+        free(task);
+        return status;
+    }
     *out = state;
     return 0;
 }
@@ -783,6 +822,15 @@ void doom_rt_thread_join(void *state) {
     CloseHandle(((thread *)state)->handle);
 #else
     pthread_join(((thread *)state)->handle, NULL);
+#endif
+    free(state);
+}
+// Let a thread finish on its own.
+void doom_rt_thread_detach(void *state) {
+#if defined(_WIN32)
+    CloseHandle(((thread *)state)->handle);
+#else
+    pthread_detach(((thread *)state)->handle);
 #endif
     free(state);
 }
@@ -856,33 +904,33 @@ int64_t doom_rt_socket_open(const uint8_t *path, uintptr_t length, uint16_t port
     (void)length;
     (void)port;
     (void)mode;
-    return -STATUS_UNSUPPORTED;
+    return -RT_UNSUPPORTED;
 }
 int64_t doom_rt_socket_accept(int64_t socket_id) {
     (void)socket_id;
-    return -STATUS_UNSUPPORTED;
+    return -RT_UNSUPPORTED;
 }
 int64_t doom_rt_socket_port(int64_t socket_id) {
     (void)socket_id;
-    return -STATUS_UNSUPPORTED;
+    return -RT_UNSUPPORTED;
 }
 int64_t doom_rt_socket_read(int64_t socket_id, uint8_t *to, uintptr_t count) { return doom_rt_read(socket_id, to, count); }
 int64_t doom_rt_socket_write(int64_t socket_id, const uint8_t *from, uintptr_t count) { return doom_rt_write(socket_id, from, count); }
 int64_t doom_rt_socket_shutdown(int64_t socket_id) {
     (void)socket_id;
-    return -STATUS_UNSUPPORTED;
+    return -RT_UNSUPPORTED;
 }
 int64_t doom_rt_socket_timeout(int64_t socket_id, int64_t milliseconds) {
     (void)socket_id;
     (void)milliseconds;
-    return -STATUS_UNSUPPORTED;
+    return -RT_UNSUPPORTED;
 }
 int64_t doom_rt_socket_close(int64_t socket_id) { return doom_rt_close(socket_id); }
 int64_t doom_rt_poll(int64_t *items, uintptr_t count, int64_t milliseconds) {
     (void)items;
     (void)count;
     (void)milliseconds;
-    return -STATUS_UNSUPPORTED;
+    return -RT_UNSUPPORTED;
 }
 #else
 #if defined(_WIN32)
@@ -892,12 +940,12 @@ typedef SOCKET socket_type;
 #define poll WSAPoll
 static int64_t socket_status(void) {
     switch (WSAGetLastError()) {
-    case WSAECONNREFUSED: return -STATUS_REFUSED;
-    case WSAECONNRESET: return -STATUS_RESET;
-    case WSAETIMEDOUT: return -STATUS_TIMED_OUT;
-    case WSAEADDRINUSE: return -STATUS_ADDRESS;
-    case WSAEWOULDBLOCK: return -STATUS_WOULD_BLOCK;
-    default: return -STATUS_OTHER;
+    case WSAECONNREFUSED: return -RT_REFUSED;
+    case WSAECONNRESET: return -RT_RESET;
+    case WSAETIMEDOUT: return -RT_TIMED_OUT;
+    case WSAEADDRINUSE: return -RT_ADDRESS;
+    case WSAEWOULDBLOCK: return -RT_WOULD_BLOCK;
+    default: return -RT_OTHER;
     }
 }
 #else
@@ -913,7 +961,7 @@ int64_t doom_rt_socket_open(const uint8_t *path, uintptr_t length, uint16_t port
     static bool ready;
     if (!ready) {
         WSADATA data;
-        if (WSAStartup(0x0202, &data)) return -STATUS_OTHER;
+        if (WSAStartup(0x0202, &data)) return -RT_OTHER;
         ready = true;
     }
 #endif
@@ -924,8 +972,8 @@ int64_t doom_rt_socket_open(const uint8_t *path, uintptr_t length, uint16_t port
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = (mode & 2) ? SOCK_DGRAM : SOCK_STREAM;
     if (mode & 1) hints.ai_flags = AI_PASSIVE;
-    if (getaddrinfo(name, service, &hints, &found) != 0) return -STATUS_NOT_FOUND;
-    int64_t status = -STATUS_ADDRESS;
+    if (getaddrinfo(name, service, &hints, &found) != 0) return -RT_NOT_FOUND;
+    int64_t status = -RT_ADDRESS;
     for (struct addrinfo *item = found; item; item = item->ai_next) {
         socket_type handle = socket(item->ai_family, item->ai_socktype, item->ai_protocol);
         if (handle == BAD_SOCKET) {
@@ -1020,7 +1068,7 @@ int64_t doom_rt_socket_close(int64_t socket_id) { return close_socket((socket_ty
 int64_t doom_rt_poll(int64_t *items, uintptr_t count, int64_t milliseconds) {
     struct pollfd fixed[64];
     struct pollfd *list = count <= 64 ? fixed : malloc(count * sizeof *list);
-    if (!list) return -STATUS_OTHER;
+    if (!list) return -RT_OTHER;
     for (uintptr_t index = 0; index < count; index++) {
         list[index].fd = (socket_type)items[index * 2];
         list[index].events = (short)(((items[index * 2 + 1] & 1) ? POLLIN : 0) | ((items[index * 2 + 1] & 2) ? POLLOUT : 0));

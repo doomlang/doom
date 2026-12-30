@@ -38,6 +38,12 @@ typedef struct {
     void *env;
 } doom_closure;
 
+// Starts the heap block of a closure that owns its captures. The environment
+// points just behind it.
+typedef struct {
+    _Alignas(16) void (*destroy)(void *block);
+} doom_block;
+
 #define DOOM_STR(text, length) ((doom_str){(const uint8_t *)(text), (length)})
 #define DOOM_COLD __attribute__((noreturn, cold, noinline))
 #define DOOM_LIKELY(test) __builtin_expect(!!(test), 1)
@@ -104,6 +110,17 @@ static inline int32_t doom_rt_str_compare(doom_str left, doom_str right) {
             doom_rt_trap("float cast out of range", place); \
         (type) from_;                                    \
     })
+
+// Memory. Freestanding programs that allocate supply these.
+void *doom_rt_allocate(uintptr_t size, uintptr_t align);
+void *doom_rt_reallocate(void *pointer, uintptr_t old_size, uintptr_t size, uintptr_t align);
+void doom_rt_release(void *pointer, uintptr_t size, uintptr_t align);
+
+static inline void doom_rt_destroy_closure(doom_closure closure) {
+    if (!closure.env) return;
+    doom_block *block = (doom_block *)closure.env - 1;
+    block->destroy(block);
+}
 
 // Hosted support.
 
