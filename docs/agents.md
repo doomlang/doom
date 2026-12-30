@@ -156,7 +156,7 @@ test "parse" {
 | standard input and output, buffers | `std/io` |
 | programs, arguments, environment | `std/process`, `std/args` |
 | JSON, TOML, CSV | `std/json`, `std/toml`, `std/csv` |
-| HTTP, encrypted connections, sockets | `std/http`, `std/tls`, `std/net` |
+| HTTP, WebSockets, encrypted connections, sockets | `std/http`, `std/websocket`, `std/tls`, `std/net` |
 | regular expressions | `std/regex` |
 | log lines | `std/log` |
 | threads, locks, channels | `std/thread`, `std/sync` |

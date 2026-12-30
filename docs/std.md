@@ -3802,3 +3802,48 @@ export struct VectorIterator<T> implements Iterator<T> {}
 
 - `function hash(self: &Vector<T>): u64`
 
+## std/websocket
+
+WebSockets, for messages in both directions over one connection, following
+RFC 6455. Compression is not supported.
+
+let socket = WebSocket.connect("wss://example.com/chat")?;
+socket.send("hello")?;
+const answer = socket.receive()?;
+
+A server accepts connections with `std/net`, and gives each one to a thread
+that calls `WebSocket.accept`.
+
+### WebSocketMessage
+
+```doom
+export enum WebSocketMessage implements Clone {
+    Text(text: String),
+    Binary(bytes: Vector<u8>),
+}
+```
+
+### WebSocket
+
+```doom
+export struct WebSocket {
+    limit: usize;
+    target: String;
+    headers: Headers;
+}
+```
+
+- `function connect(url: str): Result<WebSocket, IoError>`  
+  Connect to a `ws` or `wss` address.
+- `function accept(stream: TcpStream): Result<WebSocket, IoError>`  
+  Answer the request of a client on a connection that was just accepted.
+- `function stream(self: &mut WebSocket): &mut TcpStream`  
+  The TCP connection, for timeouts.
+- `function send(self: &mut WebSocket, text: str): Result<void, IoError>`
+- `function sendBytes(self: &mut WebSocket, bytes: []u8): Result<void, IoError>`
+- `function receive(self: &mut WebSocket): Result<WebSocketMessage | null, IoError>`  
+  Wait for the next message. Null when the other side closed the
+  connection. Answers questions whether this side is still there.
+- `function close(self: &mut WebSocket): Result<void, IoError>`  
+  Tell the other side that no more messages follow.
+
