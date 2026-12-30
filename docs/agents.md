@@ -156,11 +156,15 @@ test "parse" {
 | standard input and output, buffers | `std/io` |
 | programs, arguments, environment | `std/process`, `std/args` |
 | JSON, TOML, CSV | `std/json`, `std/toml`, `std/csv` |
-| HTTP, sockets | `std/http`, `std/net` |
+| HTTP, encrypted connections, sockets | `std/http`, `std/tls`, `std/net` |
+| regular expressions | `std/regex` |
+| log lines | `std/log` |
 | threads, locks, channels | `std/thread`, `std/sync` |
 | `async` and `await` | `std/async` |
 | time, random numbers, hashes | `std/time`, `std/random`, `std/hash` |
-| sets, queues, heaps | `std/set`, `std/deque`, `std/heap` |
+| encryption, passwords, identifiers | `std/crypto`, `std/uuid` |
+| big integers | `std/bigint` |
+| sets, queues, heaps, sorted maps | `std/set`, `std/bitset`, `std/deque`, `std/heap`, `std/sortedmap` |
 | shared ownership | `std/box` |
 | text for any value | `std/debug` |
 

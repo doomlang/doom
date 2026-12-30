@@ -19,7 +19,7 @@ doom test tests --target wasm32-wasip1 --cc "$WASI_SDK/bin/clang" --runner "wasm
 
 | System | Library | Notes |
 |---|---|---|
-| Linux, x86-64 and ARM64 | complete | glibc or musl. musl can link everything into one file |
+| Linux, x86-64 and ARM64 | complete | glibc or musl, see [0046](adr/0046-oldest-linux.md) for the oldest systems. musl can link everything into one file |
 | macOS, ARM64 and x86-64 | complete | |
 | Windows, x86-64 | complete | built with MinGW Clang or `zig cc`. The Microsoft compiler is not supported |
 | WASI | no threads, processes, or sockets | these return `IoError.Unsupported` |
@@ -35,6 +35,10 @@ doom test tests --target wasm32-wasip1 --cc "$WASI_SDK/bin/clang" --runner "wasm
   variables on Windows.
 - `Command` does not use a shell. Programs differ, so `sh` is not available
   on Windows.
+- Compile-time code runs with 64-bit pointers. On targets with shorter ones,
+  the size of a type that holds pointers is an error there.
+- Encrypted connections use the system: Secure Transport on macOS and OpenSSL
+  elsewhere, which is loaded when it is needed. Windows and WASI have none.
 - C types follow the target: `long` in an imported header has 32 bits on
   Windows and 64 bits on 64-bit Linux and macOS.
 

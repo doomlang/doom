@@ -14,31 +14,29 @@ A milestone is done when its exit criteria are covered by tests that run.
 | M4 Systems programming and library | done | ownership, collections, files, processes, network, arenas |
 | M5 Self-hosting | done | the compiler is written in DOOM only and reproduces itself |
 | M6 Optimized native code | done | optimization by Clang or GCC, generics, SIMD |
-| M7 Parallel and incremental builds | mostly | parallel C compilation and an object cache. Checking runs on one thread and starts over every time |
-| M8 GPU compiler research | stopped | measured in the Rust bootstrap, not carried over |
-| M9 Ecosystem | done | packages, language server, formatter, warnings, documentation, debuggers |
-| M10 Long term | partly | async functions, reflection, WebAssembly, and freestanding programs are done. GPU kernels are not |
+| M7 Parallel and incremental builds | mostly | every phase except type checking uses all cores, and finished objects are reused. Checking starts over every time |
+| M8 GPU compiler research | done | measured, and slower than threads for realistic projects, see [0043](docs/adr/0043-threads-instead-of-a-gpu.md) |
+| M9 Ecosystem | done | packages, language server, formatter, warnings, documentation, debuggers, a registry server, and tools for AI agents |
+| M10 Long term | partly | async functions, reflection, WebAssembly, and freestanding programs are done. GPU kernels are [postponed](docs/adr/0045-no-gpu-kernels-yet.md) |
 
 ## Before a first release
 
-These need a decision by the maintainer:
-
-- a license, and whether the name can be used
-- the oldest Linux distribution that binaries should support
-- pushing the repository, so that the workflows in `.github` run for the first
+- Push the repository, so that the workflows in `.github` run for the first
   time
+- Run the tests on Windows itself
+- Choose an address for the public registry and host it, see
+  [packages](docs/packages.md)
 
 ## Next
 
-- Encrypted connections for `std/http`
-- Checking modules in parallel, and keeping results between runs
-- A hosted package registry
+- Check types on several threads
+- Keep the results of checking between runs
+- Encrypted connections on Windows
 - Global variables of C libraries in imported headers
 
 ## Later
 
-- GPU kernels: address spaces, dispatch, and the memory model are open
-  questions in the specification
+- GPU kernels, which need a design of their own first
 - `f16` numbers
 - Independent review of the borrow checker and of `unsafe` code in `std`
 - Generic parameters that are numbers

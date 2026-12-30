@@ -9,13 +9,17 @@ between versions.
   closures, structs, enums, interfaces, generics, pattern matching, ownership
   with inferred lifetimes, compile-time code, derived methods, async
   functions, SIMD vectors, and 128-bit integers.
-- **Library.** Text, collections, files, processes, TCP and UDP, HTTP/1.1,
-  threads, channels, an async executor, JSON, TOML, CSV, hashing, encoding,
-  dates, random numbers, and more. See the [reference](docs/std.md).
+- **Library.** Text, regular expressions, collections, big integers, files,
+  processes, TCP and UDP, encrypted connections, HTTP/1.1, threads, channels,
+  an async executor, JSON, TOML, CSV, compression, hashing, encryption,
+  logging, dates, random numbers, and more. See the
+  [reference](docs/std.md).
 - **C.** Imported headers, exported functions, generated headers, static and
   shared libraries, structs, unions, callbacks, and variadic calls.
-- **Tools.** Builds with a cache, tests, packages, a formatter, warnings,
-  documentation, a language server, and support for gdb and lldb.
+- **Tools.** Builds with a cache, tests, packages, a [registry
+  server](registry/README.md), a formatter, warnings, documentation, a
+  language server, support for gdb and lldb, and commands and a protocol
+  server for [AI agents](docs/agents.md).
 - **Self-hosting.** All of it is written in DOOM. `bootstrap/doom.c` starts
   the process, and `tools/bootstrap.sh` proves that the compiler reproduces
   its own translation.
@@ -24,9 +28,9 @@ between versions.
 
 | Platform | How it was tested |
 |---|---|
-| macOS, ARM64 | all tests, `--release`, address and undefined behavior sanitizers |
-| Linux, ARM64 (Alpine) | bootstrap and all tests with Clang, language and library with GCC, thread sanitizer |
-| Linux, x86-64 (Alpine) | the same, in an emulator |
+| macOS, ARM64 | all tests, `--release`, address, undefined behavior, and thread sanitizers |
+| Linux, ARM64 (Alpine) | bootstrap and all tests with Clang, language and library with GCC, library with `--release` |
+| Linux, x86-64 (Alpine) | bootstrap, language, and library with Clang, in an emulator |
 | Windows, x86-64 | cross-compiled language and library tests with Wine. The compiler itself runs and produces the same output. Not tested on Windows itself |
 | WebAssembly (WASI) | language and library tests with Node.js, without threads, processes, and sockets |
 | RISC-V without an operating system | the program in `examples/bare-metal` in an emulator |
@@ -37,16 +41,20 @@ pushed since they were written.
 
 ## Limits
 
-- Checking runs on one thread and from the beginning for every build. The
-  compiler itself, about 14000 lines, takes 0.4 s when nothing changed.
-- `std/http` has no encryption. Put a proxy in front of servers.
+- Checking starts from the beginning for every build, and types are checked on
+  one thread.
+- `std/tls` connects clients. It has no servers, so put a proxy in front of
+  them. It does not work on Windows and WASI, and ends at TLS 1.2 on macOS.
+- `std/http` speaks HTTP/1.1 only.
+- Compile-time code cannot use 128-bit integers.
 - The async executor uses one thread. Looking up a host name blocks it.
 - Imported headers leave out inline functions, `long double`, and global
   variables, and importing needs Clang.
 - Rename in editors covers names that stay inside one file.
-- There is no hosted package registry.
+- The registry server exists, but no public one runs yet.
 - The borrow checker and the `unsafe` code of the library have tests but no
-  independent review. Do not rely on them for security yet.
+  independent review. The same is true for `std/crypto`. Do not rely on them
+  for security yet.
 
 ## Differences from the specification
 
@@ -59,7 +67,8 @@ different or missing:
 | `doom emit --kind bytecode\|hir\|mir\|ssa` | `doom build --emit c\|obj\|lib\|shared\|header` |
 | `doom run` in a VM | builds a program and starts it |
 | `f16` | missing |
-| `@gpu kernel` and `--compiler-device` | missing. GPU experiments ended with the Rust bootstrap |
+| `@gpu kernel` | missing, see [0045](docs/adr/0045-no-gpu-kernels-yet.md) |
+| `--compiler-device` | missing. The compiler uses threads, which were faster, see [0043](docs/adr/0043-threads-instead-of-a-gpu.md) |
 | allocator parameters | one global allocator and `std/arena` |
 | storing into parts of a variable without a value | `let x: T;` needs a complete value first |
 

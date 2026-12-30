@@ -41,6 +41,9 @@ project is young: the language can still change, and
 - Cross compilation, WebAssembly, and programs without an operating system
 - One `doom` command with builds, tests, packages, a formatter, documentation,
   and a language server
+- Made for AI agents too: `doom eval` runs a piece of code in milliseconds,
+  and `doom docs` and `doom mcp` serve documentation that fits the installed
+  version
 
 ## Install
 
@@ -75,7 +78,8 @@ doom fmt
 
 - [Language guide](docs/guide.md)
 - [Standard library](docs/std.md)
-- [Packages](docs/packages.md)
+- [Packages](docs/packages.md) and the [registry server](registry/README.md)
+- [AI agents](docs/agents.md)
 - [Editors and debuggers](docs/editors.md)
 - [Targets and cross compilation](docs/targets.md)
 - [Examples](examples)
