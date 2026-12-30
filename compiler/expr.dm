@@ -1275,18 +1275,25 @@ extend Compiler {
         return self.compute(Op.Aggregate, 0, type, self.frame.body.addList(&operands), 0, 0, node);
     }
 
-    // Whether every item of an array is a number, bool, or text. Templates
-    // count only where plain texts are wanted.
+    // Whether every item of an array is a number, bool, text, or a tuple or
+    // struct of them. Templates count only where plain texts are wanted.
     private function isConstantList(self: &Compiler, n: Node, isText: bool): bool {
         for (const i of 0..self.ast.count(n.a)) {
-            let item = self.ast.get(self.ast.item(n.a, i));
-            if (item.kind == Kind.Unary && item.b == Tok.Minus as u32) { item = self.ast.get(item.a); }
+            const item = self.ast.get(self.ast.item(n.a, i));
             if (isText && item.kind == Kind.Template && self.ast.count(item.a) == 1) { continue; }
-            if (item.kind != Kind.Int && item.kind != Kind.Float && item.kind != Kind.Str && item.kind != Kind.Bool) {
-                return false;
-            }
+            if (!self.isConstantItem(item)) { return false; }
         }
         return true;
+    }
+
+    private function isConstantItem(self: &Compiler, item: Node): bool {
+        return match (item.kind) {
+            Int | Float | Str | Bool => true,
+            Unary => item.b == Tok.Minus as u32 && self.isConstantItem(self.ast.get(item.a)),
+            Tuple => (0..self.ast.count(item.a)).every((i) => self.isConstantItem(self.ast.get(self.ast.item(item.a, i)))),
+            StructLiteral => (0..self.ast.count(item.b)).every((i) => self.isConstantItem(self.ast.get(self.ast.get(self.ast.item(item.b, i)).b))),
+            _ => false,
+        };
     }
 
     // Declare a value that several branches assign. Its type may be fixed later.

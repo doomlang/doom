@@ -183,3 +183,16 @@ test "maps at compile time" {
     };
     assert(total == 32);
 }
+
+struct Level { name: str; points: i32; }
+
+const PAIRS: [](str, i32) = [("a", 1), ("b", -2)];
+const LEVELS: []Level = [Level { name: "easy", points: 1 }, Level { name: "hard", points: 5 }];
+
+test "constant lists of tuples and structs" {
+    assert(PAIRS[1].1 == -2 && LEVELS[1].name == "hard");
+    let sum = 0;
+    for (const (_, value) of PAIRS) { sum += *value; }
+    for (const level of LEVELS) { sum += level.points; }
+    assert(sum == 5);
+}
