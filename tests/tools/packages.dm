@@ -38,7 +38,7 @@ function main(): void { println(add(circle(), args().length as i32)); }
     assert(space.doom("app", ["add", "shapes", "--path", "../shapes", "--version", "^2"]) == null, "wrong version");
     assert(space.doom("app", ["run"]) == Some(String.from("20\n")), "failed changes are undone");
     // Programs do not reveal where they were built.
-    space.write("app/src/main.dm", "import { add } from \"pkg/shapes\";\nfunction main(): void { println(add(1, 2)); }\n");
+    space.write("app/src/main.dm", "import { add } from \"pkg/shapes\";\nfunction main(): void { assert(add(1, 2) == 3); }\n");
     assert(space.doom("app", ["build", "--emit", "c", "-o", "app.c"]) != null, "emit");
     const code = space.read("app/app.c");
     assert(code.contains("\"src/main.dm:") && code.contains("\"../shapes/src/lib.dm:") && !code.contains(&`${space.root}/`), "paths");
@@ -85,7 +85,7 @@ test "git dependencies" {
     assert(space.run("tool", "git", ["tag", "v1"]) != null, "tag");
     const url = `file://${space.root}/tool`;
     assert(space.doom("app", ["add", "tool", "--git", &url, "--tag", "v1"]) != null, "add");
-    space.write("app/src/main.dm", "import { add } from \"pkg/tool\";\nfunction main(): void { println(add(1, 2)); }\n");
+    space.write("app/src/main.dm", "import { add } from \"pkg/tool\";\nfunction main(): void { assert(add(1, 2) == 3); }\n");
     assert(space.doom("app", ["run", "--locked"]) == Some(String.from("3\n")), "run");
     assert(space.read("app/doom.lock").contains("?v1#"), "lock file");
     assert(space.doom("app", ["add", "tool", "--git", &url, "--tag", "v2"]) == null, "missing tag");
