@@ -410,8 +410,15 @@ extend Compiler {
         if (known != UNKNOWN) { return known == YES; }
         self.borrowing[id as usize] = NO;
         const answer = match (self.types.kind(id)) {
-            Reference | Slice | Str | Function => true,
-            Array | Tuple | Struct | Enum => self.eachPart(id, 2),
+            Reference | Slice | Str | Function | Dyn => true,
+            Array | Tuple | Struct | Enum => {
+                // Containers hide their elements behind raw pointers.
+                let any = false;
+                for (const argument of self.types.argumentList(id).intoIterator()) {
+                    if (self.holdsBorrow(argument)) { any = true; }
+                }
+                any || self.eachPart(id, 2)
+            },
             _ => false,
         };
         self.borrowing.resize(self.types.list.length, UNKNOWN);

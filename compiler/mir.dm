@@ -18,7 +18,7 @@ export enum Op {
     CallValue,    // dest = operand a (list b)
     CallMethod,   // dest = slot c of dynamic operand a (list b)
     Intrinsic,    // dest = symbol a (list b), type arguments in list c
-    MakeClosure,  // dest = instance a with environment operand b
+    MakeClosure,  // dest = instance a with environment operand b, borrowing the references in list c
     MakeDyn,      // dest = operand a with method table b
     CheckIndex,   // trap unless a < b
     Trap,         // stop with message symbol a
