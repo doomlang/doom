@@ -1,0 +1,513 @@
+// The language server: JSON-RPC over standard input and output. Every request
+// works on a fresh analysis of the open file, which takes a fraction of a second.
+import { Kind } from "./ast.dm";
+import { Compiler, EntityKind, Fact } from "./compiler.dm";
+import * as driver from "./driver.dm";
+import { Entry } from "./driver.dm";
+import { format } from "./format.dm";
+import * as lint from "./lint.dm";
+import * as packages from "./package.dm";
+import { Sources } from "./source.dm";
+import { TypeKind } from "./types.dm";
+import { readSome, writeAll } from "std/io";
+import { Json } from "std/json";
+import { decodeComponent, encodeComponent } from "std/uri";
+
+const PARSE_ERROR: i64 = -32700;
+const UNKNOWN_METHOD: i64 = -32601;
+
+const WORDS = [
+    "import", "export", "from", "as", "function", "let", "const", "struct", "enum", "interface", "extend", "implements",
+    "extends", "if", "else", "while", "for", "of", "match", "return", "break", "continue", "defer", "unsafe", "extern",
+    "true", "false", "null", "private", "readonly", "type", "dyn", "mut", "i8", "i16", "i32", "i64", "i128", "u8", "u16",
+    "u32", "u64", "u128", "isize", "usize", "f32", "f64", "bool", "char", "str", "void", "never",
+];
+
+// Build an object from pairs.
+function object(fields: [](str, Json)): Json {
+    let out = Json.object();
+    for (const (key, value) of fields) { out.set(*key, value.clone()); }
+    return out;
+}
+
+function number(value: usize): Json {
+    return Json.Int(value as i64);
+}
+
+// Follow a path of object fields.
+function find(from: &Json, path: []str): Json {
+    let at = from;
+    for (const name of path) {
+        const next = at.get(*name);
+        if (next == null) { return Json.Null; }
+        at = next!;
+    }
+    return at.clone();
+}
+
+function textOf(value: &Json): String {
+    return (value.asText() ?? "").toString();
+}
+
+function pathOf(uri: str): String {
+    const path = decodeComponent(uri.stripPrefix("file://") ?? uri) ?? String.from(uri);
+    // "/C:/x" names a file on a Windows drive.
+    return path.length > 2 && path[0] == '/' && path[2] == ':' ? String.from(path[1..]) : path;
+}
+
+function uriOf(path: str): String {
+    const encoded = encodeComponent(path).replace("%2F", "/").replace("%5C", "/").replace("%3A", ":");
+    return encoded.startsWith("/") ? `file://${encoded}` : `file:///${encoded}`;
+}
+
+// Editors count UTF-16 units within a line.
+function positionOf(text: str, offset: usize): Json {
+    const before = text[..offset];
+    let line: usize = 0;
+    let start: usize = 0;
+    for (const i of 0..before.length) {
+        if (before[i] == '\n') {
+            line += 1;
+            start = i + 1;
+        }
+    }
+    let units: usize = 0;
+    for (const scalar of before[start..].chars()) { units += scalar > 0xFFFF ? 2 : 1; }
+    return object([("line", number(line)), ("character", number(units))]);
+}
+
+function offsetOf(text: str, position: &Json): usize {
+    const line = find(position, ["line"]).asInt() ?? 0;
+    let units = find(position, ["character"]).asInt() ?? 0;
+    let at: usize = 0;
+    let current: i64 = 0;
+    while (current < line && at < text.length) {
+        if (text[at] == '\n') { current += 1; }
+        at += 1;
+    }
+    for (const scalar of text[at..].chars()) {
+        if (units <= 0 || scalar == '\n') { break; }
+        units -= scalar > 0xFFFF ? 2 : 1;
+        at += scalar < 0x80 ? 1 : scalar < 0x800 ? 2 : scalar < 0x10000 ? 3 : 4;
+    }
+    return at;
+}
+
+function rangeOf(sources: &Sources, start: u32, end: u32): Json {
+    const file = &sources.files[sources.fileOf(start)];
+    const from = ((start - file.base) as usize).min(file.text.length);
+    const to = ((end - file.base) as usize).min(file.text.length).max(from);
+    return object([("start", positionOf(&file.text, from)), ("end", positionOf(&file.text, to))]);
+}
+
+function locationOf(sources: &Sources, start: u32, end: u32): Json {
+    const file = &sources.files[sources.fileOf(start)];
+    return object([("uri", Json.Text(uriOf(&file.path))), ("range", rangeOf(sources, start, end))]);
+}
+
+// The text of a declaration and the comment above it.
+function declarationText(sources: &Sources, start: u32, end: u32): (String, String) {
+    const at = sources.locate(start);
+    const file = &sources.files[at.file];
+    const stop = ((end - file.base) as usize).min(file.text.length).max(at.lineStart);
+    let code = file.text[at.lineStart..stop].trim();
+    const block = code.indexOf("{\n");
+    if (block != null) { code = code[..block!].trimEnd(); }
+    let comment = Vector<str>.new();
+    let line = at.line as usize - 1;
+    while (line > 0) {
+        const above = file.text[file.lines[line - 1]..file.lines[line]].trim();
+        if (!above.startsWith("//")) { break; }
+        comment.push(above[2..].trim());
+        line -= 1;
+    }
+    comment.reverse();
+    return (String.from(code), comment.join("\n"));
+}
+
+struct Server {
+    home: String;
+    documents: Map<String, String>;
+    // Files that currently show diagnostics, by the document that caused them.
+    shown: Map<String, Vector<String>>;
+    stopping: bool;
+
+    function send(self: &Server, message: Json): void {
+        const text = `${message}`;
+        const _ = writeAll(1, `Content-Length: ${text.length}\r\n\r\n${text}`.bytes());
+    }
+
+    function analyze(self: &Server, path: str, replaced: String | null): Compiler {
+        let compiler = Compiler.new(`${self.home}/std`);
+        compiler.observing = true;
+        for (const (name, text) of &self.documents) { compiler.overlays.set(name.clone(), text.clone()); }
+        if (replaced != null) { compiler.overlays.set(String.from(path), replaced!); }
+        const root = packages.findRoot(path);
+        if (root != null) {
+            const graph = packages.resolve(&root!, false, true).ok();
+            if (graph != null) { compiler.packages = graph!; }
+        }
+        // Go on after syntax errors, so that editors know the rest of the file.
+        const loaded = compiler.load(path);
+        if (loaded || compiler.modules.length > 1) {
+            if (!loaded) { compiler.collectAgain(); }
+            const _ = compiler.analyze(Entry.Tests);
+        }
+        return compiler;
+    }
+
+    function publish(self: &mut Server, path: str): void {
+        let compiler = self.analyze(path, null);
+        if (compiler.sources.errors == 0) { compiler.lint(); }
+        let groups = Map<String, Json>.new();
+        groups.set(String.from(path), Json.array());
+        const before = self.shown.remove(path);
+        if (before != null) { for (const name of &before!) { groups.set(name.clone(), Json.array()); } }
+        let touched = Vector<String>.new();
+        for (const item of &compiler.sources.diagnostics) {
+            const file = compiler.sources.files[compiler.sources.fileOf(item.start)].path.clone();
+            const severity: i64 = match (item.severity) { Error => 1, Warning => 2, Note => 3 };
+            if (!groups.has(&file)) { groups.set(file.clone(), Json.array()); }
+            groups.getMut(&file)!.push(object([
+                ("range", rangeOf(&compiler.sources, item.start, item.end)),
+                ("severity", Json.Int(severity)),
+                ("source", Json.from("doom")),
+                ("message", Json.from(&item.message)),
+            ]));
+            if (file != path) { touched.push(file); }
+        }
+        self.shown.set(String.from(path), touched);
+        for (const (name, items) of &groups) {
+            self.send(object([
+                ("jsonrpc", Json.from("2.0")),
+                ("method", Json.from("textDocument/publishDiagnostics")),
+                ("params", object([("uri", Json.Text(uriOf(name))), ("diagnostics", items.clone())])),
+            ]));
+        }
+    }
+
+    function hover(self: &Server, path: str, position: &Json): Json {
+        const compiler = self.analyze(path, null);
+        const at = compiler.positionIn(path, position);
+        const fact = compiler.factAt(at, false);
+        if (fact == null) { return Json.Null; }
+        let out = String.new();
+        const meaning = compiler.factAt(at, true);
+        if (meaning != null && meaning!.end - meaning!.start <= fact!.end - fact!.start) {
+            const node = compiler.ast.get(meaning!.target);
+            const (code, comment) = declarationText(&compiler.sources, node.start, node.end);
+            out.push(`\`\`\`doom\n${code}\n\`\`\`\n`);
+            if (comment.length > 0) { out.push(`${comment}\n`); }
+        }
+        if (fact!.type > 0) { out.push(`\`${compiler.describe(fact!.type)}\`\n`); }
+        return object([
+            ("contents", object([("kind", Json.from("markdown")), ("value", Json.Text(out))])),
+            ("range", rangeOf(&compiler.sources, fact!.start, fact!.end)),
+        ]);
+    }
+
+    function definition(self: &Server, path: str, position: &Json): Json {
+        const compiler = self.analyze(path, null);
+        const target = compiler.targetAt(compiler.positionIn(path, position));
+        if (target == 0) { return Json.Null; }
+        const node = compiler.ast.get(target);
+        return locationOf(&compiler.sources, node.start, node.end);
+    }
+
+    function references(self: &Server, path: str, position: &Json): Json {
+        const compiler = self.analyze(path, null);
+        const target = compiler.targetAt(compiler.positionIn(path, position));
+        let out = Json.array();
+        if (target == 0) { return out; }
+        let seen = Vector<u32>.new();
+        for (const fact of &compiler.facts) {
+            if (fact.target != target || seen.contains(&fact.start)) { continue; }
+            seen.push(fact.start);
+            out.push(locationOf(&compiler.sources, fact.start, fact.end));
+        }
+        return out;
+    }
+
+    function symbols(self: &Server, path: str): Json {
+        const compiler = self.analyze(path, null);
+        let out = Json.array();
+        if (compiler.modules.length < 2) { return out; }
+        for (const item of &compiler.modules[1].items) {
+            const node = compiler.ast.get(*item);
+            // Kinds of the protocol: function, struct, enum, interface, constant.
+            const kind: i64 = match (node.kind) { Function | Test => 12, Struct => 23, Enum => 10, Interface => 11, Global => 14, _ => 0 };
+            if (kind == 0) { continue; }
+            const range = rangeOf(&compiler.sources, node.start, node.end);
+            out.push(object([
+                ("name", Json.from(compiler.text(node.a))),
+                ("kind", Json.Int(kind)),
+                ("range", range.clone()),
+                ("selectionRange", range),
+            ]));
+        }
+        return out;
+    }
+
+    function formatting(self: &Server, path: str): Json {
+        const known = self.documents.get(path);
+        if (known == null) { return Json.Null; }
+        let sources = Sources.new();
+        const result = format(&mut sources, path, known!);
+        let edits = Json.array();
+        if (result == null || result! == *known!) { return edits; }
+        const start = positionOf(known!, 0);
+        const end = positionOf(known!, known!.length);
+        edits.push(object([("range", object([("start", start), ("end", end)])), ("newText", Json.Text(result!))]));
+        return edits;
+    }
+
+    function completion(self: &Server, path: str, position: &Json): Json {
+        const known = self.documents.get(path);
+        if (known == null) { return Json.Null; }
+        const text = known!.asStr();
+        const offset = offsetOf(text, position);
+        let start = offset;
+        while (start > 0 && isWord(text[start - 1])) { start -= 1; }
+        let names = Map<String, i64>.new();
+        if (start > 0 && text[start - 1] == '.') {
+            // Analyze the value before the dot without the unfinished member.
+            const rest = text[offset..];
+            const line = rest[..rest.indexOf("\n") ?? rest.length].trim();
+            const end = line.length == 0 ? ";" : "";
+            let compiler = self.analyze(path, `${text[..start - 1]}${end}${rest}`);
+            const base = compiler.sources.files.length > 1 ? compiler.sources.files[1].base : 0;
+            compiler.members(base + (start - 1) as u32, &mut names);
+        } else {
+            for (const word of WORDS) { names.set(String.from(word), 14); }
+            const compiler = self.analyze(path, null);
+            compiler.visibleNames(&mut names);
+        }
+        let items = Json.array();
+        for (const (name, kind) of &names) {
+            items.push(object([("label", Json.from(name)), ("kind", Json.Int(*kind))]));
+        }
+        return items;
+    }
+
+    function initialize(self: &Server): Json {
+        const yes = Json.Bool(true);
+        let triggers = Json.array();
+        triggers.push(Json.from("."));
+        const completion = object([("triggerCharacters", triggers)]);
+        return object([
+            ("capabilities", object([
+                ("textDocumentSync", Json.Int(1)),
+                ("hoverProvider", yes.clone()),
+                ("definitionProvider", yes.clone()),
+                ("referencesProvider", yes.clone()),
+                ("documentSymbolProvider", yes.clone()),
+                ("documentFormattingProvider", yes.clone()),
+                ("completionProvider", completion),
+            ])),
+            ("serverInfo", object([("name", Json.from("doom"))])),
+        ]);
+    }
+
+    // Handle a request, or return null for unknown methods.
+    function answer(self: &mut Server, method: str, params: &Json): Json | null {
+        const path = pathOf(&textOf(&find(params, ["textDocument", "uri"])));
+        const position = find(params, ["position"]);
+        return match (method) {
+            "initialize" => Some(self.initialize()),
+            "shutdown" => {
+                self.stopping = true;
+                Some(Json.Null)
+            },
+            "textDocument/hover" => Some(self.hover(&path, &position)),
+            "textDocument/definition" => Some(self.definition(&path, &position)),
+            "textDocument/references" => Some(self.references(&path, &position)),
+            "textDocument/documentSymbol" => Some(self.symbols(&path)),
+            "textDocument/formatting" => Some(self.formatting(&path)),
+            "textDocument/completion" => Some(self.completion(&path, &position)),
+            _ => null,
+        };
+    }
+
+    function notice(self: &mut Server, method: str, params: &Json): void {
+        const path = pathOf(&textOf(&find(params, ["textDocument", "uri"])));
+        match (method) {
+            "textDocument/didOpen" => {
+                self.documents.set(path.clone(), textOf(&find(params, ["textDocument", "text"])));
+                self.publish(&path);
+            },
+            "textDocument/didChange" => {
+                const changes = find(params, ["contentChanges"]);
+                const last = changes.asArray().last();
+                if (last == null) { return; }
+                self.documents.set(path.clone(), textOf(&find(last!, ["text"])));
+                self.publish(&path);
+            },
+            "textDocument/didClose" => { self.documents.remove(path.asStr()); },
+            _ => {},
+        }
+    }
+
+    function handle(self: &mut Server, message: &Json): void {
+        const method = textOf(&find(message, ["method"]));
+        const params = find(message, ["params"]);
+        const id = message.get("id");
+        if (id == null) {
+            self.notice(&method, &params);
+            return;
+        }
+        // Answers to the server have no method.
+        if (method.length == 0) { return; }
+        const result = self.answer(&method, &params);
+        const outcome = result != null ? ("result", result!) : ("error", object([
+            ("code", Json.Int(UNKNOWN_METHOD)),
+            ("message", Json.Text(`unknown method '${method}'`)),
+        ]));
+        self.send(object([("jsonrpc", Json.from("2.0")), ("id", id!.clone()), outcome]));
+    }
+}
+
+function isWord(byte: u8): bool {
+    return byte >= 'a' && byte <= 'z' || byte >= 'A' && byte <= 'Z' || byte >= '0' && byte <= '9' || byte == '_';
+}
+
+extend Compiler {
+    // Declare names even though some files have syntax errors.
+    function collectAgain(self: &mut Compiler): void {
+        self.collect();
+    }
+
+    function positionIn(self: &Compiler, path: str, position: &Json): u32 {
+        for (const file of &self.sources.files) {
+            if (file.path == path) { return file.base + offsetOf(&file.text, position) as u32; }
+        }
+        return 0;
+    }
+
+    // The smallest fact around a position, optionally only those with a target.
+    function factAt(self: &Compiler, at: u32, named: bool): Fact | null {
+        let best: Fact | null = null;
+        for (const fact of &self.facts) {
+            if (at < fact.start || at > fact.end || named && fact.target == 0) { continue; }
+            if (!named && fact.type == 0 && fact.target == 0) { continue; }
+            if (best == null || fact.end - fact.start < best!.end - best!.start) { best = *fact; }
+        }
+        return best;
+    }
+
+    // The declaration a position refers to, including names in imports.
+    function targetAt(self: &Compiler, at: u32): u32 {
+        const fact = self.factAt(at, true);
+        if (fact != null) { return fact!.target; }
+        for (const module of &self.modules) {
+            for (const link of &module.links) {
+                const node = self.ast.get(link.0);
+                if (at < node.start || at > node.end) { continue; }
+                for (const n of 0..self.ast.count(node.b) / 3) {
+                    const name = self.ast.item(node.b, n * 3);
+                    const start = self.ast.item(node.b, n * 3 + 2);
+                    if (at < start || at > start + self.text(name).length as u32) { continue; }
+                    const entity = self.exported(link.1, name);
+                    return entity != null && entity!.kind != EntityKind.Module ? entity!.id : 0;
+                }
+            }
+        }
+        return 0;
+    }
+
+    // Fields and methods of the value that ends at a position.
+    function members(self: &mut Compiler, end: u32, out: &mut Map<String, i64>): void {
+        let type: u32 = 0;
+        let size: u32 = 0;
+        for (const fact of &self.facts) {
+            if (fact.end == end && fact.type != 0 && fact.end - fact.start >= size) {
+                type = fact.type;
+                size = fact.end - fact.start;
+            }
+        }
+        if (type == 0) { return; }
+        type = self.types.stripReferences(type);
+        const ty = self.types.get(type);
+        let lists = Vector<u32>.new();
+        if (ty.kind == TypeKind.Struct || ty.kind == TypeKind.Enum) {
+            const node = self.ast.get(ty.data);
+            if (ty.kind == TypeKind.Struct) {
+                for (const i of 0..self.ast.count(node.c)) {
+                    out.set(self.text(self.ast.get(self.ast.item(node.c, i)).a).toString(), 5);
+                }
+            }
+            lists.push(self.ast.typeInfo(node).methods);
+        }
+        for (const i of 0..self.extensions.length) {
+            if (self.matchExtend(self.extensions[i], type) != null) { lists.push(self.ast.get(self.extensions[i]).c); }
+        }
+        for (const list of &lists) {
+            for (const i of 0..self.ast.count(*list)) {
+                const method = self.ast.get(self.ast.item(*list, i));
+                const first = self.ast.count(method.c) > 0 ? self.text(self.ast.get(self.ast.item(method.c, 0)).a) : "";
+                if (first == "self") { out.set(self.text(method.a).toString(), 2); }
+            }
+        }
+    }
+
+    // Names of declarations and of local variables in the main file.
+    function visibleNames(self: &Compiler, out: &mut Map<String, i64>): void {
+        for (const name of self.modules[0].exports.keys()) { out.set(self.text(*name).toString(), 7); }
+        if (self.modules.length < 2) { return; }
+        for (const (name, entity) of &self.modules[1].scope) {
+            const kind: i64 = match (entity.kind) { Function => 3, Type => 22, Global => 21, Module => 9 };
+            out.set(self.text(*name).toString(), kind);
+        }
+        const low = self.sources.files[1].base;
+        const high = low + self.sources.files[1].text.length as u32;
+        for (const node of &self.ast.nodes) {
+            if (node.start < low || node.start > high) { continue; }
+            if (node.kind == Kind.BindPattern || node.kind == Kind.Param) { out.set(self.text(node.a).toString(), 6); }
+        }
+    }
+}
+
+// Read one message, or null at the end of the input.
+function receive(input: &mut Vector<u8>): String | null {
+    let size: usize | null = null;
+    while (true) {
+        if (size == null) {
+            const text = String.fromUtf8(input) ?? String.new();
+            const end = text.indexOf("\r\n\r\n");
+            if (end != null) {
+                for (const line of text[..end!].split("\r\n")) {
+                    const value = line.stripPrefix("Content-Length:");
+                    if (value != null) { size = value!.trim().parseU64().map((count) => count as usize); }
+                }
+                input.removeRange(0, end! + 4);
+                if (size == null) { return null; }
+            }
+        }
+        if (size != null && input.length >= size!) {
+            const text = String.fromUtf8(input[..size!]) ?? String.new();
+            input.removeRange(0, size!);
+            return text;
+        }
+        if ((readSome(0, 65536, input).ok() ?? 0) == 0) { return null; }
+    }
+    return null;
+}
+
+export function serve(home: str): i32 {
+    let server = Server { home: String.from(home), documents: Map.new(), shown: Map.new(), stopping: false };
+    let input = Vector<u8>.new();
+    while (true) {
+        const text = receive(&mut input);
+        if (text == null) { return server.stopping ? 0 : 1; }
+        match (Json.parse(&text!)) {
+            Ok(message) => {
+                if (textOf(&find(&message, ["method"])) == "exit") { return server.stopping ? 0 : 1; }
+                server.handle(&message);
+            },
+            Err(error) => {
+                const reason = object([("code", Json.Int(PARSE_ERROR)), ("message", Json.Text(`${error}`))]);
+                server.send(object([("jsonrpc", Json.from("2.0")), ("id", Json.Null), ("error", reason)]));
+            },
+        }
+    }
+    return 0;
+}

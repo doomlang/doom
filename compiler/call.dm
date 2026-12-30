@@ -330,6 +330,8 @@ extend Compiler {
     ): Value {
         const n = self.ast.get(method.node);
         const info = self.ast.functionInfo(n);
+        const callee = self.ast.get(node);
+        if (callee.kind == Kind.Call) { self.observe(callee.a, n.a, 0, method.node); }
         self.checkAccess(node, &method, info.flags);
         const params = n.b;
         let env = method.env.clone();

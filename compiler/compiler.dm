@@ -97,6 +97,16 @@ export struct Method {
     }
 }
 
+// What the compiler learned about a piece of source text, kept for editors.
+export struct Fact {
+    start: u32;
+    end: u32;
+    // Type of the expression, or 0.
+    type: u32;
+    // Declaration the text refers to, or 0.
+    target: u32;
+}
+
 export struct Compiler {
     ast: Ast;
     sources: Sources;
@@ -125,6 +135,11 @@ export struct Compiler {
     dropped: Map<u32, bool>;
     frame: Frame;
     outer: Vector<Frame>;
+    // Unsaved files by path.
+    overlays: Map<String, String>;
+    // Whether to collect facts.
+    observing: bool;
+    facts: Vector<Fact>;
 
     function new(standard: String): Compiler {
         return Compiler {
@@ -150,7 +165,18 @@ export struct Compiler {
             dropped: Map.new(),
             frame: Frame.new(0, Env.new(), 0),
             outer: Vector.new(),
+            overlays: Map.new(),
+            observing: false,
+            facts: Vector.new(),
         };
+    }
+
+    // Record what a node means. `name` narrows the text to the end of the node.
+    function observe(self: &mut Compiler, node: u32, name: u32, type: u32, target: u32): void {
+        if (!self.observing) { return; }
+        const at = self.ast.get(node);
+        const start = name == 0 ? at.start : at.end - self.text(name).length.min((at.end - at.start) as usize) as u32;
+        self.facts.push(Fact { start: start, end: at.end, type: type, target: target });
     }
 
     function errorAt(self: &mut Compiler, node: u32, message: str): void {
@@ -177,7 +203,8 @@ export struct Compiler {
     }
 
     private function addModule(self: &mut Compiler, path: String, position: u32, root: bool, package: u32): bool {
-        const text = readText(path);
+        const unsaved = self.overlays.get(&path);
+        const text = unsaved == null ? readText(path) : Ok(unsaved!.clone());
         const problem = match (&text) {
             Ok(_) => String.new(),
             Err(error) => `cannot read '${path}': ${error}`,
@@ -250,7 +277,7 @@ export struct Compiler {
         return (normalize(`${parent}${specifier}${suffix}`), self.modules[index].package);
     }
 
-    private function collect(self: &mut Compiler): void {
+    function collect(self: &mut Compiler): void {
         for (const module of 0..self.modules.length) {
             for (const i of 0..self.modules[module].items.length) {
                 self.declare(module, self.modules[module].items[i]);

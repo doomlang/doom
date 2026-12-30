@@ -121,7 +121,10 @@ extend Compiler {
         }
         const items = self.resolveList(n.c);
         const entity = self.namedEntity(n);
-        if (entity != null) { return self.apply(node, entity!, &items); }
+        if (entity != null) {
+            self.observe(node, 0, 0, entity!);
+            return self.apply(node, entity!, &items);
+        }
         const builtin = n.a == 0 && items.length == 0 ? self.primitiveNamed(n.b) : null;
         if (builtin != null) { return builtin!; }
         const name = self.text(n.b).toString();

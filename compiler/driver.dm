@@ -191,12 +191,17 @@ extend Compiler {
         return self.types.add(TypeKind.Function, 0, &types);
     }
 
-    // Produce C, or null when there are errors.
-    function translate(self: &mut Compiler, entry: Entry, debug: bool): String | null {
+    // Find every error and return the main function.
+    function analyze(self: &mut Compiler, entry: Entry): u32 | null {
         self.checkInterfaces();
         const main = self.lowerProgram(entry);
-        if (self.sources.errors > 0) { return null; }
-        checkOwnership(self);
+        if (self.sources.errors == 0) { checkOwnership(self); }
+        return main;
+    }
+
+    // Produce C, or null when there are errors.
+    function translate(self: &mut Compiler, entry: Entry, debug: bool): String | null {
+        const main = self.analyze(entry);
         if (self.sources.errors > 0) { return null; }
         const text = emitC(self, main, entry == Entry.Tests, debug);
         if (self.sources.errors > 0) { return null; }

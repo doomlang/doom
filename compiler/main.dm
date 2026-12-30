@@ -6,6 +6,7 @@ import { format } from "./format.dm";
 import * as lint from "./lint.dm";
 import * as packages from "./package.dm";
 import { Graph } from "./package.dm";
+import * as server from "./server.dm";
 import { Severity, Sources } from "./source.dm";
 import { printError, readInput } from "std/io";
 import { args, Command, environment, executablePath, id } from "std/process";
@@ -31,6 +32,7 @@ commands:
   update                move locked dependencies to their newest versions
   tree                  show the packages of a program
   publish               copy the package into the registry at DOOM_REGISTRY
+  lsp                   serve editors over standard input and output
   version               print the version
   help                  print this text
 
@@ -627,6 +629,12 @@ function main(): i32 {
     if (command == "fmt") { return formatFiles(&options); }
     if (["init", "add", "remove", "update", "tree", "publish"].contains(&command.asStr())) {
         return finish(managePackage(&options));
+    }
+    if (command == "lsp") {
+        return match (findHome()) {
+            Ok(home) => server.serve(&home),
+            Err(message) => finish(Err(message)),
+        };
     }
     if (!["check", "build", "run", "test"].contains(&command.asStr())) {
         printError(`error: unknown command '${command}', see 'doom help'`);
