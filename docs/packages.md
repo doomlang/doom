@@ -40,7 +40,8 @@ gives the real name of a dependency when the name on the left is an alias.
 
 `import { area } from "pkg/shapes";` reads the library file of the package,
 and `"pkg/shapes/circle"` the file `circle.dm` next to it. A package only
-sees the dependencies in its own `doom.toml`.
+sees the dependencies in its own `doom.toml`, and itself under its own name,
+which is how files in `tests` and `examples` use it.
 
 `doom.lock` pins the version and the checksum of every dependency from Git or
 the registry. Commit it. `--locked` fails instead of changing it, which suits

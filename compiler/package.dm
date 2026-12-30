@@ -58,13 +58,13 @@ export struct Graph implements Clone {
         if (from as usize >= self.packages.length) { return null; }
         const slash = name.indexOf("/");
         const alias = slash == null ? name : name[..slash!];
-        for (const item of &self.packages[from].aliases) {
-            if (item.name != alias) { continue; }
-            const target = &self.packages[item.package];
-            if (slash == null) { return (`${target.root}/${target.library}`, item.package); }
-            return (`${target.root}/${path.directory(&target.library)}/${name[slash! + 1..]}.dm`, item.package);
-        }
-        return null;
+        // Tests and examples import their own package like others do.
+        const known = self.packages[from].aliases.find((item) => item.name == alias);
+        const found = known == null && self.packages[from].name == alias ? Some(from) : known.map((item) => item.package);
+        if (found == null) { return null; }
+        const target = &self.packages[found];
+        if (slash == null) { return (`${target.root}/${target.library}`, found); }
+        return (`${target.root}/${path.directory(&target.library)}/${name[slash! + 1..]}.dm`, found);
     }
 }
 

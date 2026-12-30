@@ -368,6 +368,11 @@ export struct AsyncStream {
         }
     }
 
+    // Append what has already arrived, or fail with `WouldBlock`.
+    function tryRead(self: &mut AsyncStream, limit: usize, out: &mut Vector<u8>): Result<usize, IoError> {
+        return self.inner.read(limit, out);
+    }
+
     // Write every byte.
     async function write(self: &mut AsyncStream, bytes: []u8): Result<void, IoError> {
         let rest = bytes;

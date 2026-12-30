@@ -141,6 +141,8 @@ A connection whose reads and writes let other tasks run.
   Resolving the name and connecting blocks the thread.
 - `async function read(self: &mut AsyncStream, limit: usize, out: &mut Vector<u8>): Result<usize, IoError>`  
   Append up to `limit` bytes. Zero means that the peer finished sending.
+- `function tryRead(self: &mut AsyncStream, limit: usize, out: &mut Vector<u8>): Result<usize, IoError>`  
+  Append what has already arrived, or fail with `WouldBlock`.
 - `async function write(self: &mut AsyncStream, bytes: []u8): Result<void, IoError>`  
   Write every byte.
 - `function finish(self: &mut AsyncStream): Result<void, IoError>`  
