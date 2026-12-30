@@ -1,6 +1,8 @@
 import { IoError, checkStatus } from "./os.dm";
 import { readSome, writeAll } from "./io.dm";
 import { fromC } from "./c.dm";
+import { Thread } from "./thread.dm";
+import { Duration } from "./time.dm";
 
 extern "C" {
     function doom_rt_argument_count(): i32;
@@ -10,6 +12,7 @@ extern "C" {
     function doom_rt_environment(name: *const u8, length: usize): *const u8;
     function doom_rt_spawn(argv: *const *const u8, directory: *const u8, changes: *const *const u8, streams: *mut i64): i64;
     function doom_rt_wait(process: i64): i64;
+    function doom_rt_wait_for(process: i64, nanoseconds: i64): i64;
     function doom_rt_kill(process: i64): i64;
     function doom_rt_process_id(): i64;
     function doom_rt_close(file: i64): i64;
@@ -62,6 +65,14 @@ export enum Stream { Inherit, Discard, Pipe }
 export struct Output {
     status: i32;
     stdout: Vector<u8>;
+}
+
+// Everything a program left behind.
+export struct Capture {
+    // Exit status, or null when the program was stopped after its time limit.
+    status: i32 | null;
+    stdout: Vector<u8>;
+    stderr: Vector<u8>;
 }
 
 // Pointers to strings that end in zero, followed by a null pointer.
@@ -139,6 +150,42 @@ export struct Command {
     }
 }
 
+extend Command {
+    // Run with the given input, collect both outputs, and stop the program
+    // when it takes longer than the limit.
+    function capture(self: &mut Command, input: []u8, limit: Duration): Result<Capture, IoError> {
+        self.stdin(Stream.Pipe);
+        self.stdout(Stream.Pipe);
+        self.stderr(Stream.Pipe);
+        let child = self.spawn()?;
+        const (output, errors) = (child.streams[1], child.streams[2]);
+        // Every pipe needs its own thread, because a full one stops the program.
+        let first = Thread.start(move () => readAll(output))?;
+        let second = Thread.start(move () => readAll(errors))?;
+        const into = child.streams[0];
+        const bytes = Vector<u8>.from(input);
+        // A program that ends without reading its input is not an error.
+        let writer = Thread.start(move () => {
+            const _ = writeAll(into, &bytes);
+            unsafe { doom_rt_close(into); }
+        })?;
+        child.streams[0] = -1;
+        let status = child.waitFor(limit)?;
+        if (status == null) {
+            child.kill()?;
+            const _ = child.wait()?;
+        }
+        writer.join();
+        return Ok(Capture { status: status, stdout: first.join(), stderr: second.join() });
+    }
+}
+
+function readAll(file: i64): Vector<u8> {
+    let out = Vector<u8>.new();
+    while ((readSome(file, 16384, &mut out).ok() ?? 0) > 0) {}
+    return out;
+}
+
 // A running program. Destruction closes its pipes and does not stop it.
 export struct Child {
     readonly process: i64;
@@ -175,6 +222,19 @@ export struct Child {
         self.closeInput();
         self.waited = true;
         return Ok(checkStatus(unsafe { doom_rt_wait(self.process) })? as i32);
+    }
+
+    // Wait for a limited time and return null when the program still runs.
+    function waitFor(self: &mut Child, limit: Duration): Result<i32 | null, IoError> {
+        const status = unsafe { doom_rt_wait_for(self.process, limit.nanoseconds) };
+        return match (checkStatus(status)) {
+            Ok(status) => {
+                self.waited = true;
+                Ok(Some(status as i32))
+            },
+            Err(TimedOut) => Ok(null),
+            Err(error) => Err(error),
+        };
     }
 
     function kill(self: &mut Child): Result<void, IoError> {

@@ -4,7 +4,7 @@ import { Command, Stream, environment, id } from "std/process";
 import { IoError, System, system } from "std/os";
 import { Interest, TcpListener, TcpStream, poll } from "std/net";
 import { Thread } from "std/thread";
-import { Duration } from "std/time";
+import { Duration, Instant } from "std/time";
 import { BufferedWriter } from "std/io";
 
 function scratch(name: str): String {
@@ -160,4 +160,19 @@ test "strings for C libraries" {
         assert(fromC(text.pointer()) == "héllo");
         assert(fromC(0 as *const u8).isNone() && fromC(&([255, 0] as [u8; 2])[0]).isNone());
     }
+}
+
+test "output with a time limit" {
+    if (system() == System.Wasi || system() == System.Windows) { return; }
+    let echo = Command.new("cat");
+    const large = "0123456789abcdef".repeat(20000);
+    const result = echo.capture(large.bytes(), Duration.fromSeconds(20)).expect("start");
+    assert(result.status == 0 && String.fromUtf8(&result.stdout)! == large && result.stderr.isEmpty());
+    let slow = Command.new("sh");
+    slow.arg("-c");
+    slow.arg("echo early; echo wrong >&2; exec sleep 30");
+    const start = Instant.now();
+    const stopped = slow.capture([], Duration.fromMilliseconds(300)).expect("start");
+    assert(stopped.status == null && String.fromUtf8(&stopped.stdout)! == "early\n");
+    assert(String.fromUtf8(&stopped.stderr)! == "wrong\n" && start.elapsed().milliseconds() < 10000);
 }

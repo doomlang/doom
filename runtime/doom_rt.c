@@ -1267,6 +1267,31 @@ int64_t doom_rt_wait(int64_t process) {
     return WIFSIGNALED(status) ? 128 + WTERMSIG(status) : WEXITSTATUS(status);
 #endif
 }
+// Wait for a limited time. Returns -RT_TIMED_OUT while the process runs.
+int64_t doom_rt_wait_for(int64_t process, int64_t nanoseconds) {
+#if defined(__wasi__)
+    (void)process;
+    (void)nanoseconds;
+    return -RT_UNSUPPORTED;
+#elif defined(_WIN32)
+    DWORD limit = (DWORD)(nanoseconds / 1000000);
+    if (WaitForSingleObject((HANDLE)(intptr_t)process, limit) == WAIT_TIMEOUT) return -RT_TIMED_OUT;
+    return doom_rt_wait(process);
+#else
+    int64_t end = doom_rt_time(true) + nanoseconds;
+    int64_t pause = 50000;
+    for (;;) {
+        int status = 0;
+        pid_t done = waitpid((pid_t)process, &status, WNOHANG);
+        if (done < 0 && errno != EINTR) return status_of(errno);
+        if (done > 0) return WIFSIGNALED(status) ? 128 + WTERMSIG(status) : WEXITSTATUS(status);
+        int64_t left = end - doom_rt_time(true);
+        if (left <= 0) return -RT_TIMED_OUT;
+        doom_rt_sleep(pause < left ? pause : left);
+        if (pause < 5000000) pause *= 2;
+    }
+#endif
+}
 int64_t doom_rt_kill(int64_t process) {
 #if defined(__wasi__)
     (void)process;
