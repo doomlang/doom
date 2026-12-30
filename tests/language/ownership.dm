@@ -202,3 +202,16 @@ test "references to plain enum cases last forever" {
     assert(match (levelOf(&items, 1)) { High(_) => false, Low => true });
     assert(match (always()) { High(_) => false, Low => true });
 }
+
+function describe<T extends Display>(value: &T): String { return `<${value}>`; }
+function same<T extends Equal>(left: &T, right: &T): bool { return left == right; }
+
+test "generic functions borrow their arguments" {
+    const list = Vector.from([1, 2]);
+    const text = String.from("a");
+    assert(describe(list) == "<[1, 2]>" && describe(&list) == describe(list) && describe(text) == describe("a"));
+    assert(describe(1 + 2) == "<3>" && describe(list[1]) == "<2>" && describe(String.from("b")) == "<b>");
+    assert(same(list, list.clone()) && same(&text, text) && same(3 as u8, 3));
+    const view: &dyn Display = &list;
+    assert(describe(view) == "<[1, 2]>" && `${view}` == "[1, 2]");
+}

@@ -1443,6 +1443,7 @@ extend Compiler {
                 self.callWith(part, push.clone(), target, [value]);
                 continue;
             }
+            if (self.formatDynamic(part, value, target)) { continue; }
             const method = self.displayMethod(part, value.type);
             if (method != null) { self.callWith(part, method!, value, [target]); }
         }

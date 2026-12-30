@@ -31,20 +31,20 @@ export function readSome(file: i64, limit: usize, out: &mut Vector<u8>): Result<
 }
 
 // Standard output helpers ignore write errors, such as a closed pipe.
-export function print<T extends Display>(value: T): void {
+export function print<T extends Display>(value: &T): void {
     let text = String.new();
     value.format(&mut text);
     const _ = writeAll(1, text.asStr().bytes());
 }
 
-export function println<T extends Display>(value: T): void {
+export function println<T extends Display>(value: &T): void {
     let text = String.new();
     value.format(&mut text);
     text.push("\n");
     const _ = writeAll(1, text.asStr().bytes());
 }
 
-export function printError<T extends Display>(value: T): void {
+export function printError<T extends Display>(value: &T): void {
     let text = String.new();
     value.format(&mut text);
     text.push("\n");

@@ -6,7 +6,7 @@ import {
 import { Value, nothing } from "./lower.dm";
 import { Tok } from "./lexer.dm";
 import { Op, OperandKind, Projection } from "./mir.dm";
-import { AS_SLICE, CLONE, EMPTY, FIELD, SELF_TYPE } from "./symbols.dm";
+import { AS_SLICE, CLONE, DISPLAY, EMPTY, FIELD, FORMAT, SELF_TYPE } from "./symbols.dm";
 import { ANY, BOOL, ERROR, I64, NEVER, OWNED, SHAREABLE, STR, TypeKind, VOID } from "./types.dm";
 import { bitCast } from "std/core/intrinsics";
 import { replace } from "std/memory";
@@ -226,6 +226,22 @@ extend Compiler {
         self.leave(saved);
         const list = self.arguments(items, &params);
         return self.finishCall(Op.CallMethod, node, pointer, list, slot, result);
+    }
+
+    // Append a value to a string if it is a `&dyn Display`.
+    function formatDynamic(self: &mut Compiler, node: u32, value: Value, target: Value): bool {
+        const ty = self.types.get(value.type);
+        if (ty.kind != TypeKind.Dyn || ty.data != self.preludeType(DISPLAY)) { return false; }
+        const interface_ = self.ast.get(ty.data);
+        for (const slot of 0..self.ast.count(interface_.c)) {
+            if (self.ast.get(self.ast.item(interface_.c, slot)).a != FORMAT) { continue; }
+            const pointer = self.use(self.borrow(value.place, false, node), node);
+            const operand = self.use(target, node);
+            const list = self.frame.body.addList([operand]);
+            self.finishCall(Op.CallMethod, node, pointer, list, slot, VOID);
+            return true;
+        }
+        return false;
     }
 
     // Lower arguments whose parameter types are known.
@@ -473,14 +489,19 @@ extend Compiler {
 
     // Lower one argument, binding type parameters that its type reveals.
     private function argument(self: &mut Compiler, item: u32, type: u32, params: u32, module: u32, env: &mut Env): Value {
+        const shape = self.ast.get(type);
+        // `println(value)` borrows, although `T` alone would accept the value.
+        const isOpenLoan = shape.kind == Kind.TypeReference && shape.b == 0 && self.isParamName(shape.a, params);
         if (self.isResolvable(type, params, env)) {
             const saved = self.enter(module, env.clone());
             const want = self.resolveValue(type);
             self.leave(saved);
             if (want == ERROR) { return nothing(ERROR); }
-            return self.expr(item, want);
+            if (!isOpenLoan) { return self.expr(item, want); }
+            const value = self.raw(item, self.types.argument(want, 0));
+            if (value.type == ERROR || value.type == NEVER) { return value; }
+            return self.pointsToValue(value.type) ? self.coerce(item, value, want) : self.adapt(item, value, want);
         }
-        const shape = self.ast.get(type);
         const n = self.ast.get(item);
         let value = nothing(ERROR);
         if (n.kind == Kind.Closure && shape.kind == Kind.TypeFunction) {
@@ -499,13 +520,24 @@ extend Compiler {
         }
         if (value.type == ERROR || value.type == NEVER) { return value; }
         if (!self.requireValue(item, value.type)) { return nothing(ERROR); }
+        const borrows = isOpenLoan && !self.pointsToValue(value.type);
         const saved = self.enter(module, env.clone());
-        self.unify(type, value.type, params, env);
+        self.unify(borrows ? shape.a : type, value.type, params, env);
         self.frame.env = env.clone();
         const complete = self.isResolvable(type, params, env);
         const want = complete ? self.resolveValue(type) : ANY;
         self.leave(saved);
-        return self.coerce(item, value, want);
+        return borrows ? self.adapt(item, value, want) : self.coerce(item, value, want);
+    }
+
+    private function isParamName(self: &Compiler, type: u32, params: u32): bool {
+        const n = self.ast.get(type);
+        return n.kind == Kind.TypeName && n.a == 0 && self.isParam(params, n.b);
+    }
+
+    // References to interfaces have no value that could be passed on its own.
+    private function pointsToValue(self: &Compiler, type: u32): bool {
+        return self.types.kind(type) == TypeKind.Reference && self.types.kind(self.types.argument(type, 0)) != TypeKind.Dyn;
     }
 
     // Convert a receiver to the declared type of `self`.

@@ -25,6 +25,7 @@ which 0028 replaced. They are kept as history.
 - [0045 Leave GPU kernels out of the first release](0045-no-gpu-kernels-yet.md)
 - [0046 Support Linux with glibc 2.35 or musl](0046-oldest-linux.md)
 - [0047 Give every map a seed for its hashes](0047-hashes-with-a-seed.md)
+- [0048 Borrow arguments of generic functions that take `&T`](0048-generic-functions-borrow.md)
 
 ## History
 

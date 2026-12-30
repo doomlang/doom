@@ -719,7 +719,7 @@ extend Compiler {
         return found;
     }
 
-    private function isParam(self: &Compiler, params: u32, name: u32): bool {
+    function isParam(self: &Compiler, params: u32, name: u32): bool {
         for (const i of 0..self.ast.count(params)) {
             if (self.ast.get(self.ast.item(params, i)).a == name) { return true; }
         }

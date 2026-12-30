@@ -63,7 +63,7 @@ function outside(): void {
     break; //! 'break' is only allowed inside a loop
 }
 function displays(square: &Square): void {
-    println(square); //! &Square does not implement Display
+    println(square); //! Square does not implement Display
 }
 function structFields(): Square {
     return Square {}; //! missing fields: side
