@@ -50,21 +50,22 @@ automated builds.
 ## Registry
 
 ```sh
-doom login https://packages.example.com
+doom login
 doom search json
 doom publish --check && doom publish
 doom yank tool@1.2.3
 ```
 
-`doom login` stores the address and a token from the operator of the
-registry. `DOOM_REGISTRY` and `DOOM_TOKEN` replace them, which suits
-automated builds. A published version never changes. `doom yank` keeps new
+Packages come from [doompkg.org](https://doompkg.org). Create an account and a
+token there, and `doom login` stores the token. `DOOM_TOKEN` replaces it, which
+suits automated builds. A published version never changes. `doom yank` keeps new
 packages from choosing it, and existing lock files still work.
 
 A published package needs a `version` and should have a `description`,
 `license`, and `repository` in its `[package]` table. A `README.md` appears on
 its page.
 
-There is no public registry yet. The [registry server](../registry/README.md)
-is part of the repository and runs anywhere. `DOOM_REGISTRY` can also name a
-directory, for example on a shared disk.
+`doom login URL` or `DOOM_REGISTRY` chooses another registry. The
+[registry server](https://github.com/doomlang/registry-server) is open source
+and runs anywhere. `DOOM_REGISTRY` can also name a directory, for example on a
+shared disk.

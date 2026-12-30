@@ -19,19 +19,22 @@ program, and a changed archive is an error.
 
 ## Publish
 
+Create an account and a token at [doompkg.org](https://doompkg.org), then:
+
 ```sh
-doom login https://packages.example.com
+doom login
 doom publish --check
 doom publish
 ```
 
 A published version never changes. `doom yank` keeps new packages from
-choosing it, and those that already use it keep working.
+choosing it, and those that already use it keep working. Invite others to a
+package as maintainers or owners on its page.
 
-## Run a registry
+## Run your own registry
 
-The registry is a single program without a database, and it is written in
-DOOM. It keeps everything in one directory and has pages for people as well as
-an API. [How to run it](../registry/README.md)
-
-There is no public registry yet.
+The [registry server](https://github.com/doomlang/registry-server) is one
+small program, written in DOOM, with a PostgreSQL database. Its
+[website](https://github.com/doomlang/registry-ui) is open source, too.
+`doom login URL` chooses it. For a few packages, `DOOM_REGISTRY` can also be a
+directory.

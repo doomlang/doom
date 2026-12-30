@@ -1,6 +1,7 @@
 # 0042 A registry server in DOOM
 
-Extends 0032, which left a hosted registry open.
+Extends 0032, which left a hosted registry open. Replaced by
+[0051](0051-registry-with-accounts.md).
 
 ## Decision
 

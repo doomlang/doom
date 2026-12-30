@@ -71,7 +71,7 @@ reference comes from the installed sources, so it always fits the compiler.
 | `DOOM_CC` | C compiler, `clang` by default |
 | `DOOM_CACHE` | where compiled objects and downloads are kept |
 | `DOOM_HOME` | directory with `std` and `runtime`, found by itself in an installation |
-| `DOOM_REGISTRY` | registry for packages |
+| `DOOM_REGISTRY` | registry for packages, `https://api.doompkg.org` by default |
 
 `doom doctor` shows these settings and builds a small program to test them.
 `doom clean` deletes what builds of a package left, `doom clean --all` the

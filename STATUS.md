@@ -17,7 +17,7 @@ between versions.
 - **C.** Imported headers, exported functions, generated headers, static and
   shared libraries, structs, unions, callbacks, and variadic calls.
 - **Tools.** Builds with a cache, tests, packages, a [registry
-  server](registry/README.md), a formatter, warnings, documentation, a
+  server](https://github.com/doomlang/registry-server), a formatter, warnings, documentation, a
   language server, support for gdb and lldb, and commands and a protocol
   server for [AI agents](docs/agents.md).
 - **Self-hosting.** All of it is written in DOOM. `bootstrap/doom.c` starts
@@ -51,7 +51,8 @@ pushed since they were written.
 - Imported headers leave out inline functions, `long double`, and variables of
   one thread, and importing needs Clang.
 - Rename in editors covers names that stay inside one file.
-- The registry server exists, but no public one runs yet.
+- The registry server and its website exist in repositories of their own, but
+  they are not deployed yet.
 - The borrow checker and the `unsafe` code of the library have tests but no
   independent review. The same is true for `std/crypto`. Do not rely on them
   for security yet.

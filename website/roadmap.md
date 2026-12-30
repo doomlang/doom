@@ -9,11 +9,11 @@ order: 12
 
 **Done:** the language with ownership, generics, pattern matching, async, SIMD,
 and compile-time code. The standard library. A compiler that builds itself.
-Packages and a registry server. A formatter, a language server, and tools for
+Packages, a registry server, and its website. A formatter, a language server, and tools for
 AI agents.
 
 **Before the first release:** automated tests on every platform, tests on
-Windows itself, published binaries, and a public registry.
+Windows itself, published binaries, and the public registry at doompkg.org.
 
 **Next:** checking types on several threads, keeping results between runs, and
 encrypted connections on Windows.

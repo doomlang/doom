@@ -24,8 +24,8 @@ A milestone is done when its exit criteria are covered by tests that run.
 - Push the repository, so that the workflows in `.github` run for the first
   time
 - Run the tests on Windows itself
-- Choose an address for the public registry and host it, see
-  [packages](docs/packages.md)
+- Deploy the [registry](https://github.com/doomlang/registry-server) and its
+  [website](https://github.com/doomlang/registry-ui)
 
 ## Next
 

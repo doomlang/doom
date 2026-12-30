@@ -28,6 +28,7 @@ which 0028 replaced. They are kept as history.
 - [0048 Borrow arguments of generic functions that take `&T`](0048-generic-functions-borrow.md)
 - [0049 Let `?` turn errors into text](0049-errors-as-text.md)
 - [0050 Wait with event queues in async programs](0050-event-queues-for-async.md)
+- [0051 A registry with accounts at doompkg.org](0051-registry-with-accounts.md)
 
 ## History
 
