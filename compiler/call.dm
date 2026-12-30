@@ -30,7 +30,7 @@ extend Compiler {
                     return self.invoke(node, self.freeFunction(entity!.id), null, &items, &types, want);
                 }
             } else {
-                const owner = self.staticType(callee.a, want);
+                const owner = self.staticType(callee.a, types.length > 0 ? ANY : want);
                 if (owner != null) { return self.staticCall(node, n, callee, owner!, &items, &types, want); }
                 return self.memberCall(node, callee, &items, &types, want);
             }
@@ -275,6 +275,13 @@ extend Compiler {
         self: &mut Compiler, node: u32, method: Method, params: u32, declaration: u32, items: []u32, types: []u32, want: u32,
     ): Value {
         const n = self.ast.get(method.node);
+        if (types.length > 0 && n.b == 0 && types.length == self.ast.count(params) as usize) {
+            // `Map.new<K, V>()` names the arguments of the type.
+            const type = self.apply(node, declaration, types);
+            if (type == ERROR) { return nothing(ERROR); }
+            const found = self.findMethod(type, n.a);
+            return self.invoke(node, found!, null, items, [], want);
+        }
         let env = Env.new();
         for (const i of 0..items.length.min(self.ast.count(n.c) as usize)) {
             const param = self.ast.get(self.ast.item(n.c, i as u32));
