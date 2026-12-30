@@ -1,5 +1,6 @@
 // Shared state of one compilation, module loading, and name collection.
 import { Ast, EXPORTED, Kind } from "./ast.dm";
+import { HeaderReader } from "./cimport.dm";
 import { Machine } from "./comptime.dm";
 import { Graph } from "./package.dm";
 import { derive } from "./derive.dm";
@@ -109,6 +110,7 @@ export struct Compiler {
     modules: Vector<Module>;
     standard: String;
     packages: Graph;
+    headers: HeaderReader;
     // Declaring module of methods and declarations.
     owners: Map<u32, u32>;
     extensions: Vector<u32>;
@@ -153,6 +155,7 @@ export struct Compiler {
             modules: Vector.new(),
             standard: normalize(&standard),
             packages: Graph.new(),
+            headers: HeaderReader.new(),
             owners: Map.new(),
             extensions: Vector.new(),
             instances: Vector.new(),
@@ -255,6 +258,12 @@ export struct Compiler {
             const item = self.modules[index].items[i];
             const node = self.ast.get(item);
             if (node.kind != Kind.Import) { continue; }
+            if (node.d == 2) {
+                const module = self.loadHeaders(index, node.start, node.end);
+                if (module == null) { return; }
+                self.modules[index].links.push((item, module!));
+                continue;
+            }
             const specifier = self.text(node.a).toString();
             const isPackage = specifier.startsWith("pkg/");
             const target = isPackage ? self.locatePackage(index, &specifier) : Some(self.resolveImport(index, &specifier));
@@ -274,6 +283,29 @@ export struct Compiler {
             }
             self.modules[index].links.push((item, found!));
         }
+    }
+
+    // The module with the contents of all C headers that a module imports.
+    private function loadHeaders(self: &mut Compiler, index: usize, start: u32, end: u32): u32 | null {
+        const importer = self.modules[index].path.clone();
+        const path = `${importer}.h`;
+        for (const at of 0..self.modules.length) { if (self.modules[at].path == path) { return at as u32; } }
+        let names = Vector<String>.new();
+        for (const item of &self.modules[index].items) {
+            const node = self.ast.get(*item);
+            if (node.kind == Kind.Import && node.d == 2) { names.push(self.text(node.a).toString()); }
+        }
+        const directory = String.from(importer[..importer.lastIndexOf("/") ?? 0]);
+        const text = match (self.headers.read(&names, &directory)) {
+            Ok(text) => text,
+            Err(message) => {
+                self.sources.error(start, end, message);
+                return null;
+            },
+        };
+        self.overlays.set(path.clone(), text);
+        const package = self.modules[index].package;
+        return self.addModule(path, start, false, package) ? Some(self.modules.length as u32 - 1) : null;
     }
 
     // File and package of an import such as "pkg/shapes/circle".

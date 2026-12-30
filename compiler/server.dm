@@ -1,6 +1,7 @@
 // The language server: JSON-RPC over standard input and output. Every request
 // works on a fresh analysis of the open file, which takes a fraction of a second.
 import { Kind } from "./ast.dm";
+import { HeaderReader } from "./cimport.dm";
 import { Compiler, EntityKind, Fact } from "./compiler.dm";
 import * as driver from "./driver.dm";
 import { Entry } from "./driver.dm";
@@ -131,6 +132,8 @@ struct Server {
     // Files that currently show diagnostics, by the document that caused them.
     shown: Map<String, Vector<String>>;
     stopping: bool;
+    // Remembers the contents of C headers.
+    headers: HeaderReader;
 
     function send(self: &Server, message: Json): void {
         const text = `${message}`;
@@ -140,12 +143,18 @@ struct Server {
     function analyze(self: &Server, path: str, replaced: String | null): Compiler {
         let compiler = Compiler.new(`${self.home}/std`);
         compiler.observing = true;
+        compiler.headers = self.headers.clone();
         for (const (name, text) of &self.documents) { compiler.overlays.set(name.clone(), text.clone()); }
         if (replaced != null) { compiler.overlays.set(String.from(path), replaced!); }
         const root = packages.findRoot(path);
         if (root != null) {
             const graph = packages.resolve(&root!, false, true).ok();
-            if (graph != null) { compiler.packages = graph!; }
+            if (graph != null) {
+                for (const package of &graph!.packages) {
+                    for (const flag of &package.flags) { compiler.headers.command.push(flag.clone()); }
+                }
+                compiler.packages = graph!;
+            }
         }
         // Go on after syntax errors, so that editors know the rest of the file.
         const loaded = compiler.load(path);
@@ -158,6 +167,7 @@ struct Server {
 
     function publish(self: &mut Server, path: str): void {
         let compiler = self.analyze(path, null);
+        self.headers.known = compiler.headers.known.clone();
         if (compiler.sources.errors == 0) { compiler.lint(); }
         let groups = Map<String, Json>.new();
         groups.set(String.from(path), Json.array());
@@ -211,6 +221,9 @@ struct Server {
         const target = compiler.targetAt(compiler.positionIn(path, position));
         if (target == 0) { return Json.Null; }
         const node = compiler.ast.get(target);
+        // The declarations of C headers are not in a file.
+        const file = &compiler.sources.files[compiler.sources.fileOf(node.start)];
+        if (file.path.endsWith(".dm.h")) { return Json.Null; }
         return locationOf(&compiler.sources, node.start, node.end);
     }
 
@@ -493,7 +506,7 @@ function receive(input: &mut Vector<u8>): String | null {
 }
 
 export function serve(home: str): i32 {
-    let server = Server { home: String.from(home), documents: Map.new(), shown: Map.new(), stopping: false };
+    let server = Server { home: String.from(home), documents: Map.new(), shown: Map.new(), stopping: false, headers: HeaderReader.new() };
     let input = Vector<u8>.new();
     while (true) {
         const text = receive(&mut input);

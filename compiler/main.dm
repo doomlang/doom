@@ -9,7 +9,7 @@ import * as packages from "./package.dm";
 import { Graph } from "./package.dm";
 import * as server from "./server.dm";
 import { Severity, Sources } from "./source.dm";
-import { compileC, programCommand, stem, targetSystem, temporaryDirectory } from "./toolchain.dm";
+import { compileC, headerReader, programCommand, stem, targetSystem, temporaryDirectory } from "./toolchain.dm";
 import { printError, readInput } from "std/io";
 import { args, environment, executablePath } from "std/process";
 import { writeJsonText } from "std/json";
@@ -95,9 +95,15 @@ function report(compiler: &mut Compiler): bool {
 }
 
 // Translate a program, reporting diagnostics. Returns null on errors.
-function translate(options: &Options, home: str, entry: Entry): Vector<String> | null {
+function prepare(options: &Options, home: str): Compiler {
     let compiler = Compiler.new(`${home}/std`);
     compiler.packages = options.graph.clone();
+    compiler.headers = headerReader(options);
+    return compiler;
+}
+
+function translate(options: &Options, home: str, entry: Entry): Vector<String> | null {
+    let compiler = prepare(options, home);
     const debug = !options.release && options.emit != "c";
     // Optimization works best on a whole program.
     const split = debug && (options.emit == "exe" || options.emit == "shared");
@@ -146,8 +152,7 @@ function build(options: &Options, home: str, entry: Entry, output: str): bool {
 }
 
 function writeHeader(options: &Options, home: str): bool {
-    let compiler = Compiler.new(`${home}/std`);
-    compiler.packages = options.graph.clone();
+    let compiler = prepare(options, home);
     const text = compiler.load(&options.input) ? compiler.describeLibrary() : null;
     if (!report(&mut compiler) || text == null) { return false; }
     const output = outputPath(options);
@@ -461,8 +466,7 @@ function main(): i32 {
         },
     };
     if (command == "check") {
-        let compiler = Compiler.new(`${home}/std`);
-        compiler.packages = options.graph.clone();
+        let compiler = prepare(&options, &home);
         const ok = compiler.load(&options.input) && compiler.translate(Entry.Library, false, false) != null;
         return report(&mut compiler) && ok ? 0 : 1;
     }

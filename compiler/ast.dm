@@ -4,7 +4,7 @@ export enum Kind {
     None,
 
     // Declarations
-    Import,     // path symbol, list of (name, alias, position) triples, namespace symbol, 1 for a re-export
+    Import,     // path symbol, list of (name, alias, position) triples, namespace symbol, 1 for a re-export or 2 for a C header
     Function,   // name, type parameters, parameters, FunctionInfo record
     Struct,     // name, type parameters, fields, TypeDeclInfo record
     Enum,       // name, type parameters, variants, TypeDeclInfo record

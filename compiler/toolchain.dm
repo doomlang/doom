@@ -1,4 +1,5 @@
 // Runs the C compiler, archiver, and linker.
+import { HeaderReader } from "./cimport.dm";
 import { Options } from "./options.dm";
 import * as packages from "./package.dm";
 import {
@@ -55,6 +56,16 @@ function compilerCommand(options: &Options): Command {
         for (const flag of ["-ffreestanding", "-fno-builtin", "-DDOOM_FREESTANDING"]) { command.arg(*flag); }
     }
     return command;
+}
+
+// Reads C headers like the generated C would.
+export function headerReader(options: &Options): HeaderReader {
+    let reader = HeaderReader.new();
+    reader.command = options.cc.split(" ").filter((word) => !word.isEmpty()).map((word) => word.toString()).collect();
+    if (options.target.length > 0) { reader.command.push(`--target=${options.target}`); }
+    for (const flag of &options.flags) { reader.command.push(flag.clone()); }
+    reader.windows = targetSystem(options) == System.Windows;
+    return reader;
 }
 
 export function programCommand(options: &Options, program: str): Command {

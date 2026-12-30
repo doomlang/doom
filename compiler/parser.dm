@@ -324,6 +324,15 @@ struct Parser {
     function import(self: &mut Parser, start: u32, reexport: u32): Parsed {
         let names = Vector<u32>.new();
         let namespace: u32 = 0;
+        if (self.isWord("c") && self.ahead(1) == Tok.Str) {
+            // `import c "stdio.h";` makes the declarations of a C header
+            // available as members of `c`.
+            namespace = self.bump().symbol;
+            const path = self.bump();
+            const node = self.add(Kind.Import, path.start, path.symbol, 0, namespace, 2);
+            self.expect(Tok.Semicolon)?;
+            return Ok(node);
+        }
         if (self.take(Tok.Star)) {
             self.expect(Tok.As)?;
             namespace = self.ident()?;

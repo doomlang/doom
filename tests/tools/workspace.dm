@@ -42,6 +42,20 @@ export struct Workspace {
         return self.run(place, &self.tool, arguments);
     }
 
+    // The messages of a check that fails.
+    function errors(self: &Workspace, name: str): String {
+        let command = Command.new(&self.tool);
+        command.arg("check");
+        command.arg(name);
+        command.workingDirectory(&self.root);
+        command.stderr(Stream.Pipe);
+        let child = command.spawn().expect("start");
+        let text = Vector<u8>.new();
+        while (child.readError(4096, &mut text).expect("read") > 0) {}
+        assert(child.wait().expect("wait") == 1);
+        return String.fromUtf8(&text).expect("text");
+    }
+
     function drop(self: &mut Workspace): void {
         const _ = removeTree(&self.root);
     }

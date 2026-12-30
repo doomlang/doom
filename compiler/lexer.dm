@@ -48,6 +48,12 @@ const KEYWORDS = [
     ("async", Tok.Async), ("await", Tok.Await), ("kernel", Tok.Kernel), ("mut", Tok.Mut),
 ];
 
+// The token of a word, which is an identifier unless it is a keyword.
+export function keywordOf(word: str): Tok {
+    for (const item of KEYWORDS) { if (item.0 == word) { return item.1; } }
+    return Tok.Ident;
+}
+
 // Longer operators come before their prefixes.
 const OPERATORS = [
     ("<<=", Tok.LessLessEqual), (">>=", Tok.GreaterGreaterEqual), ("..=", Tok.DotDotEqual),
