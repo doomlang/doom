@@ -2266,12 +2266,12 @@ int64_t doom_rt_events_wait(void *events, uint64_t *tokens, uintptr_t limit, int
         done++;
     }
     own->ready.count -= done;
-    memmove(own->ready.tokens, own->ready.tokens + done, own->ready.count * sizeof *tokens);
+    if (own->ready.count) memmove(own->ready.tokens, own->ready.tokens + done, own->ready.count * sizeof *tokens);
     events_lock(own);
     uintptr_t taken = 0;
     while (done < limit && taken < own->woken.count) tokens[done++] = own->woken.tokens[taken++];
     own->woken.count -= taken;
-    memmove(own->woken.tokens, own->woken.tokens + taken, own->woken.count * sizeof *tokens);
+    if (own->woken.count) memmove(own->woken.tokens, own->woken.tokens + taken, own->woken.count * sizeof *tokens);
     events_unlock(own);
     return (int64_t)done;
 }
@@ -2725,7 +2725,8 @@ int64_t doom_rt_tls_read(void *connection, uint8_t *to, uintptr_t count) {
                 uintptr_t rest = 0;
                 for (int i = 0; i < 4; i++) {
                     if (parts[i].BufferType == SECBUFFER_EXTRA) rest = parts[i].cbBuffer;
-                    if (parts[i].BufferType == SECBUFFER_DATA && !tls_append(&own->plain, parts[i].pvBuffer, parts[i].cbBuffer)) return -RT_OTHER;
+                    // Only then it is content. Otherwise the bytes are still encrypted.
+                    if (result == SEC_E_OK && parts[i].BufferType == SECBUFFER_DATA && !tls_append(&own->plain, parts[i].pvBuffer, parts[i].cbBuffer)) return -RT_OTHER;
                 }
                 own->in.start += given - rest;
                 own->in.length = rest;
