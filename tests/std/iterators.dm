@@ -94,3 +94,50 @@ test "steps and ends" {
     assert(down(6).takeWhile((n) => *n > 3).collect() == [5, 4]);
     assert(down(6).last() == 0 && down(0).last() == null);
 }
+
+test "searching and adding up slices" {
+    const numbers = [4, 1, 5, 1, 9];
+    assert(numbers.find((n) => *n > 4).map((n) => *n) == 5 && numbers.findIndex((n) => *n == 7) == null);
+    assert(*numbers.min()! == 1 && *numbers.max()! == 9 && numbers.sum() == 20);
+    const none: []f64 = [];
+    assert(none.sum() == 0.0 && none.max() == null);
+    assert(numbers.startsWith([4, 1]) && numbers.endsWith([9]) && !numbers.endsWith([4, 1, 5, 1, 9, 9]));
+    assert(numbers.chunks(2).map((part) => part.length).collect() == [2, 2, 1]);
+    assert(numbers.windows(4).map((part) => part.sum()).collect() == [11, 16]);
+    assert(numbers.windows(6).next() == null);
+    let words = Vector.from(["ccc", "a", "bb"]);
+    words.sortByKey((word) => word.length);
+    assert(words.asSlice() == ["a", "bb", "ccc"]);
+}
+
+test "searching and adding up iterators" {
+    assert((1..5).sum() == 10 && (1..5).map((n) => n as f64 / 2.0).sum() == 5.0);
+    assert([3, 1, 2].iterate().map((n) => *n).min() == 1 && (0..0).max() == null);
+    assert((5..9).findIndex((n) => n == 7) == 2);
+    assert((1..4).flatMap((n) => 0..n).collect() == [0, 0, 1, 0, 1, 2]);
+}
+
+test "pieces of text" {
+    assert("a=b=c".splitOnce("=") == Some(("a", "b=c")) && "abc".splitOnce("=") == null);
+    assert("  one two\n three ".words().collect() == ["one", "two", "three"]);
+    assert("Content-Type".equalsIgnoreCase("content-type") && !"a".equalsIgnoreCase("b"));
+}
+
+test "tuples" {
+    assert((1, "a") == (1, "a") && (1, "a") != (1, "b"));
+    assert((1, 2, 3).compare(&(1, 3, 0)) < 0 && `${(1, "x", true)}` == "(1, x, true)");
+    let seen = Map<(i32, i32), str>.new();
+    seen.set((1, 2), "found");
+    assert(seen.get(&(1, 2)).map((text) => *text) == "found" && seen.get(&(2, 1)) == null);
+    let pairs = Vector.from([(2, "b"), (1, "z"), (2, "a")]);
+    pairs.sort();
+    assert(pairs.asSlice() == [(1, "z"), (2, "a"), (2, "b")]);
+}
+
+test "options and results continue" {
+    const half = (n: i32): i32 | null => n % 2 == 0 ? Some(n / 2) : null;
+    assert(Some(8).andThen(half).andThen(half) == 2 && Some(3).andThen(half) == null);
+    assert(Some(3).filter((n) => *n > 2) == 3 && Some(1).filter((n) => *n > 2) == null);
+    const small = (n: i32): Result<i32, str> => n < 10 ? Ok(n * 3) : Err("large");
+    assert(small(2).andThen(small).ok() == 18 && small(5).andThen(small).err() == "large");
+}

@@ -183,6 +183,26 @@ extend str implements Clone, Display, Equal, Ordered, Hashable {
         return Split { text: self, separator: separator, done: false };
     }
 
+    // The parts before and after the first separator, or null without one.
+    function splitOnce(self: str, separator: str): (str, str) | null {
+        const at = self.indexOf(separator);
+        return at == null ? null : Some((self[..at!], self[at! + separator.length..]));
+    }
+
+    // Iterate over the pieces between runs of spaces and line breaks.
+    function words(self: str): Words {
+        return Words { text: self };
+    }
+
+    // Whether texts are equal apart from the case of ASCII letters.
+    function equalsIgnoreCase(self: str, other: str): bool {
+        if (self.length != other.length) { return false; }
+        for (const i of 0..self.length) {
+            if (lowerAscii(self[i]) != lowerAscii(other[i])) { return false; }
+        }
+        return true;
+    }
+
     // Iterate over lines without their LF or CRLF endings.
     function lines(self: str): Lines {
         return Lines { text: self };
@@ -339,6 +359,23 @@ function digitValue(byte: u8): u32 {
     if (byte >= 'a' && byte <= 'z') { return (byte - 'a') as u32 + 10; }
     if (byte >= 'A' && byte <= 'Z') { return (byte - 'A') as u32 + 10; }
     return 99;
+}
+
+function lowerAscii(byte: u8): u8 {
+    return byte >= 'A' && byte <= 'Z' ? byte + 32 : byte;
+}
+
+export struct Words implements Iterator<str> {
+    private text: str;
+
+    function next(self: &mut Words): str | null {
+        const text = self.text.trimStart();
+        if (text.isEmpty()) { return null; }
+        let end: usize = 0;
+        while (end < text.length && !isSpace(text[end])) { end += 1; }
+        self.text = text[end..];
+        return text[..end];
+    }
 }
 
 export struct Split implements Iterator<str> {

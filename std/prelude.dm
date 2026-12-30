@@ -14,4 +14,5 @@ export { Future, FutureContext } from "./core/future.dm";
 import { hashBytes } from "./core/text.dm";
 import { formatUnsigned } from "./core/numbers.dm";
 import { sliceMarker } from "./core/slices.dm";
+import { tupleMarker } from "./core/tuples.dm";
 import { Mask } from "./simd.dm";

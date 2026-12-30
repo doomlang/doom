@@ -1,4 +1,4 @@
-import { SliceIterator } from "./iterators.dm";
+import { Chunks, SliceIterator, Windows } from "./iterators.dm";
 import { Display, Equal, Hashable, Ordered } from "./interfaces.dm";
 import { mutSliceFrom, panic, pointerAdd, pointerRead, pointerWrite, sliceFrom } from "./intrinsics.dm";
 import { mixHash } from "./numbers.dm";
@@ -84,6 +84,69 @@ extend<T> []T {
             if (!test(&self[i])) { return false; }
         }
         return true;
+    }
+
+    // The first element that passes a test.
+    function find(self: []T, test: (&T) => bool): (&T) | null {
+        const at = self.findIndex(test);
+        return at == null ? null : self.get(at!);
+    }
+
+    // Offset of the first element that passes a test.
+    function findIndex(self: []T, test: (&T) => bool): usize | null {
+        for (const i of 0..self.length) {
+            if (test(&self[i])) { return i; }
+        }
+        return null;
+    }
+
+    function startsWith(self: []T, prefix: []T): bool {
+        return self.length >= prefix.length && self[..prefix.length] == prefix;
+    }
+
+    function endsWith(self: []T, suffix: []T): bool {
+        return self.length >= suffix.length && self[self.length - suffix.length..] == suffix;
+    }
+
+    // The smallest and largest element. The first one wins a tie.
+    function min(self: []T): (&T) | null {
+        return self.minBy((left, right) => left.compare(right));
+    }
+
+    function max(self: []T): (&T) | null {
+        return self.minBy((left, right) => right.compare(left));
+    }
+
+    // The element that comes first in the order of a comparison.
+    function minBy(self: []T, compare: (&T, &T) => i32): (&T) | null {
+        if (self.length == 0) { return null; }
+        let best: usize = 0;
+        for (const i of 1..self.length) {
+            if (compare(&self[i], &self[best]) < 0) { best = i; }
+        }
+        return &self[best];
+    }
+
+    // Add numbers. The sum of nothing is zero.
+    @caller
+    function sum(self: []T): T {
+        let total = 0 as T;
+        for (const i of 0..self.length) { total += self[i]; }
+        return total;
+    }
+
+    // Consecutive pieces of a length. The last one can be shorter.
+    @caller
+    function chunks(self: []T, size: usize): Chunks<T> {
+        assert(size > 0, "chunks must not be empty");
+        return Chunks<T> { items: self, size: size };
+    }
+
+    // Every piece of a length, each one element after the last.
+    @caller
+    function windows(self: []T, size: usize): Windows<T> {
+        assert(size > 0, "windows must not be empty");
+        return Windows<T> { items: self, size: size };
     }
 
     // Index of a match in a slice ordered by the same comparison.
@@ -231,6 +294,11 @@ extend<T> []mut T {
             }
             release(scratch, middle);
         }
+    }
+
+    // Stable sort by what a function returns for each element.
+    function sortByKey<K>(self: []mut T, key: (&T) => K): void {
+        self.sortBy((left, right) => key(left).compare(&key(right)));
     }
 
     // Sort elements that implement Ordered.

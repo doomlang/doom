@@ -205,3 +205,49 @@ export struct SliceIterator<T> implements Iterator<&T> {
         return &items[0];
     }
 }
+
+export struct Chunks<T> implements Iterator<[]T> {
+    items: []T;
+    size: usize;
+
+    function next(self: &mut Chunks<T>): []T | null {
+        const items = self.items;
+        if (items.length == 0) { return null; }
+        const count = self.size.min(items.length);
+        self.items = items[count..];
+        return items[..count];
+    }
+}
+
+export struct Windows<T> implements Iterator<[]T> {
+    items: []T;
+    size: usize;
+
+    function next(self: &mut Windows<T>): []T | null {
+        const items = self.items;
+        if (items.length < self.size) { return null; }
+        self.items = items[1..];
+        return items[..self.size];
+    }
+}
+
+// The items of the iterators that a function returns, one after the other.
+export struct Flattened<I, T, J> {
+    source: I;
+    change: (T) => J;
+    current: J | null;
+}
+
+extend<I extends Iterator<T>, T, J extends Iterator<U>, U> Flattened<I, T, J> implements Iterator<U> {
+    function next(self: &mut Flattened<I, T, J>): U | null {
+        while (true) {
+            if (self.current != null) {
+                const item = self.current!.next();
+                if (item.isSome()) { return item; }
+            }
+            const outer = self.source.next();
+            if (outer.isNone()) { return null; }
+            self.current = (self.change)(outer!);
+        }
+    }
+}

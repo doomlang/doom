@@ -37,6 +37,20 @@ export enum Option<T> implements Clone {
         };
     }
 
+    // Continue with another operation that can have no result.
+    function andThen<U>(self: Option<T>, change: (T) => U | null): U | null {
+        return match (self) {
+            Some(value) => change(value),
+            None => null,
+        };
+    }
+
+    // The value when it passes a test.
+    function filter(self: Option<T>, test: (&T) => bool): T | null {
+        const keeps = match (&self) { Some(value) => test(value), None => false };
+        return keeps ? self : null;
+    }
+
     // Move the value out and leave null behind.
     function take(self: &mut Option<T>): T | null {
         return replace(self, null);
@@ -69,6 +83,21 @@ export enum Result<T, E> implements Clone, Equal {
         return match (self) {
             Ok(value) => Some(value),
             Err(_) => null,
+        };
+    }
+
+    function err(self: Result<T, E>): E | null {
+        return match (self) {
+            Ok(_) => null,
+            Err(error) => Some(error),
+        };
+    }
+
+    // Continue with another operation that can fail.
+    function andThen<U>(self: Result<T, E>, change: (T) => Result<U, E>): Result<U, E> {
+        return match (self) {
+            Ok(value) => change(value),
+            Err(error) => Err(error),
         };
     }
 

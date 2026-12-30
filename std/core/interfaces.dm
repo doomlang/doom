@@ -1,6 +1,6 @@
 import { String } from "../string.dm";
 import { Vector } from "../vector.dm";
-import { Chained, Counted, Filtered, Mapped, Skipped, Stepped, Taken, TakenWhile, Zipped } from "./iterators.dm";
+import { Chained, Counted, Filtered, Flattened, Mapped, Skipped, Stepped, Taken, TakenWhile, Zipped } from "./iterators.dm";
 
 // Append readable text. Template literals and `println` use this.
 export interface Display {
@@ -90,6 +90,11 @@ export interface Iterator<T> {
         return Chained<Self, J> { first: self, second: other, inSecond: false };
     }
 
+    // The items of the iterators that a function returns for each item.
+    function flatMap<J>(self: Self, change: (T) => J): Flattened<Self, T, J> {
+        return Flattened<Self, T, J> { source: self, change: change, current: null };
+    }
+
     function collect(self: Self): Vector<T> {
         let source = self;
         let out = Vector<T>.new();
@@ -137,6 +142,46 @@ export interface Iterator<T> {
             };
             if (matches) { return item; }
         }
+    }
+
+    // Position of the first item that passes a test.
+    function findIndex(self: Self, test: (T) => bool): usize | null {
+        let source = self;
+        let index: usize = 0;
+        while (true) {
+            const item = source.next();
+            if (item.isNone()) { return null; }
+            if (test(item!)) { return index; }
+            index += 1;
+        }
+    }
+
+    // Add numbers. The sum of nothing is zero.
+    function sum(self: Self): T {
+        return self.reduce(0 as T, (total, item) => total + item);
+    }
+
+    // The smallest and largest item. The first one wins a tie.
+    function min(self: Self): T | null {
+        let source = self;
+        let best = source.next();
+        while (best != null) {
+            const item = source.next();
+            if (item.isNone()) { break; }
+            if (item!.compare(&best!) < 0) { best = item; }
+        }
+        return best;
+    }
+
+    function max(self: Self): T | null {
+        let source = self;
+        let best = source.next();
+        while (best != null) {
+            const item = source.next();
+            if (item.isNone()) { break; }
+            if (item!.compare(&best!) > 0) { best = item; }
+        }
+        return best;
     }
 
     // The last item.
