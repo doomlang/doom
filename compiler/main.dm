@@ -277,10 +277,12 @@ function printTree(graph: &Graph, index: u32, first: str, rest: str): void {
 
 // Find the package around the input and use its settings.
 function openPackage(options: &mut Options): Result<void, String> {
+    // These find their files themselves.
+    const findsFiles = options.command == "test" || options.command == "bench";
     const start = options.input.length == 0 ? String.from(".") : options.input.clone();
     const root = packages.findRoot(&start);
     if (root == null) {
-        if (options.input.length == 0 && options.command != "test") {
+        if (options.input.length == 0 && !findsFiles) {
             return Err(`'doom ${options.command}' needs a source file or a package with a doom.toml`);
         }
         return Ok();
@@ -293,7 +295,7 @@ function openPackage(options: &mut Options): Result<void, String> {
             options.links.push(item.startsWith("-") ? item.clone() : `${package.root}/${item}`);
         }
     }
-    if (options.input.length > 0 || options.command == "test") { return Ok(); }
+    if (options.input.length > 0 || findsFiles) { return Ok(); }
     const package = &options.graph.packages[0];
     const program = `${package.root}/${package.main}`;
     const library = `${package.root}/${package.library}`;
@@ -421,9 +423,9 @@ function main(): i32 {
         Err(message) => { return finish(Err(message)); },
     };
     if (text != null) { return useText(options, &home, text!); }
-    if (command == "bench") { return commands.bench(options, &home); }
     const ready = openPackage(&mut options);
     if (ready.isErr()) { return finish(ready); }
+    if (command == "bench") { return commands.bench(options, &home); }
     if (command == "fix") { return finish(commands.fix(options, &home)); }
     if (command == "install") { return finish(commands.install(options, &home)); }
     const kinds = ["exe", "obj", "lib", "shared", "c", "header"];

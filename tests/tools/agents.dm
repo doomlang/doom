@@ -126,8 +126,9 @@ test "commands around packages" {
     assert(space.doom("demo", ["build"]) != null && space.doom("demo", ["test"]) != null);
     assert(exists(`${space.root}/demo/target`));
     assert(space.doom("demo", ["clean"]) != null && !exists(`${space.root}/demo/target`));
-    space.write("demo/bench/sum.dm", "function main(): void { println(\"measured\"); }\n");
-    assert(space.doom("demo", ["bench"])!.contains("measured"));
+    space.write("demo/src/lib.dm", "export function two(): i32 { return 2; }\n");
+    space.write("demo/bench/sum.dm", "import { two } from \"pkg/demo\";\nfunction main(): void { println(`measured ${two()}`); }\n");
+    assert(space.doom("demo", ["bench"])!.contains("measured 2"));
     assert(space.doom(".", ["completions", "bash"])!.contains("complete"));
     assert(space.doom(".", ["frobnicate"]) == null);
 }
