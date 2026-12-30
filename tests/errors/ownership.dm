@@ -164,3 +164,6 @@ function ownedBorrow(): move () => i32 {
     const r = &x; //! does not live long enough
     return move () => *r;
 }
+function borrowedType(amount: i32): (i32) => i32 {
+    return move (value) => value + amount; //! a temporary value does not live long enough
+}

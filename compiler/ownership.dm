@@ -632,6 +632,16 @@ extend Checker {
         if (self.compiler.sources.errors > before && loan.node != node) { self.note(loan.node, "it is borrowed here"); }
     }
 
+    private function tooShort(self: &mut Checker, body: &Body, path: Path, node: u32): void {
+        const name = self.describe(body, path);
+        const before = self.compiler.sources.errors;
+        self.compiler.errorAt(node, `${name} does not live long enough for this borrow`);
+        const type = body.locals[path.root as usize].type;
+        if (self.compiler.sources.errors > before && path.count == 0 && self.compiler.types.isOwnedFunction(type)) {
+            self.note(node, "the type of a function that owns its captures is written `move (A) => B`");
+        }
+    }
+
     // A local goes out of scope.
     private function endLocal(self: &mut Checker, body: &Body, local: u32, node: u32): void {
         const path = Path { root: local, first: 0, count: 0, isGlobal: false, isRaw: false };
@@ -645,8 +655,7 @@ extend Checker {
                 if (*id < first) { continue; }
                 const loan = self.loans[(*id - first) as usize];
                 if (!self.conflicts(path, loan, true)) { continue; }
-                const name = self.describe(body, path);
-                self.compiler.errorAt(loan.node, `${name} does not live long enough for this borrow`);
+                self.tooShort(body, path, loan.node);
                 return;
             }
         }
@@ -794,8 +803,7 @@ extend Checker {
                 if (*id < first) { continue; }
                 const loan = self.loans[(*id - first) as usize];
                 if (!self.conflicts(path, loan, true)) { continue; }
-                const name = self.describe(body, path);
-                self.compiler.errorAt(loan.node, `${name} does not live long enough for this borrow`);
+                self.tooShort(body, path, loan.node);
                 return;
             }
         }
