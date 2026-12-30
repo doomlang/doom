@@ -67,3 +67,7 @@ function threads(p: *mut i32): void {
     const plain = () => {};
     share(plain); //! expected (() => void) & ThreadSafe, found () => void
 }
+function ranges(): void {
+    const _half = (1..); //! a range outside of an index needs a start and an end
+    const _floats = (1.0..2.0); //! a range needs two integers of one type
+}

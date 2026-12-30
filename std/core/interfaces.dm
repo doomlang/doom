@@ -1,6 +1,6 @@
 import { String } from "../string.dm";
 import { Vector } from "../vector.dm";
-import { Chained, Counted, Filtered, Mapped, Skipped, Taken, Zipped } from "./iterators.dm";
+import { Chained, Counted, Filtered, Mapped, Skipped, Stepped, Taken, TakenWhile, Zipped } from "./iterators.dm";
 
 // Append readable text. Template literals and `println` use this.
 export interface Display {
@@ -61,6 +61,17 @@ export interface Iterator<T> {
     // Everything but the first items.
     function skip(self: Self, count: usize): Skipped<Self> {
         return Skipped<Self> { source: self, left: count };
+    }
+
+    // Items up to the first one that fails a test.
+    function takeWhile(self: Self, test: (&T) => bool): TakenWhile<Self, T> {
+        return TakenWhile<Self, T> { source: self, test: test, done: false };
+    }
+
+    // The first item and every item `step` places after another.
+    function stepBy(self: Self, step: usize): Stepped<Self> {
+        assert(step > 0, "the step must be positive");
+        return Stepped<Self> { source: self, step: step, first: true };
     }
 
     // Pairs of an index and an item.
@@ -124,6 +135,17 @@ export interface Iterator<T> {
                 None => true,
             };
             if (matches) { return item; }
+        }
+    }
+
+    // The last item.
+    function last(self: Self): T | null {
+        let source = self;
+        let last: T | null = null;
+        while (true) {
+            const item = source.next();
+            if (item.isNone()) { return last; }
+            last = item;
         }
     }
 

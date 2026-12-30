@@ -1,5 +1,6 @@
 // Names available in every module without an import.
 export { finishMain, Option, Result } from "./core/option.dm";
+export { Range } from "./core/iterators.dm";
 export {
     Clone, Display, Equal, Ordered, Hashable, Iterator, Integer, Simd, Float, Copy, Drop, ThreadSafe,
 } from "./core/interfaces.dm";

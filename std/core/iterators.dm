@@ -1,5 +1,63 @@
-// Iterators that change the items of other iterators.
-import { Iterator } from "./interfaces.dm";
+// Iterators that change the items of other iterators, and ranges.
+import { String } from "../string.dm";
+import { Clone, Display, Equal, Integer, Iterator } from "./interfaces.dm";
+
+// The integers of `start..end`, or of `start..=end` with the end.
+export struct Range<T> implements Clone, Equal {
+    start: T;
+    end: T;
+    inclusive: bool;
+}
+
+extend<T extends Integer> Range<T> implements Iterator<T> {
+    function next(self: &mut Range<T>): T | null {
+        if (self.isEmpty()) { return null; }
+        const value = self.start;
+        // The end may be the largest value of its type.
+        if (value == self.end) { self.inclusive = false; } else { self.start += 1; }
+        return value;
+    }
+
+    function isEmpty(self: &Range<T>): bool {
+        return self.inclusive ? self.start > self.end : self.start >= self.end;
+    }
+
+    function has(self: &Range<T>, value: T): bool {
+        return value >= self.start && (self.inclusive ? value <= self.end : value < self.end);
+    }
+
+    // The same integers from the last to the first.
+    function reverse(self: Range<T>): Reversed<T> {
+        return Reversed<T> { range: self };
+    }
+}
+
+extend<T extends Display> Range<T> implements Display {
+    function format(self: &Range<T>, out: &mut String): void {
+        self.start.format(out);
+        out.push(self.inclusive ? "..=" : "..");
+        self.end.format(out);
+    }
+}
+
+export struct Reversed<T> {
+    range: Range<T>;
+}
+
+extend<T extends Integer> Reversed<T> implements Iterator<T> {
+    function next(self: &mut Reversed<T>): T | null {
+        const range = &mut self.range;
+        if (range.isEmpty()) { return null; }
+        if (range.inclusive) {
+            const value = range.end;
+            // The start may be the smallest value of its type.
+            if (value == range.start) { range.inclusive = false; } else { range.end -= 1; }
+            return value;
+        }
+        range.end -= 1;
+        return range.end;
+    }
+}
 
 export struct Mapped<I, T, U> {
     source: I;
@@ -48,6 +106,43 @@ extend<I extends Iterator<T>, T> Skipped<I> implements Iterator<T> {
         while (self.left > 0) {
             self.left -= 1;
             if (self.source.next().isNone()) { self.left = 0; }
+        }
+        return self.source.next();
+    }
+}
+
+export struct TakenWhile<I, T> {
+    source: I;
+    test: (&T) => bool;
+    done: bool;
+}
+
+extend<I extends Iterator<T>, T> TakenWhile<I, T> implements Iterator<T> {
+    function next(self: &mut TakenWhile<I, T>): T | null {
+        if (self.done) { return null; }
+        const item = self.source.next();
+        const matches = match (&item) {
+            Some(value) => (self.test)(value),
+            None => false,
+        };
+        if (matches) { return item; }
+        self.done = true;
+        return null;
+    }
+}
+
+export struct Stepped<I> {
+    source: I;
+    step: usize;
+    first: bool;
+}
+
+extend<I extends Iterator<T>, T> Stepped<I> implements Iterator<T> {
+    function next(self: &mut Stepped<I>): T | null {
+        const skipped = self.first ? 0 : self.step - 1;
+        self.first = false;
+        for (const _ of 0..skipped) {
+            if (self.source.next().isNone()) { return null; }
         }
         return self.source.next();
     }

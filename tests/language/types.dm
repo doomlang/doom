@@ -276,3 +276,13 @@ test "containers compare with slices and literals" {
     const fixed: [u8; 3] = [1, 2, 3];
     assert(fixed == items && items == fixed && fixed == [1, 2, 3]);
 }
+
+function sumOf(values: []f32): f32 {
+    let sum: f32 = 0.0;
+    for (const value of values) { sum += *value; }
+    return sum;
+}
+
+test "repeated values adopt the element type of a slice" {
+    assert(sumOf([0.5; 4]) == 2.0);
+}

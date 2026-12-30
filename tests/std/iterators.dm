@@ -61,3 +61,36 @@ test "dynamic iterators" {
     let counter = down(4);
     assert(sum(&mut counter) == 6);
 }
+
+function total(numbers: Range<u8>): i32 {
+    let sum = 0;
+    for (const number of numbers) { sum += number as i32; }
+    return sum;
+}
+
+test "ranges" {
+    assert((1..4).map((n) => n * n).collect() == [1, 4, 9]);
+    assert((1..=3).collect() == [1, 2, 3] && (3..3).collect().isEmpty() && (3..=2).collect().isEmpty());
+    assert(total(250..=255) == 1515 && total(0..=0) == 0 && total(9..3) == 0);
+    assert((0..4).reverse().collect() == [3, 2, 1, 0] && (0..=3).reverse().collect() == [3, 2, 1, 0]);
+    const lowest: Range<i8> = -128..=-126;
+    assert(lowest.reverse().collect() == [-126, -127, -128]);
+    assert((0..0).reverse().next() == null && (5..=5).reverse().collect() == [5]);
+    const page = 10..=20;
+    assert(page.has(20) && page.has(10) && !page.has(21) && !(10..20).has(20) && `${page} ${0..3}` == "10..=20 0..3");
+    let steps = Vector<usize>.new();
+    for (const i of (0..words().length).reverse()) { steps.push(i); }
+    assert(steps == [2, 1, 0]);
+    const fixed = comptime { (1..=10).reduce(0, (sum, n) => sum + n) };
+    assert(fixed == 55);
+}
+
+function words(): Vector<str> {
+    return Vector.from(["a", "b", "c"]);
+}
+
+test "steps and ends" {
+    assert((0..10).stepBy(4).collect() == [0, 4, 8] && (0..3).stepBy(1).count() == 3 && (0..2).stepBy(9).collect() == [0]);
+    assert(down(6).takeWhile((n) => *n > 3).collect() == [5, 4]);
+    assert(down(6).last() == 0 && down(0).last() == null);
+}

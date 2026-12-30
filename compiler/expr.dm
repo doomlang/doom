@@ -5,7 +5,7 @@ import { Tok } from "./lexer.dm";
 import { Value, nothing } from "./lower.dm";
 import { Op, OperandKind, Place, Projection } from "./mir.dm";
 import {
-    AT, AT_MUT, COMPARE, EMPTY, EQUALS, ERR, FAIL, FORMAT, LENGTH, NEW, NONE, OK, OPTION, POINTER, RESULT, SOME,
+    AT, AT_MUT, COMPARE, EMPTY, EQUALS, ERR, FAIL, FORMAT, LENGTH, NEW, NONE, OK, OPTION, POINTER, RANGE, RESULT, SOME,
     STRING,
 } from "./symbols.dm";
 import { ANY, BOOL, ERROR, F64, I32, I64, NEVER, NULL, STR, TypeKind, U8, USIZE, VOID } from "./types.dm";
@@ -61,8 +61,10 @@ extend Compiler {
             StructLiteral => { return self.structLiteral(node, n, want); },
             Array => { return self.array(node, n, want); },
             Repeat => {
-                const type = self.hintOf(want, TypeKind.Array);
-                const value = self.expr(n.a, type == ANY ? ANY : self.types.argument(type, 0));
+                const inner = self.hint(want);
+                const kind = self.types.kind(inner);
+                const isList = kind == TypeKind.Array || kind == TypeKind.Slice;
+                const value = self.expr(n.a, isList ? self.types.argument(inner, 0) : ANY);
                 const count = self.constantInteger(n.b);
                 if (count == null || count! > 0xFFFFFFFF) {
                     self.errorAt(n.b, "an array length must be a constant integer");
@@ -120,8 +122,7 @@ extend Compiler {
                 return self.types.isInteger(number.type) ? self.convert(node, number, USIZE) : value;
             },
             Range => {
-                self.errorAt(node, "a range is only allowed in 'for' loops, patterns, and indexes");
-                return nothing(ERROR);
+                return self.range(node, n, want);
             },
             Comptime => {
                 const constant = self.comptimeExpression(node, want);
@@ -1060,6 +1061,28 @@ extend Compiler {
     }
 
     // Compound values
+
+    // A range outside of loops and indexes is an iterator.
+    private function range(self: &mut Compiler, node: u32, n: Node, want: u32): Value {
+        if (n.a == 0 || n.b == 0) {
+            self.errorAt(node, "a range outside of an index needs a start and an end");
+            return nothing(ERROR);
+        }
+        const declaration = self.preludeType(RANGE);
+        const inner = self.hintOf(want, TypeKind.Struct);
+        const known = inner != ANY && self.types.get(inner).data == declaration;
+        const (first, last) = self.pair(n.a, n.b, known ? self.types.argument(inner, 0) : ANY);
+        if (first.type == ERROR || last.type == ERROR) { return nothing(ERROR); }
+        if (first.type != last.type || !self.types.isInteger(first.type)) {
+            const types = `${self.describe(first.type)} and ${self.describe(last.type)}`;
+            self.errorAt(node, `a range needs two integers of one type, found ${types}`);
+            return nothing(ERROR);
+        }
+        const type = self.types.add(TypeKind.Struct, declaration, [first.type]);
+        const start = self.hold(first, true, node);
+        const fields = [start, self.use(last, node), self.integer(BOOL, n.c as u64).operand];
+        return self.compute(Op.Aggregate, 0, type, self.frame.body.addList(fields), 0, 0, node);
+    }
 
     private function structLiteral(self: &mut Compiler, node: u32, n: Node, want: u32): Value {
         const type = self.literalType(node, n, want);
