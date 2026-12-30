@@ -39,6 +39,7 @@
 #include <sys/random.h>
 #endif
 #if !defined(__wasi__)
+#include <arpa/inet.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -76,6 +77,8 @@ enum {
     RT_UNSUPPORTED = 15,
     RT_ADDRESS = 16,
     RT_WOULD_BLOCK = 17,
+    RT_INVALID_DATA = 18,
+    RT_UNTRUSTED = 19,
 };
 
 static int64_t status_of(int error) {
@@ -1488,11 +1491,12 @@ void doom_rt_condition_notify(void *condition, bool all) {
     name[length] = 0
 
 #if defined(__wasi__)
-int64_t doom_rt_socket_open(const uint8_t *path, uintptr_t length, uint16_t port, uint32_t mode) {
+int64_t doom_rt_socket_open(const uint8_t *path, uintptr_t length, uint16_t port, uint32_t mode, int64_t milliseconds) {
     (void)path;
     (void)length;
     (void)port;
     (void)mode;
+    (void)milliseconds;
     return -RT_UNSUPPORTED;
 }
 int64_t doom_rt_socket_accept(int64_t socket_id) {
@@ -1574,8 +1578,56 @@ typedef int socket_type;
 static int64_t socket_status(void) { return status_of(errno); }
 #endif
 
+int64_t doom_rt_socket_blocking(int64_t socket_id, bool blocking);
+
+// Connect within a time, or without a limit for zero. Returns whether it failed.
+static bool connect_within(socket_type handle, const struct addrinfo *item, int64_t milliseconds, int64_t *status) {
+    if (milliseconds <= 0) {
+        if (!connect(handle, item->ai_addr, (int)item->ai_addrlen)) return false;
+        *status = socket_status();
+        return true;
+    }
+    *status = doom_rt_socket_blocking((int64_t)handle, false);
+    if (*status < 0) return true;
+    if (connect(handle, item->ai_addr, (int)item->ai_addrlen)) {
+#if defined(_WIN32)
+        bool started = WSAGetLastError() == WSAEWOULDBLOCK;
+#else
+        bool started = errno == EINPROGRESS || errno == EINTR;
+#endif
+        *status = socket_status();
+        if (!started) return true;
+        struct pollfd wait = {handle, POLLOUT, 0};
+        int ready;
+        do ready = poll(&wait, 1, milliseconds > INT_MAX ? INT_MAX : (int)milliseconds);
+#if defined(_WIN32)
+        while (false);
+#else
+        while (ready < 0 && errno == EINTR);
+#endif
+        if (ready <= 0) {
+            *status = ready ? socket_status() : -RT_TIMED_OUT;
+            return true;
+        }
+        int error = 0;
+        socklen_t size = sizeof error;
+        getsockopt(handle, SOL_SOCKET, SO_ERROR, (char *)&error, &size);
+        if (error) {
+#if defined(_WIN32)
+            WSASetLastError(error);
+#else
+            errno = error;
+#endif
+            *status = socket_status();
+            return true;
+        }
+    }
+    *status = doom_rt_socket_blocking((int64_t)handle, true);
+    return *status < 0;
+}
+
 // Mode bit 1 listens and bit 2 selects datagrams.
-int64_t doom_rt_socket_open(const uint8_t *path, uintptr_t length, uint16_t port, uint32_t mode) {
+int64_t doom_rt_socket_open(const uint8_t *path, uintptr_t length, uint16_t port, uint32_t mode, int64_t milliseconds) {
 #if defined(_WIN32)
     static bool ready;
     if (!ready) {
@@ -1600,13 +1652,14 @@ int64_t doom_rt_socket_open(const uint8_t *path, uintptr_t length, uint16_t port
             continue;
         }
         int on = 1;
-        int failed;
+        bool failed;
         if (mode & 1) {
             setsockopt(handle, SOL_SOCKET, SO_REUSEADDR, (const char *)&on, sizeof on);
             failed = bind(handle, item->ai_addr, (int)item->ai_addrlen);
             if (!failed && !(mode & 2)) failed = listen(handle, 128);
+            if (failed) status = socket_status();
         } else {
-            failed = connect(handle, item->ai_addr, (int)item->ai_addrlen);
+            failed = connect_within(handle, item, milliseconds, &status);
             if (!failed && !(mode & 2)) setsockopt(handle, IPPROTO_TCP, TCP_NODELAY, (const char *)&on, sizeof on);
         }
         if (!failed) {
@@ -1616,7 +1669,6 @@ int64_t doom_rt_socket_open(const uint8_t *path, uintptr_t length, uint16_t port
             freeaddrinfo(found);
             return (int64_t)handle;
         }
-        status = socket_status();
         close_socket(handle);
     }
     freeaddrinfo(found);
@@ -1761,4 +1813,271 @@ int64_t doom_rt_poll(int64_t *items, uintptr_t count, int64_t milliseconds) {
     if (list != fixed) free(list);
     return status;
 }
+#endif
+
+// Encrypted connections
+//
+// The library of the system does the work: Secure Transport on macOS, and
+// OpenSSL elsewhere. Both are loaded by the first connection, so other
+// programs do not need them.
+
+void doom_rt_tls_close(void *connection);
+#if defined(_WIN32) || defined(__wasi__)
+int64_t doom_rt_tls_open(int64_t socket_id, const uint8_t *path, uintptr_t length, void **out) {
+    (void)socket_id;
+    (void)path;
+    (void)length;
+    (void)out;
+    return -RT_UNSUPPORTED;
+}
+int64_t doom_rt_tls_read(void *connection, uint8_t *to, uintptr_t count) {
+    (void)connection;
+    (void)to;
+    (void)count;
+    return -RT_UNSUPPORTED;
+}
+int64_t doom_rt_tls_write(void *connection, const uint8_t *from, uintptr_t count) {
+    (void)connection;
+    (void)from;
+    (void)count;
+    return -RT_UNSUPPORTED;
+}
+void doom_rt_tls_close(void *connection) { (void)connection; }
+#else
+// Old C libraries keep `dlopen` in a library of its own, and programs
+// without shared libraries lack it.
+extern void *dlopen(const char *path, int mode) __attribute__((weak));
+extern void *dlsym(void *library, const char *name) __attribute__((weak));
+
+typedef struct {
+    int64_t socket;
+    void *session;
+    // Last failure of the socket.
+    int64_t status;
+} tls_connection;
+
+static pthread_once_t tls_once = PTHREAD_ONCE_INIT;
+static bool tls_ready;
+
+static bool tls_load(const char *const *libraries, const char *const *names, void **functions, size_t count) {
+    if (!dlopen || !dlsym) return false;
+    for (; *libraries; libraries++) {
+        void *library = dlopen(*libraries, 1);
+        if (!library) continue;
+        size_t found = 0;
+        while (found < count && (functions[found] = dlsym(library, names[found]))) found++;
+        if (found == count) return true;
+    }
+    return false;
+}
+
+#if defined(__APPLE__)
+enum { MAC_CREATE, MAC_IO, MAC_CONNECTION, MAC_NAME, MAC_MINIMUM, MAC_HANDSHAKE, MAC_READ, MAC_WRITE, MAC_CLOSE, MAC_COUNT };
+static void *mac[MAC_COUNT];
+static void (*mac_release)(const void *);
+
+static void tls_prepare(void) {
+    static const char *const libraries[] = {"/System/Library/Frameworks/Security.framework/Security", NULL};
+    static const char *const names[MAC_COUNT] = {
+        "SSLCreateContext", "SSLSetIOFuncs", "SSLSetConnection", "SSLSetPeerDomainName", "SSLSetProtocolVersionMin",
+        "SSLHandshake", "SSLRead", "SSLWrite", "SSLClose",
+    };
+    static const char *const base[] = {"/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", NULL};
+    static const char *const release[] = {"CFRelease"};
+    tls_ready = tls_load(libraries, names, mac, MAC_COUNT) && tls_load(base, release, (void **)&mac_release, 1);
+}
+
+#define MAC_WOULD_BLOCK (-9803)
+#define MAC_CLOSED (-9805)
+#define MAC_ABORTED (-9806)
+
+static int32_t mac_receive(const void *connection, void *data, size_t *length) {
+    tls_connection *own = (tls_connection *)connection;
+    size_t done = 0;
+    int32_t result = 0;
+    while (done < *length) {
+        int64_t count = doom_rt_socket_read(own->socket, (uint8_t *)data + done, *length - done);
+        if (count <= 0) {
+            own->status = count;
+            result = count == 0 ? MAC_CLOSED : count == -RT_WOULD_BLOCK ? MAC_WOULD_BLOCK : MAC_ABORTED;
+            break;
+        }
+        done += (size_t)count;
+    }
+    *length = done;
+    return result;
+}
+static int32_t mac_send(const void *connection, const void *data, size_t *length) {
+    tls_connection *own = (tls_connection *)connection;
+    size_t done = 0;
+    int32_t result = 0;
+    while (done < *length) {
+        int64_t count = doom_rt_socket_write(own->socket, (const uint8_t *)data + done, *length - done);
+        if (count < 0) {
+            own->status = count;
+            result = count == -RT_WOULD_BLOCK ? MAC_WOULD_BLOCK : MAC_ABORTED;
+            break;
+        }
+        done += (size_t)count;
+    }
+    *length = done;
+    return result;
+}
+static int64_t mac_status(const tls_connection *own, int32_t error) {
+    switch (error) {
+    case MAC_WOULD_BLOCK: return -RT_TIMED_OUT;
+    case MAC_ABORTED: return own->status < 0 ? own->status : -RT_RESET;
+    // The connection ended without a farewell, so data may be missing.
+    case MAC_CLOSED:
+    case -9816: return -RT_RESET;
+    // Broken, unknown, expired, or future certificates, and other names.
+    case -9807:
+    case -9808:
+    case -9812:
+    case -9813:
+    case -9814:
+    case -9815:
+    case -9843: return -RT_UNTRUSTED;
+    default: return -RT_INVALID_DATA;
+    }
+}
+
+int64_t doom_rt_tls_open(int64_t socket_id, const uint8_t *path, uintptr_t length, void **out) {
+    WITH_HOST(name);
+    pthread_once(&tls_once, tls_prepare);
+    if (!tls_ready) return -RT_UNSUPPORTED;
+    tls_connection *own = calloc(1, sizeof *own);
+    if (!own) return -RT_OTHER;
+    own->socket = socket_id;
+    // The client side of a stream.
+    own->session = ((void *(*)(const void *, int, int))mac[MAC_CREATE])(NULL, 1, 0);
+    *out = own;
+    if (!own->session) {
+        doom_rt_tls_close(own);
+        return -RT_OTHER;
+    }
+    // At least TLS 1.2, which is also the newest version of this library.
+    int32_t error = ((int32_t (*)(void *, void *, void *))mac[MAC_IO])(own->session, (void *)mac_receive, (void *)mac_send);
+    if (!error) error = ((int32_t (*)(void *, const void *))mac[MAC_CONNECTION])(own->session, own);
+    if (!error) error = ((int32_t (*)(void *, const char *, size_t))mac[MAC_NAME])(own->session, name, length);
+    if (!error) error = ((int32_t (*)(void *, int))mac[MAC_MINIMUM])(own->session, 8);
+    if (!error) error = ((int32_t (*)(void *))mac[MAC_HANDSHAKE])(own->session);
+    if (!error) return 0;
+    int64_t status = mac_status(own, error);
+    doom_rt_tls_close(own);
+    return status;
+}
+int64_t doom_rt_tls_read(void *connection, uint8_t *to, uintptr_t count) {
+    tls_connection *own = connection;
+    size_t done = 0;
+    int32_t error = ((int32_t (*)(void *, void *, size_t, size_t *))mac[MAC_READ])(own->session, to, count, &done);
+    if (done > 0) return (int64_t)done;
+    return error == 0 || error == MAC_CLOSED ? 0 : mac_status(own, error);
+}
+int64_t doom_rt_tls_write(void *connection, const uint8_t *from, uintptr_t count) {
+    tls_connection *own = connection;
+    size_t done = 0;
+    int32_t error = ((int32_t (*)(void *, const void *, size_t, size_t *))mac[MAC_WRITE])(own->session, from, count, &done);
+    return error ? mac_status(own, error) : (int64_t)done;
+}
+void doom_rt_tls_close(void *connection) {
+    tls_connection *own = connection;
+    if (own->session) {
+        ((int32_t (*)(void *))mac[MAC_CLOSE])(own->session);
+        mac_release(own->session);
+    }
+    free(own);
+}
+#else
+enum {
+    SSL_METHOD_, SSL_CONTEXT, SSL_CONTEXT_CONTROL, SSL_PATHS, SSL_VERIFY, SSL_NEW_, SSL_SOCKET, SSL_CONTROL, SSL_HOST, SSL_PARAMETERS,
+    SSL_CONNECT_, SSL_READ_, SSL_WRITE_, SSL_ERROR_, SSL_RESULT, SSL_SHUTDOWN_, SSL_FREE_, SSL_COUNT,
+};
+static void *ssl[SSL_COUNT];
+static void *ssl_context;
+// Functions of the library below it.
+static int (*ssl_address)(void *, const char *);
+static void (*ssl_clear)(void);
+
+static void tls_prepare(void) {
+    static const char *const libraries[] = {"libssl.so.3", "libssl.so.1.1", "libssl.so", NULL};
+    static const char *const names[SSL_COUNT] = {
+        "TLS_client_method", "SSL_CTX_new", "SSL_CTX_ctrl", "SSL_CTX_set_default_verify_paths", "SSL_CTX_set_verify", "SSL_new",
+        "SSL_set_fd", "SSL_ctrl", "SSL_set1_host", "SSL_get0_param", "SSL_connect", "SSL_read", "SSL_write", "SSL_get_error",
+        "SSL_get_verify_result", "SSL_shutdown", "SSL_free",
+    };
+    static const char *const base[] = {"libcrypto.so.3", "libcrypto.so.1.1", "libcrypto.so", NULL};
+    static const char *const others[] = {"X509_VERIFY_PARAM_set1_ip_asc", "ERR_clear_error"};
+    void *found[2];
+    if (!tls_load(libraries, names, ssl, SSL_COUNT) || !tls_load(base, others, found, 2)) return;
+    ssl_address = (int (*)(void *, const char *))found[0];
+    ssl_clear = (void (*)(void))found[1];
+    ssl_context = ((void *(*)(void *))ssl[SSL_CONTEXT])(((void *(*)(void))ssl[SSL_METHOD_])());
+    if (!ssl_context) return;
+    // At least TLS 1.2, with the certificates of the system.
+    ((long (*)(void *, int, long, void *))ssl[SSL_CONTEXT_CONTROL])(ssl_context, 123, 0x0303, NULL);
+    ((void (*)(void *, int, void *))ssl[SSL_VERIFY])(ssl_context, 1, NULL);
+    tls_ready = ((int (*)(void *))ssl[SSL_PATHS])(ssl_context) == 1;
+}
+static int64_t ssl_status(const tls_connection *own, int result) {
+    int saved = errno;
+    switch (((int (*)(void *, int))ssl[SSL_ERROR_])(own->session, result)) {
+    case 2:
+    case 3: return -RT_TIMED_OUT;
+    case 5: return saved ? status_of(saved) : -RT_RESET;
+    case 6: return 0;
+    default: return ((long (*)(void *))ssl[SSL_RESULT])(own->session) ? -RT_UNTRUSTED : -RT_INVALID_DATA;
+    }
+}
+
+int64_t doom_rt_tls_open(int64_t socket_id, const uint8_t *path, uintptr_t length, void **out) {
+    WITH_HOST(name);
+    pthread_once(&tls_once, tls_prepare);
+    if (!tls_ready) return -RT_UNSUPPORTED;
+    tls_connection *own = calloc(1, sizeof *own);
+    if (!own) return -RT_OTHER;
+    own->socket = socket_id;
+    own->session = ((void *(*)(void *))ssl[SSL_NEW_])(ssl_context);
+    *out = own;
+    if (!own->session) {
+        free(own);
+        return -RT_OTHER;
+    }
+    ssl_clear();
+    struct in6_addr address;
+    bool is_address = inet_pton(AF_INET, name, &address) == 1 || inet_pton(AF_INET6, name, &address) == 1;
+    bool named = is_address
+        ? ssl_address(((void *(*)(void *))ssl[SSL_PARAMETERS])(own->session), name) == 1
+        : ((int (*)(void *, const char *))ssl[SSL_HOST])(own->session, name) == 1
+            && ((long (*)(void *, int, long, void *))ssl[SSL_CONTROL])(own->session, 55, 0, name) == 1;
+    int result = named && ((int (*)(void *, int))ssl[SSL_SOCKET])(own->session, (int)socket_id) == 1
+        ? ((int (*)(void *))ssl[SSL_CONNECT_])(own->session) : 0;
+    if (result == 1) return 0;
+    int64_t status = named ? ssl_status(own, result) : -RT_INVALID;
+    ((void (*)(void *))ssl[SSL_FREE_])(own->session);
+    free(own);
+    return status ? status : -RT_RESET;
+}
+int64_t doom_rt_tls_read(void *connection, uint8_t *to, uintptr_t count) {
+    tls_connection *own = connection;
+    ssl_clear();
+    int done = ((int (*)(void *, void *, int))ssl[SSL_READ_])(own->session, to, count > 0x40000000 ? 0x40000000 : (int)count);
+    return done > 0 ? done : ssl_status(own, done);
+}
+int64_t doom_rt_tls_write(void *connection, const uint8_t *from, uintptr_t count) {
+    tls_connection *own = connection;
+    ssl_clear();
+    int done = ((int (*)(void *, const void *, int))ssl[SSL_WRITE_])(own->session, from, count > 0x40000000 ? 0x40000000 : (int)count);
+    if (done > 0) return done;
+    int64_t status = ssl_status(own, done);
+    return status ? status : -RT_RESET;
+}
+void doom_rt_tls_close(void *connection) {
+    tls_connection *own = connection;
+    ssl_clear();
+    ((int (*)(void *))ssl[SSL_SHUTDOWN_])(own->session);
+    ((void (*)(void *))ssl[SSL_FREE_])(own->session);
+    free(own);
+}
+#endif
 #endif

@@ -3,7 +3,7 @@ import { IoError, checkStatus } from "./os.dm";
 import { Duration } from "./time.dm";
 
 extern "C" {
-    function doom_rt_socket_open(host: *const u8, length: usize, port: u16, mode: u32): i64;
+    function doom_rt_socket_open(host: *const u8, length: usize, port: u16, mode: u32, milliseconds: i64): i64;
     function doom_rt_socket_accept(socket: i64): i64;
     function doom_rt_socket_port(socket: i64): i64;
     function doom_rt_socket_read(socket: i64, to: *mut u8, count: usize): i64;
@@ -23,7 +23,14 @@ export struct TcpStream {
     readonly handle: i64;
 
     function connect(host: str, port: u16): Result<TcpStream, IoError> {
-        return Ok(TcpStream { handle: checkStatus(unsafe { doom_rt_socket_open(host.pointer, host.length, port, 0) })? });
+        return Ok(TcpStream { handle: checkStatus(unsafe { doom_rt_socket_open(host.pointer, host.length, port, 0, 0) })? });
+    }
+
+    // Connect within a time. The limit does not include the time to look up
+    // the name, and applies to each address that belongs to it.
+    function connectWithin(host: str, port: u16, limit: Duration): Result<TcpStream, IoError> {
+        const milliseconds = limit.milliseconds().max(1);
+        return Ok(TcpStream { handle: checkStatus(unsafe { doom_rt_socket_open(host.pointer, host.length, port, 0, milliseconds) })? });
     }
 
     // Append up to `limit` bytes. Zero means that the peer finished sending.
@@ -86,7 +93,7 @@ export struct TcpListener {
 
     // Port zero picks a free port.
     function bind(host: str, port: u16): Result<TcpListener, IoError> {
-        return Ok(TcpListener { handle: checkStatus(unsafe { doom_rt_socket_open(host.pointer, host.length, port, 1) })? });
+        return Ok(TcpListener { handle: checkStatus(unsafe { doom_rt_socket_open(host.pointer, host.length, port, 1, 0) })? });
     }
 
     function port(self: &TcpListener): Result<u16, IoError> {
@@ -131,7 +138,7 @@ export struct UdpSocket {
 
     // Port zero picks a free port.
     function bind(host: str, port: u16): Result<UdpSocket, IoError> {
-        return Ok(UdpSocket { handle: checkStatus(unsafe { doom_rt_socket_open(host.pointer, host.length, port, 3) })? });
+        return Ok(UdpSocket { handle: checkStatus(unsafe { doom_rt_socket_open(host.pointer, host.length, port, 3, 0) })? });
     }
 
     function port(self: &UdpSocket): Result<u16, IoError> {
