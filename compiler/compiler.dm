@@ -48,6 +48,10 @@ export struct Env {
         return null;
     }
 
+    function isEmpty(self: &Env): bool {
+        return self.items.length == 0;
+    }
+
     function add(self: &mut Env, name: u32, type: u32): void {
         self.items.push(Bound { name: name, type: type });
     }

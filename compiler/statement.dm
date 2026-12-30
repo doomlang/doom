@@ -176,8 +176,11 @@ extend Compiler {
             self.declareNames(n.a, value.type == NEVER && want != ANY ? want : ERROR);
             return;
         }
-        if (pattern.kind == Kind.AnyPattern) {
+        if (pattern.kind == Kind.AnyPattern || value.type == VOID) {
             self.closeScope(mark, node);
+            if (value.type == VOID && pattern.kind == Kind.BindPattern) {
+                self.frame.bindings.push(Binding { name: pattern.a, place: 0, type: VOID });
+            }
             return;
         }
         // Temporaries live as long as a variable that can borrow from them.
@@ -206,7 +209,9 @@ extend Compiler {
     }
 
     private function checkInitializer(self: &mut Compiler, n: Node, pattern: Node, type: u32): bool {
-        return pattern.kind == Kind.AnyPattern && type == VOID || self.requireValue(n.c, type);
+        // Generic code can name a result whose type happens to be void.
+        const nameable = pattern.kind == Kind.AnyPattern || pattern.kind == Kind.BindPattern && !self.frame.env.isEmpty();
+        return type == VOID && nameable || self.requireValue(n.c, type);
     }
 
     private function declareNames(self: &mut Compiler, pattern: u32, type: u32): void {
