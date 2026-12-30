@@ -28,7 +28,7 @@ struct Emitter {
 
     // Types
 
-    function typeName(self: &mut Emitter, id: u32): String {
+    function typeName(self: &Emitter, id: u32): String {
         const ty = self.compiler.types.get(id);
         const simple = match (ty.kind) {
             Void | Never | Error | Null => "void",
@@ -134,7 +134,7 @@ struct Emitter {
     }
 
     // The smallest tag for implicit values. Explicit values use a C int.
-    private function tagType(self: &mut Emitter, id: u32): str {
+    private function tagType(self: &Emitter, id: u32): str {
         const declaration = self.compiler.types.get(id).data;
         const count = self.compiler.fieldCount(id);
         let isExplicit = false;
@@ -162,7 +162,7 @@ struct Emitter {
         return name;
     }
 
-    private function signature(self: &mut Emitter, id: u32, name: str, environment: bool, names: []String): String {
+    private function signature(self: &Emitter, id: u32, name: str, environment: bool, names: []String): String {
         const params = self.compiler.instances[id as usize].parameters.clone();
         const isGlobal = self.compiler.instances[id as usize].kind == InstanceKind.Global;
         const result = isGlobal ? VOID : self.compiler.instances[id as usize].result;
@@ -181,7 +181,7 @@ struct Emitter {
         return `${self.typeName(result)} ${name}(${text})`;
     }
 
-    private function prototype(self: &mut Emitter, id: u32, names: []String): String {
+    private function prototype(self: &Emitter, id: u32, names: []String): String {
         const kind = self.compiler.instances[id as usize].kind;
         const exported = self.compiler.instances[id as usize].exported;
         const name = self.functionName(id);
@@ -196,13 +196,13 @@ struct Emitter {
 
     // Places and operands
 
-    private function place(self: &mut Emitter, body: &Body, id: u32): String {
+    private function place(self: &Emitter, body: &Body, id: u32): String {
         const place = body.place(id);
         return self.partial(body, place, place.count);
     }
 
     // Text of a place without its last steps.
-    private function partial(self: &mut Emitter, body: &Body, place: Place, count: u32): String {
+    private function partial(self: &Emitter, body: &Body, place: Place, count: u32): String {
         let text = place.isGlobal ? `g${place.local}` : self.names[place.local as usize].clone();
         let type = place.isGlobal
             ? self.compiler.instances[place.local as usize].result
@@ -240,7 +240,7 @@ struct Emitter {
         return text;
     }
 
-    private function operand(self: &mut Emitter, body: &Body, id: u32): String {
+    private function operand(self: &Emitter, body: &Body, id: u32): String {
         const operand = body.operand(id);
         const name = self.typeName(operand.type);
         return match (operand.kind) {
@@ -462,7 +462,7 @@ struct Emitter {
         }
     }
 
-    private function list(self: &mut Emitter, body: &Body, id: u32, first: str): String {
+    private function list(self: &Emitter, body: &Body, id: u32, first: str): String {
         let text = String.from(first);
         for (const i of 0..body.count(id)) {
             if (text.length > 0) { text.push(", "); }
@@ -476,7 +476,7 @@ struct Emitter {
     }
 
     // Function pointer type for a call with an extra first argument.
-    private function callType(self: &mut Emitter, body: &Body, result: u32, id: u32): String {
+    private function callType(self: &Emitter, body: &Body, result: u32, id: u32): String {
         let text = `${self.typeName(result)}(*)(void*`;
         for (const i of 0..body.count(id)) { text.push(`, ${self.typeName(body.operand(body.item(id, i)).type)}`); }
         text.push(")");
@@ -752,14 +752,14 @@ struct Emitter {
     }
 
     private function intrinsic(self: &mut Emitter, body: &Body, i: Instruction, dest: str, type: u32): void {
-        const name = self.compiler.text(i.a);
+        const name = self.compiler.text(i.a).toString();
         let args = Vector<String>.new();
         for (const n of 0..body.count(i.b)) { args.push(self.operand(body, body.item(i.b, n))); }
         const inner = body.count(i.c) > 0 ? body.item(i.c, 0) : VOID;
         const element = self.typeName(inner);
         const target = self.typeName(type);
         const place = self.location(i.node);
-        const text = match (name) {
+        const text = match (name.asStr()) {
             "panic" => {
                 self.line(`doom_rt_panic(${args[0]}, ${place});`);
                 return;
@@ -836,7 +836,7 @@ struct Emitter {
     }
 
     // Zero-extend an integer to 64 bits.
-    private function widened(self: &mut Emitter, type: u32, value: str): String {
+    private function widened(self: &Emitter, type: u32, value: str): String {
         return `((uint64_t)${value} & ((uint64_t)-1 >> (64 - 8 * sizeof(${self.typeName(type)}))))`;
     }
 
@@ -855,7 +855,8 @@ struct Emitter {
         let destructors = Vector<String>.new();
         let at: usize = 0;
         while (at < self.destroyed.length) {
-            self.destructorBody(self.destroyed[at]);
+            const type = self.destroyed[at];
+            self.destructorBody(type);
             destructors.push(self.take());
             at += 1;
         }

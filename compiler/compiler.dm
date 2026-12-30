@@ -290,8 +290,10 @@ export struct Compiler {
                 const name = self.ast.item(node.b, n * 3);
                 const alias = self.ast.item(node.b, n * 3 + 1);
                 const found = self.modules[target as usize].exports.get(name);
-                if (found == null || self.modules[module].exports.has(alias)) { continue; }
-                self.modules[module].exports.set(alias, *found!);
+                if (found == null) { continue; }
+                const entity = *found!;
+                if (self.modules[module].exports.has(alias)) { continue; }
+                self.modules[module].exports.set(alias, entity);
                 changed = true;
             }
         }
@@ -315,8 +317,9 @@ export struct Compiler {
                     self.sources.error(position, position + self.text(name).length as u32, message);
                     continue;
                 }
+                const entity = *found!;
                 if (node.d == 1) { continue; }
-                if (self.modules[module].scope.set(alias, *found!) != null) {
+                if (self.modules[module].scope.set(alias, entity) != null) {
                     const message = `'${self.text(alias)}' is declared more than once`;
                     self.sources.error(position, position + self.text(alias).length as u32, message);
                 }

@@ -347,7 +347,7 @@ extend Compiler {
                 const value = self.argument(item, param.b, params, method.module, &mut env);
                 if (value.type == ERROR) { return nothing(ERROR); }
                 if (value.type == NEVER) { operands[i + skip as usize] = self.use(value, item); }
-                operands[i + skip as usize] = self.hold(value, i + 1 < items.length, item);
+                operands[i + skip as usize] = self.hold(value, skip == 1 || i + 1 < items.length, item);
             }
         }
         if (want != ANY && !self.allBound(params, &env)) {
@@ -717,11 +717,13 @@ extend Compiler {
         params.push(final_);
         const type = self.types.add(TypeKind.Function, 0, &params);
         let environment: u32 = 0;
+        let references = Vector<u32>.new();
         if (captures.length > 0) {
             const pointer = self.types.pointer(VOID, true);
             let items = Vector<u32>.new();
             for (const capture of &captures) {
                 const reference = self.borrow(capture.place, capture.changed, node);
+                references.push(self.use(reference, node));
                 items.push(self.use(self.retype(reference, pointer, node), node));
             }
             const array = self.types.add(TypeKind.Array, items.length as u32, [pointer]);
@@ -730,7 +732,8 @@ extend Compiler {
             const reference = self.borrow(storage.place, true, node);
             environment = self.use(self.retype(reference, pointer, node), node);
         }
-        return self.compute(Op.MakeClosure, 0, type, instance, environment, 0, node);
+        const borrowed = self.frame.body.addList(&references);
+        return self.compute(Op.MakeClosure, 0, type, instance, environment, borrowed, node);
     }
 
     private function functionBodyOf(self: &mut Compiler, body: u32, node: u32): void {
@@ -800,7 +803,7 @@ extend Compiler {
     // Intrinsics
 
     private function intrinsic(self: &mut Compiler, node: u32, name: u32, types: []u32, operands: []u32, result: u32): Value {
-        const text = self.text(name);
+        const text = self.text(name).toString();
         if (text == "needsDrop") { return self.integer(BOOL, self.needsDrop(types[0]) ? 1 : 0); }
         if (text == "assert") {
             const good = self.label();
