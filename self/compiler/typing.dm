@@ -1,0 +1,778 @@
+// Type expressions, layout properties, method lookup, and conformance.
+import { ASYNC, EXPORTED, EXTERN_C, INTRINSIC, KERNEL, Kind, MUTABLE, Node, UNSAFE } from "./ast.dm";
+import { Compiler, EntityKind, Env, Method, Constant } from "./compiler.dm";
+import { OperandKind, Operand } from "./mir.dm";
+import { COPY, DROP, FLOAT, INTEGER, OPTION, SELF_TYPE, STRING } from "./symbols.dm";
+import { Tok } from "./lexer.dm";
+import { BOOL, ERROR, I32, I64, NEVER, NULL, PRIMITIVES, STR, Type, TypeKind, U32, U64, U8, USIZE, VOID } from "./types.dm";
+
+export struct FieldInfo {
+    index: u32;
+    type: u32;
+    flags: u32;
+}
+
+const UNKNOWN: u8 = 0;
+const YES: u8 = 1;
+const NO: u8 = 2;
+
+extend Compiler {
+    // Resolve a type expression in the current module and environment.
+    function resolve(self: &mut Compiler, node: u32): u32 {
+        const n = self.ast.get(node);
+        match (n.kind) {
+            None => { return VOID; },
+            TypeReference => {
+                const inner = self.resolve(n.a);
+                return self.types.reference(inner, n.b == 1);
+            },
+            TypePointer => {
+                const inner = self.resolve(n.a);
+                return self.types.pointer(inner, n.b == 1);
+            },
+            TypeSlice => {
+                const inner = self.resolveValue(n.a);
+                return self.types.slice(inner, n.b == 1);
+            },
+            TypeArray => {
+                const inner = self.resolveValue(n.a);
+                const length = self.constantInteger(n.b);
+                if (length == null) {
+                    self.errorAt(n.b, "an array length must be a constant integer");
+                    return ERROR;
+                }
+                if (length! > 0xFFFFFFFF) {
+                    self.errorAt(n.b, "array length is out of range");
+                    return ERROR;
+                }
+                return self.types.add(TypeKind.Array, length! as u32, [inner]);
+            },
+            TypeOption => {
+                const inner = self.resolve(n.a);
+                return self.optionOf(inner);
+            },
+            TypeTuple => {
+                let items = Vector<u32>.new();
+                for (const i of 0..self.ast.count(n.a)) { items.push(self.resolveValue(self.ast.item(n.a, i))); }
+                return items.length == 0 ? VOID : self.types.add(TypeKind.Tuple, 0, &items);
+            },
+            TypeFunction => {
+                let items = Vector<u32>.new();
+                for (const i of 0..self.ast.count(n.a)) { items.push(self.resolveValue(self.ast.item(n.a, i))); }
+                items.push(self.resolve(n.b));
+                return self.types.add(n.c == 1 ? TypeKind.ForeignFunction : TypeKind.Function, 0, &items);
+            },
+            TypeDyn => {
+                const inner = self.ast.get(n.a);
+                const entity = self.namedEntity(inner);
+                if (entity == null || self.ast.get(entity!).kind != Kind.Interface) {
+                    self.errorAt(node, "'dyn' requires an interface");
+                    return ERROR;
+                }
+                const items = self.resolveList(inner.c);
+                return self.types.add(TypeKind.Dyn, entity!, &items);
+            },
+            TypeName => { return self.resolveName(node, n); },
+            _ => {
+                self.errorAt(node, "expected a type");
+                return ERROR;
+            },
+        }
+    }
+
+    // Resolve a type that must hold a value.
+    function resolveValue(self: &mut Compiler, node: u32): u32 {
+        const ty = self.resolve(node);
+        const kind = self.types.kind(ty);
+        if (kind == TypeKind.Void || kind == TypeKind.Never) {
+            self.errorAt(node, `${self.describe(ty)} is only allowed as a result type`);
+            return ERROR;
+        }
+        if (kind == TypeKind.Dyn) {
+            self.errorAt(node, "dynamic interface values live behind a reference such as '&dyn'");
+            return ERROR;
+        }
+        return ty;
+    }
+
+    function resolveList(self: &mut Compiler, list: u32): Vector<u32> {
+        let items = Vector<u32>.new();
+        for (const i of 0..self.ast.count(list)) { items.push(self.resolve(self.ast.item(list, i))); }
+        return items;
+    }
+
+    // Declaration named by a type expression.
+    function namedEntity(self: &Compiler, n: Node): u32 | null {
+        if (n.kind != Kind.TypeName) { return null; }
+        let module = self.frame.module;
+        if (n.a != 0) {
+            const space = self.lookup(n.a);
+            if (space == null || space!.kind != EntityKind.Module) { return null; }
+            const found = self.exported(space!.id, n.b);
+            return found != null && found!.kind == EntityKind.Type ? Some(found!.id) : null;
+        }
+        const found = self.lookupIn(module, n.b);
+        return found != null && found!.kind == EntityKind.Type ? Some(found!.id) : null;
+    }
+
+    private function resolveName(self: &mut Compiler, node: u32, n: Node): u32 {
+        if (n.a == 0) {
+            const bound = self.frame.env.get(n.b);
+            if (bound != null) { return bound!; }
+        }
+        const items = self.resolveList(n.c);
+        const entity = self.namedEntity(n);
+        if (entity != null) { return self.apply(node, entity!, &items); }
+        const builtin = n.a == 0 && items.length == 0 ? self.primitiveNamed(n.b) : null;
+        if (builtin != null) { return builtin!; }
+        const name = self.text(n.b).toString();
+        self.errorAt(node, `unknown type '${name}'`);
+        return ERROR;
+    }
+
+    // The built-in type with a name.
+    function primitiveNamed(self: &Compiler, symbol: u32): u32 | null {
+        const name = self.text(symbol);
+        if (name == "error" || name == "null") { return null; }
+        for (const i of 0..PRIMITIVES.length) {
+            if (PRIMITIVES[i].0 == name) { return i as u32; }
+        }
+        if (name == "c_int") { return I32; }
+        if (name == "c_uint") { return U32; }
+        return name == "c_long" ? Some(self.primitive(TypeKind.Isize)) : null;
+    }
+
+    function primitive(self: &Compiler, kind: TypeKind): u32 {
+        return kind as u32;
+    }
+
+    // Instantiate a struct, enum, or alias declaration.
+    function apply(self: &mut Compiler, node: u32, declaration: u32, items: []u32): u32 {
+        const n = self.ast.get(declaration);
+        if (self.ast.count(n.b) as usize != items.length) {
+            const name = self.text(n.a);
+            self.errorAt(node, `'${name}' expects ${self.ast.count(n.b)} type arguments, found ${items.length}`);
+            return ERROR;
+        }
+        if (!self.checkBounds(node, n.b, declaration, items)) { return ERROR; }
+        return match (n.kind) {
+            Struct => self.types.add(TypeKind.Struct, declaration, items),
+            Enum => self.types.add(TypeKind.Enum, declaration, items),
+            Alias => {
+                const env = self.bindParams(n.b, items);
+                const saved = self.enter(self.owner(declaration), env);
+                const ty = self.resolve(n.c);
+                self.leave(saved);
+                ty
+            },
+            _ => {
+                self.errorAt(node, "an interface is not a type, use '&dyn' or a type parameter bound");
+                ERROR
+            },
+        };
+    }
+
+    // Verify `T extends Interface` constraints.
+    function checkBounds(self: &mut Compiler, node: u32, params: u32, declaration: u32, items: []u32): bool {
+        if (self.ast.count(params) == 0) { return true; }
+        let ok = true;
+        const env = self.bindParams(params, items);
+        const saved = self.enter(self.owner(declaration), env);
+        for (const i of 0..self.ast.count(params)) {
+            const param = self.ast.get(self.ast.item(params, i));
+            for (const b of 0..self.ast.count(param.b)) {
+                const bound = self.ast.item(param.b, b);
+                if (!self.conforms(items[i as usize], bound)) {
+                    const name = self.text(self.ast.get(bound).b);
+                    const message = `${self.describe(items[i as usize])} does not implement ${name}`;
+                    self.errorAt(node, message);
+                    ok = false;
+                }
+            }
+        }
+        self.leave(saved);
+        return ok;
+    }
+
+    function bindParams(self: &Compiler, params: u32, items: []u32): Env {
+        let env = Env.new();
+        for (const i of 0..self.ast.count(params)) {
+            if (i as usize < items.length) {
+                env.add(self.ast.get(self.ast.item(params, i)).a, items[i as usize]);
+            }
+        }
+        return env;
+    }
+
+    // Switch the scope used to resolve names. Returns the previous one.
+    function enter(self: &mut Compiler, module: u32, env: Env): (u32, Env) {
+        const oldModule = self.frame.module;
+        self.frame.module = module;
+        return (oldModule, replace(&mut self.frame.env, env));
+    }
+
+    function leave(self: &mut Compiler, saved: (u32, Env)): void {
+        const (module, env) = saved;
+        self.frame.module = module;
+        self.frame.env = env;
+    }
+
+    // Parameters of a struct or enum type, with Self.
+    function typeEnv(self: &Compiler, id: u32): Env {
+        const ty = self.types.get(id);
+        const items = self.types.argumentList(id);
+        let env = self.bindParams(self.ast.get(ty.data).b, &items);
+        env.add(SELF_TYPE, id);
+        return env;
+    }
+
+    function optionOf(self: &mut Compiler, inner: u32): u32 {
+        return self.types.add(TypeKind.Enum, self.preludeType(OPTION), [inner]);
+    }
+
+    function isOption(self: &Compiler, id: u32): bool {
+        const ty = self.types.get(id);
+        return ty.kind == TypeKind.Enum && ty.data == self.preludeType(OPTION);
+    }
+
+    function isDeclared(self: &Compiler, id: u32, name: u32): bool {
+        const ty = self.types.get(id);
+        return (ty.kind == TypeKind.Enum || ty.kind == TypeKind.Struct) && ty.data == self.preludeType(name);
+    }
+
+    // Source spelling of a type.
+    function describe(self: &Compiler, id: u32): String {
+        const ty = self.types.get(id);
+        const mark = ty.data == 1 ? "mut " : "";
+        let out = String.new();
+        match (ty.kind) {
+            Reference => out.push(`&${mark}${self.describe(self.types.argument(id, 0))}`),
+            Pointer => out.push(`*${ty.data == 1 ? "mut" : "const"} ${self.describe(self.types.argument(id, 0))}`),
+            Slice => out.push(`[]${mark}${self.describe(self.types.argument(id, 0))}`),
+            Array => out.push(`[${self.describe(self.types.argument(id, 0))}; ${ty.data}]`),
+            Tuple | Function | ForeignFunction => {
+                const isTuple = ty.kind == TypeKind.Tuple;
+                if (ty.kind == TypeKind.ForeignFunction) { out.push("extern \"C\" "); }
+                out.push("(");
+                for (const i of 0..(isTuple ? ty.count : ty.count - 1)) {
+                    if (i > 0) { out.push(", "); }
+                    out.push(self.describe(self.types.argument(id, i)));
+                }
+                out.push(")");
+                if (!isTuple) { out.push(` => ${self.describe(self.types.argument(id, ty.count - 1))}`); }
+            },
+            Struct | Enum | Dyn => {
+                if (ty.kind == TypeKind.Dyn) { out.push("dyn "); }
+                if (self.isOption(id)) {
+                    const inner = self.types.argument(id, 0);
+                    out.push(`${self.describe(inner)} | null`);
+                    return out;
+                }
+                out.push(self.text(self.ast.get(ty.data).a));
+                if (ty.count > 0) {
+                    out.push("<");
+                    for (const i of 0..ty.count) {
+                        if (i > 0) { out.push(", "); }
+                        out.push(self.describe(self.types.argument(id, i)));
+                    }
+                    out.push(">");
+                }
+            },
+            _ => out.push(PRIMITIVES[id as usize].0),
+        }
+        return out;
+    }
+
+    // Structs and enums
+
+    function fieldCount(self: &Compiler, id: u32): u32 {
+        return self.ast.count(self.ast.get(self.types.get(id).data).c);
+    }
+
+    function fieldType(self: &mut Compiler, id: u32, index: u32): u32 {
+        const declaration = self.types.get(id).data;
+        const field = self.ast.get(self.ast.item(self.ast.get(declaration).c, index));
+        const saved = self.enter(self.owner(declaration), self.typeEnv(id));
+        const ty = self.resolveValue(field.b);
+        self.leave(saved);
+        return ty;
+    }
+
+    function findField(self: &mut Compiler, id: u32, name: u32): FieldInfo | null {
+        const fields = self.ast.get(self.types.get(id).data).c;
+        for (const i of 0..self.ast.count(fields)) {
+            const field = self.ast.get(self.ast.item(fields, i));
+            if (field.a == name) { return FieldInfo { index: i, type: self.fieldType(id, i), flags: field.c }; }
+        }
+        return null;
+    }
+
+    function findVariant(self: &Compiler, id: u32, name: u32): u32 | null {
+        const ty = self.types.get(id);
+        if (ty.kind != TypeKind.Enum) { return null; }
+        const variants = self.ast.get(ty.data).c;
+        for (const i of 0..self.ast.count(variants)) {
+            if (self.ast.get(self.ast.item(variants, i)).a == name) { return i; }
+        }
+        return null;
+    }
+
+    function variantNode(self: &Compiler, id: u32, variant: u32): Node {
+        return self.ast.get(self.ast.item(self.ast.get(self.types.get(id).data).c, variant));
+    }
+
+    // Payload types of a variant. A void payload takes no space or arguments.
+    function payload(self: &mut Compiler, id: u32, variant: u32): Vector<u32> {
+        const declaration = self.types.get(id).data;
+        const params = self.variantNode(id, variant).b;
+        const saved = self.enter(self.owner(declaration), self.typeEnv(id));
+        let items = Vector<u32>.new();
+        for (const i of 0..self.ast.count(params)) {
+            const ty = self.resolve(self.ast.get(self.ast.item(params, i)).b);
+            if (ty != VOID) { items.push(ty); }
+        }
+        self.leave(saved);
+        return items;
+    }
+
+    // Stored tag of a variant, counting up from the last explicit value.
+    function discriminant(self: &mut Compiler, declaration: u32, variant: u32): i64 {
+        const variants = self.ast.get(declaration).c;
+        let index = variant;
+        while (true) {
+            const node = self.ast.get(self.ast.item(variants, index));
+            if (node.c != 0) {
+                const saved = self.enter(self.owner(declaration), Env.new());
+                const value = self.constantInteger(node.c);
+                self.leave(saved);
+                if (value == null) {
+                    self.errorAt(node.c, "a discriminant must be a constant integer");
+                    return 0;
+                }
+                return truncate<i64, u64>(value!) + (variant - index) as i64;
+            }
+            if (index == 0) { return variant as i64; }
+            index -= 1;
+        }
+        return 0;
+    }
+
+    // Whether no variant carries a payload.
+    function isPlainEnum(self: &Compiler, id: u32): bool {
+        const ty = self.types.get(id);
+        if (ty.kind != TypeKind.Enum) { return false; }
+        const variants = self.ast.get(ty.data).c;
+        for (const i of 0..self.ast.count(variants)) {
+            if (self.ast.get(self.ast.item(variants, i)).b != 0) { return false; }
+        }
+        return true;
+    }
+
+    // Properties. Recursive types terminate because the provisional answer
+    // is recorded first, and a type cannot contain itself by value.
+
+    function isCopyable(self: &mut Compiler, id: u32): bool {
+        self.copyable.resize(self.types.list.length, UNKNOWN);
+        const known = self.copyable[id as usize];
+        if (known != UNKNOWN) { return known == YES; }
+        self.copyable[id as usize] = YES;
+        const ty = self.types.get(id);
+        const answer = match (ty.kind) {
+            Reference | Slice => ty.data == 0,
+            Array | Tuple | Struct | Enum => {
+                self.dropMethod(id) == null && self.eachPart(id, 0)
+            },
+            _ => true,
+        };
+        self.copyable.resize(self.types.list.length, UNKNOWN);
+        self.copyable[id as usize] = answer ? YES : NO;
+        return answer;
+    }
+
+    function needsDrop(self: &mut Compiler, id: u32): bool {
+        self.droppable.resize(self.types.list.length, UNKNOWN);
+        const known = self.droppable[id as usize];
+        if (known != UNKNOWN) { return known == YES; }
+        self.droppable[id as usize] = NO;
+        const answer = match (self.types.kind(id)) {
+            Array | Tuple | Struct | Enum => self.dropMethod(id) != null || self.eachPart(id, 1),
+            _ => false,
+        };
+        self.droppable.resize(self.types.list.length, UNKNOWN);
+        self.droppable[id as usize] = answer ? YES : NO;
+        return answer;
+    }
+
+    // Whether values can hold references that must not outlive their target.
+    function holdsBorrow(self: &mut Compiler, id: u32): bool {
+        self.borrowing.resize(self.types.list.length, UNKNOWN);
+        const known = self.borrowing[id as usize];
+        if (known != UNKNOWN) { return known == YES; }
+        self.borrowing[id as usize] = NO;
+        const answer = match (self.types.kind(id)) {
+            Reference | Slice | Str | Function => true,
+            Array | Tuple | Struct | Enum => self.eachPart(id, 2),
+            _ => false,
+        };
+        self.borrowing.resize(self.types.list.length, UNKNOWN);
+        self.borrowing[id as usize] = answer ? YES : NO;
+        return answer;
+    }
+
+    // Types a compound type contains by value.
+    function parts(self: &mut Compiler, id: u32): Vector<u32> {
+        let parts = Vector<u32>.new();
+        const kind = self.types.kind(id);
+        if (kind == TypeKind.Struct) {
+            for (const i of 0..self.fieldCount(id)) { parts.push(self.fieldType(id, i)); }
+        } else if (kind == TypeKind.Enum) {
+            for (const i of 0..self.fieldCount(id)) { parts.append(&self.payload(id, i)); }
+        } else if (kind == TypeKind.Array || kind == TypeKind.Tuple) {
+            parts = self.types.argumentList(id);
+        }
+        return parts;
+    }
+
+    // Test the parts of a compound type. Test 0 holds when every part is
+    // copyable. Tests 1 and 2 hold when some part needs a drop or borrows.
+    private function eachPart(self: &mut Compiler, id: u32, test: u32): bool {
+        for (const part of self.parts(id).intoIterator()) {
+            const answer = test == 0 ? !self.isCopyable(part) : test == 1 ? self.needsDrop(part) : self.holdsBorrow(part);
+            if (answer) { return test != 0; }
+        }
+        return test == 0;
+    }
+
+    function dropMethod(self: &mut Compiler, id: u32): Method | null {
+        const kind = self.types.kind(id);
+        if (kind != TypeKind.Struct && kind != TypeKind.Enum) { return null; }
+        return self.findMethod(id, DROP);
+    }
+
+    // Methods
+
+    function findMethod(self: &mut Compiler, id: u32, name: u32): Method | null {
+        const ty = self.types.get(id);
+        if (ty.kind == TypeKind.Struct || ty.kind == TypeKind.Enum) {
+            const info = self.ast.typeInfo(self.ast.get(ty.data));
+            const node = self.namedMethod(info.methods, name);
+            if (node != 0) { return Method { node: node, module: self.owner(ty.data), env: self.typeEnv(id) }; }
+        }
+        for (const i of 0..self.extensions.length) {
+            const extension = self.extensions[i];
+            const n = self.ast.get(extension);
+            const node = self.namedMethod(n.c, name);
+            if (node == 0) { continue; }
+            const env = self.matchExtend(extension, id);
+            if (env != null) { return Method { node: node, module: self.owner(extension), env: env! }; }
+        }
+        return self.defaultMethod(id, name);
+    }
+
+    // A method without arguments that views a value as `str` or a slice.
+    function viewMethod(self: &mut Compiler, id: u32, name: u32): Method | null {
+        const method = self.findMethod(id, name);
+        if (method == null) { return null; }
+        const n = self.ast.get(method!.node);
+        return self.ast.count(n.c) == 1 && n.b == 0 ? method : null;
+    }
+
+    function namedMethod(self: &Compiler, methods: u32, name: u32): u32 {
+        for (const i of 0..self.ast.count(methods)) {
+            const method = self.ast.item(methods, i);
+            if (self.ast.get(method).a == name) { return method; }
+        }
+        return 0;
+    }
+
+    // Find an interface method body for a type that implements the interface.
+    private function defaultMethod(self: &mut Compiler, id: u32, name: u32): Method | null {
+        const ty = self.types.get(id);
+        if (ty.kind == TypeKind.Struct || ty.kind == TypeKind.Enum) {
+            const info = self.ast.typeInfo(self.ast.get(ty.data));
+            const found = self.defaultFrom(info.interfaces, self.owner(ty.data), self.typeEnv(id), id, name);
+            if (found != null) { return found; }
+        }
+        for (const i of 0..self.extensions.length) {
+            const extension = self.extensions[i];
+            const n = self.ast.get(extension);
+            if (n.d == 0) { continue; }
+            const env = self.matchExtend(extension, id);
+            if (env == null) { continue; }
+            const found = self.defaultFrom(n.d, self.owner(extension), env!, id, name);
+            if (found != null) { return found; }
+        }
+        return null;
+    }
+
+    private function defaultFrom(self: &mut Compiler, interfaces: u32, module: u32, env: Env, id: u32, name: u32): Method | null {
+        for (const i of 0..self.ast.count(interfaces)) {
+            const n = self.ast.get(self.ast.item(interfaces, i));
+            const saved = self.enter(module, env.clone());
+            const contract = self.namedEntity(n);
+            const items = self.resolveList(n.c);
+            self.leave(saved);
+            if (contract == null) { continue; }
+            const declaration = self.ast.get(contract!);
+            if (declaration.kind != Kind.Interface) { continue; }
+            const node = self.namedMethod(declaration.c, name);
+            if (node == 0 || self.ast.functionInfo(self.ast.get(node)).body == 0) { continue; }
+            let own = self.bindParams(declaration.b, &items);
+            own.add(SELF_TYPE, id);
+            return Method { node: node, module: self.owner(contract!), env: own };
+        }
+        return null;
+    }
+
+    // Bind the parameters of an extension to a type, or null when it does
+    // not apply. Bounds are part of the match.
+    function matchExtend(self: &mut Compiler, extension: u32, id: u32): Env | null {
+        const n = self.ast.get(extension);
+        const target = self.ast.get(n.a);
+        const saved = self.enter(self.owner(extension), Env.new());
+        const env = self.matchTarget(target, n, id);
+        self.leave(saved);
+        return env;
+    }
+
+    private function matchTarget(self: &mut Compiler, target: Node, extension: Node, id: u32): Env | null {
+        const ty = self.types.get(id);
+        const params = extension.b;
+        const blanket = target.kind == Kind.TypeName && self.isParam(params, target.b);
+        const possible = blanket || match (target.kind) {
+            TypeName => {
+                const entity = self.namedEntity(target);
+                if (entity != null) {
+                    ty.data == entity! && (ty.kind == TypeKind.Struct || ty.kind == TypeKind.Enum)
+                } else {
+                    target.c == 0 && ty.count == 0 && self.text(target.b) == PRIMITIVES[(id as usize).min(17)].0
+                }
+            },
+            TypeReference => ty.kind == TypeKind.Reference && ty.data == target.b,
+            TypePointer => ty.kind == TypeKind.Pointer && ty.data == target.b,
+            TypeSlice => ty.kind == TypeKind.Slice && ty.data == target.b,
+            TypeArray => ty.kind == TypeKind.Array,
+            TypeTuple => ty.kind == TypeKind.Tuple && ty.count == self.ast.count(target.a),
+            TypeOption => self.isOption(id),
+            _ => false,
+        };
+        if (!possible) { return null; }
+        let env = Env.new();
+        self.unify(extension.a, id, params, &mut env);
+        for (const i of 0..self.ast.count(params)) {
+            const param = self.ast.get(self.ast.item(params, i));
+            const bound = env.get(param.a);
+            if (bound == null) { return null; }
+            for (const b of 0..self.ast.count(param.b)) {
+                self.frame.env = env.clone();
+                if (!self.conforms(bound!, self.ast.item(param.b, b))) { return null; }
+            }
+        }
+        self.frame.env = env.clone();
+        if (!blanket && target.kind != Kind.TypeArray && self.resolve(extension.a) != id) { return null; }
+        env.add(SELF_TYPE, id);
+        return env;
+    }
+
+    private function isParam(self: &Compiler, params: u32, name: u32): bool {
+        for (const i of 0..self.ast.count(params)) {
+            if (self.ast.get(self.ast.item(params, i)).a == name) { return true; }
+        }
+        return false;
+    }
+
+    // Whether a type implements an interface named in the current scope.
+    function conforms(self: &mut Compiler, id: u32, interfaceNode: u32): bool {
+        if (id == ERROR) { return true; }
+        const n = self.ast.get(interfaceNode);
+        const entity = self.namedEntity(n);
+        if (entity == null) {
+            self.errorAt(interfaceNode, `unknown interface '${self.text(n.b)}'`);
+            return true;
+        }
+        const items = self.resolveList(n.c);
+        return self.implementsInterface(id, entity!, &items);
+    }
+
+    function implementsInterface(self: &mut Compiler, id: u32, contract: u32, items: []u32): bool {
+        const name = self.ast.get(contract).a;
+        if (self.owner(contract) == self.owner(self.preludeType(COPY))) {
+            if (name == INTEGER) { return self.types.isInteger(id); }
+            if (name == FLOAT) { return self.types.isFloat(id); }
+            if (name == COPY) { return self.isCopyable(id); }
+        }
+        const ty = self.types.get(id);
+        if (ty.kind == TypeKind.Reference) {
+            return self.implementsInterface(self.types.argument(id, 0), contract, items);
+        }
+        if (ty.kind == TypeKind.Dyn) { return ty.data == contract; }
+        if (ty.kind == TypeKind.Struct || ty.kind == TypeKind.Enum) {
+            const info = self.ast.typeInfo(self.ast.get(ty.data));
+            if (self.lists(info.interfaces, self.owner(ty.data), self.typeEnv(id), contract, items)) { return true; }
+        }
+        for (const i of 0..self.extensions.length) {
+            const extension = self.extensions[i];
+            const n = self.ast.get(extension);
+            if (n.d == 0) { continue; }
+            const env = self.matchExtend(extension, id);
+            if (env != null && self.lists(n.d, self.owner(extension), env!, contract, items)) { return true; }
+        }
+        // Mutable slices can do everything shared slices can.
+        if (ty.kind == TypeKind.Slice && ty.data == 1) {
+            const shared = self.types.slice(self.types.argument(id, 0), false);
+            return self.implementsInterface(shared, contract, items);
+        }
+        return false;
+    }
+
+    private function lists(self: &mut Compiler, interfaces: u32, module: u32, env: Env, contract: u32, items: []u32): bool {
+        const saved = self.enter(module, env);
+        let found = false;
+        for (const i of 0..self.ast.count(interfaces)) {
+            const n = self.ast.get(self.ast.item(interfaces, i));
+            const entity = self.namedEntity(n);
+            if (entity == null || entity! != contract) { continue; }
+            const own = self.resolveList(n.c);
+            if (own.asSlice().equals(&items)) { found = true; }
+        }
+        self.leave(saved);
+        return found;
+    }
+
+    // Bind type parameters by comparing a type expression in the current
+    // scope with an actual type. Mismatches surface when types are checked.
+    function unify(self: &mut Compiler, node: u32, actual: u32, params: u32, env: &mut Env): void {
+        const n = self.ast.get(node);
+        const ty = self.types.get(actual);
+        match (n.kind) {
+            TypeName => {
+                if (n.a == 0 && self.isParam(params, n.b)) {
+                    if (env.get(n.b) == null && actual != ERROR && actual != NULL && actual != NEVER) {
+                        env.add(n.b, actual);
+                    }
+                    return;
+                }
+                const entity = self.namedEntity(n);
+                if (entity == null) { return; }
+                const declaration = self.ast.get(entity!);
+                if (declaration.kind == Kind.Alias) {
+                    if (declaration.b == 0) { return; }
+                }
+                if (ty.kind == TypeKind.Struct || ty.kind == TypeKind.Enum) {
+                    if (ty.data != entity!) { return; }
+                    for (const i of 0..self.ast.count(n.c)) {
+                        if (i < ty.count) { self.unify(self.ast.item(n.c, i), self.types.argument(actual, i), params, env); }
+                    }
+                } else if (ty.kind == TypeKind.Reference) {
+                    self.unify(node, self.types.argument(actual, 0), params, env);
+                }
+            },
+            TypeReference | TypePointer => {
+                if (ty.kind == TypeKind.Reference || ty.kind == TypeKind.Pointer) {
+                    self.unify(n.a, self.types.argument(actual, 0), params, env);
+                }
+            },
+            TypeArray => {
+                if (ty.kind == TypeKind.Array) { self.unify(n.a, self.types.argument(actual, 0), params, env); }
+            },
+            TypeSlice => {
+                if (ty.kind == TypeKind.Slice || ty.kind == TypeKind.Array) {
+                    self.unify(n.a, self.types.argument(actual, 0), params, env);
+                } else if (ty.kind == TypeKind.Reference) {
+                    self.unify(node, self.types.argument(actual, 0), params, env);
+                } else if (ty.kind == TypeKind.Struct && ty.count > 0) {
+                    self.unify(n.a, self.types.argument(actual, 0), params, env);
+                }
+            },
+            TypeOption => {
+                const inner = self.isOption(actual) ? self.types.argument(actual, 0) : actual;
+                self.unify(n.a, inner, params, env);
+            },
+            TypeTuple => {
+                if (ty.kind == TypeKind.Tuple) {
+                    for (const i of 0..self.ast.count(n.a).min(ty.count)) {
+                        self.unify(self.ast.item(n.a, i), self.types.argument(actual, i), params, env);
+                    }
+                }
+            },
+            TypeFunction => {
+                if (ty.kind == TypeKind.Function || ty.kind == TypeKind.ForeignFunction) {
+                    for (const i of 0..self.ast.count(n.a).min(ty.count - 1)) {
+                        self.unify(self.ast.item(n.a, i), self.types.argument(actual, i), params, env);
+                    }
+                    self.unify(n.b, self.types.argument(actual, ty.count - 1), params, env);
+                }
+            },
+            _ => {},
+        }
+    }
+
+    // Whether a type expression only uses parameters that are already bound.
+    function isResolvable(self: &Compiler, node: u32, params: u32, env: &Env): bool {
+        const n = self.ast.get(node);
+        return match (n.kind) {
+            TypeName => {
+                if (n.a == 0 && self.isParam(params, n.b)) { return env.get(n.b) != null; }
+                self.allResolvable(n.c, params, env)
+            },
+            TypeReference | TypePointer | TypeSlice | TypeArray | TypeOption | TypeDyn => self.isResolvable(n.a, params, env),
+            TypeTuple => self.allResolvable(n.a, params, env),
+            TypeFunction => self.allResolvable(n.a, params, env) && self.isResolvable(n.b, params, env),
+            _ => true,
+        };
+    }
+
+    function allResolvable(self: &Compiler, list: u32, params: u32, env: &Env): bool {
+        for (const i of 0..self.ast.count(list)) {
+            if (!self.isResolvable(self.ast.item(list, i), params, env)) { return false; }
+        }
+        return true;
+    }
+
+    // Constants
+
+    // Evaluate a constant integer to two's complement bits.
+    function constantInteger(self: &mut Compiler, node: u32): u64 | null {
+        const n = self.ast.get(node);
+        match (n.kind) {
+            Int => { return n.a as u64 | (n.b as u64 << 32); },
+            Cast => { return self.constantInteger(n.a); },
+            Unary => {
+                const value = self.constantInteger(n.a);
+                if (value == null) { return null; }
+                if (n.b == Tok.Minus as u32) { return wrappingSub<u64>(0, value!); }
+                return n.b == Tok.Tilde as u32 ? Some(~value!) : null;
+            },
+            Name => {
+                const entity = self.lookup(n.a);
+                if (entity == null || entity!.kind != EntityKind.Global) { return null; }
+                const global = self.ast.get(entity!.id);
+                if ((global.d & MUTABLE) != 0) { return null; }
+                const saved = self.enter(self.owner(entity!.id), Env.new());
+                const value = self.constantInteger(global.c);
+                self.leave(saved);
+                return value;
+            },
+            Binary => {
+                const left = self.constantInteger(n.a);
+                const right = self.constantInteger(n.b);
+                if (left == null || right == null) { return null; }
+                if (n.c == Tok.Plus as u32) { return left!.checkedAdd(right!); }
+                if (n.c == Tok.Minus as u32) { return left!.checkedSub(right!); }
+                if (n.c == Tok.Star as u32) { return left!.checkedMul(right!); }
+                if (n.c == Tok.Slash as u32) { return right! == 0 ? null : Some(left! / right!); }
+                if (n.c == Tok.Percent as u32) { return right! == 0 ? null : Some(left! % right!); }
+                if (n.c == Tok.LessLess as u32) { return right! < 64 ? Some(left! << right!) : null; }
+                if (n.c == Tok.GreaterGreater as u32) { return right! < 64 ? Some(left! >> right!) : null; }
+                if (n.c == Tok.Pipe as u32) { return left! | right!; }
+                if (n.c == Tok.Amp as u32) { return left! & right!; }
+                if (n.c == Tok.Caret as u32) { return left! ^ right!; }
+                return null;
+            },
+            _ => { return null; },
+        }
+    }
+}
+
+import { replace } from "std/memory";
+import { wrappingSub } from "std/core/intrinsics";
