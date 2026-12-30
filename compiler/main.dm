@@ -11,7 +11,7 @@ import { Severity, Sources } from "./source.dm";
 import { printError, readInput } from "std/io";
 import { args, Command, environment, executablePath, id } from "std/process";
 import { writeJsonText } from "std/json";
-import { IoError } from "std/os";
+import { IoError, System, system } from "std/os";
 import { fileName, relative } from "std/path";
 import { canonicalPath, createDirectories, exists, isDirectory, readBytes, readDirectory, readText, removeFile, removeTree, writeText } from "std/fs";
 
@@ -212,26 +212,36 @@ function translate(home: str, input: str, graph: &Graph, entry: Entry, debug: bo
     return text;
 }
 
+// The system a program is built for.
+function targetSystem(options: &Options): System {
+    const target = options.target.asStr();
+    if (target.length == 0) { return system(); }
+    if (target.contains("windows") || target.contains("mingw")) { return System.Windows; }
+    if (target.contains("darwin") || target.contains("macos")) { return System.MacOs; }
+    if (target.contains("wasi")) { return System.Wasi; }
+    return target.contains("linux") ? System.Linux : System.Other;
+}
+
 function outputPath(options: &Options): String {
     if (options.output.length > 0) { return options.output.clone(); }
     const inPackage = options.graph.packages.length > 0 && options.paths.length == 0;
     const name = inPackage ? options.graph.packages[0].name.clone() : stem(&options.input);
     const target = options.target.asStr();
-    const windows = target.contains("windows") || target.contains("mingw");
+    const os = targetSystem(options);
     const file = match (options.emit.asStr()) {
         "c" => `${name}.c`,
         "obj" => `${name}.o`,
         "lib" => `lib${name}.a`,
-        "shared" => windows ? `${name}.dll` : target.contains("darwin") ? `lib${name}.dylib` : `lib${name}.so`,
-        _ => windows ? `${name}.exe` : target.contains("wasm") ? `${name}.wasm` : name.clone(),
+        "shared" => os == System.Windows ? `${name}.dll` : os == System.MacOs ? `lib${name}.dylib` : `lib${name}.so`,
+        _ => os == System.Windows ? `${name}.exe` : target.contains("wasm") ? `${name}.wasm` : name.clone(),
     };
     if (!inPackage) { return file; }
     // Packages are built inside their target directory.
     const profile = options.release ? "release" : "debug";
-    const system = target.length == 0 ? String.new() : `${target}/`;
-    const directory = `${options.graph.packages[0].root}/target/${system}${profile}`;
-    const _ = createDirectories(&directory);
-    return `${directory}/${file}`;
+    const directory = target.length == 0 ? String.new() : `${target}/`;
+    const path = `${options.graph.packages[0].root}/target/${directory}${profile}`;
+    const _ = createDirectories(&path);
+    return `${path}/${file}`;
 }
 
 function runCommand(command: &Command, what: str): bool {
@@ -291,12 +301,13 @@ function compileC(options: &Options, home: str, source: str, output: str): bool 
         command.arg(`${home}/runtime/doom_rt.c`);
         for (const item of &options.native) { command.arg(item); }
         for (const item of &options.links) { command.arg(item); }
-        if (options.target.contains("windows") || options.target.contains("mingw")) {
-            for (const library of ["-lws2_32", "-lbcrypt", "-ladvapi32"]) { command.arg(*library); }
-        } else if (!options.target.contains("wasm")) {
-            command.arg("-lm");
-            command.arg("-pthread");
-        }
+        // Windows and WebAssembly reserve small stacks unless told otherwise.
+        const flags: []str = match (targetSystem(options)) {
+            Windows => ["-lws2_32", "-lbcrypt", "-ladvapi32", "-Wl,--stack,8388608"],
+            Wasi => ["-Wl,-z,stack-size=8388608"],
+            _ => ["-lm", "-pthread"],
+        };
+        for (const flag of flags) { command.arg(*flag); }
     }
     if (!runCommand(&command, &options.cc)) {
         printError("error: the C compiler failed");
