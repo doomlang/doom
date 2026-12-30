@@ -445,6 +445,8 @@ extend Compiler {
                 while (self.frame.bindings.length > cleanup.bindings) { names.push(self.frame.bindings.pop()!); }
                 self.frame.deferDepth += 1;
                 self.statement(cleanup.id);
+                self.closeScope(index, node);
+                self.frame.bindings.truncate(cleanup.bindings);
                 self.frame.deferDepth -= 1;
                 while (names.length > 0) { self.frame.bindings.push(names.pop()!); }
                 while (rest.length > 0) { self.frame.cleanups.push(rest.pop()!); }

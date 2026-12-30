@@ -178,3 +178,15 @@ test "unwrapping results" {
     const half_ = half(8);
     assert(half_! == 4);
 }
+
+test "deferred statements have their own scope" {
+    let order = Vector<i32>.new();
+    const add = (value: i32): void => order.push(value);
+    {
+        defer defer add(3);
+        defer const _unused = String.from("x");
+        defer { defer { add(2); } add(1); }
+        add(0);
+    }
+    assert(order == [0, 1, 2, 3]);
+}
