@@ -351,5 +351,6 @@ export function lex(sources: &mut Sources, symbols: &mut Symbols, file: usize): 
         templates: Vector.new(),
     };
     while (lexer.token()?) {}
+    if (lexer.templates.length > 0) { lexer.fail(lexer.text.length, "unterminated template literal")?; }
     return Ok(lexer.tokens);
 }

@@ -48,6 +48,11 @@ extend Compiler {
             const mark = self.frame.cleanups.length;
             self.test(arm.a, place, next);
             self.bind(arm.a, place, mode);
+            for (const n of names + 1..self.frame.bindings.length) {
+                const name = self.frame.bindings[n].name;
+                if (self.frame.bindings[names..n].iterate().every((other) => other.name != name)) { continue; }
+                self.errorAt(arm.a, `'${self.text(name)}' is declared more than once`);
+            }
             if (arm.b != 0) {
                 const condition = self.condition(arm.b);
                 self.branch(condition, next, arm.b);

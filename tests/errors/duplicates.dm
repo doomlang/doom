@@ -46,3 +46,14 @@ function main(): void {
     }
     println(Item { id: 1 }.show());
 }
+
+enum Numbers {
+    One = 1,
+    Two,
+    Three = 2, //! this case has the same number as 'Two'
+}
+function twice(pair: (i32, i32)): i32 {
+    return match (pair) {
+        (same, same) => same, //! 'same' is declared more than once
+    };
+}

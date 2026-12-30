@@ -377,6 +377,7 @@ struct Parser {
             self.expect(Tok.Semicolon)?;
             fields.push(self.add(Kind.Field, position, name, ty, flags, 0));
         }
+        self.distinct(&fields);
         const fieldList = self.ast.addList(&fields);
         const methodList = self.ast.addList(&methods);
         const record = self.ast.addRecord(methodList, interfaces, flags);
@@ -406,6 +407,7 @@ struct Parser {
                 return Err(self.fail("expected ',' or '}' after an enum variant"));
             }
         }
+        self.distinct(&variants);
         const variantList = self.ast.addList(&variants);
         const methodList = self.ast.addList(&methods);
         const record = self.ast.addRecord(methodList, interfaces, flags);
@@ -451,6 +453,7 @@ struct Parser {
             self.expect(Tok.Function)?;
             items.push(self.function(start, flags, true)?);
         }
+        self.distinct(&items);
         return Ok(self.ast.addList(&items));
     }
 
@@ -472,7 +475,40 @@ struct Parser {
             if (!self.take(Tok.Comma)) { break; }
         }
         self.closeAngle()?;
+        self.distinct(&items);
         return Ok(self.ast.addList(&items));
+    }
+
+    // Report declarations with the same name in one list.
+    private function distinct(self: &mut Parser, items: []u32): void {
+        for (const i of 1..items.length) {
+            const node = self.ast.get(items[i]);
+            if (node.a == UNDERSCORE) { continue; }
+            const same = items[..i].iterate().some((other) => self.ast.get(*other).a == node.a);
+            if (!same) { continue; }
+            const name = self.symbols.text(node.a);
+            self.sources.error(node.start, node.end, `'${name}' is declared more than once`);
+        }
+    }
+
+    // The names that a binding introduces.
+    private function names(self: &Parser, pattern: u32, out: &mut Vector<u32>): void {
+        const node = self.ast.get(pattern);
+        const parts: u32 = match (node.kind) {
+            BindPattern => {
+                out.push(pattern);
+                0
+            },
+            TuplePattern => node.a,
+            _ => 0,
+        };
+        for (const i of 0..self.ast.count(parts)) { self.names(self.ast.item(parts, i), out); }
+    }
+
+    private function distinctNames(self: &mut Parser, pattern: u32): void {
+        let names = Vector<u32>.new();
+        self.names(pattern, &mut names);
+        self.distinct(&names);
     }
 
     // Parameters up to the closing parenthesis. Only closures infer types.
@@ -494,6 +530,7 @@ struct Parser {
             if (!self.take(Tok.Comma)) { break; }
         }
         self.expect(Tok.RightParen)?;
+        self.distinct(&items);
         return Ok(self.ast.addList(&items));
     }
 
@@ -777,6 +814,7 @@ struct Parser {
         const token = self.bump();
         const mutable: u32 = token.kind == Tok.Let ? 1 : 0;
         const pattern = self.bindingPattern()?;
+        self.distinctNames(pattern);
         const ty = self.take(Tok.Colon) ? self.type()? : 0;
         // `let x: T;` gets its value later.
         if (mutable == 1 && ty != 0 && self.kind() == Tok.Semicolon && self.ast.get(pattern).kind == Kind.BindPattern) {
@@ -832,6 +870,7 @@ struct Parser {
                 const items = self.expression()?;
                 self.expect(Tok.RightParen)?;
                 const body = self.block()?;
+                self.distinctNames(pattern);
                 return Ok(self.add(Kind.ForOf, start, pattern, items, body, 0));
             }
             self.at = save;

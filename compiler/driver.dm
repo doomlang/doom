@@ -286,9 +286,32 @@ extend Compiler {
     }
 
     // Find every error and return the main function.
+    // Two cases of an enum need different numbers.
+    private function checkDiscriminants(self: &mut Compiler): void {
+        for (const module of 0..self.modules.length) {
+            for (const i of 0..self.modules[module].items.length) {
+                const item = self.modules[module].items[i];
+                const node = self.ast.get(item);
+                if (node.kind != Kind.Enum) { continue; }
+                const count = self.ast.count(node.c);
+                const isExplicit = (0..count).some((v) => self.ast.get(self.ast.item(node.c, v)).c != 0);
+                if (!isExplicit) { continue; }
+                let known = Map<i64, u32>.new();
+                for (const v of 0..count) {
+                    const variant = self.ast.item(node.c, v);
+                    const other = known.set(self.discriminant(item, v), variant);
+                    if (other == null) { continue; }
+                    const name = self.text(self.ast.get(other!).a).toString();
+                    self.errorAt(variant, `this case has the same number as '${name}'`);
+                }
+            }
+        }
+    }
+
     function analyze(self: &mut Compiler, entry: Entry): u32 | null {
         self.checkMethods();
         self.checkInterfaces();
+        self.checkDiscriminants();
         const main = self.lowerProgram(entry);
         if (self.sources.errors == 0) { checkOwnership(self); }
         self.evaluateConstants();

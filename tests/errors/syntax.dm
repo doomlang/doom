@@ -13,3 +13,17 @@ function untyped(i32) {} //! parameter 'i32' needs a type
 enum Untyped {
     Case(value), //! parameter 'value' needs a type
 }
+struct Twice {
+    x: i32;
+    x: i32; //! 'x' is declared more than once
+}
+enum Cases {
+    A,
+    A, //! 'A' is declared more than once
+}
+function parameters(a: i32, a: i32): void {} //! 'a' is declared more than once
+function types<T, T>(value: T): void {} //! 'T' is declared more than once
+function names(): void {
+    const (left, left) = (1, 2); //! 'left' is declared more than once
+    const _add = (n: i32, n: i32): i32 => n; //! 'n' is declared more than once
+}
