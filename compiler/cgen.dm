@@ -1015,6 +1015,7 @@ struct Emitter {
             "wrappingAdd" => `(${target})((${bits})${args[0]} + (${bits})${args[1]})`,
             "wrappingSub" => `(${target})((${bits})${args[0]} - (${bits})${args[1]})`,
             "wrappingMul" => `(${target})((${bits})${args[0]} * (${bits})${args[1]})`,
+            "multiplyHigh" => `(uint64_t)(((unsigned __int128)${args[0]} * ${args[1]}) >> 64)`,
             "addOverflow" => `__builtin_add_overflow(${args[0]}, ${args[1]}, ${args[2]})`,
             "subOverflow" => `__builtin_sub_overflow(${args[0]}, ${args[1]}, ${args[2]})`,
             "mulOverflow" => `${inner == I128 ? "doom_rt_mul_i128" : "__builtin_mul_overflow"}(${args[0]}, ${args[1]}, ${args[2]})`,
@@ -1535,7 +1536,8 @@ struct Emitter {
             },
             None => {},
         }
-        if (instance.kind == InstanceKind.Global) { order.push(id); }
+        // Variables of C have no initializer here.
+        if (instance.kind == InstanceKind.Global && instance.body != null) { order.push(id); }
     }
 }
 

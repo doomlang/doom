@@ -36,6 +36,8 @@ export extern "intrinsic" {
     function wrappingAdd<T>(left: T, right: T): T;
     function wrappingSub<T>(left: T, right: T): T;
     function wrappingMul<T>(left: T, right: T): T;
+    // The upper 64 bits of a product of 128 bits.
+    function multiplyHigh(left: u64, right: u64): u64;
     function addOverflow<T>(left: T, right: T, out: *mut T): bool;
     function subOverflow<T>(left: T, right: T, out: *mut T): bool;
     function mulOverflow<T>(left: T, right: T, out: *mut T): bool;
