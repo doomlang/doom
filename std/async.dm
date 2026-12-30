@@ -368,9 +368,24 @@ export struct AsyncStream {
         }
     }
 
+    // The socket, for libraries that use it themselves.
+    function handle(self: &AsyncStream): i64 {
+        return self.inner.handle;
+    }
+
+    // Wait until the socket has something to read, or room for writing.
+    function ready(self: &AsyncStream, write: bool): Future<void> {
+        return ready(self.inner.handle, write);
+    }
+
     // Append what has already arrived, or fail with `WouldBlock`.
     function tryRead(self: &mut AsyncStream, limit: usize, out: &mut Vector<u8>): Result<usize, IoError> {
         return self.inner.read(limit, out);
+    }
+
+    // Write what fits, or fail with `WouldBlock`.
+    function tryWrite(self: &mut AsyncStream, bytes: []u8): Result<usize, IoError> {
+        return self.inner.writeSome(bytes);
     }
 
     // Write every byte.

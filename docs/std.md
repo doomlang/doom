@@ -141,8 +141,14 @@ A connection whose reads and writes let other tasks run.
   Resolving the name and connecting blocks the thread.
 - `async function read(self: &mut AsyncStream, limit: usize, out: &mut Vector<u8>): Result<usize, IoError>`  
   Append up to `limit` bytes. Zero means that the peer finished sending.
+- `function handle(self: &AsyncStream): i64`  
+  The socket, for libraries that use it themselves.
+- `function ready(self: &AsyncStream, write: bool): Future<void>`  
+  Wait until the socket has something to read, or room for writing.
 - `function tryRead(self: &mut AsyncStream, limit: usize, out: &mut Vector<u8>): Result<usize, IoError>`  
   Append what has already arrived, or fail with `WouldBlock`.
+- `function tryWrite(self: &mut AsyncStream, bytes: []u8): Result<usize, IoError>`  
+  Write what fits, or fail with `WouldBlock`.
 - `async function write(self: &mut AsyncStream, bytes: []u8): Result<void, IoError>`  
   Write every byte.
 - `function finish(self: &mut AsyncStream): Result<void, IoError>`  
@@ -2145,10 +2151,8 @@ Returns null for an odd length or a character that is not a digit.
 
 ## std/http
 
-HTTP/1.1 messages, a client, and a server.
-
-The client also speaks HTTPS, see std/tls for the systems that support it.
-The server does not, so put a proxy in front of it.
+Messages, a client, and a server for HTTP/1.1 and HTTP/2, with encryption
+on the systems that `std/tls` supports.
 
 ```doom
 export const BODY_LIMIT: usize = 67108864
@@ -2170,6 +2174,8 @@ export struct Headers implements Clone {}
 - `function remove(self: &mut Headers, name: str): void`
 - `function iterate(self: &Headers): HeaderIterator`  
   Iterate over names and values.
+- `function isValid(self: &Headers): bool`  
+  Whether names and values have no characters that could forge others.
 
 ### HeaderIterator
 
@@ -2235,6 +2241,8 @@ export struct Client {
     redirects: u32;
     bodyLimit: usize;
     headers: Headers;
+    http2: bool;
+    certificate: Vector<u8> | null;
 }
 ```
 
@@ -2268,6 +2276,7 @@ export struct ServerOptions implements Clone {
     bodyLimit: usize;
     timeout: Duration;
     stopsOnInterrupt: bool;
+    tls: TlsServer | null;
 }
 ```
 
@@ -2287,6 +2296,65 @@ export function serveAsync(listener: AsyncListener, options: ServerOptions, hand
 Like `serve`, for functions that wait for something. Other requests are
 answered in the meantime. Several threads can serve one address, each with
 its own executor and a `share` of the listener.
+
+## std/http2
+
+The frames and headers of HTTP/2, from RFC 9113 and RFC 7541.
+
+This module only turns bytes into messages and messages into bytes. The
+client and the server in `std/http` move the bytes, and speak both versions.
+
+```doom
+export const PREFACE = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+```
+
+### Http2Event
+
+```doom
+export enum Http2Event {
+    Message(stream: u32, headers: Headers, body: Vector<u8>),
+    TooLarge(stream: u32),
+    Reset(stream: u32, code: u32),
+}
+```
+
+What a connection received.
+
+### Http2
+
+```doom
+export struct Http2 {
+    input: Vector<u8>;
+    output: Vector<u8>;
+    readonly isOver: bool;
+    readonly isLeaving: bool;
+}
+```
+
+One connection. Put received bytes into `input`, call `next` until it
+returns null, and send what `fill` puts into `output`.
+
+- `function server(bodyLimit: usize): Http2`
+- `function client(bodyLimit: usize): Http2`
+- `function leave(self: &mut Http2): void`  
+  Tell the other side to use another connection for new requests.
+- `function isBusy(self: &Http2): bool`  
+  Whether messages are on their way in either direction.
+- `function hasRoom(self: &Http2): bool`  
+  Whether a request can start now.
+- `function cancel(self: &mut Http2, stream: u32): void`  
+  Give up on a stream.
+- `function next(self: &mut Http2): Http2Event | null`  
+  The next complete message, or null when more bytes are needed.
+- `function request(self: &mut Http2, method: str, scheme: str, authority: str, target: str, headers: &Headers, body: Vector<u8>): u32 | null`  
+  Send a request and return its stream. Needs `hasRoom`. Returns null for
+  headers that cannot be sent.
+- `function respond(self: &mut Http2, stream: u32, status: u16, headers: &Headers, body: Vector<u8>): bool`  
+  Answer a request. Returns false for headers that cannot be sent. The
+  stream may be gone already, which is no error.
+- `function fill(self: &mut Http2, limit: usize): void`  
+  Put bodies into `output`, up to about `limit` bytes. The streams take
+  turns, and wait when the other side has no room.
 
 ## std/io
 
@@ -3928,11 +3996,51 @@ A moment, and what clocks somewhere show then.
 
 ## std/tls
 
-Encrypted connections to servers.
+Encrypted connections, for clients and servers.
 
 The library of the system encrypts and checks certificates: Secure
-Transport on macOS and OpenSSL on Linux, which must be installed there.
-Other systems report `Unsupported`.
+Transport on macOS, Schannel on Windows, and OpenSSL on Linux, which must
+be installed there. Other systems report `Unsupported`.
+
+### TlsOptions
+
+```doom
+export struct TlsOptions implements Clone {
+    protocols: Vector<String>;
+    certificate: Vector<u8> | null;
+}
+```
+
+What a client expects from a server.
+
+- `function new(): TlsOptions`
+
+```doom
+export function certificatesFromPem(text: str): Result<Vector<Vector<u8>>, IoError>
+```
+
+The certificates in a PEM file, in DER.
+
+### TlsServer
+
+```doom
+export struct TlsServer implements Clone {}
+```
+
+The certificate and the key of a server.
+
+- `function fromPem(certificates: str, key: str, protocols: []str): Result<TlsServer, IoError>`  
+  Read a chain of certificates, with that of the server first, and its
+  key without a password, both in PEM. `protocols` are those that the
+  server speaks, the best one first.
+  
+  Windows only reads keys that begin with "BEGIN PRIVATE KEY". On macOS,
+  the library never agrees on a protocol for a server.
+- `function fromFiles(certificates: str, key: str, protocols: []str): Result<TlsServer, IoError>`  
+  Read the certificates and the key from files.
+- `function share(self: &TlsServer): TlsServer`  
+  Use the same certificate in another task or thread.
+- `function clone(self: &TlsServer): TlsServer`
 
 ### TlsStream
 
@@ -3947,6 +4055,11 @@ A connection that closes on destruction.
   Encrypt an open connection. The certificate of the server must belong to
   `host` and lead to a root that the system trusts, or the result is
   `Untrusted`. Limits for the time that operations take come from `stream`.
+- `function overWith(stream: TcpStream, host: str, options: &TlsOptions): Result<TlsStream, IoError>`
+- `function accept(stream: TcpStream, server: &TlsServer): Result<TlsStream, IoError>`  
+  The side of the server for a connection that it accepted.
+- `function protocol(self: &TlsStream): String`  
+  The protocol that both sides agreed on, or an empty text.
 - `function read(self: &mut TlsStream, limit: usize, out: &mut Vector<u8>): Result<usize, IoError>`  
   Append up to `limit` bytes. Zero means that the peer finished sending.
   A connection that ends without saying so is an error, because somebody
@@ -3955,7 +4068,32 @@ A connection that closes on destruction.
   Write every byte.
 - `function transport(self: &mut TlsStream): &mut TcpStream`  
   The connection below, to change how long operations wait.
-- `function drop(self: &mut TlsStream): void`
+
+### AsyncTlsStream
+
+```doom
+export struct AsyncTlsStream {}
+```
+
+A connection whose reads and writes let other tasks run.
+
+- `async function over(stream: AsyncStream, host: String, options: TlsOptions): Result<AsyncTlsStream, IoError>`  
+  Encrypt an open connection to a server, like `TlsStream.overWith`.
+- `async function accept(stream: AsyncStream, server: TlsServer): Result<AsyncTlsStream, IoError>`  
+  The side of the server for a connection that it accepted.
+- `function protocol(self: &AsyncTlsStream): String`  
+  The protocol that both sides agreed on, or an empty text.
+- `async function read(self: &mut AsyncTlsStream, limit: usize, out: &mut Vector<u8>): Result<usize, IoError>`  
+  Append up to `limit` bytes. Zero means that the peer finished sending.
+- `function tryRead(self: &mut AsyncTlsStream, limit: usize, out: &mut Vector<u8>): Result<usize, IoError>`  
+  Append what has already arrived, or fail with `WouldBlock`.
+- `function tryWrite(self: &mut AsyncTlsStream, bytes: []u8): Result<usize, IoError>`  
+  Write what fits, or fail with `WouldBlock`. The next call then has to
+  begin with the same bytes.
+- `function ready(self: &AsyncTlsStream): Future<void>`  
+  Wait until the attempt that failed with `WouldBlock` can continue.
+- `async function write(self: &mut AsyncTlsStream, bytes: []u8): Result<void, IoError>`  
+  Write every byte. A write that was canceled ends the connection.
 
 ## std/toml
 

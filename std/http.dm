@@ -1,10 +1,10 @@
-// HTTP/1.1 messages, a client, and a server.
-//
-// The client also speaks HTTPS, see std/tls for the systems that support it.
-// The server does not, so put a proxy in front of it.
+// Messages, a client, and a server for HTTP/1.1 and HTTP/2, with encryption
+// on the systems that `std/tls` supports.
 import { AsyncListener, AsyncStream, sleep, spawn, timeout } from "./async.dm";
 import { Cell, Rc } from "./box.dm";
 import { gunzip } from "./compress.dm";
+import { FutureContext } from "./core/future.dm";
+import { Http2, Http2Event } from "./http2.dm";
 import { FromJson, Json, ToJson } from "./json.dm";
 import { TcpStream } from "./net.dm";
 import { IoError } from "./os.dm";
@@ -12,8 +12,12 @@ import { findBytes } from "./core/text.dm";
 import { drop } from "./memory.dm";
 import { interrupted } from "./process.dm";
 import { DateTime, Duration, unixNanoseconds } from "./time.dm";
-import { TlsStream } from "./tls.dm";
+import { AsyncTlsStream, TlsOptions, TlsServer, TlsStream } from "./tls.dm";
 import { resolveUri, Uri } from "./uri.dm";
+
+extern "C" {
+    function doom_rt_time(monotonic: bool): i64;
+}
 
 // Larger heads are rejected.
 const HEAD_LIMIT: usize = 65536;
@@ -74,6 +78,11 @@ export struct Headers implements Clone {
     // Iterate over names and values.
     function iterate(self: &Headers): HeaderIterator {
         return HeaderIterator { headers: self, at: 0 };
+    }
+
+    // Whether names and values have no characters that could forge others.
+    function isValid(self: &Headers): bool {
+        return self.iterate().every((header) => isName(header.0) && isValue(header.1));
     }
 
     // Append the lines of the headers. Line breaks inside of values could
@@ -481,6 +490,13 @@ enum Connection {
     }
 }
 
+// A connection of a client.
+struct Channel {
+    connection: Connection;
+    // Null for HTTP/1.1.
+    engine: Http2 | null;
+}
+
 // Sends requests and keeps connections open for the next ones.
 export struct Client {
     // How long connecting, and each wait for the server, may take.
@@ -491,15 +507,22 @@ export struct Client {
     bodyLimit: usize;
     // Headers for every request that does not set them.
     headers: Headers;
+    // Use HTTP/2 with servers that offer it for encrypted connections, and
+    // with every server for others. Requests of one client follow each other,
+    // so this is for servers that need it, and not faster.
+    http2: bool;
+    // The only certificate to accept, instead of those that the system trusts.
+    certificate: Vector<u8> | null;
     // Open connections by scheme, host, and port.
-    private idle: Map<String, Connection>;
+    private idle: Map<String, Channel>;
 
     function new(): Client {
         let headers = Headers.new();
         headers.set("User-Agent", "doom");
         headers.set("Accept", "*/*");
         return Client {
-            timeout: Duration.fromSeconds(30), redirects: 10, bodyLimit: BODY_LIMIT, headers: headers, idle: Map.new(),
+            timeout: Duration.fromSeconds(30), redirects: 10, bodyLimit: BODY_LIMIT, headers: headers, http2: false, certificate: null,
+            idle: Map.new(),
         };
     }
 
@@ -551,13 +574,12 @@ export struct Client {
         for (const (name, value) of self.headers.iterate()) { if (own.headers.get(name) == null) { own.headers.add(name, value); } }
         const unpacks = own.headers.get("Accept-Encoding") == null;
         if (unpacks) { own.headers.set("Accept-Encoding", "gzip"); }
-        const bytes = own.encode()?;
         const isHead = own.method == "HEAD";
         const known = self.idle.remove(&place.key);
         if (known != null) {
             let connection = known!;
             let reader = Reader.new(self.bodyLimit);
-            match (self.attempt(&mut connection, &mut reader, &bytes, isHead)) {
+            match (self.attempt(&mut connection, &mut reader, &own, isHead)) {
                 Ok(response) => { return self.finish(&place, connection, &reader, response, unpacks); },
                 // The server may have closed the connection in the meantime. A
                 // request that could change something is not sent twice after
@@ -567,18 +589,31 @@ export struct Client {
         }
         let connection = self.connect(&place)?;
         let reader = Reader.new(self.bodyLimit);
-        const response = self.attempt(&mut connection, &mut reader, &bytes, isHead)?;
+        const response = self.attempt(&mut connection, &mut reader, &own, isHead)?;
         return self.finish(&place, connection, &reader, response, unpacks);
     }
 
-    private function connect(self: &Client, place: &Origin): Result<Connection, IoError> {
+    private function connect(self: &Client, place: &Origin): Result<Channel, IoError> {
         let stream = TcpStream.connectWithin(&place.host, place.port, self.timeout)?;
         stream.setTimeout(self.timeout)?;
-        return Ok(place.isSecure ? Connection.Secure(TlsStream.over(stream, &place.host)?) : Connection.Plain(stream));
+        if (!place.isSecure) {
+            return Ok(Channel { connection: Connection.Plain(stream), engine: self.http2 ? Some(Http2.client(self.bodyLimit)) : null });
+        }
+        let options = TlsOptions.new();
+        options.certificate = self.certificate.clone();
+        if (self.http2) { options.protocols = Vector.from([String.from("h2"), String.from("http/1.1")]); }
+        const secure = TlsStream.overWith(stream, &place.host, &options)?;
+        const isNew = self.http2 && secure.protocol() == "h2";
+        return Ok(Channel { connection: Connection.Secure(secure), engine: isNew ? Some(Http2.client(self.bodyLimit)) : null });
     }
 
-    private function attempt(self: &Client, connection: &mut Connection, reader: &mut Reader, bytes: []u8, isHead: bool): Result<Response, IoError> {
-        connection.write(bytes)?;
+    private function attempt(self: &Client, channel: &mut Channel, reader: &mut Reader, request: &Request, isHead: bool): Result<Response, IoError> {
+        const connection = &mut channel.connection;
+        match (&mut channel.engine) {
+            Some(engine) => { return multiplex(connection, engine, reader, request); },
+            None => {},
+        }
+        connection.write(&request.encode()?)?;
         let closed = false;
         while (true) {
             const message = reader.next(true, isHead, closed)?;
@@ -599,7 +634,7 @@ export struct Client {
     }
 
     private function finish(
-        self: &mut Client, place: &Origin, connection: Connection, reader: &Reader, response: Response, unpacks: bool,
+        self: &mut Client, place: &Origin, connection: Channel, reader: &Reader, response: Response, unpacks: bool,
     ): Result<Response, IoError> {
         // Bytes after the response would be taken for the next one.
         if (reader.reusable && reader.buffer.isEmpty()) { self.idle.set(place.key.clone(), connection); }
@@ -611,6 +646,46 @@ export struct Client {
         }
         return Ok(own);
     }
+}
+
+// Send one request over HTTP/2, and wait for its response.
+function multiplex(connection: &mut Connection, engine: &mut Http2, reader: &mut Reader, request: &Request): Result<Response, IoError> {
+    if (!engine.hasRoom()) { return Err(IoError.ConnectionReset); }
+    const scheme = match (connection) { Plain(_) => "http", Secure(_) => "https" };
+    const host = request.headers.get("Host") ?? "";
+    const isClean = isName(&request.method) && request.target.bytes().every((byte) => *byte > 32 && *byte != 127);
+    const stream = isClean ? engine.request(&request.method, scheme, host, &request.target, &request.headers, request.body.clone()) : null;
+    if (stream == null) { return Err(IoError.InvalidInput); }
+    while (true) {
+        engine.fill(262144);
+        if (!engine.output.isEmpty()) {
+            connection.write(&engine.output)?;
+            engine.output.clear();
+            // There may be room for more.
+            if (engine.isBusy()) { continue; }
+        }
+        const event = engine.next();
+        if (event == null) {
+            // The other side may have made room for the rest of a body.
+            engine.fill(262144);
+            if (!engine.output.isEmpty()) { continue; }
+            if (engine.isOver || connection.read(&mut engine.input)? == 0) { return Err(IoError.ConnectionReset); }
+            continue;
+        }
+        match (event) {
+            Message(_, headers, body) => {
+                let own = headers;
+                const status = (own.get(":status") ?? "").parseU64() ?? 0;
+                own.remove(":status");
+                reader.started = true;
+                reader.reusable = engine.hasRoom() && !engine.isBusy();
+                return Ok(Response { status: status as u16, headers: own, body: body });
+            },
+            TooLarge(_) => { return Err(IoError.InvalidData); },
+            Reset(_, _) => { return Err(IoError.ConnectionReset); },
+        }
+    }
+    return Err(IoError.ConnectionReset);
 }
 
 function isRepeatable(method: str): bool {
@@ -677,9 +752,13 @@ export struct ServerOptions implements Clone {
     // Stop when the process is asked to end, after answering the requests
     // that already arrived. Needs a call of `catchInterrupts`.
     stopsOnInterrupt: bool;
+    // Encrypt connections with this certificate. Clients can choose HTTP/2
+    // when its protocols are "h2" and "http/1.1". Without encryption, the
+    // first bytes of a connection decide.
+    tls: TlsServer | null;
 
     function new(): ServerOptions {
-        return ServerOptions { bodyLimit: BODY_LIMIT, timeout: Duration.fromSeconds(60), stopsOnInterrupt: false };
+        return ServerOptions { bodyLimit: BODY_LIMIT, timeout: Duration.fromSeconds(60), stopsOnInterrupt: false, tls: null };
     }
 }
 
@@ -696,6 +775,8 @@ struct Service {
     busy: Cell<usize>;
     // The current second and its text.
     date: Cell<(i64, String)>;
+    // The server ends, so connections only finish what they started.
+    isLeaving: Cell<bool>;
 
     function writeDate(self: &Service, headers: &mut Headers): void {
         const second = unixNanoseconds() / 1000000000;
@@ -722,7 +803,7 @@ export function serveAsync(
 }
 
 async function accept(listener: AsyncListener, options: ServerOptions, handler: Handler): Result<void, IoError> {
-    const service = Rc.new(Service { handler: handler, options: options, busy: Cell.new(0), date: Cell.new((-1, String.new())) });
+    const service = Rc.new(Service { handler: handler, options: options, busy: Cell.new(0), date: Cell.new((-1, String.new())), isLeaving: Cell.new(false) });
     let failures: u32 = 0;
     while (true) {
         // Another thread can be faster, so also the attempt itself has a limit.
@@ -733,7 +814,7 @@ async function accept(listener: AsyncListener, options: ServerOptions, handler: 
         match (attempt) {
             Ok(stream) => {
                 failures = 0;
-                await spawn(connection(stream, service.share()));
+                await spawn(greet(stream, service.share()));
             },
             // A connection that broke at once, or too many open ones, is no
             // reason to stop.
@@ -745,6 +826,7 @@ async function accept(listener: AsyncListener, options: ServerOptions, handler: 
         }
     }
     drop(listener);
+    service.get().isLeaving.replace(true);
     for (const _ of 0..1000) {
         if (service.get().busy.get() == 0) { break; }
         await sleep(Duration.fromMilliseconds(10));
@@ -752,14 +834,237 @@ async function accept(listener: AsyncListener, options: ServerOptions, handler: 
     return Ok();
 }
 
-async function connection(stream: AsyncStream, service: Rc<Service>): void {
-    let own = stream;
+// The two kinds of connections that a server accepts.
+enum Link {
+    Plain(stream: AsyncStream),
+    Secure(stream: AsyncTlsStream),
+
+    async function read(self: &mut Link, limit: usize, out: &mut Vector<u8>): Result<usize, IoError> {
+        return match (self) { Plain(stream) => await stream.read(limit, out), Secure(stream) => await stream.read(limit, out) };
+    }
+
+    async function write(self: &mut Link, bytes: []u8): Result<void, IoError> {
+        return match (self) { Plain(stream) => await stream.write(bytes), Secure(stream) => await stream.write(bytes) };
+    }
+
+    // These two return null when they have to wait, and then the context
+    // knows for what.
+    function tryRead(self: &mut Link, limit: usize, out: &mut Vector<u8>, context: &mut FutureContext): Result<usize, IoError> | null {
+        const result = match (self) { Plain(stream) => stream.tryRead(limit, out), Secure(stream) => stream.tryRead(limit, out) };
+        return self.settle(result, false, context);
+    }
+
+    function tryWrite(self: &mut Link, bytes: []u8, context: &mut FutureContext): Result<usize, IoError> | null {
+        const result = match (self) { Plain(stream) => stream.tryWrite(bytes), Secure(stream) => stream.tryWrite(bytes) };
+        return self.settle(result, true, context);
+    }
+
+    private function settle(self: &Link, result: Result<usize, IoError>, write: bool, context: &mut FutureContext): Result<usize, IoError> | null {
+        match (&result) {
+            Err(error) => { if (*error != IoError.WouldBlock) { return Some(result); } },
+            Ok(_) => { return Some(result); },
+        }
+        match (self) {
+            Plain(stream) => { const _ = stream.ready(write).poll(context); },
+            Secure(stream) => { const _ = stream.ready().poll(context); },
+        }
+        return null;
+    }
+}
+
+// Encrypt a connection when that is wanted, and find out which version it
+// speaks.
+async function greet(stream: AsyncStream, service: Rc<Service>): void {
+    const options = &service.get().options;
+    if (options.tls == null) { return await connection(Link.Plain(stream), service); }
+    const attempt = await timeout(AsyncTlsStream.accept(stream, options.tls!.share()), options.timeout);
+    if (attempt == null) { return; }
+    match (attempt) {
+        Ok(secure) => {
+            const isNew = secure.protocol() == "h2";
+            if (isNew) { await multiplexed(Link.Secure(secure), Vector.new(), service); } else { await connection(Link.Secure(secure), service); }
+        },
+        Err(_) => {},
+    }
+}
+
+// A request that a stream of HTTP/2 waits for.
+struct Running {
+    stream: u32;
+    isHead: bool;
+    response: Future<Response>;
+}
+
+// Serves one connection of HTTP/2. Everything happens in one task: reading,
+// the functions that answer, and writing.
+struct Multiplexer {
+    // The functions can refer to the service, so they are destroyed first.
+    running: Vector<Running>;
+    engine: Http2;
+    link: Link;
+    service: Rc<Service>;
+    // Answers that are not sent yet.
+    unsent: usize;
+    deadline: i64;
+
+    // Do what is possible, and return whether the connection is over.
+    function step(self: &mut Multiplexer, context: &mut FutureContext): bool {
+        while (true) {
+            const wrote = self.write(context);
+            if (wrote == null || self.engine.isOver && self.engine.output.isEmpty()) { return true; }
+            let progress = wrote!;
+            // Whoever does not take answers gets no new ones.
+            if (!self.engine.isOver && self.engine.output.length < 1048576 && self.running.length < 200) {
+                const count = self.link.tryRead(65536, &mut self.engine.input, context);
+                if (count != null) {
+                    if ((count.ok() ?? 0) == 0) { return true; }
+                    progress = true;
+                    self.receive();
+                }
+            }
+            if (self.poll(context)) { progress = true; }
+            if (progress) {
+                self.deadline = -1;
+                continue;
+            }
+            return self.isIdle(context);
+        }
+        return true;
+    }
+
+    // Whether nothing happened for too long.
+    private function isIdle(self: &mut Multiplexer, context: &mut FutureContext): bool {
+        const now = unsafe { doom_rt_time(true) };
+        if (self.deadline < 0) { self.deadline = now + self.service.get().options.timeout.nanoseconds; }
+        if (self.running.isEmpty() && now >= self.deadline) { return true; }
+        // The end of the server is no event, so look for it now and then.
+        const stops = self.service.get().options.stopsOnInterrupt;
+        if (stops && self.service.get().isLeaving.get()) { self.engine.leave(); }
+        if (self.running.isEmpty()) { context.wakeAt(self.deadline); }
+        if (stops) { context.wakeAt(now + 200000000); }
+        return !self.engine.output.isEmpty() && self.write(context) == null;
+    }
+
+    // Returns whether something was sent, and null when the connection broke.
+    private function write(self: &mut Multiplexer, context: &mut FutureContext): bool | null {
+        let progress = false;
+        while (true) {
+            self.engine.fill(262144);
+            if (self.engine.output.isEmpty()) { break; }
+            let done: usize = 0;
+            while (done < self.engine.output.length) {
+                const count = self.link.tryWrite(self.engine.output[done..], context);
+                if (count == null) {
+                    self.engine.output.removeRange(0, done);
+                    return Some(progress);
+                }
+                match (count) { Ok(size) => { done += size; }, Err(_) => { return null; } }
+                progress = true;
+            }
+            self.engine.output.clear();
+        }
+        // Everything is on its way, so a server that ends need not wait.
+        if (self.unsent > 0 && !self.engine.isBusy()) { self.settle(self.unsent); }
+        return Some(progress);
+    }
+
+    private function settle(self: &mut Multiplexer, count: usize): void {
+        self.service.get().busy.update((busy) => { *busy -= count; });
+        self.unsent -= count;
+    }
+
+    private function receive(self: &mut Multiplexer): void {
+        while (true) {
+            const event = self.engine.next();
+            if (event == null) { return; }
+            match (event!) {
+                Message(stream, headers, body) => { self.start(stream, headers, body); },
+                TooLarge(stream) => { const _ = self.engine.respond(stream, 413, &Headers.new(), Vector.from(reason(413).bytes())); },
+                // Nobody waits for the answer any more.
+                Reset(stream, _) => {
+                    for (const i of 0..self.running.length) {
+                        if (self.running[i].stream != stream) { continue; }
+                        self.running.removeAt(i);
+                        self.service.get().busy.update((busy) => { *busy -= 1; });
+                        break;
+                    }
+                },
+            }
+        }
+    }
+
+    private function start(self: &mut Multiplexer, stream: u32, headers: Headers, body: Vector<u8>): void {
+        let own = headers;
+        const method = String.from(own.get(":method") ?? "");
+        const target = String.from(own.get(":path") ?? "");
+        for (const name of [":method", ":path", ":scheme"]) { own.remove(*name); }
+        const isHead = method == "HEAD";
+        const request = Request { method: method, target: target, headers: own, body: body };
+        // The futures can refer to the service, which this connection owns
+        // until after they are destroyed.
+        const shared = unsafe { &*(self.service.get() as *const Service) };
+        shared.busy.update((busy) => { *busy += 1; });
+        match (&shared.handler) {
+            Plain(run) => { self.answer(stream, isHead, run(request)); },
+            Waiting(run) => { self.running.push(Running { stream: stream, isHead: isHead, response: run(request) }); },
+        }
+    }
+
+    // Continue the functions that wait, and send the answers of the others.
+    private function poll(self: &mut Multiplexer, context: &mut FutureContext): bool {
+        let progress = false;
+        let at: usize = 0;
+        while (at < self.running.length) {
+            const response = self.running[at].response.poll(context);
+            if (response == null) {
+                at += 1;
+                continue;
+            }
+            const done = self.running.removeAt(at);
+            self.answer(done.stream, done.isHead, response!);
+            progress = true;
+        }
+        return progress;
+    }
+
+    private function answer(self: &mut Multiplexer, stream: u32, isHead: bool, response: Response): void {
+        let own = response;
+        self.unsent += 1;
+        if (own.headers.get("Date") == null) { self.service.get().writeDate(&mut own.headers); }
+        const hasBody = own.status >= 200 && own.status != 204 && own.status != 304;
+        if (hasBody && own.headers.get("Content-Length") == null) { own.headers.add("Content-Length", `${own.body.length}`); }
+        if (isHead || !hasBody) { own.body.clear(); }
+        if (!self.engine.respond(stream, own.status, &own.headers, own.body)) {
+            const _ = self.engine.respond(stream, 500, &Headers.new(), Vector.new());
+        }
+    }
+
+    function drop(self: &mut Multiplexer): void {
+        const count = self.running.length + self.unsent;
+        self.service.get().busy.update((busy) => { *busy -= count; });
+    }
+}
+
+function multiplexed(link: Link, received: Vector<u8>, service: Rc<Service>): Future<void> {
+    let engine = Http2.server(service.get().options.bodyLimit);
+    engine.input = received;
+    let connection = Multiplexer { running: Vector.new(), engine: engine, link: link, service: service, unsent: 0, deadline: -1 };
+    connection.receive();
+    return unsafe { Future.fromStep(move (context) => connection.step(context) ? Some() : null) };
+}
+
+async function connection(link: Link, service: Rc<Service>): void {
+    let own = link;
     const shared = service.get();
     let reader = Reader.new(shared.options.bodyLimit);
     // Answers to requests that arrived together leave together.
     let out = Vector<u8>.new();
     let closed = false;
+    let isFirst = true;
     while (true) {
+        if (isFirst && reader.buffer.asSlice().startsWith("PRI * HTTP/2.0\r\n\r\n".bytes())) {
+            return await multiplexed(own, reader.buffer, service);
+        }
         const next = reader.next(false, false, closed);
         const failed = next.isErr();
         const message = next.ok() ?? null;
@@ -782,6 +1087,7 @@ async function connection(stream: AsyncStream, service: Rc<Service>): void {
             closed = (count.ok() ?? 0) == 0;
             continue;
         }
+        isFirst = false;
         const isOld = message.start().endsWith("HTTP/1.0");
         const request = parseRequest(message!);
         let keep = request != null && !isOld;
