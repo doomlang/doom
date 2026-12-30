@@ -85,7 +85,7 @@ test "git dependencies" {
     assert(space.run("tool", "git", ["tag", "v1"]) != null, "tag");
     const url = `file://${space.root}/tool`;
     assert(space.doom("app", ["add", "tool", "--git", &url, "--tag", "v1"]) != null, "add");
-    space.write("app/src/main.dm", "import { add } from \"pkg/tool\";\nfunction main(): void { assert(add(1, 2) == 3); }\n");
+    space.write("app/src/main.dm", "import { add } from \"pkg/tool\";\nfunction main(): void { println(add(1, 2)); }\n");
     assert(space.doom("app", ["run", "--locked"]) == Some(String.from("3\n")), "run");
     assert(space.read("app/doom.lock").contains("?v1#"), "lock file");
     assert(space.doom("app", ["add", "tool", "--git", &url, "--tag", "v2"]) == null, "missing tag");
