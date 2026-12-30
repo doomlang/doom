@@ -149,6 +149,8 @@ async function calculate(): i32 {
             return i * i;
         }));
     }
+    const text = await workers.run(() => String.from("owned"));
+    assert(text == "owned");
     let sum: i32 = 0;
     for (const value of await all(results)) { sum += value; }
     return sum;

@@ -3,7 +3,7 @@
 import { Task, Waker } from "./core/future.dm";
 import { Cell, Rc, Weak } from "./box.dm";
 import { Heap } from "./heap.dm";
-import { replace } from "./memory.dm";
+import { drop, replace } from "./memory.dm";
 import { TcpListener, TcpStream } from "./net.dm";
 import { IoError } from "./os.dm";
 import { Arc, channel, Mutex, Sender } from "./sync.dm";
@@ -492,10 +492,10 @@ export struct Workers {
         const place = outcome.share();
         const _ = self.jobs.send(move () => {
             const result = work();
-            const waker = place.get().with((state) => {
-                state.result = result;
-                return state.waker.take();
-            });
+            let state = place.get().lock();
+            state.getMut().result = result;
+            const waker = state.getMut().waker.take();
+            drop(state);
             if (waker != null) { waker!.wake(); }
         });
         return unsafe {
