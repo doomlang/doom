@@ -125,7 +125,9 @@ test "comparing optional values" {
     const (a, b): (i32 | null, i32 | null) = (null, 2);
     assert(a != b && b == 2 && a == null, "numbers");
     const name: String | null = String.from("x");
-    assert(name == Some(String.from("x")), "strings");
+    assert(name == Some(String.from("x")) && name == "x" && name != "y", "strings");
+    const two = 2;
+    assert(b == two && two == b && a != two, "plain values");
 }
 
 test "iterating over collections" {

@@ -115,6 +115,16 @@ export struct Vector<T> {
         }
     }
 
+    // Remove the elements from `start` up to but not including `end`.
+    function removeRange(self: &mut Vector<T>, start: usize, end: usize): void {
+        if (start > end || end > self.length) { panic("vector range out of bounds"); }
+        unsafe {
+            for (const i of start..end) { dropInPlace(pointerAdd(self.data, i)); }
+            moveElements(pointerAdd(self.data, start), pointerAdd(self.data, end), self.length - end);
+        }
+        self.length -= end - start;
+    }
+
     // Remove an element by moving the last one into its place.
     function swapRemove(self: &mut Vector<T>, index: usize): T {
         if (index >= self.length) { panic("vector remove out of bounds"); }

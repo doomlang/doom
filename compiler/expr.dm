@@ -30,6 +30,12 @@ extend Compiler {
     // Lower an expression without converting its result. The wanted type
     // only guides inference.
     function raw(self: &mut Compiler, node: u32, want: u32): Value {
+        const value = self.lowerRaw(node, want);
+        self.observe(node, 0, value.type, 0);
+        return value;
+    }
+
+    private function lowerRaw(self: &mut Compiler, node: u32, want: u32): Value {
         const n = self.ast.get(node);
         match (n.kind) {
             Int => { return self.integerLiteral(node, n.a as u64 | (n.b as u64 << 32), false, want); },
@@ -192,7 +198,14 @@ extend Compiler {
 
     private function name(self: &mut Compiler, node: u32, n: Node, want: u32): Value {
         const bound = self.findBinding(n.a);
-        if (bound != null) { return bound! == 0 ? nothing(VOID) : self.placeValue(bound!); }
+        if (bound != null) {
+            if (bound! == 0) { return nothing(VOID); }
+            const place = self.frame.body.place(bound!);
+            const declared = place.isGlobal || self.frame.captures.length > 0 && place.local == 0
+                ? 0 : self.frame.body.locals[place.local].node;
+            self.observe(node, 0, place.type, declared);
+            return self.placeValue(bound!);
+        }
         const entity = self.lookup(n.a);
         if (entity == null) {
             const variant = self.bareVariant(node, n.a, 0, want);
@@ -200,6 +213,7 @@ extend Compiler {
             self.unknownName(node, n.a);
             return nothing(ERROR);
         }
+        if (entity!.kind != EntityKind.Module) { self.observe(node, 0, 0, entity!.id); }
         match (entity!.kind) {
             Global => { return self.global(entity!.id, node); },
             Function => { return self.functionValue(node, entity!.id, want); },
@@ -426,7 +440,8 @@ extend Compiler {
         let first = self.follow(raw, left);
         first = self.stabilize(first, right, left);
         // Text compares as `str`, so an owned string sets no expectation.
-        const open = first.type == NULL || first.type == NEVER || self.types.kind(first.type) == TypeKind.Struct;
+        const inner = self.hint(first.type);
+        const open = first.type == NULL || first.type == NEVER || self.types.kind(inner) == TypeKind.Struct;
         const guide = open ? ANY : first.type;
         if (self.isLiteral(right)) {
             const second = self.expr(right, guide);
@@ -608,6 +623,8 @@ extend Compiler {
         if (left.type == ERROR || right.type == ERROR) { return nothing(ERROR); }
         if (left.type == NEVER || right.type == NEVER) { return nothing(NEVER); }
         if (left.type != right.type) {
+            if (self.isOption(left.type) && !self.isOption(right.type)) { return self.equalPayload(node, left, right); }
+            if (self.isOption(right.type) && !self.isOption(left.type)) { return self.equalPayload(node, right, left); }
             self.errorAt(node, `cannot compare ${self.describe(left.type)} with ${self.describe(right.type)}`);
             return nothing(ERROR);
         }
@@ -647,6 +664,23 @@ extend Compiler {
         const a = self.use(left, node);
         const b = self.use(right, node);
         return self.compute(Op.Binary, Tok.EqualEqual as u32, BOOL, a, b, 0, node);
+    }
+
+    // Compare an optional value with a plain one. Null equals no plain value.
+    private function equalPayload(self: &mut Compiler, node: u32, optional: Value, other: Value): Value {
+        const holder = self.materialize(optional, node);
+        const plain = self.placeValue(self.materialize(other, node));
+        const dest = self.local(EMPTY, BOOL, true, node);
+        self.emit(Op.Assign, 0, dest, self.integer(BOOL, 0).operand, 0, 0, node);
+        const end = self.label();
+        self.branch(self.isPresent(holder, node), end, node);
+        const inner = self.types.argument(optional.type, 0);
+        const payload = self.placeValue(self.project(holder, Projection.Payload, 0, 1, inner));
+        const same = self.equal(node, self.follow(payload, node), plain);
+        if (same.type == ERROR) { return same; }
+        self.emit(Op.Assign, 0, dest, self.use(same, node), 0, 0, node);
+        self.place(end, node);
+        return self.placeValue(dest);
     }
 
     private function tags(self: &mut Compiler, node: u32, left: Value, right: Value): (u32, u32) {
@@ -879,6 +913,7 @@ extend Compiler {
         if (ty.kind == TypeKind.Struct) {
             const info = self.findField(value.type, name);
             if (info != null) {
+                self.observe(node, name, info!.type, self.ast.item(self.ast.get(ty.data).c, info!.index));
                 if ((info!.flags & PRIVATE) != 0 && self.owner(ty.data) != self.frame.module) {
                     self.errorAt(node, `field '${self.text(name)}' is private`);
                 }
