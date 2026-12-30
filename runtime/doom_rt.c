@@ -2266,12 +2266,12 @@ int64_t doom_rt_events_wait(void *events, uint64_t *tokens, uintptr_t limit, int
         done++;
     }
     own->ready.count -= done;
-    memmove(own->ready.tokens, own->ready.tokens + done, own->ready.count * sizeof *tokens);
+    if (own->ready.count) memmove(own->ready.tokens, own->ready.tokens + done, own->ready.count * sizeof *tokens);
     events_lock(own);
     uintptr_t taken = 0;
     while (done < limit && taken < own->woken.count) tokens[done++] = own->woken.tokens[taken++];
     own->woken.count -= taken;
-    memmove(own->woken.tokens, own->woken.tokens + taken, own->woken.count * sizeof *tokens);
+    if (own->woken.count) memmove(own->woken.tokens, own->woken.tokens + taken, own->woken.count * sizeof *tokens);
     events_unlock(own);
     return (int64_t)done;
 }
