@@ -1,13 +1,13 @@
 // Lowering of calls, closures, and dynamic dispatch.
 import { ASYNC, EXTERN_C, INTRINSIC, KERNEL, Kind, Node, PRIVATE, UNSAFE, VARIADIC } from "./ast.dm";
 import {
-    Binding, Compiler, EntityKind, Env, Frame, Instance, InstanceKind, Method, MethodTable, NO_METHOD, plural,
+    Binding, Compiler, Entity, EntityKind, Env, Frame, Instance, InstanceKind, Method, MethodTable, NO_METHOD, plural,
 } from "./compiler.dm";
 import { Value, nothing } from "./lower.dm";
 import { Tok } from "./lexer.dm";
 import { Op, OperandKind, Projection } from "./mir.dm";
 import { AS_SLICE, CLONE, DISPLAY, EMPTY, FIELD, FORMAT, SELF_TYPE } from "./symbols.dm";
-import { ANY, BOOL, ERROR, I64, NEVER, OWNED, SHAREABLE, STR, TypeKind, VOID } from "./types.dm";
+import { ANY, BOOL, ERROR, I64, NEVER, OWNED, SHAREABLE, STR, TypeKind, USIZE, VOID } from "./types.dm";
 import { bitCast } from "std/core/intrinsics";
 import { replace } from "std/memory";
 
@@ -34,6 +34,8 @@ extend Compiler {
                     return self.invoke(node, self.freeFunction(entity!.id), null, &items, &types, want);
                 }
             } else {
+                const started = self.dispatch(node, callee, &items, &types);
+                if (started != null) { return started!; }
                 const owner = self.staticType(callee.a, types.length > 0 ? ANY : want);
                 if (owner != null) { return self.staticCall(node, n, callee, owner!, &items, &types, want); }
                 return self.memberCall(node, callee, &items, &types, want);
@@ -693,7 +695,7 @@ extend Compiler {
         }
         const info = self.ast.functionInfo(n);
         const result = self.instances[index as usize].result;
-        if ((info.flags & KERNEL) != 0) { self.errorAt(node, "'kernel' functions are not supported yet"); }
+        if ((info.flags & KERNEL) != 0 && !self.checkKernel(index)) { return; }
         if (info.body == 0) {
             self.errorAt(node, `'${self.text(n.a)}' has no body`);
             return;
@@ -708,6 +710,82 @@ extend Compiler {
         if ((info.flags & ASYNC) != 0) { self.asyncBody(info.body, node); } else { self.functionBody(info.body, node); }
         const frame = self.finish();
         self.instances[index as usize].body = frame.body;
+    }
+
+    // Kernels take the index of a call, numbers, and slices.
+    private function checkKernel(self: &mut Compiler, index: u32): bool {
+        const node = self.instances[index].node;
+        const list = self.ast.get(node).c;
+        const isAsync = (self.ast.functionInfo(self.ast.get(node)).flags & ASYNC) != 0;
+        const params = self.instances[index].parameters.clone();
+        if (isAsync || self.instances[index].result != VOID) {
+            self.errorAt(node, "a kernel cannot return anything");
+            return false;
+        }
+        if (params.length == 0 || params[0] != USIZE) {
+            self.errorAt(params.length == 0 ? node : self.ast.item(list, 0), "the first parameter of a kernel is its index, a 'usize'");
+            return false;
+        }
+        for (const i of 1..params.length) {
+            const isSlice = self.types.kind(params[i]) == TypeKind.Slice;
+            const inner = isSlice ? self.types.argument(params[i], 0) : params[i];
+            if (inner == ERROR) { return false; }
+            if (self.isPlain(inner)) { continue; }
+            self.errorAt(self.ast.item(list, i as u32), `kernels take numbers, structs of numbers, and slices of them, not ${self.describe(params[i])}`);
+            return false;
+        }
+        return true;
+    }
+
+    // Whether every pattern of bytes that threads could mix is harmless.
+    function isPlain(self: &mut Compiler, type: u32): bool {
+        match (self.types.kind(type)) {
+            Bool | I8 | I16 | I32 | I64 | Isize | U8 | U16 | U32 | U64 | Usize | F32 | F64 => { return true; },
+            Array => { return self.isPlain(self.types.argument(type, 0)); },
+            Tuple | Struct => {},
+            _ => { return false; },
+        }
+        if (self.isAtomic(type)) { return true; }
+        if (self.needsDrop(type) || self.types.kind(type) == TypeKind.Struct && self.isUnion(type)) { return false; }
+        if (self.types.kind(type) == TypeKind.Tuple) {
+            for (const i of 0..self.types.get(type).count) { if (!self.isPlain(self.types.argument(type, i))) { return false; } }
+            return true;
+        }
+        for (const i of 0..self.fieldCount(type)) {
+            const inner = self.fieldType(type, i);
+            if (!self.isPlain(inner)) { return false; }
+        }
+        return true;
+    }
+
+    // Whether a type is `Atomic` of the standard library. Dropping it does nothing.
+    function isAtomic(self: &Compiler, type: u32): bool {
+        const ty = self.types.get(type);
+        if (ty.kind != TypeKind.Struct || self.text(self.ast.get(ty.data).a) != "Atomic") { return false; }
+        return self.modules[self.owner(ty.data)].path.startsWith(self.standard.asStr());
+    }
+
+    // `kernel.dispatch(count, ...)` calls a kernel for every index below the count.
+    private function dispatch(self: &mut Compiler, node: u32, callee: Node, items: []u32, types: []u32): Value | null {
+        const name = self.ast.get(callee.a);
+        if (self.text(callee.b) != "dispatch") { return null; }
+        let entity: Entity | null = null;
+        if (name.kind == Kind.Name && self.findBinding(name.a) == null) {
+            entity = self.lookup(name.a);
+        } else if (name.kind == Kind.Member) {
+            const space = self.moduleNamed(name.a);
+            if (space != null) { entity = self.exported(space!, name.b); }
+        }
+        if (entity == null || entity!.kind != EntityKind.Function) { return null; }
+        const target = entity!.id;
+        if ((self.ast.functionInfo(self.ast.get(target)).flags & KERNEL) == 0) { return null; }
+        const errors = self.sources.errors;
+        const value = self.invoke(node, self.freeFunction(target), null, items, types, ANY);
+        if (self.sources.errors != errors || value.type != VOID) { return value; }
+        let at = self.frame.body.code.length - 1;
+        while (self.frame.body.code[at].op != Op.Call) { at -= 1; }
+        self.frame.body.code[at].kind = 1;
+        return value;
     }
 
     function parameter(self: &mut Compiler, node: u32, type: u32): void {

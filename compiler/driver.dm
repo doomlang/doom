@@ -1,6 +1,7 @@
 // Compile a program from its root file to C.
 import { EXTERN_C, INTRINSIC, Kind, Node, UNION } from "./ast.dm";
 import { emitC } from "./cgen.dm";
+import { requestConstants, writeKernels } from "./kernel.dm";
 import { Compiler, Env, Frame, Instance, InstanceKind } from "./compiler.dm";
 import * as interpreter from "./comptime.dm";
 import * as async_ from "./async.dm";
@@ -318,8 +319,10 @@ extend Compiler {
         self.timings.mark("check types");
         if (self.sources.errors == 0) { checkOwnership(self); }
         self.timings.mark("check borrows");
+        if (self.sources.errors == 0) { requestConstants(self); }
         self.evaluateConstants();
         self.timings.mark("evaluate constants");
+        if (self.sources.errors == 0) { writeKernels(self); }
         return main;
     }
 

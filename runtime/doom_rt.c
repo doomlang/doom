@@ -3375,3 +3375,368 @@ void doom_rt_tls_close(void *connection) {
 }
 #endif
 #endif
+
+// Kernels
+//
+// Threads start with the work, and OpenCL does the rest on a graphics card
+// if that is faster. Programs also work without OpenCL.
+// `DOOM_GPU` changes the choice: `off` only uses threads, `require` only uses
+// a graphics card and stops the program if it cannot do the work, and `any` also accepts
+// other devices of OpenCL.
+
+typedef struct {
+    doom_kernel_range range;
+    void *env;
+    uintptr_t next;
+    uintptr_t count;
+    uintptr_t step;
+    int64_t end;
+} kernel_work;
+
+static void kernel_steps(void *state) {
+    kernel_work *work = state;
+    while (work->end == 0 || doom_rt_time(true) < work->end) {
+        uintptr_t from = __atomic_fetch_add(&work->next, work->step, __ATOMIC_RELAXED);
+        if (from >= work->count) return;
+        uintptr_t left = work->count - from;
+        work->range(work->env, from, from + (left < work->step ? left : work->step));
+    }
+}
+
+// Do the first part of the work alone. Short work finishes before threads
+// would start. Returns how much is done and sets the size of steps.
+static uintptr_t kernel_alone(uintptr_t count, doom_kernel_range range, void *env, uintptr_t *step) {
+    int64_t start = doom_rt_time(true), time = 0;
+    uintptr_t done = 0;
+    for (uintptr_t part = 1; done < count && time < 50000; part *= 2) {
+        uintptr_t left = count - done;
+        uintptr_t end = done + (left < part ? left : part);
+        range(env, done, end);
+        done = end;
+        time = doom_rt_time(true) - start;
+    }
+    *step = time > 0 ? (uintptr_t)((double)done / (double)time * 50000) : done;
+    return done;
+}
+
+// Continue with threads until the work is done or the time is over, unless
+// that is zero. Returns how much is done.
+static uintptr_t kernel_threads(uintptr_t done, uintptr_t count, uintptr_t step, int64_t end, doom_kernel_range range, void *env) {
+    enum { MOST = 256 };
+    void *threads[MOST];
+    int64_t wanted = doom_rt_cpu_count() - 1;
+    if (wanted > MOST) wanted = MOST;
+    if ((uintptr_t)wanted > count - done) wanted = (int64_t)(count - done);
+    uintptr_t most = (count - done) / ((uintptr_t)(wanted + 1) * 8);
+    if (step > most) step = most;
+    kernel_work work = {range, env, done, count, step ? step : 1, end};
+    int64_t started = 0;
+    while (started < wanted && doom_rt_thread_start(kernel_steps, &work, &threads[started]) == 0) started++;
+    kernel_steps(&work);
+    while (started > 0) doom_rt_thread_join(threads[--started]);
+    return work.next < count ? work.next : count;
+}
+
+#if defined(__wasi__)
+void doom_rt_dispatch(doom_kernel *kernel, uintptr_t count, const doom_kernel_argument *arguments, uint32_t length,
+                      doom_kernel_range range, void *env, const char *place) {
+    (void)kernel, (void)arguments, (void)length, (void)place;
+    range(env, 0, count);
+}
+int64_t doom_rt_graphics_card(uint8_t *out, uintptr_t size) {
+    (void)out, (void)size;
+    return 0;
+}
+#else
+#if defined(_WIN32)
+#define CL_CALL __stdcall
+#else
+#define CL_CALL
+#endif
+
+#define CL_FUNCTIONS(X) \
+    X(int32_t, clGetPlatformIDs, (uint32_t, void **, uint32_t *)) \
+    X(int32_t, clGetDeviceIDs, (void *, uint64_t, uint32_t, void **, uint32_t *)) \
+    X(int32_t, clGetDeviceInfo, (void *, uint32_t, size_t, void *, size_t *)) \
+    X(void *, clCreateContext, (const intptr_t *, uint32_t, void *const *, void *, void *, int32_t *)) \
+    X(void *, clCreateCommandQueue, (void *, void *, uint64_t, int32_t *)) \
+    X(void *, clCreateProgramWithSource, (void *, uint32_t, const char **, const size_t *, int32_t *)) \
+    X(int32_t, clBuildProgram, (void *, uint32_t, void *const *, const char *, void *, void *)) \
+    X(int32_t, clGetProgramBuildInfo, (void *, void *, uint32_t, size_t, void *, size_t *)) \
+    X(void *, clCreateKernel, (void *, const char *, int32_t *)) \
+    X(int32_t, clSetKernelArg, (void *, uint32_t, size_t, const void *)) \
+    X(void *, clCreateBuffer, (void *, uint64_t, size_t, void *, int32_t *)) \
+    X(int32_t, clEnqueueNDRangeKernel, \
+      (void *, void *, uint32_t, const size_t *, const size_t *, const size_t *, uint32_t, const void *, void **)) \
+    X(void *, clEnqueueMapBuffer, \
+      (void *, void *, uint32_t, uint64_t, size_t, size_t, uint32_t, const void *, void **, int32_t *)) \
+    X(int32_t, clEnqueueUnmapMemObject, (void *, void *, void *, uint32_t, const void *, void **)) \
+    X(int32_t, clFinish, (void *)) \
+    X(int32_t, clReleaseMemObject, (void *)) \
+    X(int32_t, clReleaseKernel, (void *)) \
+    X(int32_t, clReleaseProgram, (void *))
+#define CL_POINTER(result, name, parameters) result(CL_CALL *name) parameters;
+#define CL_NAME(result, name, parameters) #name,
+
+static struct { CL_FUNCTIONS(CL_POINTER) } cl;
+static const char *const cl_names[] = {CL_FUNCTIONS(CL_NAME)};
+
+typedef enum { CL_USUAL, CL_OFF, CL_REQUIRE, CL_ANY } cl_choice;
+
+static struct {
+    cl_choice choice;
+    void *context;
+    void *device;
+    void *queue;
+    bool has_double;
+    bool rounds;
+    char name[256];
+    char problem[2048];
+} cl_state;
+
+static bool cl_functions(void) {
+    void **functions = (void **)(void *)&cl;
+    size_t count = sizeof cl_names / sizeof *cl_names, found = 0;
+#if defined(_WIN32)
+    HMODULE library = LoadLibraryExA("OpenCL.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!library) return false;
+    while (found < count && (functions[found] = (void *)GetProcAddress(library, cl_names[found]))) found++;
+    return found == count;
+#else
+#if defined(__APPLE__)
+    const char *const paths[] = {"/System/Library/Frameworks/OpenCL.framework/OpenCL", NULL};
+#else
+    const char *const paths[] = {"libOpenCL.so.1", "libOpenCL.so", NULL};
+#endif
+    (void)found;
+    return tls_load(paths, cl_names, functions, count);
+#endif
+}
+
+// Find the first device that fits.
+static bool cl_find(void) {
+    void *platforms[16];
+    uint32_t count = 0;
+    if (cl.clGetPlatformIDs(16, platforms, &count) != 0) return false;
+    uint64_t wanted = cl_state.choice == CL_ANY ? 0xFFFFFFFF : 1 << 2;
+    for (uint32_t i = 0; i < count && i < 16; i++) {
+        void *devices[16];
+        uint32_t found = 0;
+        if (cl.clGetDeviceIDs(platforms[i], wanted, 16, devices, &found) != 0) continue;
+        for (uint32_t n = 0; n < found && n < 16; n++) {
+            uint32_t available = 0, little = 0;
+            uint64_t doubles = 0, singles = 0;
+            cl.clGetDeviceInfo(devices[n], 0x1027, sizeof available, &available, NULL);
+            cl.clGetDeviceInfo(devices[n], 0x1026, sizeof little, &little, NULL);
+            if (!available || !little) continue;
+            int32_t status = 0;
+            void *context = cl.clCreateContext(NULL, 1, &devices[n], NULL, NULL, &status);
+            if (!context) continue;
+            void *queue = cl.clCreateCommandQueue(context, devices[n], 0, &status);
+            if (!queue) continue;
+            if (cl.clGetDeviceInfo(devices[n], 0x1032, sizeof doubles, &doubles, NULL) != 0) doubles = 0;
+            if (cl.clGetDeviceInfo(devices[n], 0x101B, sizeof singles, &singles, NULL) != 0) singles = 0;
+            cl.clGetDeviceInfo(devices[n], 0x102B, sizeof cl_state.name - 1, cl_state.name, NULL);
+            cl_state.has_double = doubles != 0;
+            cl_state.rounds = (singles & 1 << 7) != 0;
+            cl_state.device = devices[n];
+            cl_state.context = context;
+            cl_state.queue = queue;
+            return true;
+        }
+    }
+    return false;
+}
+
+static void cl_choose(void) {
+    const char *choice = getenv("DOOM_GPU");
+    if (choice && !strcmp(choice, "off")) cl_state.choice = CL_OFF;
+    if (choice && !strcmp(choice, "require")) cl_state.choice = CL_REQUIRE;
+    if (choice && !strcmp(choice, "any")) cl_state.choice = CL_ANY;
+}
+
+static void cl_start(void) {
+    if (!cl_functions()) {
+        snprintf(cl_state.problem, sizeof cl_state.problem, "OpenCL is not installed");
+    } else if (!cl_find()) {
+        snprintf(cl_state.problem, sizeof cl_state.problem, "OpenCL has no graphics card");
+    }
+}
+
+#if defined(_WIN32)
+static INIT_ONCE cl_once = INIT_ONCE_STATIC_INIT, cl_chosen = INIT_ONCE_STATIC_INIT;
+static SRWLOCK cl_lock = SRWLOCK_INIT;
+static BOOL CALLBACK cl_start_once(INIT_ONCE *once, void *parameter, void **context) {
+    (void)once, (void)context;
+    if (parameter) cl_start(); else cl_choose();
+    return TRUE;
+}
+static cl_choice cl_chosen_device(void) {
+    InitOnceExecuteOnce(&cl_chosen, cl_start_once, NULL, NULL);
+    return cl_state.choice;
+}
+static void cl_ready(void) {
+    if (cl_chosen_device() != CL_OFF) InitOnceExecuteOnce(&cl_once, cl_start_once, &cl_state, NULL);
+}
+static void cl_acquire(void) { AcquireSRWLockExclusive(&cl_lock); }
+static void cl_release(void) { ReleaseSRWLockExclusive(&cl_lock); }
+#else
+static pthread_once_t cl_once = PTHREAD_ONCE_INIT, cl_chosen = PTHREAD_ONCE_INIT;
+static pthread_mutex_t cl_lock = PTHREAD_MUTEX_INITIALIZER;
+static cl_choice cl_chosen_device(void) {
+    pthread_once(&cl_chosen, cl_choose);
+    return cl_state.choice;
+}
+static void cl_ready(void) {
+    if (cl_chosen_device() != CL_OFF) pthread_once(&cl_once, cl_start);
+}
+static void cl_acquire(void) { pthread_mutex_lock(&cl_lock); }
+static void cl_release(void) { pthread_mutex_unlock(&cl_lock); }
+#endif
+
+// The name of the graphics card that runs kernels, or nothing.
+int64_t doom_rt_graphics_card(uint8_t *out, uintptr_t size) {
+    cl_ready();
+    size_t length = cl_state.queue ? strlen(cl_state.name) : 0;
+    if (length > size) length = size;
+    memcpy(out, cl_state.name, length);
+    return (int64_t)length;
+}
+
+static bool cl_problem(const char *what, int32_t status) {
+    cl_acquire();
+    snprintf(cl_state.problem, sizeof cl_state.problem, "%s failed with status %d", what, (int)status);
+    cl_release();
+    return false;
+}
+
+// Build the program of a kernel once. Returns nothing when that fails.
+static void *cl_program(doom_kernel *kernel) {
+    cl_acquire();
+    if (!kernel->built) {
+        int32_t status = 0;
+        void *program = cl.clCreateProgramWithSource(cl_state.context, 1, &kernel->source, NULL, &status);
+        const char *options = cl_state.rounds ? "-cl-std=CL1.2 -w -cl-fp32-correctly-rounded-divide-sqrt" : "-cl-std=CL1.2 -w";
+        if (program) status = cl.clBuildProgram(program, 1, &cl_state.device, options, NULL, NULL);
+        if (program && status != 0) {
+            size_t length = 0;
+            cl.clGetProgramBuildInfo(program, cl_state.device, 0x1183, 0, NULL, &length);
+            char *log = calloc(1, length + 1);
+            if (log) cl.clGetProgramBuildInfo(program, cl_state.device, 0x1183, length, log, NULL);
+            snprintf(cl_state.problem, sizeof cl_state.problem, "the kernel does not build (%d): %s", (int)status, log ? log : "");
+            free(log);
+            cl.clReleaseProgram(program);
+            program = NULL;
+        }
+        __atomic_store_n(&kernel->program, program, __ATOMIC_RELAXED);
+        __atomic_store_n(&kernel->built, true, __ATOMIC_RELEASE);
+    }
+    void *program = kernel->program;
+    cl_release();
+    return program;
+}
+
+// Returns false when nothing was started.
+static bool cl_run(doom_kernel *kernel, uintptr_t from, uintptr_t count, const doom_kernel_argument *arguments, uint32_t length, const char *place) {
+    if (!cl_state.queue) return false;
+    if (kernel->uses_double && !cl_state.has_double) {
+        cl_acquire();
+        snprintf(cl_state.problem, sizeof cl_state.problem, "%s cannot compute with 'f64'", cl_state.name);
+        cl_release();
+        return false;
+    }
+    for (uint32_t i = 0; i < length; i++) {
+        if (arguments[i].count > UINT32_MAX) return cl_problem("passing more than 2^32 elements", 0);
+    }
+    void *program = cl_program(kernel);
+    if (!program) return false;
+    int32_t status = 0, failure = 0;
+    void *run = cl.clCreateKernel(program, "doom_kernel", &status);
+    if (!run) return cl_problem("clCreateKernel", status);
+    void **buffers = calloc(length + 1, sizeof *buffers);
+    uint32_t at = 0;
+    if (!buffers) status = -6;
+    for (uint32_t i = 0; i < length && status == 0; i++) {
+        const doom_kernel_argument *own = &arguments[i];
+        if (own->kind == 0) {
+            status = cl.clSetKernelArg(run, at++, own->bytes, own->pointer);
+            continue;
+        }
+        // The card works in the memory of the program if it can.
+        if (own->bytes > 0) {
+            buffers[i] = cl.clCreateBuffer(cl_state.context, (own->kind == 1 ? 1 << 2 : 1 << 0) | 1 << 3, own->bytes, own->pointer, &status);
+        }
+        uint64_t size = own->count;
+        if (status == 0) status = cl.clSetKernelArg(run, at++, sizeof(void *), &buffers[i]);
+        if (status == 0) status = cl.clSetKernelArg(run, at++, sizeof size, &size);
+    }
+    if (status == 0) buffers[length] = cl.clCreateBuffer(cl_state.context, 1 << 0 | 1 << 5, sizeof failure, &failure, &status);
+    if (status == 0) status = cl.clSetKernelArg(run, at, sizeof(void *), &buffers[length]);
+    size_t first = from, total = count - from;
+    int64_t start = doom_rt_time(true);
+    if (status == 0) status = cl.clEnqueueNDRangeKernel(cl_state.queue, run, 1, &first, &total, NULL, 0, NULL, NULL);
+    bool started = buffers && status == 0;
+    if (started) {
+        status = cl.clFinish(cl_state.queue);
+        // Mapping a buffer brings its content back.
+        for (uint32_t i = 0; i <= length && status == 0; i++) {
+            if (!buffers[i] || (i < length && arguments[i].kind != 2)) continue;
+            size_t bytes = i < length ? arguments[i].bytes : sizeof failure;
+            void *view = cl.clEnqueueMapBuffer(cl_state.queue, buffers[i], 1, 1, 0, bytes, 0, NULL, NULL, &status);
+            if (status != 0) break;
+            if (i == length) memcpy(&failure, view, sizeof failure);
+            status = cl.clEnqueueUnmapMemObject(cl_state.queue, buffers[i], view, 0, NULL, NULL);
+        }
+        int32_t last = cl.clFinish(cl_state.queue);
+        if (status == 0) status = last;
+    }
+    uint64_t time = (uint64_t)(doom_rt_time(true) - start);
+    __atomic_store_n(&kernel->rate, (uint64_t)((double)time * 1000 / (double)total) + 1, __ATOMIC_RELAXED);
+    for (uint32_t i = 0; buffers && i <= length; i++) if (buffers[i]) cl.clReleaseMemObject(buffers[i]);
+    free(buffers);
+    cl.clReleaseKernel(run);
+    if (!started) return cl_problem("starting the kernel", status);
+    if (status != 0) doom_rt_trap("the graphics card stopped before the kernel finished", place);
+    if (failure != 0) doom_rt_trap(kernel->failures[failure].message, kernel->failures[failure].place);
+    return true;
+}
+
+void doom_rt_dispatch(doom_kernel *kernel, uintptr_t count, const doom_kernel_argument *arguments, uint32_t length,
+                      doom_kernel_range range, void *env, const char *place) {
+    if (count == 0) return;
+    cl_choice choice = cl_chosen_device();
+    if (choice == CL_REQUIRE || choice == CL_ANY) {
+        cl_ready();
+        if (cl_run(kernel, 0, count, arguments, length, place)) return;
+        char message[sizeof cl_state.problem + 32];
+        snprintf(message, sizeof message, "no graphics card: %s", cl_state.problem);
+        doom_rt_trap(message, place);
+    }
+    uintptr_t step = 1;
+    int64_t start = doom_rt_time(true);
+    uintptr_t done = kernel_alone(count, range, env, &step);
+    bool built = __atomic_load_n(&kernel->built, __ATOMIC_ACQUIRE);
+    bool usable = choice != CL_OFF && (!built || __atomic_load_n(&kernel->program, __ATOMIC_RELAXED));
+    // Building a program for the card takes about this long. It happens once
+    // threads have spent as much time on the kernel.
+    const int64_t building = 80000000, starting = 300000;
+    int64_t spent = (int64_t)__atomic_load_n(&kernel->spent, __ATOMIC_RELAXED);
+    int64_t limit = built || spent >= building - starting ? starting : building - spent;
+    while (done < count) {
+        done = kernel_threads(done, count, step, usable ? start + limit : 0, range, env);
+        if (done == count) break;
+        // Compare the time that the rest would take on both sides.
+        double left = (double)(count - done);
+        double here = (double)(doom_rt_time(true) - start) / (double)done * left;
+        double there = (double)starting + (double)__atomic_load_n(&kernel->rate, __ATOMIC_RELAXED) / 1000 * left;
+        if (here > there) {
+            // Loading OpenCL takes a while too.
+            cl_ready();
+            if (cl_run(kernel, done, count, arguments, length, place)) return;
+            usable = false;
+        }
+        limit *= 4;
+    }
+    __atomic_fetch_add(&kernel->spent, (uint64_t)(doom_rt_time(true) - start), __ATOMIC_RELAXED);
+}
+#endif

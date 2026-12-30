@@ -2,6 +2,7 @@
 import { ASYNC, Ast, CALLER, EXPORTED, Kind } from "./ast.dm";
 import { HeaderReader } from "./cimport.dm";
 import { Machine } from "./comptime.dm";
+import { KernelText } from "./kernel.dm";
 import { Graph } from "./package.dm";
 import { derive, importJson } from "./derive.dm";
 import { parse, parseTokens } from "./parser.dm";
@@ -178,6 +179,8 @@ export struct Compiler {
     // Modules of the standard library by the names that they export.
     exported: Map<String, String>;
     facts: Vector<Fact>;
+    // Text for graphics cards by instance.
+    kernels: Map<u32, KernelText>;
 
     function new(standard: String): Compiler {
         return Compiler {
@@ -224,6 +227,7 @@ export struct Compiler {
             period: 0,
             exported: Map.new(),
             facts: Vector.new(),
+            kernels: Map.new(),
         };
     }
 

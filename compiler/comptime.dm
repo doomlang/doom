@@ -864,6 +864,7 @@ extend Compiler {
                 self.machine.write(dest, size, unsigned(tag))?;
             },
             Call => {
+                if (i.kind == 1) { return Err(self.machine.fail("compile-time code cannot use graphics cards")); }
                 self.invokeCode(i.a, 0, null, call, i.b, dest)?;
                 self.releasedList(call, i.b);
             },

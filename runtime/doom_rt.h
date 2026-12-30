@@ -200,6 +200,41 @@ static inline void doom_rt_destroy_closure(doom_closure closure) {
     block->destroy(block);
 }
 
+// Kernels, functions that run on graphics cards.
+
+typedef struct {
+    const char *message;
+    const char *place;
+} doom_kernel_failure;
+
+typedef struct {
+    // A program in OpenCL C.
+    const char *source;
+    // The number that a kernel leaves behind is an index of these.
+    const doom_kernel_failure *failures;
+    bool uses_double;
+    // Changed by the runtime: whether it was built, the result, the time that
+    // threads spent, and the picoseconds that one call took on a card.
+    bool built;
+    void *program;
+    uint64_t spent;
+    uint64_t rate;
+} doom_kernel;
+
+typedef struct {
+    void *pointer;
+    uintptr_t count;
+    uintptr_t bytes;
+    // 0 for a value, 1 for a shared slice, and 2 for one that changes.
+    int kind;
+} doom_kernel_argument;
+
+typedef void (*doom_kernel_range)(void *env, uintptr_t from, uintptr_t to);
+
+// Call a kernel for every index below `count`.
+void doom_rt_dispatch(doom_kernel *kernel, uintptr_t count, const doom_kernel_argument *arguments, uint32_t length,
+                      doom_kernel_range range, void *env, const char *place);
+
 // Hosted support.
 
 typedef struct {

@@ -45,3 +45,9 @@ uintptr_t doom_rt_find(const uint8_t *text, uintptr_t length, const uint8_t *wan
 // Key for the hashes of maps, which a program can fill with a random number
 // before it creates the first one.
 __attribute__((weak)) uint64_t doom_rt_secret = 0x243F6A8885A308D3;
+
+void doom_rt_dispatch(doom_kernel *kernel, uintptr_t count, const doom_kernel_argument *arguments, uint32_t length,
+                      doom_kernel_range range, void *env, const char *place) {
+    (void)kernel, (void)arguments, (void)length, (void)place;
+    range(env, 0, count);
+}

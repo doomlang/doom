@@ -3,6 +3,7 @@
 import { EXTERN_C, Kind, UNION, VARIADIC } from "./ast.dm";
 import { Compiler, InstanceKind, NO_METHOD } from "./compiler.dm";
 import { floatOf } from "./comptime.dm";
+import { KernelText } from "./kernel.dm";
 import { Lent } from "./share.dm";
 import { Tok } from "./lexer.dm";
 import { Body, Instruction, Op, OperandKind, Place, Projection } from "./mir.dm";
@@ -510,6 +511,48 @@ struct Emitter {
             self.instruction(body, *instruction);
         }
         self.out.push("}\n");
+        const kernel = self.compiler.kernels.get(&id);
+        if (kernel != null) { self.dispatcher(id, kernel!); }
+    }
+
+    // A function that calls a kernel for a range of indices. The runtime gets
+    // the text for graphics cards and a function that does the same here.
+    private function dispatcher(self: &mut Emitter, id: u32, kernel: &KernelText): void {
+        const parameters = &self.compiler.instances[id].parameters;
+        const (name, place) = (self.functionName(id), self.written(self.compiler.instances[id].node));
+        let (head, fields, names, passed, items) = (String.new(), String.new(), String.new(), String.new(), String.new());
+        for (const i of 1..parameters.length) {
+            const type = parameters[i];
+            const isSlice = self.compiler.types.kind(type) == TypeKind.Slice;
+            head.push(`, ${self.typeName(type)} a${i}`);
+            fields.push(`${self.typeName(type)} a${i}; `);
+            names.push(`a${i}, `);
+            passed.push(`, p->a${i}`);
+            if (isSlice) {
+                const inner = self.compiler.types.argument(type, 0);
+                // Atomic numbers change through shared slices too.
+                const isShared = !self.compiler.types.isMutable(type) && !self.compiler.isAtomic(inner);
+                items.push(`{a${i}.ptr, a${i}.len, a${i}.len * sizeof(${self.typeName(inner)}), ${isShared ? 1 : 2}}, `);
+            } else {
+                items.push(`{&a${i}, 0, sizeof a${i}, 0}, `);
+            }
+        }
+        const isTracked = self.compiler.isTracked(id);
+        self.declare(Symbol.Block, id, `${self.scope}void x${id}(uintptr_t count${head}, const char *place);\n`);
+        self.line(`typedef struct { ${fields}char end; } B${id};`);
+        self.line(`static void b${id}(void *env, uintptr_t from, uintptr_t to) {`);
+        self.line(`B${id} *p = env; (void)p;`);
+        self.line(`for (uintptr_t i = from; i < to; i++) ${name}(i${passed}${isTracked ? `, ${place}` : String.new()});`);
+        self.line("}");
+        self.line(`${self.scope}void x${id}(uintptr_t count${head}, const char *place) {`);
+        let failures = String.new();
+        for (const failure of &kernel.failures) { failures.push(`{${quoted(&failure.0)}, ${quoted(&failure.1)}}, `); }
+        self.line(`static const doom_kernel_failure failures[] = {{0, 0}, ${failures}};`);
+        self.line(`static doom_kernel kernel = {${quoted(&kernel.source)}, failures, ${kernel.usesDouble}, 0, 0, 0, 0};`);
+        self.line(`doom_kernel_argument arguments[] = {${items}{0, 0, 0, 0}};`);
+        self.line(`B${id} own = {${names}0};`);
+        self.line(`doom_rt_dispatch(&kernel, count, arguments, ${parameters.length - 1}, b${id}, &own, place);`);
+        self.out.push("}\n");
     }
 
     // The locals of an async function live in the heap block of its closure.
@@ -659,6 +702,10 @@ struct Emitter {
             Tag => { self.line(`${store}${self.place(body, i.a)}.tag;`); },
             Call => {
                 const arguments = self.list(body, i.b, "");
+                if (i.kind == 1) {
+                    self.line(`x${i.a}(${arguments}, ${self.location(i.node)});`);
+                    return;
+                }
                 self.line(`${store}${self.call(i.a, &arguments, &self.location(i.node))};`);
                 self.releasedList(body, i.b);
             },
@@ -1196,6 +1243,15 @@ struct Emitter {
                 out.push(step.type);
             }
         }
+        // Kernels measure the elements of their slices.
+        for (const local of &body.locals) {
+            if (self.compiler.types.kind(local.type) != TypeKind.Slice) { continue; }
+            const inner = self.compiler.types.argument(local.type, 0);
+            if (!seen[inner]) {
+                seen[inner] = true;
+                out.push(inner);
+            }
+        }
         for (const operand of &body.operands) {
             // Pointer arithmetic depends on the size of the elements.
             if (self.compiler.types.kind(operand.type) != TypeKind.Pointer) { continue; }
@@ -1619,4 +1675,13 @@ export function emitC(compiler: &mut Compiler, main: u32 | null, tests: bool, de
     const files = emitter.program(main, tests);
     for (const (node, message) of emitter.problems.intoIterator()) { compiler.errorAt(node, &message); }
     return files;
+}
+
+// A value from compile time as an initializer for kernels.
+export function constantInitializer(compiler: &Compiler, id: u32, type: u32): String | null {
+    let emitter = Emitter.new(compiler, false, false);
+    if (!emitter.isComputed(id)) { return null; }
+    const address = *compiler.machine.computed.get(&id)!;
+    const text = emitter.constantText(id, type, address);
+    return emitter.problems.length > 0 || emitter.constants.length > 0 ? null : Some(text.replace("ull", "ul"));
 }
