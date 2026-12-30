@@ -925,6 +925,36 @@ int64_t doom_rt_socket_timeout(int64_t socket_id, int64_t milliseconds) {
     (void)milliseconds;
     return -RT_UNSUPPORTED;
 }
+int64_t doom_rt_socket_blocking(int64_t socket_id, bool blocking) {
+    (void)socket_id;
+    (void)blocking;
+    return -RT_UNSUPPORTED;
+}
+int64_t doom_rt_socket_send_to(int64_t socket_id, const uint8_t *from, uintptr_t count, const uint8_t *address, uintptr_t size) {
+    (void)socket_id;
+    (void)from;
+    (void)count;
+    (void)address;
+    (void)size;
+    return -RT_UNSUPPORTED;
+}
+int64_t doom_rt_socket_receive_from(int64_t socket_id, uint8_t *to, uintptr_t count, uint8_t *address, uintptr_t *size) {
+    (void)socket_id;
+    (void)to;
+    (void)count;
+    (void)address;
+    (void)size;
+    return -RT_UNSUPPORTED;
+}
+int64_t doom_rt_socket_address(const uint8_t *path, uintptr_t length, uint16_t port, int64_t socket_id, uint8_t *address, uintptr_t *size) {
+    (void)path;
+    (void)length;
+    (void)port;
+    (void)socket_id;
+    (void)address;
+    (void)size;
+    return -RT_UNSUPPORTED;
+}
 int64_t doom_rt_socket_close(int64_t socket_id) { return doom_rt_close(socket_id); }
 int64_t doom_rt_poll(int64_t *items, uintptr_t count, int64_t milliseconds) {
     (void)items;
@@ -1059,6 +1089,60 @@ int64_t doom_rt_socket_timeout(int64_t socket_id, int64_t milliseconds) {
     if (setsockopt((socket_type)socket_id, SOL_SOCKET, SO_RCVTIMEO, (const char *)&wait, sizeof wait) < 0
         || setsockopt((socket_type)socket_id, SOL_SOCKET, SO_SNDTIMEO, (const char *)&wait, sizeof wait) < 0)
         return socket_status();
+    return 0;
+}
+int64_t doom_rt_socket_blocking(int64_t socket_id, bool blocking) {
+#if defined(_WIN32)
+    u_long mode = !blocking;
+    return ioctlsocket((socket_type)socket_id, FIONBIO, &mode) ? socket_status() : 0;
+#else
+    int flags = fcntl((int)socket_id, F_GETFL);
+    if (flags < 0) return socket_status();
+    flags = blocking ? flags & ~O_NONBLOCK : flags | O_NONBLOCK;
+    return fcntl((int)socket_id, F_SETFL, flags) < 0 ? socket_status() : 0;
+#endif
+}
+
+// Datagrams. Addresses are opaque bytes of at most 128 bytes.
+int64_t doom_rt_socket_send_to(int64_t socket_id, const uint8_t *from, uintptr_t count, const uint8_t *address, uintptr_t size) {
+    struct sockaddr_storage to;
+    if (count > 0xFFFF || size > sizeof to) return -RT_INVALID;
+    memcpy(&to, address, size);
+    int64_t done = sendto((socket_type)socket_id, (const void *)from, count, 0, (struct sockaddr *)&to, (socklen_t)size);
+    return done < 0 ? socket_status() : done;
+}
+int64_t doom_rt_socket_receive_from(int64_t socket_id, uint8_t *to, uintptr_t count, uint8_t *address, uintptr_t *size) {
+    struct sockaddr_storage from;
+    if (count > 0xFFFF) count = 0xFFFF;
+    for (;;) {
+        socklen_t length = sizeof from;
+        int64_t done = recvfrom((socket_type)socket_id, (void *)to, count, 0, (struct sockaddr *)&from, &length);
+        if (done >= 0) {
+            memcpy(address, &from, length);
+            *size = length;
+            return done;
+        }
+#if !defined(_WIN32)
+        if (errno == EINTR) continue;
+#endif
+        return socket_status();
+    }
+}
+// Resolve a name to an address that the socket can reach.
+int64_t doom_rt_socket_address(const uint8_t *path, uintptr_t length, uint16_t port, int64_t socket_id, uint8_t *address, uintptr_t *size) {
+    WITH_PATH(name);
+    char service[8];
+    snprintf(service, sizeof service, "%u", port);
+    struct sockaddr_storage own;
+    socklen_t own_size = sizeof own;
+    if (getsockname((socket_type)socket_id, (struct sockaddr *)&own, &own_size) < 0) return socket_status();
+    struct addrinfo hints = {0}, *found = NULL;
+    hints.ai_family = own.ss_family;
+    hints.ai_socktype = SOCK_DGRAM;
+    if (getaddrinfo(name, service, &hints, &found) != 0) return -RT_NOT_FOUND;
+    memcpy(address, found->ai_addr, found->ai_addrlen);
+    *size = found->ai_addrlen;
+    freeaddrinfo(found);
     return 0;
 }
 int64_t doom_rt_socket_close(int64_t socket_id) { return close_socket((socket_type)socket_id) ? socket_status() : 0; }
