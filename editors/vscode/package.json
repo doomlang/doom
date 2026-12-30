@@ -1,0 +1,26 @@
+{
+  "name": "doom-language",
+  "displayName": "DOOM",
+  "description": "Syntax, diagnostics, navigation, completion, and formatting for the DOOM language",
+  "version": "0.3.0",
+  "publisher": "doomlang",
+  "repository": { "type": "git", "url": "https://github.com/doomlang/doom.git" },
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Programming Languages", "Formatters"],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      { "id": "doom", "aliases": ["DOOM"], "extensions": [".dm"], "configuration": "./language-configuration.json" }
+    ],
+    "grammars": [
+      { "language": "doom", "scopeName": "source.doom", "path": "./syntaxes/doom.tmLanguage.json" }
+    ],
+    "configuration": {
+      "title": "DOOM",
+      "properties": {
+        "doom.path": { "type": "string", "default": "doom", "description": "The doom command that serves the editor." }
+      }
+    }
+  },
+  "dependencies": { "vscode-languageclient": "^9.0.1" }
+}

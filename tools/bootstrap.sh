@@ -6,8 +6,12 @@ cd "$(dirname "$0")/.."
 cc=${DOOM_CC:-${CC:-clang}}
 export DOOM_CC="$cc" DOOM_HOME="$PWD"
 mkdir -p build
+libraries="-lm -pthread"
+case $(uname -s) in
+MINGW* | MSYS* | CYGWIN*) libraries="-lws2_32 -lbcrypt -ladvapi32 -Wl,--stack,8388608" ;;
+esac
 $cc -std=gnu11 -O1 -w -fno-strict-aliasing -fwrapv -Ibootstrap \
-    bootstrap/doom.c bootstrap/doom_rt.c -o build/doom-seed -lm -pthread
+    bootstrap/doom.c bootstrap/doom_rt.c -o build/doom-seed $libraries
 build/doom-seed build compiler/main.dm --release -o build/doom
 build/doom build compiler/main.dm --emit c -o build/stage1.c
 build/doom build compiler/main.dm --release -o build/doom-stage2

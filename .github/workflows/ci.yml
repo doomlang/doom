@@ -1,0 +1,84 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bootstrap from the C seed
+        run: sh tools/bootstrap.sh
+      - name: Check formatting
+        run: build/doom fmt --check compiler std examples benchmarks
+      - name: Test
+        run: build/doom test tests
+      - name: Test optimized programs
+        run: build/doom test tests/std tests/language --release
+
+  gcc:
+    runs-on: ubuntu-24.04
+    env:
+      CC: gcc
+      DOOM_CC: gcc
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh tools/bootstrap.sh
+      - run: build/doom test tests/std tests/language
+
+  sanitizers:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh tools/bootstrap.sh
+      - name: Address and undefined behavior
+        run: |
+          ulimit -s 65520 || true
+          build/doom test tests/std tests/language --cflag -fsanitize=address,undefined --cflag -fno-sanitize-recover=undefined
+      - name: Threads
+        run: build/doom test tests/std/threads.dm tests/std/async.dm --cflag -fsanitize=thread
+
+  wasi:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: bytecodealliance/actions/wasmtime/setup@v1
+      - name: Install the WASI SDK
+        run: |
+          curl -sSfL -o sdk.tar.gz https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-24/wasi-sdk-24.0-x86_64-linux.tar.gz
+          mkdir sdk && tar -xzf sdk.tar.gz -C sdk --strip-components=1
+      - run: sh tools/bootstrap.sh
+      - name: Test
+        run: >
+          build/doom test tests/std tests/language --target wasm32-wasip1
+          --cc "$PWD/sdk/bin/clang" --runner "wasmtime run --dir=."
+
+  windows:
+    runs-on: windows-2022
+    # The runtime builds for Windows but has not been tested on it yet.
+    continue-on-error: true
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANG64
+          install: mingw-w64-clang-x86_64-clang git diffutils
+      - run: sh tools/bootstrap.sh
+      - run: build/doom test tests/std tests/language
