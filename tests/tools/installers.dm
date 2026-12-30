@@ -48,6 +48,7 @@ if command -v sha256sum >/dev/null; then sha256sum "$name.tar.gz"; else shasum -
 test "installers" {
     if (!supported() || !exists("/bin/sh")) { return; }
     const space = Workspace.new("installers");
+    if (space.run(".", "/bin/sh", ["-c", "command -v curl || command -v wget"]) == null) { return; }
     const root = canonicalPath(&space.root).expect("root");
     release(&space, "1.0.0", "OLD.md");
     release(&space, "2.0.0", "NEW.md");

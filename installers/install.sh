@@ -109,7 +109,7 @@ fail() {
     exit 1
 }
 
-need() { command -v "$1" >/dev/null 2>&1 || fail "'$1' is missing"; }
+need() { command -v "$1" >/dev/null 2>&1 || fail "${2:-'$1'} is missing"; }
 
 find_system() {
     case $(uname -s) in
@@ -134,7 +134,7 @@ find_version() {
         if command -v curl >/dev/null 2>&1; then
             version=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$downloads/latest") || version=
         else
-            need wget
+            need wget "'curl' or 'wget'"
             version=$(wget -S --spider "$downloads/latest" 2>&1 | sed -n 's/^ *[Ll]ocation: *\([^ ]*\).*/\1/p' | tail -1)
         fi
         case $version in
@@ -152,7 +152,7 @@ download() {
     if command -v curl >/dev/null 2>&1; then
         curl -fsSL -o "$2" "$1"
     else
-        need wget
+        need wget "'curl' or 'wget'"
         wget -q -O "$2" "$1"
     fi
 }
