@@ -2725,7 +2725,8 @@ int64_t doom_rt_tls_read(void *connection, uint8_t *to, uintptr_t count) {
                 uintptr_t rest = 0;
                 for (int i = 0; i < 4; i++) {
                     if (parts[i].BufferType == SECBUFFER_EXTRA) rest = parts[i].cbBuffer;
-                    if (parts[i].BufferType == SECBUFFER_DATA && !tls_append(&own->plain, parts[i].pvBuffer, parts[i].cbBuffer)) return -RT_OTHER;
+                    // Only then it is content. Otherwise the bytes are still encrypted.
+                    if (result == SEC_E_OK && parts[i].BufferType == SECBUFFER_DATA && !tls_append(&own->plain, parts[i].pvBuffer, parts[i].cbBuffer)) return -RT_OTHER;
                 }
                 own->in.start += given - rest;
                 own->in.length = rest;
