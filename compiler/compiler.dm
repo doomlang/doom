@@ -12,9 +12,10 @@ import { SELF_TYPE, Symbols } from "./symbols.dm";
 import { Timings } from "./timings.dm";
 import { ANY, Types } from "./types.dm";
 import { Body, Operand, Projection } from "./mir.dm";
-import { canonicalPath, readDirectory, readText } from "std/fs";
+import { canonicalPath, currentDirectory, readDirectory, readText } from "std/fs";
 import { replace } from "std/memory";
 import { IoError } from "std/os";
+import { isAbsolute, relative } from "std/path";
 
 export enum EntityKind { Function, Type, Global, Module }
 
@@ -378,8 +379,7 @@ export struct Compiler {
             }
             return false;
         }
-        const library = path.stripPrefix(self.standard.asStr());
-        const label = library == null ? path.clone() : `std${library!}`;
+        const label = self.labelOf(&path, package);
         const file = self.sources.files.length as u32;
         const firstNode = self.ast.nodes.length as u32;
         let items = Vector<u32>.new();
@@ -411,6 +411,21 @@ export struct Compiler {
             package: package,
         });
         return true;
+    }
+
+    // How messages name a file. Programs contain these names, so they say
+    // nothing about the directories of whoever builds them.
+    private function labelOf(self: &Compiler, path: str, package: u32): String {
+        const library = path.stripPrefix(self.standard.asStr());
+        if (library != null) { return `std${library!}`; }
+        if (!isAbsolute(path) || package as usize >= self.packages.packages.length) { return path.toString(); }
+        const from = &self.packages.packages[package];
+        const inside = path.stripPrefix(from.root.asStr());
+        if (inside == null) { return path.toString(); }
+        const isDownloaded = match (&from.source) { Local => false, _ => true };
+        if (isDownloaded) { return `pkg/${from.name}${inside!}`; }
+        const here = currentDirectory();
+        return here.isOk() ? relative(&here!, path) : path.toString();
     }
 
     // Read the files that a range of modules imports for the first time.

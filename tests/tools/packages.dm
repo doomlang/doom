@@ -37,6 +37,11 @@ function main(): void { println(add(circle(), args().length as i32)); }
     assert(space.doom("app", ["add", "other", "--path", "../units"]) == null, "wrong name");
     assert(space.doom("app", ["add", "shapes", "--path", "../shapes", "--version", "^2"]) == null, "wrong version");
     assert(space.doom("app", ["run"]) == Some(String.from("20\n")), "failed changes are undone");
+    // Programs do not reveal where they were built.
+    space.write("app/src/main.dm", "import { add } from \"pkg/shapes\";\nfunction main(): void { println(add(1, 2)); }\n");
+    assert(space.doom("app", ["build", "--emit", "c", "-o", "app.c"]) != null, "emit");
+    const code = space.read("app/app.c");
+    assert(code.contains("\"src/main.dm:") && code.contains("\"../shapes/src/lib.dm:") && !code.contains(&`${space.root}/`), "paths");
     // Packages only see their own dependencies.
     space.write("app/src/main.dm", "import { scale } from \"pkg/units\";\nfunction main(): void { println(scale(1)); }\n");
     assert(space.doom("app", ["check"]) == null, "hidden dependency");
