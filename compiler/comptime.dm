@@ -594,10 +594,14 @@ extend Compiler {
         return Ok(at);
     }
 
+    private function refuseWide(self: &mut Compiler, type: u32): Step<void> {
+        return self.types.isInteger(type) && self.types.bits(type) > 64 ? Err(self.machine.wide()) : Ok();
+    }
+
     // Bits of an operand of at most eight bytes.
     private function scalar(self: &mut Compiler, call: &Call, id: u32): Step<u64> {
         const operand = call.code.get().body.operand(id);
-        if (self.types.isInteger(operand.type) && self.types.bits(operand.type) > 64) { return Err(self.machine.wide()); }
+        self.refuseWide(operand.type)?;
         return match (operand.kind) {
             Copy | Move => {
                 const at = self.address(call, operand.value as u32)?;
@@ -1048,6 +1052,7 @@ extend Compiler {
 
     private function castValue(self: &mut Compiler, call: &Call, i: Instruction, to: u32, dest: u64): Step<void> {
         const from = call.code.get().body.operand(i.a).type;
+        self.refuseWide(to)?;
         const size = self.layout(to).size;
         const (fromInteger, toInteger) = (self.types.isInteger(from), self.types.isInteger(to));
         const (fromFloat, toFloat) = (self.types.isFloat(from), self.types.isFloat(to));
@@ -1137,6 +1142,7 @@ extend Compiler {
             self.machine.write(dest, 8, args[0])?;
             return self.machine.write(dest + 8, 8, args[1]);
         }
+        if (i.dest != 0) { self.refuseWide(type)?; }
         const bits = self.types.isInteger(inner) ? self.types.bits(inner) : 64;
         const value: u64 = match (name.asStr()) {
             "sizeOf" => width as u64,
