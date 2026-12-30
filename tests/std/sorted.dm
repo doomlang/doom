@@ -1,0 +1,64 @@
+import { BitSet } from "std/bitset";
+import { Random } from "std/random";
+import { SortedMap } from "std/sortedmap";
+import { Uuid } from "std/uuid";
+
+test "sorted map" {
+    let map = SortedMap<String, i32>.new();
+    assert(map.first() == null && map.popLast() == null);
+    for (const (i, name) of "pear apple plum fig".split(" ").enumerate()) { map.set(name.toString(), i as i32); }
+    assert(map.set(String.from("fig"), 9)! == 3 && map.size() == 4);
+    assert(map.iterate().map((entry) => entry.0.clone()).collect().join(" ") == "apple fig pear plum");
+    assert(*map.get(&String.from("pear"))! == 0 && !map.has(&String.from("kiwi")));
+    assert(map.from(&String.from("g")).map((entry) => entry.0.clone()).collect().join(" ") == "pear plum");
+    assert(map.remove(&String.from("pear"))! == 0 && map.remove(&String.from("pear")) == null);
+    const (name, value) = map.popFirst()!;
+    assert(name == "apple" && value == 1 && *map.last()!.0 == "plum");
+}
+
+test "sorted map like a simple one" {
+    let random = Random.seeded(3);
+    let map = SortedMap<u64, u64>.new();
+    let present = Vector<bool>.new();
+    present.resize(3000, false);
+    for (const round of 0..60000) {
+        const key = random.below(3000);
+        // First mostly grow, then mostly shrink.
+        if (random.chance(round < 30000 ? 0.7 : 0.3)) {
+            assert((map.set(key, key * 2) != null) == present[key]);
+            present[key] = true;
+        } else {
+            assert(map.remove(&key).map((value) => value == key * 2) ?? false == present[key]);
+            present[key] = false;
+        }
+    }
+    const wanted = (0 as u64..3000).filter((key) => present[*key]).collect();
+    assert(map.iterate().map((entry) => *entry.0).collect() == wanted && map.size() == wanted.length);
+    for (const start of [0 as u64, 1500, 2999]) {
+        assert(map.from(start).count() == wanted.asSlice().filter((key) => *key >= *start).length);
+    }
+}
+
+test "bit set" {
+    let set = BitSet.new();
+    assert(set.isEmpty() && set.add(3) && set.add(200) && !set.add(3) && set.add(64));
+    assert(set.iterate().collect() == [3, 64, 200] && set.size() == 3 && !set.has(1000));
+    let other = BitSet.new();
+    other.add(64);
+    other.add(65);
+    let both = set.clone();
+    both.keepAll(&other);
+    assert(both.iterate().collect() == [64]);
+    both.addAll(&other);
+    assert(both == other);
+    set.removeAll(&other);
+    assert(set.remove(200) && !set.remove(200) && set.iterate().collect() == [3] && BitSet.new().iterate().count() == 0);
+}
+
+test "uuid" {
+    const id = Uuid.random()!;
+    assert(id.version() == 4 && Uuid.parse(&id.toString())! == id && id != Uuid.random()!);
+    assert(Uuid.timed()!.version() == 7);
+    assert(Uuid.parse("F81D4FAE-7DEC-11D0-A765-00A0C91E6BF6")!.toString() == "f81d4fae-7dec-11d0-a765-00a0c91e6bf6");
+    assert(Uuid.parse("f81d4fae7dec-11d0-a765-00a0c91e6bf6-") == null && Uuid.parse("ä1d4fae-7dec-11d0-a765-00a0c91e6bf6") == null);
+}
