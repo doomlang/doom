@@ -3,15 +3,32 @@
 import { Kind, UNION, VARIADIC } from "./ast.dm";
 import { Compiler, InstanceKind, NO_METHOD } from "./compiler.dm";
 import { floatOf } from "./comptime.dm";
+import { Lent } from "./share.dm";
 import { Tok } from "./lexer.dm";
 import { Body, Instruction, Op, OperandKind, Place, Projection } from "./mir.dm";
 import { EMPTY } from "./symbols.dm";
 import { BOOL, ERROR, F32, I128, I32, NEVER, STR, TypeKind, U128, U8, VOID } from "./types.dm";
 import { Piece, splitProgram, Symbol, symbolKey } from "./units.dm";
 import { replace } from "std/memory";
+import { parallelMap } from "std/thread";
+
+// Instructions of the functions that one task writes.
+const RANGE_SIZE: usize = 5000;
+
+// What a task wrote and requested.
+struct Written {
+    pieces: Vector<Piece>;
+    destroyed: Vector<u32>;
+    wrapped: Vector<u32>;
+    declarations: Vector<Piece>;
+    releases: Vector<Piece>;
+    problems: Vector<(u32, String)>;
+}
 
 struct Emitter {
-    compiler: &mut Compiler;
+    compiler: &Compiler;
+    // Errors with the nodes they belong to.
+    problems: Vector<(u32, String)>;
     out: String;
     // Progress of type definitions: 0 new, 1 started, 2 done.
     defined: Vector<u8>;
@@ -48,6 +65,34 @@ struct Emitter {
     split: bool;
     // Linkage of names that other programs cannot see.
     scope: str;
+
+    function new(compiler: &Compiler, debug: bool, split: bool): Emitter {
+        return Emitter {
+            compiler: compiler,
+            problems: Vector.new(),
+            out: String.new(),
+            defined: Vector.new(),
+            destroyed: Vector.new(),
+            destroys: Map.new(),
+            wrapped: Vector.new(),
+            wraps: Map.new(),
+            receivers: Map.new(),
+            declarations: Vector.new(),
+            constants: Vector.new(),
+            blockTypes: Map.new(),
+            releases: Vector.new(),
+            moved: Vector.new(),
+            names: Vector.new(),
+            flags: "",
+            tracked: false,
+            resumes: 0,
+            debug: debug,
+            lastLine: 0,
+            lastFile: NO_FILE,
+            split: split,
+            scope: split ? "DOOM_HIDDEN " : "static ",
+        };
+    }
 
     // Types
 
@@ -111,8 +156,7 @@ struct Emitter {
         if (state == 2) { return; }
         if (state == 1) {
             const name = self.compiler.describe(id);
-            const message = `${name} contains itself, store it behind a Box`;
-            self.compiler.errorAt(ty.data, &message);
+            self.problems.push((ty.data, `${name} contains itself, store it behind a Box`));
             return;
         }
         const named = ty.kind == TypeKind.Array || ty.kind == TypeKind.Tuple || ty.kind == TypeKind.Struct
@@ -150,22 +194,17 @@ struct Emitter {
             Enum => {
                 let variants = String.new();
                 for (const v of 0..self.compiler.fieldCount(id)) {
-                    const payload = self.compiler.payload(id, v);
+                    const payload = self.compiler.shapes.partsOf(id, v);
                     if (payload.length == 0) { continue; }
-                    variants.push(`struct { ${self.fields(&payload, ERROR)}} v${v}; `);
+                    variants.push(`struct { ${self.fields(payload, ERROR)}} v${v}; `);
                 }
                 const union_ = variants.length == 0 ? String.new() : `union { ${variants}} u; `;
-                text = `struct ${self.definedName(id)} { ${self.compiler.tagType(id)} tag; ${union_}};\n`;
+                text = `struct ${self.definedName(id)} { ${self.compiler.shapes.tagType(id)} tag; ${union_}};\n`;
             },
             _ => {
-                let items = Vector<u32>.new();
-                if (ty.kind == TypeKind.Tuple) {
-                    items = self.compiler.types.argumentList(id);
-                } else {
-                    for (const i of 0..self.compiler.fieldCount(id)) { items.push(self.compiler.fieldType(id, i)); }
-                }
+                const items = self.compiler.shapes.partsOf(id, 0);
                 text = self.compiler.isUnion(id)
-                    ? `struct ${self.definedName(id)} { union { ${self.fields(&items, id)}}; };\n` : `struct ${self.definedName(id)} { ${self.fields(&items, id)}};\n`;
+                    ? `struct ${self.definedName(id)} { union { ${self.fields(items, id)}}; };\n` : `struct ${self.definedName(id)} { ${self.fields(items, id)}};\n`;
             },
         }
         self.declare(Symbol.Type, id, text);
@@ -332,9 +371,14 @@ struct Emitter {
         return `d${type}`;
     }
 
+    // Request a wrapper of a function that is used as a closure.
+    private function wrap(self: &mut Emitter, id: u32): void {
+        if (self.wraps.set(id, true) == null) { self.wrapped.push(id); }
+    }
+
     // Destroy the parts of a local that were not moved out of it.
     private function destroy(self: &mut Emitter, body: &Body, place: Place, count: u32, text: str, type: u32): void {
-        if (!self.compiler.needsDrop(type)) { return; }
+        if (!self.compiler.shapes.needsDrop(type)) { return; }
         let exact: usize = self.moved.length;
         let inside = false;
         for (const i of 0..self.moved.length) {
@@ -357,11 +401,10 @@ struct Emitter {
         // Paths below this place are described by extending it.
         const kind = self.compiler.types.kind(type);
         if (kind == TypeKind.Enum) {
-            const declaration = self.compiler.types.get(type).data;
             for (const v of 0..self.compiler.fieldCount(type)) {
-                const payload = self.compiler.payload(type, v);
+                const payload = self.compiler.shapes.partsOf(type, v);
                 if (payload.length == 0) { continue; }
-                self.line(`if (${text}.tag == ${self.compiler.discriminant(declaration, v)}) {`);
+                self.line(`if (${text}.tag == ${self.compiler.shapes.tag(type, v)}) {`);
                 for (const i of 0..payload.length) {
                     const part = `${text}.u.v${v}.p${i}`;
                     self.destroyPart(body, place, count, Projection.Payload, i as u32, v, &part, payload[i]);
@@ -373,7 +416,7 @@ struct Emitter {
         const total = kind == TypeKind.Tuple ? self.compiler.types.get(type).count : self.compiler.fieldCount(type);
         for (const i of 0..total) {
             const part = `${text}.${self.fieldName(type, i)}`;
-            const inner = kind == TypeKind.Tuple ? self.compiler.types.argument(type, i) : self.compiler.fieldType(type, i);
+            const inner = kind == TypeKind.Tuple ? self.compiler.types.argument(type, i) : self.compiler.shapes.partsOf(type, 0)[i];
             self.destroyPart(body, place, count, Projection.Field, i, 0, &part, inner);
         }
     }
@@ -391,7 +434,7 @@ struct Emitter {
                 return;
             }
         }
-        if (self.compiler.needsDrop(type)) {
+        if (self.compiler.shapes.needsDrop(type)) {
             const name = self.destructor(type);
             self.line(`${name}(&${text});`);
         }
@@ -404,7 +447,7 @@ struct Emitter {
             const id = operand.value as u32;
             const place = body.place(id);
             if (place.count == 0 || !body.isOwned(place)) { continue; }
-            if (!self.compiler.needsDrop(place.type)) { continue; }
+            if (!self.compiler.shapes.needsDrop(place.type)) { continue; }
             if (self.movedIndex(body, place) == self.moved.length) { self.moved.push(id); }
         }
     }
@@ -422,7 +465,7 @@ struct Emitter {
         const operand = body.operand(id);
         if (operand.kind != OperandKind.Move) { return; }
         const place = body.place(operand.value as u32);
-        if (!self.compiler.needsDrop(place.type) || !body.isOwned(place)) { return; }
+        if (!self.compiler.shapes.needsDrop(place.type) || !body.isOwned(place)) { return; }
         if (place.count == 0) {
             self.line(`${self.flags}v${place.local} = 0;`);
         } else {
@@ -651,10 +694,7 @@ struct Emitter {
                     const environment = i.b == 0 ? String.from("0") : self.operand(body, i.b);
                     self.line(`${store}(doom_closure){(void*)${name}, ${environment}};`);
                 } else {
-                    if (!self.wraps.has(i.a)) {
-                        self.wraps.set(i.a, true);
-                        self.wrapped.push(i.a);
-                    }
+                    self.wrap(i.a);
                     self.line(`${store}(doom_closure){(void*)w${i.a}, 0};`);
                 }
             },
@@ -726,7 +766,7 @@ struct Emitter {
         for (const n of 0..count) {
             const type = body.operand(body.item(i.c, n)).type;
             fields.push(`${self.typeName(type)} p${n}; `);
-            if (self.compiler.needsDrop(type)) { drops.push(` ${self.destructor(type)}(&p->p${n});`); }
+            if (self.compiler.shapes.needsDrop(type)) { drops.push(` ${self.destructor(type)}(&p->p${n});`); }
         }
         const block = `E${i.a}`;
         self.declare(Symbol.Block, i.a, `typedef struct { doom_block head; void *slots[${count.max(1)}]; ${fields}${resumable ? `R${i.a} frame; ` : String.new()}} ${block};\n${self.scope}void x${i.a}(void *env);\n`);
@@ -891,9 +931,8 @@ struct Emitter {
         } else if (kind == TypeKind.Slice) {
             text = `{(void*)${self.list(body, i.a, "")}}`;
         } else if (kind == TypeKind.Enum) {
-            const declaration = self.compiler.types.get(type).data;
             const variant = i.kind - 1;
-            text = `{.tag = ${self.compiler.discriminant(declaration, variant)}`;
+            text = `{.tag = ${self.compiler.shapes.tag(type, variant)}`;
             if (count > 0) { text.push(`, .u.v${variant} = {${self.list(body, i.a, "")}}`); }
             text.push("}");
         } else if (kind == TypeKind.Array && count > 0) {
@@ -1012,7 +1051,7 @@ struct Emitter {
                 return;
             },
             _ => {
-                self.compiler.errorAt(i.node, `unknown intrinsic '${name}'`);
+                self.problems.push((i.node, `unknown intrinsic '${name}'`));
                 return;
             },
         };
@@ -1026,19 +1065,63 @@ struct Emitter {
 
     // Program
 
+    // Write the bodies of a range of instances.
+    private function range(self: &mut Emitter, first: usize, end: usize): Vector<Piece> {
+        let pieces = Vector<Piece>.new();
+        for (const id of first..end) {
+            const instance = &self.compiler.instances[id];
+            if (self.isComputed(id as u32)) { continue; }
+            match (&instance.body) {
+                Some(body) => {
+                    self.function(id as u32, body);
+                    const types = self.split ? self.usedTypes(body) : Vector<u32>.new();
+                    pieces.push(self.piece(Symbol.Function, id as u32, instance.module, types));
+                },
+                None => {},
+            }
+        }
+        return pieces;
+    }
+
+    // Write all bodies, with several threads when there are many. The result
+    // does not depend on how the work is divided.
+    private function functions(self: &mut Emitter, pieces: &mut Vector<Piece>): void {
+        let ranges = Vector<(usize, usize)>.new();
+        let first: usize = 0;
+        let work: usize = 0;
+        for (const id of 0..self.compiler.instances.length) {
+            work += match (&self.compiler.instances[id].body) { Some(body) => body.code.length, None => 0 };
+            if (work < RANGE_SIZE) { continue; }
+            ranges.push((first, id + 1));
+            first = id + 1;
+            work = 0;
+        }
+        ranges.push((first, self.compiler.instances.length));
+        const lent = Lent.new(self.compiler);
+        const (debug, split) = (self.debug, self.split);
+        const parts = parallelMap(&ranges, (range) => {
+            let emitter = Emitter.new(lent.get(), debug, split);
+            const pieces = emitter.range(range.0, range.1);
+            return Written {
+                pieces: pieces, destroyed: emitter.destroyed, wrapped: emitter.wrapped, declarations: emitter.declarations,
+                releases: emitter.releases, problems: emitter.problems,
+            };
+        });
+        for (const part of parts.intoIterator()) {
+            pieces.pushAll(part.pieces);
+            self.declarations.pushAll(part.declarations);
+            self.releases.pushAll(part.releases);
+            self.problems.pushAll(part.problems);
+            for (const type of &part.destroyed) { self.destructor(*type); }
+            for (const id of &part.wrapped) { self.wrap(*id); }
+        }
+    }
+
     function program(self: &mut Emitter, main: u32 | null, tests: bool): Vector<String> {
         // Bodies first, because they request types, wrappers, and destructors.
         let pieces = Vector<Piece>.new();
-        for (const id of 0..self.compiler.instances.length) {
-            if (self.isComputed(id as u32)) { continue; }
-            const body = self.compiler.instances[id].body.take();
-            if (body == null) { continue; }
-            self.function(id as u32, &body!);
-            const types = self.split ? self.usedTypes(&body!) : Vector<u32>.new();
-            self.compiler.instances[id].body = body;
-            pieces.push(self.piece(Symbol.Function, id as u32, self.compiler.instances[id].module, types));
-        }
-        let destructors = Vector<Piece>.new();
+        self.functions(&mut pieces);
+       let destructors = Vector<Piece>.new();
         let at: usize = 0;
         while (at < self.destroyed.length) {
             const type = self.destroyed[at];
@@ -1183,15 +1266,15 @@ struct Emitter {
 
     // A C initializer for a value in the memory of the interpreter.
     private function constantText(self: &mut Emitter, owner: u32, type: u32, address: u64): String {
-        const size = self.compiler.layout(type).size;
-        const bytes = self.compiler.machine.bytes(address, size).ok() ?? Vector<u8>.new();
+        const size = self.compiler.knownLayout(type).size;
+        const bytes = self.compiler.machine.view(address, size);
         const ty = self.compiler.types.get(type);
         const compound = ty.kind == TypeKind.Array || ty.kind == TypeKind.Tuple || ty.kind == TypeKind.Struct
             || ty.kind == TypeKind.Enum;
         let isZero = true;
-        for (const byte of &bytes) { if (*byte != 0) { isZero = false; } }
+        for (const byte of bytes) { if (*byte != 0) { isZero = false; } }
         if (isZero) { return String.from(compound || size > 8 ? "{0}" : "0"); }
-        const first = self.compiler.machine.read(address, size.min(8)).ok() ?? 0;
+        const first = self.compiler.machine.word(address, size.min(8));
         if (self.compiler.types.isFloat(type)) {
             const value = floatOf(type, first);
             if (value.isNaN()) { return String.from("__builtin_nan(\"\")"); }
@@ -1204,9 +1287,9 @@ struct Emitter {
                 return `(${self.typeName(type)})${first}ull`;
             },
             Str => {
-                const length = self.compiler.machine.read(address + 8, 8).ok() ?? 0;
-                const text = self.compiler.machine.bytes(first, length as usize).ok() ?? Vector<u8>.new();
-                return `{(uint8_t*)${quotedBytes(&text)}, ${length}}`;
+                const length = self.compiler.machine.word(address + 8, 8);
+                const text = self.compiler.machine.view(first, length as usize);
+                return `{(uint8_t*)${quotedBytes(text)}, ${length}}`;
             },
             Reference | Pointer | Slice => {
                 const inner = self.compiler.types.argument(type, 0);
@@ -1214,40 +1297,40 @@ struct Emitter {
                 if (kind != TypeKind.Dyn && kind != TypeKind.Void) {
                     const place = self.staticBlock(owner, inner, first);
                     if (ty.kind != TypeKind.Slice) { return `(${self.typeName(type)})${place}`; }
-                    return `{(void*)${place}, ${self.compiler.machine.read(address + 8, 8).ok() ?? 0}}`;
+                    return `{(void*)${place}, ${self.compiler.machine.word(address + 8, 8)}}`;
                 }
             },
             Array => {
                 const inner = self.compiler.types.argument(type, 0);
-                const step = self.compiler.layout(inner).size as u64;
+                const step = self.compiler.knownLayout(inner).size as u64;
                 let items = String.new();
                 for (const i of 0..ty.data) { items.push(`${self.constantText(owner, inner, address + i as u64 * step)}, `); }
                 return `{{${items}}}`;
             },
             Tuple | Struct | Enum => {
                 const isEnum = ty.kind == TypeKind.Enum;
-                const variant = isEnum ? self.compiler.variantAt(address, type).ok() ?? 0 : 0;
-                const parts = self.compiler.partsOf(type, variant);
+                const variant = isEnum ? self.compiler.knownVariant(address, type) : 0;
+                const parts = self.compiler.shapes.partsOf(type, variant);
                 let items = String.new();
                 for (const i of 0..parts.length) {
-                    const at = self.compiler.partAddress(address, type, variant, i as u32);
+                    const at = self.compiler.knownPart(address, type, variant, i as u32);
                     items.push(`${self.constantText(owner, parts[i], at)}, `);
                 }
                 if (!isEnum) { return `{${items}}`; }
-                const tag = self.compiler.discriminant(ty.data, variant);
+                const tag = self.compiler.shapes.tag(type, variant);
                 return parts.length == 0 ? `{.tag = ${tag}}` : `{.tag = ${tag}, .u.v${variant} = {${items}}}`;
             },
             _ => {},
         }
         const message = `a value of type ${self.compiler.describe(type)} cannot be stored at compile time`;
-        self.compiler.errorAt(self.compiler.instances[owner].node, &message);
+        self.problems.push((self.compiler.instances[owner].node, message));
         return String.from("0");
     }
 
     // Store a block of the interpreter in static memory and point into it.
     private function staticBlock(self: &mut Emitter, owner: u32, type: u32, address: u64): String {
         const start = address >> 32 << 32;
-        const size = self.compiler.layout(type).size;
+        const size = self.compiler.knownLayout(type).size;
         const extent = self.compiler.machine.extent(address);
         const offset = (address - start) as usize;
         if (extent == 0 || size == 0) { return String.from("0"); }
@@ -1255,7 +1338,7 @@ struct Emitter {
         const isSame = known == null || *known! == type;
         if (!isSame || offset % size != 0 || extent % size != 0) {
             const message = "this compile-time value points into the middle of another value";
-            self.compiler.errorAt(self.compiler.instances[owner].node, message);
+            self.problems.push((self.compiler.instances[owner].node, String.from(message)));
             return String.from("0");
         }
         const name = `c${start >> 32}`;
@@ -1266,8 +1349,8 @@ struct Emitter {
             self.declareData(Symbol.Constant, (start >> 32) as u32, `${self.typeName(type)} ${name}[${count}]`);
             let items = String.new();
             if (type == U8) {
-                const bytes = self.compiler.machine.bytes(start, extent).ok() ?? Vector<u8>.new();
-                items = quotedBytes(&bytes);
+                const bytes = self.compiler.machine.view(start, extent);
+                items = quotedBytes(bytes);
             } else {
                 for (const i of 0..count) { items.push(`${self.constantText(owner, type, start + (i * size) as u64)}, `); }
                 items = `{${items}}`;
@@ -1333,10 +1416,10 @@ struct Emitter {
 
     private function destructorBody(self: &mut Emitter, type: u32): void {
         self.out.push(`${self.scope}void d${type}(${self.typeName(type)} *p) {\n`);
-        const method = self.compiler.dropMethod(type);
+        const method = self.compiler.shapes.dropMethod(type);
         if (method != null) {
             const found = method!;
-            const instance = self.compiler.instance(found.node, found.module, found.env);
+            const instance = self.compiler.knownInstance(found.node, &found.env);
             const place = self.written(found.node);
             self.line(`${self.call(instance, "p", &place)};`);
         }
@@ -1349,21 +1432,21 @@ struct Emitter {
             },
             Enum => {
                 for (const v of 0..self.compiler.fieldCount(type)) {
-                    const payload = self.compiler.payload(type, v);
+                    const payload = self.compiler.shapes.partsOf(type, v);
                     let text = String.new();
                     for (const i of 0..payload.length) {
-                        if (!self.compiler.needsDrop(payload[i])) { continue; }
+                        if (!self.compiler.shapes.needsDrop(payload[i])) { continue; }
                         text.push(` ${self.destructor(payload[i])}(&p->u.v${v}.p${i});`);
                     }
                     if (text.length == 0) { continue; }
-                    self.line(`if (p->tag == ${self.compiler.discriminant(ty.data, v)}) {${text} }`);
+                    self.line(`if (p->tag == ${self.compiler.shapes.tag(type, v)}) {${text} }`);
                 }
             },
             Tuple | Struct => {
                 const isTuple = ty.kind == TypeKind.Tuple;
                 for (const i of 0..(isTuple ? ty.count : self.compiler.fieldCount(type))) {
-                    const inner = isTuple ? self.compiler.types.argument(type, i) : self.compiler.fieldType(type, i);
-                    if (self.compiler.needsDrop(inner)) { self.line(`${self.destructor(inner)}(&p->${self.fieldName(type, i)});`); }
+                    const inner = isTuple ? self.compiler.types.argument(type, i) : self.compiler.shapes.partsOf(type, 0)[i];
+                    if (self.compiler.shapes.needsDrop(inner)) { self.line(`${self.destructor(inner)}(&p->${self.fieldName(type, i)});`); }
                 }
             },
             _ => {},
@@ -1522,29 +1605,9 @@ function quotedBytes(bytes: []u8): String {
 // Translate every lowered function to C. A split program consists of
 // several files, and otherwise of one.
 export function emitC(compiler: &mut Compiler, main: u32 | null, tests: bool, debug: bool, split: bool): Vector<String> {
-    let emitter = Emitter {
-        compiler: compiler,
-        out: String.new(),
-        defined: Vector.new(),
-        destroyed: Vector.new(),
-        destroys: Map.new(),
-        wrapped: Vector.new(),
-        wraps: Map.new(),
-        receivers: Map.new(),
-        declarations: Vector.new(),
-        constants: Vector.new(),
-        blockTypes: Map.new(),
-        releases: Vector.new(),
-        moved: Vector.new(),
-        names: Vector.new(),
-        flags: "",
-        tracked: false,
-        resumes: 0,
-        debug: debug,
-        lastLine: 0,
-        lastFile: NO_FILE,
-        split: split,
-        scope: split ? "DOOM_HIDDEN " : "static ",
-    };
-    return emitter.program(main, tests);
+    compiler.describeShapes();
+    let emitter = Emitter.new(compiler, debug, split);
+    const files = emitter.program(main, tests);
+    for (const (node, message) of emitter.problems.intoIterator()) { compiler.errorAt(node, &message); }
+    return files;
 }

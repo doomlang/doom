@@ -223,6 +223,20 @@ export struct Machine {
     }
 
     // Size of the block an address points into.
+    // Bytes that are known to exist, without a copy.
+    function view(self: &Machine, from: u64, size: usize): []u8 {
+        const offset = (from & 0xFFFFFFFF) as usize;
+        return self.blocks[(from >> 32) as usize - 1].data[offset..offset + size];
+    }
+
+    // An unsigned number of up to eight bytes that are known to exist.
+    function word(self: &Machine, from: u64, size: usize): u64 {
+        let value: u64 = 0;
+        const bytes = self.view(from, size);
+        for (const i of (0..size).reverse()) { value = (value << 8) | bytes[i] as u64; }
+        return value;
+    }
+
     function extent(self: &Machine, address: u64): usize {
         const block = (address >> 32) as usize;
         if (block == 0 || block > self.blocks.length) { return 0; }
@@ -277,6 +291,39 @@ extend Compiler {
     function evaluateConstants(self: &mut Compiler): void {
         if (self.sources.errors > 0) { return; }
         for (const i of 0..self.comptimes.length) { self.evaluate(self.comptimes[i]); }
+        if (self.comptimes.isEmpty()) { return; }
+        // Threads that write the results as C ask for the layouts.
+        self.describeShapes();
+        let pending = Vector<u32>.new();
+        for (const id of &self.comptimes) { pending.push(self.instances[*id].result); }
+        let seen = Map<u32, bool>.new();
+        while (true) {
+            const type = pending.pop();
+            if (type == null) { break; }
+            if (seen.set(type!, true) != null) { continue; }
+            self.layout(type!);
+            pending.append(&self.types.argumentList(type!));
+            pending.append(self.shapes.allParts(type!));
+        }
+    }
+
+    function knownLayout(self: &Compiler, type: u32): Layout {
+        return *self.machine.layouts.get(type)!;
+    }
+
+    // Like `partAddress`, for a type whose layout is known.
+    function knownPart(self: &Compiler, address: u64, type: u32, variant: u32, index: u32): u64 {
+        const offset = self.machine.offsets.get(type as u64 << 32 | variant as u64)!.get()[index];
+        const start = self.types.kind(type) == TypeKind.Enum ? self.knownLayout(type).payload : 0;
+        return address + offset as u64 + start as u64;
+    }
+
+    // Variant of an enum value that is known to be valid.
+    function knownVariant(self: &Compiler, address: u64, type: u32): u32 {
+        const size = self.knownLayout(type).tag;
+        const bits = self.machine.word(address, size);
+        const tag = size == 4 ? bitCast32(bits) as i64 : bitCast64(bits);
+        return (0..self.fieldCount(type)).find((v) => self.shapes.tag(type, v) == tag) ?? 0;
     }
 
     // Compute a constant now and report failures at its expression.

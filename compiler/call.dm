@@ -552,14 +552,28 @@ extend Compiler {
 
     // Instances
 
+    // Text that tells instances apart.
+    private function instanceKey(self: &Compiler, node: u32, env: &Env): String {
+        const n = self.ast.get(node);
+        const info = self.ast.functionInfo(n);
+        const isForeign = (info.flags & EXTERN_C) != 0 && info.body == 0;
+        let key = `${isForeign ? 0 : node}`;
+        if (isForeign) { key.push(self.text(n.a)); }
+        for (const item of &env.items) { key.push(`,${item.type}`); }
+        return key;
+    }
+
+    // An instance that was requested before.
+    function knownInstance(self: &Compiler, node: u32, env: &Env): u32 {
+        return *self.instanceKeys.get(&self.instanceKey(node, env)).expect("the function was not requested");
+    }
+
     // The compiled form of a function for one set of type arguments.
     function instance(self: &mut Compiler, node: u32, module: u32, env: Env): u32 {
         const n = self.ast.get(node);
         const info = self.ast.functionInfo(n);
         const foreign = (info.flags & EXTERN_C) != 0;
-        let key = `${foreign && info.body == 0 ? 0 : node}`;
-        if (foreign && info.body == 0) { key.push(self.text(n.a)); }
-        for (const item of &env.items) { key.push(`,${item.type}`); }
+        const key = self.instanceKey(node, &env);
         const known = self.instanceKeys.get(key.asStr());
         if (known != null) { return *known!; }
         const saved = self.enter(module, env.clone());
