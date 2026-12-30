@@ -27,6 +27,11 @@ export struct Vector<T> {
         return vector;
     }
 
+    // Copy a vector of copyable elements.
+    function clone(self: &Vector<T>): Vector<T> {
+        return Vector<T>.from(self.asSlice());
+    }
+
     function isEmpty(self: &Vector<T>): bool {
         return self.length == 0;
     }
