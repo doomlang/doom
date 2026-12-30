@@ -165,7 +165,6 @@ struct Splitter {
         out.push(text[copied..]);
         return Renamed { text: out, references: references };
     }
-
 }
 
 extend Splitter {

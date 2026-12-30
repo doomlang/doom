@@ -1121,7 +1121,7 @@ struct Emitter {
         // Bodies first, because they request types, wrappers, and destructors.
         let pieces = Vector<Piece>.new();
         self.functions(&mut pieces);
-       let destructors = Vector<Piece>.new();
+        let destructors = Vector<Piece>.new();
         let at: usize = 0;
         while (at < self.destroyed.length) {
             const type = self.destroyed[at];
