@@ -1,8 +1,0 @@
-[package]
-name = "doom-stage0"
-version = "0.2.0"
-edition = "2024"
-rust-version = "1.88"
-description = "Stage 0 translator that bootstraps the DOOM-written compiler"
-
-[dependencies]

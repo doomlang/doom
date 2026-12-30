@@ -1,3 +1,0 @@
-[workspace]
-members = ["bootstrap/rust", "bootstrap/stage0"]
-resolver = "3"
