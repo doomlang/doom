@@ -1,0 +1,122 @@
+// Support code shared by every DOOM program compiled through C11.
+//
+// The first half works in freestanding builds. Programs supply
+// doom_rt_panic there. Hosted builds link doom_rt.c, which wraps the
+// operating system behind status codes that match std/os.dm.
+#ifndef DOOM_RT_H
+#define DOOM_RT_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#if !defined(__GNUC__) && !defined(__clang__)
+#error "DOOM needs GCC or Clang"
+#endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct {
+    const uint8_t *ptr;
+    uintptr_t len;
+} doom_str;
+
+typedef struct {
+    void *ptr;
+    uintptr_t len;
+} doom_slice;
+
+typedef struct {
+    void *data;
+    const void *const *table;
+} doom_dyn;
+
+typedef struct {
+    void *code;
+    void *env;
+} doom_closure;
+
+#define DOOM_STR(text, length) ((doom_str){(const uint8_t *)(text), (length)})
+#define DOOM_COLD __attribute__((noreturn, cold, noinline))
+#define DOOM_LIKELY(test) __builtin_expect(!!(test), 1)
+#define DOOM_UNLIKELY(test) __builtin_expect(!!(test), 0)
+
+// Report a failure and stop. `place` is "file:line:column".
+DOOM_COLD void doom_rt_panic(doom_str message, const char *place);
+
+static inline uintptr_t doom_rt_length(const char *text) {
+    uintptr_t count = 0;
+    while (text[count]) count++;
+    return count;
+}
+
+DOOM_COLD static void doom_rt_trap(const char *message, const char *place) {
+    doom_rt_panic(DOOM_STR(message, doom_rt_length(message)), place);
+}
+
+DOOM_COLD __attribute__((unused)) static void doom_rt_unreachable(void) {
+    doom_rt_trap("entered unreachable code", "compiler");
+}
+
+static inline uintptr_t doom_rt_index(uintptr_t index, uintptr_t length, const char *place) {
+    if (DOOM_UNLIKELY(index >= length)) doom_rt_trap("index out of bounds", place);
+    return index;
+}
+
+static inline unsigned doom_rt_shift(uint64_t count, unsigned bits, const char *place) {
+    if (DOOM_UNLIKELY(count >= bits)) doom_rt_trap("shift count out of range", place);
+    return (unsigned)count;
+}
+
+static inline doom_slice doom_rt_slice_range(doom_slice value, uintptr_t start, uintptr_t end,
+                                             uintptr_t size, const char *place) {
+    if (DOOM_UNLIKELY(start > end || end > value.len)) doom_rt_trap("slice range out of bounds", place);
+    return (doom_slice){(uint8_t *)value.ptr + start * size, end - start};
+}
+
+// String ranges must fall on UTF-8 boundaries.
+static inline doom_str doom_rt_str_range(doom_str value, uintptr_t start, uintptr_t end, const char *place) {
+    if (DOOM_UNLIKELY(start > end || end > value.len)) doom_rt_trap("string range out of bounds", place);
+    if (DOOM_UNLIKELY((start < value.len && (value.ptr[start] & 0xC0) == 0x80)
+                      || (end < value.len && (value.ptr[end] & 0xC0) == 0x80)))
+        doom_rt_trap("string range splits a UTF-8 character", place);
+    return (doom_str){value.ptr + start, end - start};
+}
+
+static inline bool doom_rt_str_equal(doom_str left, doom_str right) {
+    return left.len == right.len && (left.len == 0 || __builtin_memcmp(left.ptr, right.ptr, left.len) == 0);
+}
+
+static inline int32_t doom_rt_str_compare(doom_str left, doom_str right) {
+    uintptr_t shared = left.len < right.len ? left.len : right.len;
+    int order = shared ? __builtin_memcmp(left.ptr, right.ptr, shared) : 0;
+    if (order != 0) return order < 0 ? -1 : 1;
+    return left.len < right.len ? -1 : left.len > right.len;
+}
+
+// Convert a float to an integer. The bounds are exact powers of two.
+#define DOOM_FLOAT_TO_INT(type, value, low, high, place) \
+    __extension__({                                      \
+        double from_ = (value);                          \
+        if (!(from_ > (low) && from_ < (high)))          \
+            doom_rt_trap("float cast out of range", place); \
+        (type) from_;                                    \
+    })
+
+// Hosted support.
+
+typedef struct {
+    const char *name;
+    void (*run)(void);
+} doom_test;
+
+int32_t doom_rt_run_tests(const doom_test *tests, uintptr_t count);
+void doom_rt_start(int argc, char **argv);
+int32_t doom_rt_finish(int32_t status);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

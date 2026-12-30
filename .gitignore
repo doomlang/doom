@@ -2,3 +2,4 @@
 /doomc
 *.dvm
 .DS_Store
+/build/
