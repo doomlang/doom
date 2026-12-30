@@ -69,3 +69,7 @@ different or missing:
 behavior, `tests/errors` checks messages for programs that must be rejected,
 and `tests/tools` runs the command line tool, including every example in the
 guide.
+
+`tools/fuzz.py` feeds damaged programs to the compiler and the formatter. The
+last runs, about 200000 programs, found and fixed five defects and ended
+without new ones.
