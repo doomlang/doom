@@ -24,7 +24,7 @@ trap 'rm -r "$work"' EXIT
 mkdir -p "$work/$name/bin" "$work/$name/lib/doom"
 cp "build/doom$suffix" "$work/$name/bin/"
 git archive HEAD std runtime | tar -xf - -C "$work/$name/lib/doom"
-git archive HEAD README.md STATUS.md ROADMAP.md DOOM_LANGUAGE_SPEC.md docs examples editors tools/debugger.py | tar -xf - -C "$work/$name"
+git archive HEAD README.md assets STATUS.md ROADMAP.md DOOM_LANGUAGE_SPEC.md docs examples editors tools/debugger.py | tar -xf - -C "$work/$name"
 [ ! -f LICENSE ] || cp LICENSE "$work/$name/"
 
 # The archive must work without the repository.
@@ -42,11 +42,18 @@ unset DOOM_HOME
     "../$name/bin/doom" test
     "../$name/bin/doom" run
 )
-tar -czf "$output/$name.tar.gz" -C "$work" "$name"
+archive=$name.tar.gz
+[ "$system" = windows ] && archive=$name.zip
+rm -f "$output/$archive"
+if [ "$system" = windows ]; then
+    (cd "$work" && zip -qr "$output/$archive" "$name")
+else
+    tar -czf "$output/$archive" -C "$work" "$name"
+fi
 cd "$output"
 if command -v sha256sum >/dev/null; then
-    sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+    sha256sum "$archive" > "$archive.sha256"
 else
-    shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
+    shasum -a 256 "$archive" > "$archive.sha256"
 fi
-echo "$output/$name.tar.gz"
+echo "$output/$archive"
