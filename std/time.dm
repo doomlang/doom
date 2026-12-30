@@ -128,6 +128,10 @@ export struct DateTime implements Display, Equal, Ordered {
         };
     }
 
+    function fromUnixSeconds(seconds: i64): DateTime {
+        return DateTime.fromUnix(seconds * 1000000000);
+    }
+
     // Seconds since the Unix epoch.
     function unixSeconds(self: &DateTime): i64 {
         const days = daysFromCivil(self.year, self.month, self.day);
@@ -205,6 +209,24 @@ export struct DateTime implements Display, Equal, Ordered {
     function compare(self: &DateTime, other: &DateTime): i32 {
         const order = self.unixSeconds().compare(&other.unixSeconds());
         return order != 0 ? order : self.nanosecond.compare(&other.nanosecond);
+    }
+
+    // The form of dates in HTTP, such as "Sun, 06 Nov 1994 08:49:37 GMT".
+    function toHttp(self: &DateTime): String {
+        const days = "SunMonTueWedThuFriSat";
+        const months = "JanFebMarAprMayJunJulAugSepOctNovDec";
+        const (day, month) = (self.weekday() as usize * 3, (self.month - 1) as usize * 3);
+        let out = String.from(days[day..day + 3]);
+        out.push(", ");
+        padded(self.day, 2, &mut out);
+        out.push(` ${months[month..month + 3]} `);
+        padded(self.year as u32, 4, &mut out);
+        for (const (before, value) of [(" ", self.hour), (":", self.minute), (":", self.second)]) {
+            out.push(*before);
+            padded(*value, 2, &mut out);
+        }
+        out.push(" GMT");
+        return out;
     }
 
     // RFC 3339, with milliseconds when there is a fraction.

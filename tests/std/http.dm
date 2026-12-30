@@ -1,10 +1,10 @@
 import { FromJson, ToJson } from "std/json";
-import { AsyncListener, run } from "std/async";
+import { all, AsyncListener, AsyncStream, run, sleep, spawn } from "std/async";
 import { gzip } from "std/compress";
-import { Client, get, post, Request, Response, send, serve } from "std/http";
+import { Client, get, post, Request, Response, send, serve, serveAsync, ServerOptions } from "std/http";
 import { TcpListener, TcpStream } from "std/net";
 import { IoError, System, system } from "std/os";
-import { Duration, Instant } from "std/time";
+import { DateTime, Duration, Instant } from "std/time";
 import { resolveUri } from "std/uri";
 import { Thread } from "std/thread";
 import { channel, Receiver } from "std/sync";
@@ -202,4 +202,62 @@ test "references to other documents" {
         ("https:g", "https:g"), ("g?y/./x", "http://a/b/c/g?y/./x"),
     ];
     for (const (reference, wanted) of cases) { assert(resolveUri(base, *reference) == Some(wanted.toString()), *reference); }
+}
+
+async function slowly(request: Request): Response {
+    const delay = (request.query("ms") ?? String.new()).parseI64() ?? 0;
+    await sleep(Duration.fromMilliseconds(delay));
+    return Response.text(200, `${request.path()} ${request.body.length}`);
+}
+
+// Send bytes and collect the answer until the server closes the connection.
+async function converse(port: u16, bytes: str): String {
+    let stream = AsyncStream.connect("127.0.0.1", port).expect("connect");
+    const sent = await stream.write(bytes.bytes());
+    sent.expect("write");
+    let out = Vector<u8>.new();
+    while (true) {
+        const count = await stream.read(4096, &mut out);
+        if ((count.ok() ?? 0) == 0) { break; }
+    }
+    return String.fromUtf8(&out).expect("text");
+}
+
+async function waiting(): void {
+    const listener = AsyncListener.bind("127.0.0.1", 0).expect("bind");
+    const port = listener.port().expect("port");
+    let options = ServerOptions.new();
+    options.bodyLimit = 10;
+    options.timeout = Duration.fromMilliseconds(60);
+    await spawn(ignore(serveAsync(listener, options, (request) => slowly(request))));
+
+    // Slow requests do not keep others waiting.
+    const start = Instant.now();
+    let answers = Vector<Future<String>>.new();
+    for (const _ of 0..20) { answers.push(converse(port, "GET /a?ms=40 HTTP/1.1\r\nConnection: close\r\n\r\n")); }
+    for (const answer of await all(answers)) { assert(answer.startsWith("HTTP/1.1 200 OK\r\n") && answer.endsWith("\r\n\r\n/a 0")); }
+    assert(start.elapsed().milliseconds() < 600);
+
+    // Requests that arrive together are answered in order.
+    const both = await converse(port, "GET /1?ms=5 HTTP/1.1\r\n\r\nPOST /2 HTTP/1.1\r\ncontent-LENGTH: 3\r\nConnection: close\r\n\r\nabc");
+    assert(both.indexOf("/1 0")! < both.indexOf("/2 3")! && both.contains(" GMT\r\n"));
+
+    assert((await converse(port, "POST / HTTP/1.1\r\nContent-Length: 11\r\n\r\n")).startsWith("HTTP/1.1 413 Content Too Large"));
+    assert((await converse(port, "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\nff\r\n")).startsWith("HTTP/1.1 413"));
+    assert((await converse(port, "nonsense\r\n\r\n")).startsWith("HTTP/1.1 400"));
+    assert((await converse(port, "GET / HTTP/1.1\r\nbad header: 1\r\n\r\n")).startsWith("HTTP/1.1 400"));
+    // The body never arrives, so the server gives up after its permission.
+    assert((await converse(port, "POST / HTTP/1.1\r\nExpect: 100-continue\r\nContent-Length: 5\r\n\r\n")) == "HTTP/1.1 100 Continue\r\n\r\n");
+    assert((await converse(port, "")) == "");
+}
+
+async function ignore(work: Future<Result<void, IoError>>): void { const _ = await work; }
+
+test "a server that waits" {
+    if (system() == System.Wasi) { return; }
+    run(waiting());
+}
+
+test "dates in headers" {
+    assert(DateTime.fromUnixSeconds(784111777).toHttp() == "Sun, 06 Nov 1994 08:49:37 GMT");
 }

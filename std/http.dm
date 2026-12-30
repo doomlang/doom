@@ -2,14 +2,16 @@
 //
 // The client also speaks HTTPS, see std/tls for the systems that support it.
 // The server does not, so put a proxy in front of it.
-import { AsyncListener, AsyncStream, spawn } from "./async.dm";
-import { Rc } from "./box.dm";
+import { AsyncListener, AsyncStream, sleep, spawn, timeout } from "./async.dm";
+import { Cell, Rc } from "./box.dm";
 import { gunzip } from "./compress.dm";
 import { FromJson, Json, ToJson } from "./json.dm";
 import { TcpStream } from "./net.dm";
 import { IoError } from "./os.dm";
-import { SliceIterator } from "./core/iterators.dm";
-import { Duration } from "./time.dm";
+import { findBytes } from "./core/text.dm";
+import { drop } from "./memory.dm";
+import { interrupted } from "./process.dm";
+import { DateTime, Duration, unixNanoseconds } from "./time.dm";
 import { TlsStream } from "./tls.dm";
 import { resolveUri, Uri } from "./uri.dm";
 
@@ -17,24 +19,42 @@ import { resolveUri, Uri } from "./uri.dm";
 const HEAD_LIMIT: usize = 65536;
 export const BODY_LIMIT: usize = 67108864;
 
+// Where the name and the value of a header are in the text.
+struct HeaderPlace {
+    name: u32;
+    nameEnd: u32;
+    value: u32;
+    valueEnd: u32;
+}
+
 export struct Headers implements Clone {
-    private items: Vector<(String, String)>;
+    // One text with all names and values.
+    private text: String;
+    private items: Vector<HeaderPlace>;
 
     function new(): Headers {
-        return Headers { items: Vector.new() };
+        return Headers { text: String.new(), items: Vector.new() };
     }
 
     // The first value of a header. Upper and lower case are the same.
     function get(self: &Headers, name: str): str | null {
         for (const item of &self.items) {
-            if (sameName(&item.0, name)) { return Some(item.1.asStr()); }
+            if (sameName(self.text[item.name as usize..item.nameEnd as usize], name)) { return Some(self.valueOf(item)); }
         }
         return null;
     }
 
+    private function valueOf(self: &Headers, item: &HeaderPlace): str {
+        return self.text[item.value as usize..item.valueEnd as usize];
+    }
+
     // Add a header next to those with the same name.
     function add(self: &mut Headers, name: str, value: str): void {
-        self.items.push((String.from(name), String.from(value)));
+        const start = self.text.length;
+        self.text.push(name);
+        self.text.push(value);
+        const middle = (start + name.length) as u32;
+        self.items.push(HeaderPlace { name: start as u32, nameEnd: middle, value: middle, valueEnd: self.text.length as u32 });
     }
 
     // Replace all headers with a name by one.
@@ -46,35 +66,55 @@ export struct Headers implements Clone {
     function remove(self: &mut Headers, name: str): void {
         let at: usize = 0;
         while (at < self.items.length) {
-            if (sameName(&self.items[at].0, name)) { self.items.removeAt(at); } else { at += 1; }
+            const item = &self.items[at];
+            if (sameName(self.text[item.name as usize..item.nameEnd as usize], name)) { self.items.removeAt(at); } else { at += 1; }
         }
     }
 
-    function iterate(self: &Headers): SliceIterator<(String, String)> {
-        return self.items.iterate();
+    // Iterate over names and values.
+    function iterate(self: &Headers): HeaderIterator {
+        return HeaderIterator { headers: self, at: 0 };
     }
 
     // Append the lines of the headers. Line breaks inside of values could
     // forge other headers, so they are errors.
-    private function write(self: &Headers, out: &mut String): Result<void, IoError> {
-        for (const item of &self.items) {
-            if (!isName(&item.0) || !isValue(&item.1)) { return Err(IoError.InvalidInput); }
-            out.push(`${item.0}: ${item.1}\r\n`);
+    private function write(self: &Headers, out: &mut Vector<u8>): Result<void, IoError> {
+        for (const (name, value) of self.iterate()) {
+            if (!isName(name) || !isValue(value)) { return Err(IoError.InvalidInput); }
+            out.append(name.bytes());
+            out.append(": ".bytes());
+            out.append(value.bytes());
+            out.append("\r\n".bytes());
         }
         return Ok();
     }
 }
 
+export struct HeaderIterator implements Iterator<(str, str)> {
+    private headers: &Headers;
+    private at: usize;
+
+    function next(self: &mut HeaderIterator): (str, str) | null {
+        if (self.at == self.headers.items.length) { return null; }
+        const item = &self.headers.items[self.at];
+        self.at += 1;
+        return Some((self.headers.text[item.name as usize..item.nameEnd as usize], self.headers.valueOf(item)));
+    }
+}
+
 function sameName(left: str, right: str): bool {
-    return left.length == right.length && left.toLowerAscii() == right.toLowerAscii();
+    return left.length == right.length && left.equalsIgnoreCase(right);
+}
+
+function isNameByte(byte: u8): bool {
+    return match (byte) {
+        'a'..='z' | 'A'..='Z' | '0'..='9' | '-' | '_' | '.' | '!' | '#' | '$' | '%' | '&' | '\'' | '*' | '+' | '^' | '`' | '|' | '~' => true,
+        _ => false,
+    };
 }
 
 function isName(text: str): bool {
-    for (const byte of text.bytes()) {
-        const isLetter = *byte >= 'a' && *byte <= 'z' || *byte >= 'A' && *byte <= 'Z' || *byte >= '0' && *byte <= '9';
-        if (!isLetter && !"!#$%&'*+-.^_`|~".bytes().contains(byte)) { return false; }
-    }
-    return text.length > 0;
+    return text.length > 0 && text.bytes().every((byte) => isNameByte(*byte));
 }
 
 function isValue(text: str): bool {
@@ -119,7 +159,10 @@ export struct Request implements Clone {
     function encode(self: &Request): Result<Vector<u8>, IoError> {
         const clean = isName(&self.method) && self.target.length > 0 && self.target.bytes().every((byte) => *byte > 32 && *byte != 127);
         if (!clean) { return Err(IoError.InvalidInput); }
-        return encode(`${self.method} ${self.target} HTTP/1.1\r\n`, &self.headers, &self.body, true);
+        let out = Vector<u8>.withCapacity(256 + self.body.length);
+        for (const part of [self.method.asStr(), " ", self.target.asStr(), " HTTP/1.1\r\n"]) { out.append(part.bytes()); }
+        writeRest(&mut out, &self.headers, &self.body, true)?;
+        return Ok(out);
     }
 }
 
@@ -158,8 +201,19 @@ export struct Response implements Clone {
     }
 
     function encode(self: &Response): Result<Vector<u8>, IoError> {
-        const hasBody = self.status >= 200 && self.status != 204 && self.status != 304;
-        return encode(`HTTP/1.1 ${self.status} ${reason(self.status)}\r\n`, &self.headers, &self.body, hasBody);
+        let out = Vector<u8>.withCapacity(256 + self.body.length);
+        self.write(&mut out)?;
+        return Ok(out);
+    }
+
+    private function write(self: &Response, out: &mut Vector<u8>): Result<void, IoError> {
+        const status = self.status;
+        out.append("HTTP/1.1 ".bytes());
+        for (const digit of [status / 100 % 10, status / 10 % 10, status % 10]) { out.push('0' + *digit as u8); }
+        out.push(' ');
+        out.append(reason(status).bytes());
+        out.append("\r\n".bytes());
+        return writeRest(out, &self.headers, &self.body, status >= 200 && status != 204 && status != 304);
     }
 }
 
@@ -202,20 +256,27 @@ export function reason(status: u16): str {
     };
 }
 
-function encode(start: String, headers: &Headers, body: []u8, hasBody: bool): Result<Vector<u8>, IoError> {
-    let out = start;
-    headers.write(&mut out)?;
-    if (hasBody && headers.get("Content-Length") == null) { out.push(`Content-Length: ${body.length}\r\n`); }
-    out.push("\r\n");
-    let bytes = Vector<u8>.from(out.bytes());
-    if (hasBody) { bytes.append(body); }
-    return Ok(bytes);
+function writeRest(out: &mut Vector<u8>, headers: &Headers, body: []u8, hasBody: bool): Result<void, IoError> {
+    headers.write(out)?;
+    if (hasBody && headers.get("Content-Length") == null) {
+        out.append("Content-Length: ".bytes());
+        out.append(`${body.length}`.bytes());
+        out.append("\r\n".bytes());
+    }
+    out.append("\r\n".bytes());
+    if (hasBody) { out.append(body); }
+    return Ok();
 }
 
 struct Message {
-    start: String;
+    // The first line is at the start of the text of the headers.
+    startLength: usize;
     headers: Headers;
     body: Vector<u8>;
+
+    function start(self: &Message): str {
+        return self.headers.text[..self.startLength];
+    }
 }
 
 enum Framing { Length(count: usize), Chunked, UntilClosed }
@@ -225,6 +286,8 @@ struct Reader {
     buffer: Vector<u8>;
     // Bytes of the buffer that belong to the finished parts of a message.
     used: usize;
+    // Bytes without the end of a head.
+    seen: usize;
     message: Message | null;
     framing: Framing;
     limit: usize;
@@ -232,9 +295,15 @@ struct Reader {
     // used for another request.
     started: bool;
     reusable: bool;
+    // For servers: the client waits for permission to send the body, and the
+    // body was too large.
+    expects: bool;
+    isTooLarge: bool;
 
     function new(limit: usize): Reader {
-        return Reader { buffer: Vector.new(), used: 0, message: null, framing: Framing.Chunked, limit: limit, started: false, reusable: false };
+        return Reader { buffer: Vector.new(), used: 0, seen: 0, message: null, framing: Framing.Chunked, limit: limit, started: false, reusable: false,
+            expects: false, isTooLarge: false,
+        };
     }
 
     // The next complete message, or null when more bytes are needed. Without
@@ -260,27 +329,45 @@ struct Reader {
     }
 
     private function head(self: &mut Reader, isResponse: bool, noBody: bool): Result<bool, IoError> {
-        const end = find(&self.buffer, "\r\n\r\n".bytes(), 0);
-        if (end == null) { return Ok(false); }
-        if (end > HEAD_LIMIT) { return Err(IoError.InvalidData); }
-        const text = String.fromUtf8(self.buffer[..end]);
-        if (text == null) { return Err(IoError.InvalidData); }
-        let lines = text.split("\r\n");
-        const start = String.from(lines.next() ?? "");
-        let headers = Headers.new();
-        for (const line of &mut lines) {
-            const colon = line.indexOf(":");
-            if (colon == null || !isName(line[..colon])) { return Err(IoError.InvalidData); }
-            const value = line[colon + 1..].trim();
-            if (!isValue(value)) { return Err(IoError.InvalidData); }
-            headers.add(line[..colon], value);
+        // The end can begin in the last bytes that were seen before.
+        const end = find(&self.buffer, "\r\n\r\n".bytes(), self.seen.saturatingSub(3));
+        if (end == null) {
+            self.seen = self.buffer.length;
+            return Ok(false);
         }
+        self.seen = 0;
+        if (end > HEAD_LIMIT) { return Err(IoError.InvalidData); }
+        const text = String.fromUtf8(self.buffer[..end]).okOr(IoError.InvalidData)?;
+        const startLength = text.indexOf("\r\n") ?? text.length;
+        let items = Vector<HeaderPlace>.withCapacity(16);
+        let at = startLength + 2;
+        const bytes = text.bytes();
+        while (at < end) {
+            const name = at;
+            while (at < end && isNameByte(bytes[at])) { at += 1; }
+            if (at == name || at == end || bytes[at] != ':') { return Err(IoError.InvalidData); }
+            const nameEnd = at;
+            at += 1;
+            while (at < end && (bytes[at] == ' ' || bytes[at] == '\t')) { at += 1; }
+            const value = at;
+            while (at < end && (bytes[at] >= 32 && bytes[at] != 127 || bytes[at] == '\t')) { at += 1; }
+            if (at < end && (bytes[at] != '\r' || bytes[at + 1] != '\n')) { return Err(IoError.InvalidData); }
+            let valueEnd = at;
+            while (valueEnd > value && (bytes[valueEnd - 1] == ' ' || bytes[valueEnd - 1] == '\t')) { valueEnd -= 1; }
+            items.push(HeaderPlace { name: name as u32, nameEnd: nameEnd as u32, value: value as u32, valueEnd: valueEnd as u32 });
+            at += 2;
+        }
+        const headers = Headers { text: text, items: items };
         self.framing = framing(&headers, isResponse, noBody)?;
         match (&self.framing) {
-            Length(count) => { if (*count > self.limit) { return Err(IoError.InvalidData); } },
+            Length(count) => {
+                self.isTooLarge = *count > self.limit;
+                if (self.isTooLarge) { return Err(IoError.InvalidData); }
+            },
             _ => {},
         }
-        self.message = Some(Message { start: start, headers: headers, body: Vector.new() });
+        self.expects = sameName(headers.get("Expect") ?? "", "100-continue");
+        self.message = Some(Message { startLength: startLength, headers: headers, body: Vector.new() });
         self.used = end + 4;
         return Ok(true);
     }
@@ -309,7 +396,8 @@ struct Reader {
             const size = digits.length > 8 ? null : digits.parseU64Base(16);
             if (size == null) { return Err(IoError.InvalidData); }
             const count = size as usize;
-            if (count > self.limit - self.message!.body.length.min(self.limit)) { return Err(IoError.InvalidData); }
+            self.isTooLarge = count > self.limit - self.message!.body.length.min(self.limit);
+            if (self.isTooLarge) { return Err(IoError.InvalidData); }
             if (count == 0) { return self.trailer(line); }
             const start = line + 2;
             if (self.buffer.length < start + count + 2) { return Ok(false); }
@@ -333,11 +421,9 @@ struct Reader {
 }
 
 function find(bytes: []u8, wanted: []u8, start: usize): usize | null {
-    if (bytes.length < wanted.length) { return null; }
-    for (const i of start..bytes.length - wanted.length + 1) {
-        if (bytes[i] == wanted[0] && bytes[i..i + wanted.length] == wanted) { return i; }
-    }
-    return null;
+    if (start > bytes.length) { return null; }
+    const at = start + findBytes(bytes[start..], wanted);
+    return at + wanted.length <= bytes.length ? Some(at) : null;
 }
 
 // How long the body is. Contradictions are how requests get smuggled past
@@ -345,14 +431,14 @@ function find(bytes: []u8, wanted: []u8, start: usize): usize | null {
 function framing(headers: &Headers, isResponse: bool, noBody: bool): Result<Framing, IoError> {
     let length: usize | null = null;
     let chunked = false;
-    for (const item of headers.iterate()) {
-        if (sameName(&item.0, "Transfer-Encoding")) {
-            if (chunked || !sameName(&item.1, "chunked")) { return Err(IoError.InvalidData); }
+    for (const (name, value) of headers.iterate()) {
+        if (sameName(name, "Transfer-Encoding")) {
+            if (chunked || !sameName(value, "chunked")) { return Err(IoError.InvalidData); }
             chunked = true;
         }
-        if (sameName(&item.0, "Content-Length")) {
-            const isNumber = item.1.length > 0 && item.1.bytes().every((byte) => *byte >= '0' && *byte <= '9');
-            const count = isNumber ? item.1.parseU64() : null;
+        if (sameName(name, "Content-Length")) {
+            const isNumber = value.length > 0 && value.bytes().every((byte) => *byte >= '0' && *byte <= '9');
+            const count = isNumber ? value.parseU64() : null;
             if (count == null || length != null && length! as u64 != count) { return Err(IoError.InvalidData); }
             length = count as usize;
         }
@@ -365,14 +451,11 @@ function framing(headers: &Headers, isResponse: bool, noBody: bool): Result<Fram
 }
 
 function parseRequest(message: Message): Request | null {
-    const parts = message.start.split(" ").collect();
-    if (parts.length != 3 || !isName(parts[0]) || !parts[2].startsWith("HTTP/1.")) { return null; }
-    return Request {
-        method: String.from(parts[0]),
-        target: String.from(parts[1]),
-        headers: message.headers.clone(),
-        body: message.body.clone(),
-    };
+    let parts = message.start().split(" ");
+    const (method, target, version) = (parts.next() ?? "", parts.next() ?? "", parts.next() ?? "");
+    if (parts.next() != null || !isName(method) || target.isEmpty() || !version.startsWith("HTTP/1.")) { return null; }
+    const (method, target) = (String.from(method), String.from(target));
+    return Request { method: method, target: target, headers: message.headers, body: message.body };
 }
 
 function parseStatus(start: str): u16 | null {
@@ -504,12 +587,12 @@ export struct Client {
                 reader.started = reader.started || !closed;
                 continue;
             }
-            const status = parseStatus(&message!.start);
+            const status = parseStatus(message!.start());
             if (status == null) { return Err(IoError.InvalidData); }
             // Interim responses come before the real one.
             if (status! < 200) { continue; }
             const whole = message!;
-            reader.reusable = !closed && whole.start.startsWith("HTTP/1.1") && !sameName(whole.headers.get("Connection") ?? "", "close");
+            reader.reusable = !closed && whole.start().startsWith("HTTP/1.1") && !sameName(whole.headers.get("Connection") ?? "", "close");
             return Ok(Response { status: status!, headers: whole.headers, body: whole.body });
         }
     }
@@ -585,53 +668,158 @@ function target(url: str): String {
     return uri.query == null ? path.toString() : `${path}?${uri.query!}`;
 }
 
-type Handler = move (Request) => Response;
+export struct ServerOptions implements Clone {
+    // Larger bodies are refused.
+    bodyLimit: usize;
+    // Connections end when nothing arrives for this long.
+    timeout: Duration;
+    // Stop when the process is asked to end, after answering the requests
+    // that already arrived. Needs a call of `catchInterrupts`.
+    stopsOnInterrupt: bool;
 
-// Answer requests until accepting connections fails. Every connection has its
-// own task, and `handle` runs on the thread of the executor.
-export async function serve(listener: AsyncListener, handle: move (Request) => Response): Result<void, IoError> {
-    const shared: Rc<Handler> = Rc.new(handle);
-    while (true) {
-        const accepted = await listener.accept();
-        await spawn(connection(accepted?, shared.share()));
+    function new(): ServerOptions {
+        return ServerOptions { bodyLimit: BODY_LIMIT, timeout: Duration.fromSeconds(60), stopsOnInterrupt: false };
     }
 }
 
-async function connection(stream: AsyncStream, handle: Rc<Handler>): void {
+enum Handler {
+    Plain(run: move (Request) => Response),
+    Waiting(run: move (Request) => Future<Response>),
+}
+
+// What the connections of a server share.
+struct Service {
+    handler: Handler;
+    options: ServerOptions;
+    // Connections that are working on a request.
+    busy: Cell<usize>;
+    // The current second and its text.
+    date: Cell<(i64, String)>;
+
+    function writeDate(self: &Service, headers: &mut Headers): void {
+        const second = unixNanoseconds() / 1000000000;
+        self.date.update((known) => {
+            if (known.0 != second) { *known = (second, DateTime.fromUnixSeconds(second).toHttp()); }
+            headers.add("Date", &known.1);
+        });
+    }
+}
+
+// Answer requests until accepting connections fails. Every connection has its
+// own task, and `handle` runs on the thread of the executor.
+export function serve(listener: AsyncListener, handle: move (Request) => Response): Future<Result<void, IoError>> {
+    return accept(listener, ServerOptions.new(), Handler.Plain(handle));
+}
+
+// Like `serve`, for functions that wait for something. Other requests are
+// answered in the meantime. Several threads can serve one address, each with
+// its own executor and a `share` of the listener.
+export function serveAsync(
+    listener: AsyncListener, options: ServerOptions, handle: move (Request) => Future<Response>,
+): Future<Result<void, IoError>> {
+    return accept(listener, options, Handler.Waiting(handle));
+}
+
+async function accept(listener: AsyncListener, options: ServerOptions, handler: Handler): Result<void, IoError> {
+    const service = Rc.new(Service { handler: handler, options: options, busy: Cell.new(0), date: Cell.new((-1, String.new())) });
+    let failures: u32 = 0;
+    while (true) {
+        if (service.get().options.stopsOnInterrupt) {
+            const waited = await timeout(listener.ready(), Duration.fromMilliseconds(200));
+            if (interrupted()) { break; }
+            if (waited == null) { continue; }
+        }
+        const accepted = await listener.accept();
+        match (accepted) {
+            Ok(stream) => {
+                failures = 0;
+                await spawn(connection(stream, service.share()));
+            },
+            // A connection that broke at once, or too many open ones, is no
+            // reason to stop.
+            Err(error) => {
+                failures += 1;
+                if (failures > 100) { return Err(error); }
+                await sleep(Duration.fromMilliseconds(20));
+            },
+        }
+    }
+    drop(listener);
+    for (const _ of 0..1000) {
+        if (service.get().busy.get() == 0) { break; }
+        await sleep(Duration.fromMilliseconds(10));
+    }
+    return Ok();
+}
+
+async function connection(stream: AsyncStream, service: Rc<Service>): void {
     let own = stream;
-    let reader = Reader.new(BODY_LIMIT);
+    const shared = service.get();
+    let reader = Reader.new(shared.options.bodyLimit);
+    // Answers to requests that arrived together leave together.
+    let out = Vector<u8>.new();
     let closed = false;
     while (true) {
         const next = reader.next(false, false, closed);
-        const message = match (next) {
-            Ok(message) => message,
-            Err(_) => {
-                const _ = await own.write(&Response.text(400, "bad request").encode()!);
-                return;
-            },
-        };
+        const failed = next.isErr();
+        const message = next.ok() ?? null;
         if (message == null) {
-            if (closed) { return; }
-            const count = await own.read(16384, &mut reader.buffer);
+            if (failed) {
+                const _ = refuse(&mut out, reader.isTooLarge ? 413 : 400);
+            } else if (reader.expects) {
+                reader.expects = false;
+                out.append("HTTP/1.1 100 Continue\r\n\r\n".bytes());
+            }
+            if (!out.isEmpty()) {
+                const sent = await own.write(&out);
+                if (sent.isErr()) { return; }
+                out.clear();
+            }
+            if (failed || closed) { return; }
+            const count = await timeout(own.read(16384, &mut reader.buffer), shared.options.timeout);
+            // Nobody waits for the answer of an idle connection.
+            if (count == null) { return; }
             closed = (count.ok() ?? 0) == 0;
             continue;
         }
-        const isOld = message.start.endsWith("HTTP/1.0");
+        const isOld = message.start().endsWith("HTTP/1.0");
         const request = parseRequest(message!);
+        let keep = request != null && !isOld;
         if (request == null) {
-            const _ = await own.write(&Response.text(400, "bad request").encode()!);
-            return;
+            const _ = refuse(&mut out, 400);
+        } else {
+            const isHead = request.method == "HEAD";
+            if (sameName(request.headers.get("Connection") ?? "", "close")) { keep = false; }
+            shared.busy.update((count) => { *count += 1; });
+            let response = Response.new(500);
+            match (&shared.handler) {
+                Plain(run) => { response = run(request!); },
+                Waiting(run) => { response = await run(request!); },
+            }
+            if (!keep) { response.headers.set("Connection", "close"); }
+            if (response.headers.get("Date") == null) { shared.writeDate(&mut response.headers); }
+            if (isHead) {
+                response.headers.set("Content-Length", `${response.body.length}`);
+                response.body.clear();
+            }
+            const start = out.length;
+            if (response.write(&mut out).isErr()) {
+                out.truncate(start);
+                const _ = refuse(&mut out, 500);
+                keep = false;
+            }
+            shared.busy.update((count) => { *count -= 1; });
         }
-        const isHead = request.method == "HEAD";
-        const keep = !isOld && !sameName(request.headers.get("Connection") ?? "", "close");
-        let response = (handle.get())(request!);
-        if (!keep) { response.headers.set("Connection", "close"); }
-        if (isHead) {
-            response.headers.set("Content-Length", `${response.body.length}`);
-            response.body.clear();
+        if (!keep || out.length > 65536) {
+            const sent = await own.write(&out);
+            if (sent.isErr() || !keep) { return; }
+            out.clear();
         }
-        const bytes = response.encode();
-        const sent = await own.write(&(bytes.ok() ?? Response.text(500, "invalid response").encode()!));
-        if (sent.isErr() || !keep) { return; }
     }
+}
+
+function refuse(out: &mut Vector<u8>, status: u16): Result<void, IoError> {
+    let response = Response.text(status, reason(status));
+    response.headers.set("Connection", "close");
+    return response.write(out);
 }
