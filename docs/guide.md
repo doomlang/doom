@@ -551,13 +551,14 @@ import c "math.h";
 function main(): void { println(unsafe { c.hypot(3.0, 4.0) }); }
 ```
 
-Functions can also be declared by hand, and `export extern "C"` makes a
+Functions and variables can also be declared by hand, and `export extern "C"` makes a
 function available to C. `doom build library.dm --emit header` writes the
 header for it, and `--emit lib` or `--emit shared` the library.
 
 ```typescript
 extern "C" {
     function abs(value: i32): i32;
+    let opterr: i32;
 }
 
 @repr("C")

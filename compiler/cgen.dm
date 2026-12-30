@@ -1,6 +1,6 @@
 // C11 output. The text does not depend on the target, because everything
 // that differs between systems lives in the C runtime.
-import { Kind, UNION, VARIADIC } from "./ast.dm";
+import { EXTERN_C, Kind, UNION, VARIADIC } from "./ast.dm";
 import { Compiler, InstanceKind, NO_METHOD } from "./compiler.dm";
 import { floatOf } from "./comptime.dm";
 import { Lent } from "./share.dm";
@@ -1232,6 +1232,13 @@ struct Emitter {
         for (const id of 0..self.compiler.instances.length as u32) {
             if (self.compiler.instances[id].kind == InstanceKind.Global) {
                 const type = self.compiler.instances[id].result;
+                const declaration = self.compiler.ast.get(self.compiler.instances[id].node);
+                if (declaration.kind == Kind.Global && (declaration.d & EXTERN_C) != 0) {
+                    // The own name keeps it apart from what headers of C declare.
+                    const symbol = self.compiler.text(declaration.a);
+                    self.declare(Symbol.Global, id, `extern ${self.typeName(type)} g${id} DOOM_SYMBOL("${symbol}");\n`);
+                    continue;
+                }
                 const address = self.isComputed(id) ? *self.compiler.machine.computed.get(id)! : 0;
                 if (address != 0) {
                     const value = self.constantText(id, type, address);

@@ -32,7 +32,6 @@ A milestone is done when its exit criteria are covered by tests that run.
 - Check types on several threads
 - Keep the results of checking between runs
 - Encrypted connections on Windows
-- Global variables of C libraries in imported headers
 
 ## Later
 

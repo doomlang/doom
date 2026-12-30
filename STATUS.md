@@ -48,8 +48,8 @@ pushed since they were written.
 - `std/http` speaks HTTP/1.1 only.
 - Compile-time code cannot use 128-bit integers.
 - The async executor uses one thread. Looking up a host name blocks it.
-- Imported headers leave out inline functions, `long double`, and global
-  variables, and importing needs Clang.
+- Imported headers leave out inline functions, `long double`, and variables of
+  one thread, and importing needs Clang.
 - Rename in editors covers names that stay inside one file.
 - The registry server exists, but no public one runs yet.
 - The borrow checker and the `unsafe` code of the library have tests but no

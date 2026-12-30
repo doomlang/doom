@@ -246,6 +246,16 @@ struct Parser {
                 while (!self.take(Tok.RightBrace)) {
                     const start = self.start();
                     let own = flags;
+                    const isVariable = self.kind() == Tok.Let || self.kind() == Tok.Const;
+                    if (isVariable && (flags & EXTERN_C) != 0) {
+                        if (self.bump().kind == Tok.Let) { own |= MUTABLE; }
+                        const name = self.ident()?;
+                        self.expect(Tok.Colon)?;
+                        const type = self.type()?;
+                        self.expect(Tok.Semicolon)?;
+                        items.push(self.add(Kind.Global, start, name, type, 0, own));
+                        continue;
+                    }
                     if (self.take(Tok.Unsafe) || (flags & EXTERN_C) != 0) { own |= UNSAFE; }
                     self.expect(Tok.Function)?;
                     items.push(self.function(start, own, false)?);

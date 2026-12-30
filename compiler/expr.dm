@@ -1,5 +1,5 @@
 // Lowering of expressions.
-import { COMPTIME, Kind, MUTABLE, Node, PRIVATE, UNION } from "./ast.dm";
+import { COMPTIME, EXTERN_C, Kind, MUTABLE, Node, PRIVATE, UNION } from "./ast.dm";
 import { Binding, Compiler, Constant, EntityKind, Env, Frame, Method } from "./compiler.dm";
 import { Tok } from "./lexer.dm";
 import { Value, nothing } from "./lower.dm";
@@ -312,6 +312,14 @@ extend Compiler {
         }
         self.begin(Frame.new(module, Env.new(), VOID));
         const want = n.b == 0 ? ANY : self.resolveValue(n.b);
+        if ((n.d & EXTERN_C) != 0) {
+            // A variable of a C library, which nothing here initializes.
+            self.finish();
+            const instance = want == ERROR ? null : Some(self.addGlobal(id, module, want));
+            const variable = Constant { type: want, instance: instance, inlined: self.frame.body.operand(0) };
+            self.constants.set(id, variable);
+            return self.constantValue(variable, id, node);
+        }
         const value = (n.d & COMPTIME) != 0 ? self.comptimeBody(n.c, want) : self.expr(n.c, want);
         self.requireValue(n.c, value.type);
         let constant = Constant { type: value.type, instance: null, inlined: self.frame.body.operand(0) };
@@ -345,7 +353,14 @@ extend Compiler {
         if (constant.instance == null) {
             return self.constant(constant.inlined.kind, constant.type, constant.inlined.value);
         }
-        if (id != 0 && id != node && (self.ast.get(id).d & MUTABLE) != 0) { self.requireUnsafe(node, "using a mutable global"); }
+        if (id != 0 && id != node) {
+            const flags = self.ast.get(id).d;
+            if ((flags & EXTERN_C) != 0) {
+                self.requireUnsafe(node, "using a variable of C");
+            } else if ((flags & MUTABLE) != 0) {
+                self.requireUnsafe(node, "using a mutable global");
+            }
+        }
         self.frame.body.places.push(globalPlace(constant.instance!, constant.type));
         return self.placeValue(self.frame.body.places.length as u32 - 1);
     }

@@ -368,6 +368,10 @@ extend Compiler {
             if (*known! == 0) { return Err(self.machine.fail("the value of this constant depends on itself")); }
             return Ok(*known!);
         }
+        if (self.instances[instance].body == null) {
+            const name = self.instances[instance].name.clone();
+            return Err(self.machine.fail(&`the C variable '${name}' cannot be used at compile time`));
+        }
         const address = self.machine.allocate(self.layout(self.instances[instance].result).size)?;
         self.machine.computed.set(instance, 0);
         const code = self.code(instance)?;

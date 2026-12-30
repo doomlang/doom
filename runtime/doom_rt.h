@@ -11,6 +11,10 @@
 #include <stdint.h>
 
 // For names that several files of one program share.
+// Declares a variable of C under another name.
+#define DOOM_TEXT_OF(text) #text
+#define DOOM_TEXT(text) DOOM_TEXT_OF(text)
+#define DOOM_SYMBOL(name) __asm__(DOOM_TEXT(__USER_LABEL_PREFIX__) name)
 #define DOOM_HIDDEN __attribute__((visibility("hidden")))
 
 #if !defined(__GNUC__) && !defined(__clang__)

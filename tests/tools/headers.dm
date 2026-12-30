@@ -26,6 +26,9 @@ int count(const char *format, ...);
 long double wide(void);
 void (*choose(int which))(int);
 extern int fills[2][3];
+extern int level_count;
+extern const char *const title;
+extern const int unsized[];
 int total(int rows[2][3], char **names);
 static inline int hidden_inline(int a) { return a; }
 `;
@@ -44,6 +47,9 @@ int sum(node *first, compare with) {
     for (; first; first = first->next) total += first->value + first->data.whole + first->tag[3] + with(first, first);
     return total;
 }
+int fills[2][3];
+int level_count = 7;
+const char *const title = "Shapes";
 int count(const char *format, ...) { va_list list; va_start(list, format); int value = va_arg(list, int); va_end(list); return value + (int)strlen(format); }
 long double wide(void) { return 1; }
 void (*choose(int which))(int) { (void)which; return 0; }
@@ -73,6 +79,9 @@ function main(): void {
         let rows: [[i32; 3]; 2] = [[1, 2, 3], [4, 5, 6]];
         let names = [c"A" as *mut u8];
         println(c.total(&mut rows[0], &mut names[0]));
+        c.level_count += 1;
+        c.fills[1][2] = c.level_count;
+        println(\`\${c.level_count} \${c.fills[1][2]} \${c.strlen(c.title)}\`);
     }
 }
 `;
@@ -84,7 +93,7 @@ test "programs use the declarations of C headers" {
     space.write("shapes.c", SOURCE);
     space.write("main.dm", PROGRAM);
     const output = space.doom(".", ["run", "--link", "shapes.c", "main.dm"]);
-    assert(output == "16 4294901760 0.5 5 6 -1\n6\n760\n1.5 2.5\n112\n42\n71\n");
+    assert(output == "16 4294901760 0.5 5 6 -1\n6\n760\n1.5 2.5\n112\n42\n71\n8 8 6\n");
 }
 
 test "missing headers and declarations are errors" {

@@ -10,9 +10,13 @@ extern "C" union Value {
 
 extern "C" {
     function printf(format: *const u8, ...): c_int;
+    let counted: i32;
+    const LIMIT: i32;
 }
 
 function main(): void {
+    counted = 1; //! using a variable of C requires an 'unsafe' block
+    unsafe { LIMIT = 2; } //! cannot change constant 'LIMIT'
     const value = Value { a: 1 };
     println(value.b); //! using a field of a union requires an 'unsafe' block
     const _two = Value { a: 1, b: 2.0 }; //! a union value sets exactly one field

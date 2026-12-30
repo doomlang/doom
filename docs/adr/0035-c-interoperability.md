@@ -10,7 +10,7 @@ numbers or text become constants. The C compiler decides layouts.
 
 - `char` is `u8`, `long` is `isize`, and `i32` on Windows. Pointers are raw.
 - Types with bit fields or packed layouts are opaque and only used by pointer.
-- Inline functions, `long double`, and global variables are left out.
+- Inline functions, `long double`, and variables of one thread are left out.
 
 `@repr("C")` gives structs and unions the layout of C. `export extern "C"`
 exports functions, and `--emit header` writes their header. Variadic functions

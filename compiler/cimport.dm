@@ -128,7 +128,8 @@ struct Binder {
     // Find names for all tags before types refer to them.
     function collect(self: &mut Binder, items: []Json): void {
         for (const item of items) {
-            if (fieldText(item, "kind") == "FunctionDecl") { self.names.set(String.from(fieldText(item, "name")), true); }
+            const kind = fieldText(item, "kind");
+            if (kind == "FunctionDecl" || kind == "VarDecl") { self.names.set(String.from(fieldText(item, "name")), true); }
         }
         for (const item of items) {
             if (fieldText(item, "kind") != "TypedefDecl") { continue; }
@@ -164,6 +165,7 @@ struct Binder {
             "EnumDecl" => { self.enumeration(item); },
             "TypedefDecl" => { self.alias(name, item); },
             "FunctionDecl" => { self.function(name, item); },
+            "VarDecl" => { self.variable(name, item); },
             _ => {},
         }
     }
@@ -330,6 +332,16 @@ struct Binder {
         }
         if (variadic) { list.push(list.isEmpty() ? "..." : ", ..."); }
         self.functions.push(`    function ${name}(${list}): ${result.text};\n`);
+    }
+
+    private function variable(self: &mut Binder, name: str, item: &Json): void {
+        // Variables of one thread or one file have no symbol to link with.
+        const isPlain = fieldText(item, "storageClass") != "static" && fieldText(item, "tls").isEmpty();
+        if (!isPlain || isReserved(name) || self.names.has(`variable ${name}`)) { return; }
+        const type = self.type(qualified(item));
+        if (type == null || type!.shape != Shape.Value) { return; }
+        self.names.set(`variable ${name}`, true);
+        self.functions.push(`    ${type!.constant ? "const" : "let"} ${name}: ${type!.text};\n`);
     }
 
     function type(self: &Binder, text: str): CType | null {

@@ -18,6 +18,8 @@ function add(n: u8): u8 {
     return n + 200;
 }
 
+extern "C" { const LIMIT: i32; }
+comptime const COPY = unsafe { LIMIT }; //! the C variable 'LIMIT' cannot be used at compile time
 comptime const FAILED = fail(3); //! bad table
 comptime const LONG = forever(); //! compile-time code runs too long
 comptime const DEEP = endless(0); //! compile-time code recurses too deeply
