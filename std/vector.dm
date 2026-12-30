@@ -174,6 +174,19 @@ export struct Vector<T> implements Clone {
         }
     }
 
+    // Append the elements of another vector without copies.
+    function pushAll(self: &mut Vector<T>, items: Vector<T>): void {
+        let rest = items;
+        if (self.isEmpty() && self.capacity < rest.length) {
+            *self = rest;
+            return;
+        }
+        self.reserve(rest.length);
+        unsafe { moveElements(pointerAdd(self.data, self.length), rest.data, rest.length); }
+        self.length += rest.length;
+        rest.length = 0;
+    }
+
     // Append copies of the elements that start `distance` before the end, and
     // repeat them until `count` were added.
     @caller

@@ -196,3 +196,11 @@ test "arrays print, compare, and hash like slices" {
     const values = Vector<[i32; 2]>.from([[1, 2], [3, 4]]);
     assert(values.contains(&[3, 4]) && !values.contains(&[4, 3]));
 }
+
+test "vectors take the elements of others" {
+    let all = Vector<String>.new();
+    all.pushAll(Vector.from([String.from("a")]));
+    all.pushAll(Vector.new());
+    all.pushAll(Vector.from([String.from("b"), String.from("c")]));
+    assert(all.join(",") == "a,b,c");
+}

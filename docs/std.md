@@ -3131,6 +3131,8 @@ A growable array that owns its elements.
 - `function clear(self: &mut Vector<T>): void`
 - `function append(self: &mut Vector<T>, items: []T): void`  
   Append copies of the elements of a slice.
+- `function pushAll(self: &mut Vector<T>, items: Vector<T>): void`  
+  Append the elements of another vector without copies.
 - `function repeatEnd(self: &mut Vector<T>, distance: usize, count: usize): void`  
   Append copies of the elements that start `distance` before the end, and
   repeat them until `count` were added.
