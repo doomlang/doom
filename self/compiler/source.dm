@@ -1,0 +1,123 @@
+// Source text and diagnostics. All files share one position space, so a
+// position identifies both a file and an offset.
+
+export struct SourceFile {
+    path: String;
+    text: String;
+    // Position of the first byte.
+    base: u32;
+    // Offset of every line.
+    lines: Vector<usize>;
+}
+
+export struct Location {
+    file: usize;
+    line: u32;
+    column: u32;
+    // Offsets of the line within the file.
+    lineStart: usize;
+    lineEnd: usize;
+}
+
+export enum Severity { Error, Warning, Note }
+
+export struct Diagnostic {
+    severity: Severity;
+    start: u32;
+    end: u32;
+    message: String;
+}
+
+export struct Sources {
+    files: Vector<SourceFile>;
+    diagnostics: Vector<Diagnostic>;
+    errors: u32;
+
+    function new(): Sources {
+        return Sources { files: Vector.new(), diagnostics: Vector.new(), errors: 0 };
+    }
+
+    // Register a file and return its index.
+    function add(self: &mut Sources, path: String, text: String): usize {
+        let base: u32 = 1;
+        if (self.files.length > 0) {
+            const last = &self.files[self.files.length - 1];
+            base = last.base + last.text.length as u32 + 1;
+        }
+        let lines = Vector<usize>.new();
+        lines.push(0);
+        const bytes = text.bytes();
+        for (const i of 0..bytes.length) {
+            if (bytes[i] == '\n') { lines.push(i + 1); }
+        }
+        self.files.push(SourceFile { path: path, text: text, base: base, lines: lines });
+        return self.files.length - 1;
+    }
+
+    function fileOf(self: &Sources, position: u32): usize {
+        let low: usize = 0;
+        let high = self.files.length;
+        while (high - low > 1) {
+            const middle = low + (high - low) / 2;
+            if (self.files[middle].base <= position) { low = middle; } else { high = middle; }
+        }
+        return low;
+    }
+
+    function locate(self: &Sources, position: u32): Location {
+        const index = self.fileOf(position);
+        const file = &self.files[index];
+        const bytes = file.text.bytes();
+        const offset = ((position - file.base) as usize).min(bytes.length);
+        let low: usize = 0;
+        let high = file.lines.length;
+        while (high - low > 1) {
+            const middle = low + (high - low) / 2;
+            if (file.lines[middle] <= offset) { low = middle; } else { high = middle; }
+        }
+        const line = low as u32 + 1;
+        const start = file.lines[low];
+        let end = offset;
+        while (end < bytes.length && bytes[end] != '\n') { end += 1; }
+        return Location { file: index, line: line, column: (offset - start) as u32 + 1, lineStart: start, lineEnd: end };
+    }
+
+    // "file:line:column" for runtime traps.
+    function place(self: &Sources, position: u32): String {
+        const at = self.locate(position);
+        return `${self.files[at.file].path}:${at.line}:${at.column}`;
+    }
+
+    function report(self: &mut Sources, severity: Severity, start: u32, end: u32, message: String): void {
+        if (severity == Severity.Error) {
+            // One mistake often surfaces again at the same place.
+            for (const known of &self.diagnostics) {
+                if (known.severity == Severity.Error && known.start == start) { return; }
+            }
+            self.errors += 1;
+        }
+        self.diagnostics.push(Diagnostic { severity: severity, start: start, end: end, message: message });
+    }
+
+    function error(self: &mut Sources, start: u32, end: u32, message: String): void {
+        self.report(Severity.Error, start, end, message);
+    }
+
+    // Render a diagnostic with its source line.
+    function render(self: &Sources, item: &Diagnostic): String {
+        const at = self.locate(item.start);
+        const file = &self.files[at.file];
+        const label = match (item.severity) { Error => "error", Warning => "warning", Note => "note" };
+        let out = `${file.path}:${at.line}:${at.column}: ${label}: ${item.message}\n`;
+        const line = file.text[at.lineStart..at.lineEnd];
+        const gutter = `${at.line}`;
+        out.push(`  ${gutter} | ${line}\n`);
+        out.push(`  ${" ".repeat(gutter.length)} | `);
+        const column = (at.column - 1) as usize;
+        for (const byte of line.bytes()[0..column]) { out.push(byte == '\t' ? "\t" : " "); }
+        const width = ((item.end.max(item.start + 1) - item.start) as usize).min((line.length - column).max(1));
+        out.push("^".repeat(width));
+        out.push("\n");
+        return out;
+    }
+}
