@@ -2466,6 +2466,9 @@ typedef struct {
     tls_buffer in, plain, out;
     // Size of the text in the bytes that are not sent yet.
     uintptr_t pending;
+    // What both sides agreed on. The library forgets it after later messages.
+    uint8_t agreed[255];
+    uint8_t agreed_length;
 } tls_connection;
 
 static uint8_t *tls_copy(const uint8_t *bytes, uintptr_t length) {
@@ -2624,6 +2627,10 @@ static int64_t tls_fill(tls_connection *own) {
     return count;
 }
 
+#ifndef SEC_E_APPLICATION_PROTOCOL_MISMATCH
+#define SEC_E_APPLICATION_PROTOCOL_MISMATCH ((SECURITY_STATUS)0x80090367)
+#endif
+
 // Give received bytes to the library, and keep its answer for sending.
 static SECURITY_STATUS tls_step(tls_connection *own) {
     union { SEC_APPLICATION_PROTOCOLS list; uint8_t bytes[1024]; } offer;
@@ -2653,6 +2660,12 @@ static SECURITY_STATUS tls_step(tls_connection *own) {
         status = security->InitializeSecurityContextW(&own->credentials, own->has_session ? &own->session : NULL, own->host,
             ISC_REQ_CONFIDENTIALITY | ISC_REQ_REPLAY_DETECT | ISC_REQ_SEQUENCE_DETECT | ISC_REQ_STREAM | ISC_REQ_ALLOCATE_MEMORY | ISC_REQ_EXTENDED_ERROR,
             0, 0, count ? &from : NULL, 0, &own->session, &to, &result, &expires);
+    }
+    if (own->server && !own->has_session && own->protocols_length && status == SEC_E_APPLICATION_PROTOCOL_MISMATCH) {
+        // Other libraries go on without a protocol, so begin again like them.
+        for (int i = 0; i < 2; i++) if (sent[i].pvBuffer) security->FreeContextBuffer(sent[i].pvBuffer);
+        own->protocols_length = 0;
+        return tls_step(own);
     }
     if (status == SEC_E_OK || status == SEC_I_CONTINUE_NEEDED) own->has_session = true;
     for (int i = 0; i < 2; i++) {
@@ -2697,16 +2710,19 @@ int64_t doom_rt_tls_handshake(void *connection) {
         if (!same) return -RT_UNTRUSTED;
     }
     if (security->QueryContextAttributesW(&own->session, SECPKG_ATTR_STREAM_SIZES, &own->sizes) != SEC_E_OK) return -RT_OTHER;
+    SecPkgContext_ApplicationProtocol found = {0};
+    if (security->QueryContextAttributesW(&own->session, SECPKG_ATTR_APPLICATION_PROTOCOL, &found) == SEC_E_OK
+        && found.ProtoNegoStatus == SecApplicationProtocolNegotiationStatus_Success) {
+        memcpy(own->agreed, found.ProtocolId, found.ProtocolIdSize);
+        own->agreed_length = found.ProtocolIdSize;
+    }
     own->is_open = true;
     return 0;
 }
 int64_t doom_rt_tls_protocol(void *connection, uint8_t *to) {
     tls_connection *own = connection;
-    SecPkgContext_ApplicationProtocol found = {0};
-    if (security->QueryContextAttributesW(&own->session, SECPKG_ATTR_APPLICATION_PROTOCOL, &found) != SEC_E_OK) return 0;
-    if (found.ProtoNegoStatus != SecApplicationProtocolNegotiationStatus_Success) return 0;
-    memcpy(to, found.ProtocolId, found.ProtocolIdSize);
-    return found.ProtocolIdSize;
+    memcpy(to, own->agreed, own->agreed_length);
+    return own->agreed_length;
 }
 bool doom_rt_tls_wants_write(const void *connection) { return ((const tls_connection *)connection)->wants_write; }
 

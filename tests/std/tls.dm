@@ -128,7 +128,9 @@ async function ask(port: u16): Result<bool, IoError> {
     (await client.write(&sent))?;
     let received = Vector<u8>.new();
     while ((await client.read(65536, &mut received))? > 0) {}
-    return Ok((client.protocol() == "h2" || !canChoose()) && received == sent);
+    assert(received.length == sent.length, `${received.length} bytes`);
+    assert(client.protocol() == "h2" || !canChoose(), &client.protocol());
+    return Ok(received == sent);
 }
 
 test "large transfers without blocking" {
