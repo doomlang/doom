@@ -1,0 +1,536 @@
+// Lowering of statements.
+import { Kind, Node } from "./ast.dm";
+import { Binding, Cleanup, CleanupKind, Compiler, Loop } from "./compiler.dm";
+import { Tok } from "./lexer.dm";
+import { Value, nothing } from "./lower.dm";
+import { Op, OperandKind, Projection } from "./mir.dm";
+import { EMPTY, NEXT, RESULT } from "./symbols.dm";
+import { ANY, BOOL, ERROR, NEVER, TypeKind, USIZE, VOID } from "./types.dm";
+
+extend Compiler {
+    // Lower a block. A block that wants no value discards its last expression.
+    function block(self: &mut Compiler, node: u32, want: u32): Value {
+        const n = self.ast.get(node);
+        const mark = self.frame.cleanups.length;
+        const names = self.frame.bindings.length;
+        for (const i of 0..self.ast.count(n.a)) { self.statement(self.ast.item(n.a, i)); }
+        let result = nothing(VOID);
+        if (n.b != 0) {
+            if (want == VOID) {
+                result = self.discard(n.b);
+            } else {
+                const dest = self.joined(want, n.b);
+                const inner = self.frame.cleanups.length;
+                const type = self.branchValue(n.b, dest, want);
+                const kept = Vector<Cleanup>.from(self.frame.cleanups[inner..]);
+                self.frame.cleanups.truncate(inner);
+                self.closeScope(mark, node);
+                self.frame.cleanups.append(&kept);
+                self.frame.bindings.truncate(names);
+                if (!self.frame.live) { return nothing(NEVER); }
+                return self.joinedValue(dest, type);
+            }
+        }
+        self.closeScope(mark, node);
+        self.frame.bindings.truncate(names);
+        if (!self.frame.live) { return nothing(NEVER); }
+        return result;
+    }
+
+    // Lower an expression for its effects.
+    function discard(self: &mut Compiler, node: u32): Value {
+        const mark = self.frame.cleanups.length;
+        const n = self.ast.get(node);
+        let value = nothing(VOID);
+        if (n.kind == Kind.Match) {
+            value = self.matching(node, n, ANY, true);
+        } else if (n.kind == Kind.Block) {
+            value = self.block(node, VOID);
+        } else if (n.kind == Kind.If) {
+            self.conditional(node, n);
+            value = nothing(self.frame.live ? VOID : NEVER);
+        } else {
+            value = self.raw(node, ANY);
+        }
+        if (value.type != ERROR && value.type != VOID && self.isDeclared(value.type, RESULT)) {
+            self.errorAt(node, "this Result is not used, handle it or assign it to '_'");
+        }
+        self.closeScope(mark, node);
+        return nothing(value.type);
+    }
+
+    // Lower a condition and destroy its temporaries before branching.
+    function condition(self: &mut Compiler, node: u32): u32 {
+        const mark = self.frame.cleanups.length;
+        const value = self.expr(node, BOOL);
+        const operand = self.use(value, node);
+        if (value.place == 0) {
+            self.closeScope(mark, node);
+            return operand;
+        }
+        const dest = self.local(EMPTY, BOOL, true, node);
+        self.emit(Op.Assign, 0, dest, operand, 0, 0, node);
+        self.closeScope(mark, node);
+        return self.frame.body.addOperand(OperandKind.Copy, BOOL, dest as u64);
+    }
+
+    // Give optional names their value type where a condition proves that they
+    // are not null. Only names that cannot change are narrowed.
+    function narrow(self: &mut Compiler, node: u32, holds: bool): void {
+        const n = self.ast.get(node);
+        if (n.kind == Kind.Unary && n.b == Tok.Bang as u32) {
+            self.narrow(n.a, !holds);
+            return;
+        }
+        if (n.kind != Kind.Binary) { return; }
+        if (n.c == (holds ? Tok.AmpAmp : Tok.PipePipe) as u32) {
+            self.narrow(n.a, holds);
+            self.narrow(n.b, holds);
+            return;
+        }
+        if (n.c != (holds ? Tok.BangEqual : Tok.EqualEqual) as u32) { return; }
+        const leftNull = self.ast.get(n.a).kind == Kind.Null;
+        if (!leftNull && self.ast.get(n.b).kind != Kind.Null) { return; }
+        const name = self.ast.get(leftNull ? n.b : n.a);
+        if (name.kind != Kind.Name) { return; }
+        const found = self.findBinding(name.a);
+        if (found == null) { return; }
+        const place = self.frame.body.place(found!);
+        if (place.count != 0 || place.isGlobal || self.frame.body.locals[place.local as usize].mutable) { return; }
+        if (!self.isOption(place.type)) { return; }
+        const inner = self.types.argument(place.type, 0);
+        const payload = self.project(found!, Projection.Payload, 0, 1, inner);
+        self.frame.bindings.push(Binding { name: name.a, place: payload, type: inner });
+    }
+
+    function statement(self: &mut Compiler, node: u32): void {
+        const n = self.ast.get(node);
+        match (n.kind) {
+            Block => { self.block(node, VOID); },
+            Unsafe => {
+                self.frame.unsafeDepth += 1;
+                self.block(n.a, VOID);
+                self.frame.unsafeDepth -= 1;
+            },
+            Let => { self.declaration(node, n); },
+            Assign => { self.assignment(node, n); },
+            Evaluate => { self.discard(n.a); },
+            If => { self.conditional(node, n); },
+            While => { self.whileLoop(node, n); },
+            For => { self.countedLoop(node, n); },
+            ForOf => { self.forOf(node, n); },
+            Return => { self.returning(node, n); },
+            Break | Continue => {
+                if (self.frame.loops.length == 0) {
+                    const word = n.kind == Kind.Break ? "break" : "continue";
+                    self.errorAt(node, `'${word}' is only allowed inside a loop`);
+                    return;
+                }
+                const loop = self.frame.loops[self.frame.loops.length - 1];
+                self.unwind(loop.cleanups, node);
+                self.jump(n.kind == Kind.Break ? loop.exit : loop.next, node);
+            },
+            Defer => {
+                const bindings = self.frame.bindings.length;
+                self.frame.cleanups.push(Cleanup { kind: CleanupKind.Defer, id: n.a, bindings: bindings });
+            },
+            _ => { self.errorAt(node, "expected a statement"); },
+        }
+    }
+
+    private function returning(self: &mut Compiler, node: u32, n: Node): void {
+        if (self.frame.deferDepth > 0) {
+            self.errorAt(node, "'return' is not allowed in a deferred statement");
+            return;
+        }
+        const infer = self.frame.inferResult;
+        const result = self.frame.body.result;
+        if (n.a == 0) {
+            if (infer) { self.setResult(VOID); }
+            if (!infer && result != VOID && result != ERROR) {
+                self.errorAt(node, `expected a value of type ${self.describe(result)}`);
+            }
+            self.leaveFunction(nothing(VOID), node);
+            return;
+        }
+        if (result == VOID) {
+            const value = self.raw(n.a, ANY);
+            if (value.type != VOID && value.type != NEVER && value.type != ERROR) {
+                self.errorAt(n.a, "this function does not return a value");
+            }
+            self.leaveFunction(nothing(VOID), node);
+            return;
+        }
+        const value = self.expr(n.a, infer ? ANY : result);
+        if (infer && value.type != NEVER && value.type != ERROR) { self.setResult(value.type); }
+        self.leaveFunction(value, node);
+    }
+
+    private function declaration(self: &mut Compiler, node: u32, n: Node): void {
+        const mark = self.frame.cleanups.length;
+        const want = n.b == 0 ? ANY : self.resolveValue(n.b);
+        const value = self.expr(n.c, want);
+        const pattern = self.ast.get(n.a);
+        if (value.type == NEVER || value.type == ERROR || !self.checkInitializer(n, pattern, value.type)) {
+            // Declare the names anyway to avoid follow-up errors.
+            self.declareNames(n.a, value.type == NEVER && want != ANY ? want : ERROR);
+            return;
+        }
+        if (pattern.kind == Kind.AnyPattern) {
+            self.closeScope(mark, node);
+            return;
+        }
+        // Temporaries live as long as a variable that can borrow from them.
+        const extended = self.holdsBorrow(value.type);
+        if (pattern.kind == Kind.TuplePattern) {
+            const source = self.types.kind(value.type) == TypeKind.Reference ? self.follow(value, n.c) : value;
+            const borrowed = source.type != value.type;
+            let place = self.materialize(source, n.c);
+            if (!borrowed) {
+                const operand = self.use(value, n.c);
+                place = self.local(EMPTY, value.type, true, n.a);
+                self.initialize(place, operand, n.c);
+            }
+            if (!extended) { self.closeScope(mark, node); }
+            if (!borrowed) { self.schedule(place); }
+            const mode: u32 = !borrowed ? 0 : self.types.isMutable(value.type) ? 2 : 1;
+            self.destructure(n.a, place, mode, n.d == 1);
+            return;
+        }
+        const operand = self.use(value, n.c);
+        const place = self.local(pattern.a, value.type, n.d == 1, n.a);
+        self.initialize(place, operand, node);
+        if (!extended) { self.closeScope(mark, node); }
+        self.schedule(place);
+        self.frame.bindings.push(Binding { name: pattern.a, place: place, type: value.type });
+    }
+
+    private function checkInitializer(self: &mut Compiler, n: Node, pattern: Node, type: u32): bool {
+        return pattern.kind == Kind.AnyPattern && type == VOID || self.requireValue(n.c, type);
+    }
+
+    private function declareNames(self: &mut Compiler, pattern: u32, type: u32): void {
+        const p = self.ast.get(pattern);
+        if (p.kind == Kind.TuplePattern) {
+            for (const i of 0..self.ast.count(p.a)) { self.declareNames(self.ast.item(p.a, i), ERROR); }
+        } else if (p.kind == Kind.BindPattern) {
+            const place = self.local(p.a, type, true, pattern);
+            self.frame.bindings.push(Binding { name: p.a, place: place, type: type });
+        }
+    }
+
+    // Bind the elements of a tuple place. Mode 0 moves them, and modes 1 and
+    // 2 borrow them.
+    private function destructure(self: &mut Compiler, pattern: u32, place: u32, mode: u32, mutable: bool): void {
+        const p = self.ast.get(pattern);
+        const type = self.frame.body.place(place).type;
+        if (p.kind == Kind.AnyPattern) { return; }
+        if (p.kind == Kind.TuplePattern) {
+            const ty = self.types.get(type);
+            if (ty.kind != TypeKind.Tuple || ty.count != self.ast.count(p.a)) {
+                self.errorAt(pattern, `this pattern does not match ${self.describe(type)}`);
+                self.declareNames(pattern, ERROR);
+                return;
+            }
+            for (const i of 0..ty.count) {
+                const part = self.project(place, Projection.Field, i, 0, self.types.argument(type, i));
+                self.destructure(self.ast.item(p.a, i), part, mode, mutable);
+            }
+            return;
+        }
+        const source = mode == 0 ? self.placeValue(place) : self.borrow(place, mode == 2, pattern);
+        const operand = self.use(source, pattern);
+        const local = self.local(p.a, source.type, mutable, pattern);
+        self.initialize(local, operand, pattern);
+        self.schedule(local);
+        self.frame.bindings.push(Binding { name: p.a, place: local, type: source.type });
+    }
+
+    private function assignment(self: &mut Compiler, node: u32, n: Node): void {
+        const mark = self.frame.cleanups.length;
+        self.assign(node, n);
+        self.closeScope(mark, node);
+    }
+
+    private function assign(self: &mut Compiler, node: u32, n: Node): void {
+        const simple = self.isSimple(n.a);
+        let target = nothing(ERROR);
+        let type = ERROR;
+        if (simple) {
+            target = self.target(n.a);
+            type = target.type;
+        } else {
+            type = self.typeOfTarget(n.a);
+        }
+        if (type == ERROR && simple) { return; }
+        const shift = n.c == Tok.LessLess as u32 || n.c == Tok.GreaterGreater as u32;
+        let value = self.raw(n.b, shift && !self.isLiteral(n.b) ? ANY : type);
+        value = n.c == 0 ? self.coerce(n.b, value, type) : self.follow(value, n.b);
+        if (value.type == ERROR) { return; }
+        if (!simple) {
+            // The value is computed first because it may move what the target
+            // refers to.
+            const operand = self.use(value, n.b);
+            const kind = self.frame.body.operand(operand).kind;
+            if (kind == OperandKind.Copy || kind == OperandKind.Move) {
+                value = self.compute(Op.Assign, 0, value.type, operand, 0, 0, n.b);
+            }
+            target = self.target(n.a);
+            if (target.type == ERROR) { return; }
+        }
+        if (!self.requireMutable(target.place, n.a)) { return; }
+        if (n.c != 0) {
+            value = self.arithmetic(node, n.c, self.placeValue(target.place), value);
+            if (value.type == ERROR) { return; }
+        }
+        if (value.type == NEVER) { return; }
+        const operand = self.use(value, n.b);
+        self.store(target.place, operand, node);
+    }
+
+    // Replace the value of an initialized place.
+    function store(self: &mut Compiler, dest: u32, operand: u32, node: u32): void {
+        const place = self.frame.body.place(dest);
+        const needsDrop = self.needsDrop(place.type);
+        if (needsDrop) {
+            self.requireDrop(place.type);
+            // Keep the new value alive while the old one is destroyed.
+            const isLocal = place.count == 0 && !place.isGlobal;
+            self.emit(isLocal ? Op.Drop : Op.DropValue, 0, dest, 0, 0, 0, node);
+        }
+        self.initialize(dest, operand, node);
+    }
+
+    private function target(self: &mut Compiler, node: u32): Value {
+        const raw = self.placeOf(node, true, ANY);
+        if (raw.type == ERROR) { return raw; }
+        const kind = self.ast.get(node).kind;
+        const isPlace = kind == Kind.Name || kind == Kind.Member || kind == Kind.Index || kind == Kind.Deref || kind == Kind.Unwrap;
+        if (raw.place == 0 || !isPlace) {
+            self.errorAt(node, "this expression cannot be assigned");
+            return nothing(ERROR);
+        }
+        return raw;
+    }
+
+    private function typeOfTarget(self: &mut Compiler, node: u32): u32 {
+        const state = self.snapshot();
+        const type = self.placeOf(node, true, ANY).type;
+        const failed = self.sources.errors != state.errors;
+        self.rollback(state);
+        return failed ? ERROR : type;
+    }
+
+    private function conditional(self: &mut Compiler, node: u32, n: Node): void {
+        const condition = self.condition(n.a);
+        const other = self.label();
+        const end = self.label();
+        const names = self.frame.bindings.length;
+        self.branch(condition, other, node);
+        self.narrow(n.a, true);
+        self.block(n.b, VOID);
+        self.frame.bindings.truncate(names);
+        const returns = !self.frame.live;
+        self.jump(end, node);
+        self.place(other, node);
+        let otherReturns = false;
+        if (n.c != 0) {
+            self.narrow(n.a, false);
+            self.statement(n.c);
+            self.frame.bindings.truncate(names);
+            otherReturns = !self.frame.live;
+        }
+        self.jump(end, node);
+        self.place(end, node);
+        // Code after the statement runs only when the other branch was taken.
+        if (returns) { self.narrow(n.a, false); }
+        if (otherReturns) { self.narrow(n.a, true); }
+    }
+
+    // Lower a loop body between its labels.
+    private function body(self: &mut Compiler, node: u32, exit: u32, next: u32): void {
+        self.frame.loops.push(Loop { exit: exit, next: next, cleanups: self.frame.cleanups.length });
+        self.block(node, VOID);
+        self.frame.loops.pop();
+        self.jump(next, node);
+    }
+
+    private function whileLoop(self: &mut Compiler, node: u32, n: Node): void {
+        const exit = self.label();
+        const next = self.label();
+        const names = self.frame.bindings.length;
+        self.jump(next, node);
+        self.place(next, node);
+        const condition = self.condition(n.a);
+        self.branch(condition, exit, node);
+        self.narrow(n.a, true);
+        self.body(n.b, exit, next);
+        self.frame.bindings.truncate(names);
+        self.place(exit, node);
+    }
+
+    private function countedLoop(self: &mut Compiler, node: u32, n: Node): void {
+        const mark = self.frame.cleanups.length;
+        const names = self.frame.bindings.length;
+        const exit = self.label();
+        const next = self.label();
+        const start = self.label();
+        if (n.a != 0) { self.statement(n.a); }
+        self.jump(start, node);
+        self.place(start, node);
+        if (n.b != 0) {
+            const condition = self.condition(n.b);
+            self.branch(condition, exit, node);
+        }
+        self.body(n.d, exit, next);
+        self.place(next, node);
+        if (n.c != 0) { self.statement(n.c); }
+        self.jump(start, node);
+        self.place(exit, node);
+        self.closeScope(mark, node);
+        self.frame.bindings.truncate(names);
+    }
+
+    private function forOf(self: &mut Compiler, node: u32, n: Node): void {
+        const mark = self.frame.cleanups.length;
+        const names = self.frame.bindings.length;
+        const items = self.ast.get(n.b);
+        if (items.kind == Kind.Range) {
+            self.rangeLoop(node, n, items);
+        } else {
+            self.itemLoop(node, n);
+        }
+        self.closeScope(mark, node);
+        self.frame.bindings.truncate(names);
+    }
+
+    private function rangeLoop(self: &mut Compiler, node: u32, n: Node, range: Node): void {
+        if (range.a == 0 || range.b == 0) {
+            self.errorAt(n.b, "a loop range needs a start and an end");
+            return;
+        }
+        const (first, last) = self.pair(range.a, range.b, ANY);
+        if (first.type == ERROR || last.type == ERROR || first.type == NEVER || last.type == NEVER) { return; }
+        if (first.type != last.type || !self.types.isInteger(first.type)) {
+            const types = `${self.describe(first.type)} and ${self.describe(last.type)}`;
+            self.errorAt(n.b, `a loop range needs two integers of one type, found ${types}`);
+            return;
+        }
+        const type = first.type;
+        const start = self.hold(first, true, n.b);
+        const stop = self.hold(last, true, n.b);
+        const counter = self.local(EMPTY, type, true, node);
+        self.emit(Op.Assign, 0, counter, start, 0, 0, node);
+        const exit = self.label();
+        const next = self.label();
+        const top = self.label();
+        self.jump(top, node);
+        self.place(top, node);
+        const inclusive = range.c == 1;
+        const operator = inclusive ? Tok.LessEqual : Tok.Less;
+        self.compareBranch(node, counter, operator, stop, exit);
+        const mark = self.frame.cleanups.length;
+        const pattern = self.ast.get(n.a);
+        const current = self.frame.body.addOperand(OperandKind.Copy, type, counter as u64);
+        if (pattern.kind == Kind.BindPattern) {
+            const local = self.local(pattern.a, type, false, n.a);
+            self.emit(Op.Assign, 0, local, current, 0, 0, node);
+            self.schedule(local);
+            self.frame.bindings.push(Binding { name: pattern.a, place: local, type: type });
+        } else if (pattern.kind != Kind.AnyPattern) {
+            self.errorAt(n.a, "a range yields single numbers");
+        }
+        self.body(n.c, exit, next);
+        self.place(next, node);
+        self.closeScope(mark, node);
+        // The last value of an inclusive range may be the largest of its type.
+        if (inclusive) { self.compareBranch(node, counter, Tok.Less, stop, exit); }
+        const one = self.integer(type, 1).operand;
+        const step = self.frame.body.addOperand(OperandKind.Copy, type, counter as u64);
+        self.emit(Op.Binary, Tok.Plus as u32, counter, step, one, 0, node);
+        self.jump(top, node);
+        self.place(exit, node);
+    }
+
+    private function compareBranch(self: &mut Compiler, node: u32, left: u32, operator: Tok, right: u32, otherwise: u32): void {
+        const type = self.frame.body.place(left).type;
+        const operand = self.frame.body.addOperand(OperandKind.Copy, type, left as u64);
+        const test = self.local(EMPTY, BOOL, true, node);
+        self.emit(Op.Binary, operator as u32, test, operand, right, 0, node);
+        self.branch(self.frame.body.addOperand(OperandKind.Copy, BOOL, test as u64), otherwise, node);
+    }
+
+    private function itemLoop(self: &mut Compiler, node: u32, n: Node): void {
+        const raw = self.raw(n.b, ANY);
+        if (raw.type == ERROR || raw.type == NEVER) {
+            self.declareNames(n.a, ERROR);
+            return;
+        }
+        const mutableSlice = self.types.kind(raw.type) == TypeKind.Reference && self.types.isMutable(raw.type)
+            || self.types.kind(raw.type) == TypeKind.Slice && self.types.isMutable(raw.type);
+        const slice = self.sliceOf(raw, mutableSlice, n.b);
+        const exit = self.label();
+        const next = self.label();
+        if (slice != null) {
+            const place = self.materialize(slice!, n.b);
+            const counter = self.local(EMPTY, USIZE, true, node);
+            self.emit(Op.Assign, 0, counter, self.integer(USIZE, 0).operand, 0, 0, node);
+            const top = self.label();
+            self.jump(top, node);
+            self.place(top, node);
+            const length = self.placeValue(self.project(place, Projection.Field, 1, 0, USIZE));
+            self.compareBranch(node, counter, Tok.Less, self.use(length, node), exit);
+            const mark = self.frame.cleanups.length;
+            const at = self.frame.body.addOperand(OperandKind.Copy, USIZE, counter as u64);
+            const element = self.types.argument(slice!.type, 0);
+            const item = self.project(place, Projection.Index, at, 0, element);
+            self.destructure(n.a, item, self.types.isMutable(slice!.type) ? 2 : 1, false);
+            self.body(n.c, exit, next);
+            self.place(next, node);
+            self.closeScope(mark, node);
+            const step = self.frame.body.addOperand(OperandKind.Copy, USIZE, counter as u64);
+            self.emit(Op.Binary, Tok.Plus as u32, counter, step, self.integer(USIZE, 1).operand, 0, node);
+            self.jump(top, node);
+            self.place(exit, node);
+            return;
+        }
+        const found = self.findMethod(self.types.stripReferences(raw.type), NEXT);
+        if (found == null) {
+            self.errorAt(n.b, `${self.describe(raw.type)} cannot be iterated`);
+            self.declareNames(n.a, ERROR);
+            return;
+        }
+        // The loop owns an iterator that is not borrowed.
+        let iterator = self.follow(raw, n.b);
+        if (iterator.type == raw.type) {
+            const operand = self.use(raw, n.b);
+            const owned = self.local(EMPTY, raw.type, true, n.b);
+            self.initialize(owned, operand, n.b);
+            self.schedule(owned);
+            iterator = self.placeValue(owned);
+        }
+        self.jump(next, node);
+        self.place(next, node);
+        const mark = self.frame.cleanups.length;
+        const item = self.callMethod(n.b, found!, iterator);
+        if (item.type == ERROR) { return; }
+        const present = self.isPresent(item.place, node);
+        self.branch(present, exit, node);
+        const inner = self.types.argument(item.type, 0);
+        const payload = self.project(item.place, Projection.Payload, 0, 1, inner);
+        if (self.ast.get(n.a).kind == Kind.TuplePattern && self.types.kind(inner) == TypeKind.Reference) {
+            const target = self.dereference(self.placeValue(payload), n.a);
+            self.destructure(n.a, target.place, self.types.isMutable(inner) ? 2 : 1, false);
+        } else {
+            self.destructure(n.a, payload, 0, false);
+        }
+        self.frame.loops.push(Loop { exit: exit, next: next, cleanups: mark });
+        self.block(n.c, VOID);
+        self.frame.loops.pop();
+        self.unwind(mark, node);
+        self.jump(next, node);
+        self.place(exit, node);
+        // The item is null here, so only its names go out of scope.
+        self.frame.cleanups.truncate(mark);
+    }
+}
