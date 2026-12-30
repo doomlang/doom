@@ -41,6 +41,17 @@ export struct Diagnostic {
     fix: Fix | null;
 }
 
+// Positions at which lines begin.
+export function lineStarts(text: str): Vector<usize> {
+    let lines = Vector<usize>.new();
+    lines.push(0);
+    const bytes = text.bytes();
+    for (const i of 0..bytes.length) {
+        if (bytes[i] == '\n') { lines.push(i + 1); }
+    }
+    return lines;
+}
+
 export struct Sources {
     files: Vector<SourceFile>;
     diagnostics: Vector<Diagnostic>;
@@ -52,16 +63,15 @@ export struct Sources {
 
     // Register a file and return its index.
     function add(self: &mut Sources, path: String, label: String, text: String): usize {
+        const lines = lineStarts(&text);
+        return self.addWithLines(path, label, text, lines);
+    }
+
+    function addWithLines(self: &mut Sources, path: String, label: String, text: String, lines: Vector<usize>): usize {
         let base: u32 = 1;
         if (self.files.length > 0) {
             const last = &self.files[self.files.length - 1];
             base = last.base + last.text.length as u32 + 1;
-        }
-        let lines = Vector<usize>.new();
-        lines.push(0);
-        const bytes = text.bytes();
-        for (const i of 0..bytes.length) {
-            if (bytes[i] == '\n') { lines.push(i + 1); }
         }
         self.files.push(SourceFile { path: path, label: label, text: text, base: base, lines: lines, period: 0 });
         return self.files.length - 1;

@@ -49,7 +49,10 @@ export struct Session {
 
     // Print or collect diagnostics and return whether there were no errors.
     private function report(self: &mut Session, compiler: &mut Compiler): bool {
-        if (compiler.sources.errors == 0) { compiler.lint(); }
+        if (compiler.sources.errors == 0) {
+            compiler.lint();
+            compiler.timings.mark("look for warnings");
+        }
         const errors = compiler.sources.errors;
         if (self.quiet) {
             describe(&compiler.sources, &mut self.diagnostics);

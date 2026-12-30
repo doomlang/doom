@@ -3,27 +3,13 @@
 import { Ast, EXPORTED, EXTERN_C, INTRINSIC, Kind } from "./ast.dm";
 import { Compiler } from "./compiler.dm";
 import { isContextual, lex, Tok, Token } from "./lexer.dm";
-import { Severity } from "./source.dm";
-import { MAIN } from "./symbols.dm";
+import { Lent } from "./share.dm";
+import { Severity, SourceFile, Sources } from "./source.dm";
+import { MAIN, Symbols } from "./symbols.dm";
+import { parallelMap } from "std/thread";
 
 // Where a name occurs in one file, in order.
 type Occurrences = Map<u32, Vector<u32>>;
-
-function occurrences(tokens: []Token): Occurrences {
-    let found = Occurrences.new();
-    for (const token of tokens) {
-        if (token.kind != Tok.Ident && !isContextual(token.kind)) { continue; }
-        const known = found.getMut(token.symbol);
-        if (known != null) {
-            known!.push(token.start);
-        } else {
-            let places = Vector<u32>.new();
-            places.push(token.start);
-            found.set(token.symbol, places);
-        }
-    }
-    return found;
-}
 
 // Whether a name occurs after a position and before another.
 function usedWithin(found: &Occurrences, name: u32, after: u32, end: u32): bool {
@@ -47,27 +33,39 @@ struct Finding {
 extend Compiler {
     // Report unused names in the files of the program itself.
     function lint(self: &mut Compiler): void {
-        let findings = Vector<Finding>.new();
-        for (const module of 1..self.modules.length) {
-            if (!self.modules[module].root) { continue; }
-            const file = self.moduleFile(module);
-            const tokens = lex(&mut self.sources, &mut self.symbols, file).ok() ?? Vector<Token>.new();
-            const found = occurrences(&tokens);
-            self.lintImports(module, &found, &mut findings);
-            self.lintDeclarations(module, &found, &mut findings);
-            self.lintLocals(file, &found, &mut findings);
-        }
-        for (const finding of &findings) {
-            self.sources.report(Severity.Warning, finding.start, finding.end, finding.message.clone());
+        const modules = (1..self.modules.length).filter((module) => self.modules[module].root).collect();
+        const lent = Lent.new<Compiler>(self);
+        for (const findings of parallelMap(&modules, (module) => lent.get().lintModule(*module)).intoIterator()) {
+            for (const finding of findings.intoIterator()) {
+                self.sources.report(Severity.Warning, finding.start, finding.end, finding.message);
+            }
         }
     }
 
-    private function moduleFile(self: &Compiler, module: usize): usize {
-        const path = &self.modules[module].path;
-        for (const i of 0..self.sources.files.length) {
-            if (self.sources.files[i].path == *path) { return i; }
+    private function lintModule(self: &Compiler, module: usize): Vector<Finding> {
+        const found = self.occurrences(&self.sources.files[self.modules[module].file]);
+        let findings = Vector<Finding>.new();
+        self.lintImports(module, &found, &mut findings);
+        self.lintDeclarations(module, &found, &mut findings);
+        self.lintLocals(module, &found, &mut findings);
+        return findings;
+    }
+
+    // Where the names of a file occur.
+    private function occurrences(self: &Compiler, file: &SourceFile): Occurrences {
+        let sources = Sources.new();
+        let symbols = Symbols.new();
+        const copy = sources.add(String.new(), String.new(), file.text.clone());
+        const base = sources.files[copy].base;
+        let found = Occurrences.new();
+        for (const token of (lex(&mut sources, &mut symbols, copy).ok() ?? Vector<Token>.new()).iterate()) {
+            if (token.kind != Tok.Ident && !isContextual(token.kind)) { continue; }
+            const name = self.symbols.find(symbols.text(token.symbol));
+            const place = token.start - base + file.base;
+            const known = found.getMut(name);
+            if (known != null) { known!.push(place); } else { found.set(name, Vector.from([place])); }
         }
-        return 0;
+        return found;
     }
 
     private function named(self: &Compiler, start: u32, name: u32, message: String): Finding {
@@ -116,14 +114,16 @@ extend Compiler {
         }
     }
 
-    private function lintLocals(self: &Compiler, file: usize, found: &Occurrences, out: &mut Vector<Finding>): void {
-        const low = self.sources.files[file].base;
-        const high = low + self.sources.files[file].text.length as u32;
+    private function lintLocals(self: &Compiler, module: usize, found: &Occurrences, out: &mut Vector<Finding>): void {
+        const (first, end) = (self.modules[module].firstNode, self.modules[module].endNode);
+        const file = &self.sources.files[self.modules[module].file];
+        const low = file.base;
+        const high = low + file.text.length as u32;
         // Children precede their parents, so the first function that contains
         // a binding is the innermost one.
         let waiting = Vector<u32>.new();
-        for (const id of 1..self.ast.nodes.length) {
-            const node = self.ast.get(id as u32);
+        for (const id of first..end) {
+            const node = self.ast.get(id);
             if (node.start < low || node.start > high) { continue; }
             if (node.kind == Kind.Let || node.kind == Kind.ForOf) {
                 bindings(&self.ast, node.a, &mut waiting);

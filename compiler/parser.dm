@@ -1408,14 +1408,15 @@ struct Parser {
 // Parse a registered file and return its declarations. Syntax errors are
 // reported to `sources` and parsing resumes at the next declaration.
 export function parse(ast: &mut Ast, sources: &mut Sources, symbols: &mut Symbols, file: usize): Vector<u32> {
-    const tokens = lex(sources, symbols, file);
-    return match (tokens) {
-        Ok(tokens) => {
-            let parser = Parser { ast: ast, sources: sources, symbols: symbols, tokens: tokens, at: 0, depth: 0, variadic: false };
-            parser.module()
-        },
+    return match (lex(sources, symbols, file)) {
+        Ok(tokens) => parseTokens(ast, sources, symbols, tokens),
         Err(_) => Vector.new(),
     };
+}
+
+export function parseTokens(ast: &mut Ast, sources: &mut Sources, symbols: &mut Symbols, tokens: Vector<Token>): Vector<u32> {
+    let parser = Parser { ast: ast, sources: sources, symbols: symbols, tokens: tokens, at: 0, depth: 0, variadic: false };
+    return parser.module();
 }
 
 // Parse a registered file that contains only functions.

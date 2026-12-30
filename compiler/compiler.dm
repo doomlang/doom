@@ -4,7 +4,8 @@ import { HeaderReader } from "./cimport.dm";
 import { Machine } from "./comptime.dm";
 import { Graph } from "./package.dm";
 import { derive } from "./derive.dm";
-import { parse } from "./parser.dm";
+import { parse, parseTokens } from "./parser.dm";
+import { Prepared, prepareAll } from "./reading.dm";
 import { Shapes } from "./shapes.dm";
 import { Sources } from "./source.dm";
 import { Symbols } from "./symbols.dm";
@@ -12,6 +13,8 @@ import { Timings } from "./timings.dm";
 import { Types } from "./types.dm";
 import { Body, Operand, Projection } from "./mir.dm";
 import { readDirectory, readText } from "std/fs";
+import { replace } from "std/memory";
+import { IoError } from "std/os";
 
 export enum EntityKind { Function, Type, Global, Module }
 
@@ -23,6 +26,11 @@ export struct Entity {
 
 export struct Module {
     path: String;
+    // Position in `sources`.
+    file: u32;
+    // Range of the nodes that the file consists of.
+    firstNode: u32;
+    endNode: u32;
     items: Vector<u32>;
     scope: Map<u32, Entity>;
     exports: Map<u32, Entity>;
@@ -110,6 +118,9 @@ export struct Compiler {
     symbols: Symbols;
     types: Types;
     modules: Vector<Module>;
+    moduleIds: Map<String, u32>;
+    // Files that were read before their modules are added.
+    prepared: Map<String, Prepared>;
     standard: String;
     packages: Graph;
     headers: HeaderReader;
@@ -165,6 +176,8 @@ export struct Compiler {
             symbols: Symbols.new(),
             types: Types.new(),
             modules: Vector.new(),
+            moduleIds: Map.new(),
+            prepared: Map.new(),
             standard: normalize(&standard),
             packages: Graph.new(),
             headers: HeaderReader.new(),
@@ -287,10 +300,12 @@ export struct Compiler {
     function load(self: &mut Compiler, path: str): bool {
         const prelude = `${self.standard}/prelude.dm`;
         if (!self.addModule(prelude, 0, false, 0) || !self.addModule(String.from(path), 0, true, 0)) { return false; }
-        let index: usize = 0;
-        while (index < self.modules.length) {
-            self.loadImports(index);
-            index += 1;
+        let first: usize = 0;
+        while (first < self.modules.length) {
+            const end = self.modules.length;
+            self.prepareImports(first, end);
+            for (const index of first..end) { self.loadImports(index); }
+            first = end;
         }
         self.timings.mark("read and parse");
         if (self.sources.errors > 0) { return false; }
@@ -300,7 +315,9 @@ export struct Compiler {
 
     private function addModule(self: &mut Compiler, path: String, position: u32, root: bool, package: u32): bool {
         const unsaved = self.overlays.get(&path);
-        const text = unsaved == null ? readText(path) : Ok(unsaved!.clone());
+        let prepared = self.prepared.remove(&path);
+        const text: Result<String, IoError> = unsaved != null ? Ok(unsaved!.clone())
+            : prepared != null ? replace(&mut prepared!.text, Ok(String.new())) : readText(path);
         const problem = match (&text) {
             Ok(_) => String.new(),
             Err(error) => `cannot read '${path}': ${error}`,
@@ -317,12 +334,26 @@ export struct Compiler {
         }
         const library = path.stripPrefix(self.standard.asStr());
         const label = library == null ? path.clone() : `std${library!}`;
-        const file = self.sources.add(path.clone(), label, text.expect("read"));
-        if (root && position == 0) { self.sources.files[file].period = self.period; }
-        const items = parse(&mut self.ast, &mut self.sources, &mut self.symbols, file);
+        const file = self.sources.files.length as u32;
+        const firstNode = self.ast.nodes.length as u32;
+        let items = Vector<u32>.new();
+        if (prepared != null && !prepared!.tokens.isEmpty()) {
+            let ready = prepared!;
+            self.sources.addWithLines(path.clone(), label, text.expect("read"), replace(&mut ready.lines, Vector.new()));
+            const tokens = ready.adopt(&mut self.symbols, self.sources.files[file].base);
+            items = parseTokens(&mut self.ast, &mut self.sources, &mut self.symbols, tokens);
+        } else {
+            self.sources.add(path.clone(), label, text.expect("read"));
+            if (root && position == 0) { self.sources.files[file].period = self.period; }
+            items = parse(&mut self.ast, &mut self.sources, &mut self.symbols, file as usize);
+        }
         for (const item of &items) { derive(&mut self.ast, &mut self.sources, &mut self.symbols, &path, *item); }
+        self.moduleIds.set(path.clone(), self.modules.length as u32);
         self.modules.push(Module {
             path: path,
+            file: file,
+            firstNode: firstNode,
+            endNode: self.ast.nodes.length as u32,
             items: items,
             scope: Map.new(),
             exports: Map.new(),
@@ -331,6 +362,31 @@ export struct Compiler {
             package: package,
         });
         return true;
+    }
+
+    // Read the files that a range of modules imports for the first time.
+    private function prepareImports(self: &mut Compiler, first: usize, end: usize): void {
+        let paths = Vector<String>.new();
+        let seen = Map<String, bool>.new();
+        for (const index of first..end) {
+            for (const item of &self.modules[index].items) {
+                const node = self.ast.get(*item);
+                if (node.kind != Kind.Import || node.d == 2) { continue; }
+                const target = self.targetOf(index, self.text(node.a));
+                if (target == null || self.moduleIds.has(&target!.0) || self.overlays.has(&target!.0)) { continue; }
+                if (seen.set(target!.0.clone(), true) == null) { paths.push(target!.0.clone()); }
+            }
+        }
+        let at: usize = 0;
+        for (const file of prepareAll(&paths).intoIterator()) {
+            self.prepared.set(paths[at].clone(), file);
+            at += 1;
+        }
+    }
+
+    // File and package of an import.
+    private function targetOf(self: &Compiler, index: usize, specifier: str): (String, u32) | null {
+        return specifier.startsWith("pkg/") ? self.locatePackage(index, specifier) : Some(self.resolveImport(index, specifier));
     }
 
     private function loadImports(self: &mut Compiler, index: usize): void {
@@ -346,15 +402,12 @@ export struct Compiler {
             }
             const specifier = self.text(node.a).toString();
             const isPackage = specifier.startsWith("pkg/");
-            const target = isPackage ? self.locatePackage(index, &specifier) : Some(self.resolveImport(index, &specifier));
+            const target = self.targetOf(index, &specifier);
             if (target == null) {
                 self.sources.error(node.start, node.end, `no dependency provides '${specifier}', see [dependencies] in doom.toml`);
                 continue;
             }
-            let found: u32 | null = null;
-            for (const at of 0..self.modules.length) {
-                if (self.modules[at].path == target!.0) { found = at as u32; }
-            }
+            let found = self.moduleIds.get(&target!.0).map((id) => *id);
             if (found == null) {
                 // Files belong to the root when they are reached by relative paths from it.
                 const root = self.modules[index].root && !specifier.startsWith("std/") && !isPackage;
@@ -369,7 +422,8 @@ export struct Compiler {
     private function loadHeaders(self: &mut Compiler, index: usize, start: u32, end: u32): u32 | null {
         const importer = self.modules[index].path.clone();
         const path = `${importer}.h`;
-        for (const at of 0..self.modules.length) { if (self.modules[at].path == path) { return at as u32; } }
+        const known = self.moduleIds.get(&path);
+        if (known != null) { return *known!; }
         let names = Vector<String>.new();
         for (const item of &self.modules[index].items) {
             const node = self.ast.get(*item);

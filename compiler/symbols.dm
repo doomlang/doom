@@ -18,6 +18,18 @@ export struct Symbols {
         return id;
     }
 
+    // The number of a text that was added before, or zero.
+    function find(self: &Symbols, text: str): u32 {
+        return self.ids.get(text).map((id) => *id) ?? 0;
+    }
+
+    // Add all texts to other symbols and return their numbers there.
+    function addTo(self: &Symbols, others: &mut Symbols): Vector<u32> {
+        let numbers = Vector<u32>.withCapacity(self.texts.length);
+        for (const text of &self.texts) { numbers.push(others.add(text)); }
+        return numbers;
+    }
+
     function text(self: &Symbols, id: u32): str {
         return self.texts[id as usize].asStr();
     }
