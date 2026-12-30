@@ -441,7 +441,7 @@ extend Compiler {
             operands[0] = self.use(value, node);
         }
         if ((info.flags & INTRINSIC) != 0) { return self.intrinsic(node, n.a, &bound, &operands, result); }
-        const instance = self.instance(method.node, method.module, env);
+        const instance = self.instanceFor(node, method.node, method.module, env);
         const list = self.frame.body.addList(&operands);
         return self.finishCall(Op.Call, node, instance, list, 0, result);
     }
@@ -574,7 +574,7 @@ extend Compiler {
             if (value.type == ERROR) { return value; }
             operands.push(self.use(value, node));
         }
-        const instance = self.instance(method.node, method.module, method.env);
+        const instance = self.instanceFor(node, method.node, method.module, method.env);
         const list = self.frame.body.addList(&operands);
         return self.finishCall(Op.Call, node, instance, list, 0, result);
     }
@@ -602,6 +602,14 @@ extend Compiler {
     }
 
     // The compiled form of a function for one set of type arguments.
+    private function instanceFor(self: &mut Compiler, use: u32, node: u32, module: u32, env: Env): u32 {
+        const isGeneric = !env.isEmpty();
+        const count = self.instances.length;
+        const id = self.instance(node, module, env);
+        if (isGeneric && self.instances.length > count) { self.uses.set(id, (use, self.current)); }
+        return id;
+    }
+
     function instance(self: &mut Compiler, node: u32, module: u32, env: Env): u32 {
         const n = self.ast.get(node);
         const info = self.ast.functionInfo(n);
@@ -665,6 +673,14 @@ extend Compiler {
 
     // Lower the body of an instance.
     function lowerInstance(self: &mut Compiler, index: u32): void {
+        const errors = self.sources.errors;
+        const outer = replace(&mut self.current, index);
+        self.lowerBody(index);
+        self.current = outer;
+        if (self.sources.errors != errors) { self.explainUse(index); }
+    }
+
+    private function lowerBody(self: &mut Compiler, index: u32): void {
         const node = self.instances[index as usize].node;
         const n = self.ast.get(node);
         const module = self.instances[index as usize].module;
@@ -764,7 +780,7 @@ extend Compiler {
             const name = self.ast.get(self.ast.item(n.b, i)).a;
             ordered.add(name, env.get(name)!);
         }
-        const instance = self.instance(id, self.owner(id), ordered);
+        const instance = self.instanceFor(node, id, self.owner(id), ordered);
         let types = Vector<u32>.new();
         types.append(&self.instances[instance as usize].parameters);
         types.push(self.instances[instance as usize].result);

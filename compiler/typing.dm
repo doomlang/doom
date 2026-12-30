@@ -647,7 +647,10 @@ extend Compiler {
             const bound = env.get(param.a);
             for (const b of 0..self.ast.count(param.b)) {
                 self.frame.env = env.clone();
-                if (!self.conforms(bound!, self.ast.item(param.b, b))) { return null; }
+                if (!self.conforms(bound!, self.ast.item(param.b, b))) {
+                    self.failedBound = Some((bound!, self.ast.item(param.b, b)));
+                    return null;
+                }
             }
         }
         self.frame.env = env.clone();

@@ -1,0 +1,27 @@
+import { Json } from "std/json";
+
+struct Item { name: String; }
+
+function add(item: &Item): i64 { return item.name.length as i64; }
+function wrong(items: []Item): Result<void, i32> { return Ok(); }
+
+function conversions(item: Item, count: i32, maybe: i32 | null): void {
+    let json = Json.object();
+    json.set("count", count); //! expected Json, found i32, call 'toJson()'
+    const _ = add(item); //! expected &Item, found Item, borrow it with '&'
+    const wide: i64 = count; //! expected i64, found i32, convert it with 'as i64'
+    const sure: i32 = maybe; //! use '??' for another value or '!' to stop when it is null
+    if (maybe) { println(wide); } //! expected bool, found i32 | null, compare it with 'null'
+    if (wrong([])) { println(sure); } //! call 'isOk()'
+    const text: String = "a"; //! expected String, found str, call 'toString()'
+    println(text);
+}
+
+function moves(items: []Item, names: []String): void {
+    const item = items[0]; //! borrow it with '&'
+    const name = names[0]; //! borrow it with '&' or copy it with 'clone()'
+    const rest = names.filter((name) => !name.isEmpty());
+    const _ = items.filter((item) => item.name.isEmpty()); //! 'filter' needs Item to implement Clone
+    println(`${name}${item.name}${rest}`);
+}
+function copies(item: &Item): String { return item.name; } //! cannot move String out of a reference, borrow it with '&' or copy it with 'clone()'

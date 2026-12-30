@@ -126,8 +126,14 @@ extend Compiler {
         if (word == "length" && !self.memberNamed(type, "length").isEmpty()) {
             return self.unknown(self.memberStart(node), `${message}, 'length' is a field`, &word, "");
         }
-        const near = self.familiar(type, &word);
         const start = self.memberStart(node);
+        const lacking = self.lackingInterface(type, name);
+        if (lacking != null) {
+            const (part, bound) = lacking!;
+            const interface_ = self.text(self.ast.get(bound).b);
+            return self.unknown(start, `'${word}' needs ${self.describe(part)} to implement ${interface_}`, &word, "");
+        }
+        const near = self.familiar(type, &word);
         const grows = ["push", "pop", "append", "insert", "remove", "shift", "unshift", "splice", "add", "clear"];
         if (near.isEmpty() && self.types.kind(type) == TypeKind.Array && grows.iterate().some((name) => word == *name)) {
             return self.unknown(start, `${message}, its length is fixed, use 'Vector.from([...])'`, &word, "");
@@ -136,6 +142,23 @@ extend Compiler {
         self.unknown(start, &message, &word, &near);
         // A field takes the place of the whole call.
         if (!near.isEmpty() && self.fieldNames(type).contains(&near)) { self.sources.suggest(start, start, self.ast.get(node).end, near); }
+    }
+
+    // The interface that a part of a type misses for a method.
+    private function lackingInterface(self: &mut Compiler, type: u32, name: u32): (u32, u32) | null {
+        const element = self.elementOf(type);
+        const view = element == ERROR ? type : self.types.slice(element, false);
+        for (const i of 0..self.extensions.length) {
+            const extension = self.extensions[i];
+            if (self.namedMethod(self.ast.get(extension).c, name) == 0) { continue; }
+            for (const candidate of [type, view]) {
+                self.failedBound = null;
+                const _ = self.matchExtend(extension, *candidate);
+                const failed = self.failedBound;
+                if (failed != null && failed!.0 != type && failed!.0 != view) { return failed; }
+            }
+        }
+        return null;
     }
 
     function unknownField(self: &mut Compiler, node: u32, type: u32, name: u32): void {

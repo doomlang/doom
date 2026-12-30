@@ -109,6 +109,7 @@ const CAPTURED: u32 = 0xFFFFFFFE;
 // An error with notes about other places.
 struct Found {
     position: usize;
+    instance: u32;
     start: u32;
     end: u32;
     message: String;
@@ -124,6 +125,7 @@ struct Checker {
     log: Vector<Found>;
     position: usize;
     // State of the function being checked
+    instance: u32;
     report: bool;
     blocks: Vector<Block>;
     elements: Vector<Element>;
@@ -230,6 +232,7 @@ extend Checker {
             summaries: summaries,
             log: Vector.new(),
             position: 0,
+            instance: 0,
             report: false,
             blocks: Vector.new(),
             elements: Vector.new(),
@@ -467,7 +470,7 @@ extend Checker {
 
     private function fail(self: &mut Checker, node: u32, message: String): void {
         const at = self.compiler.ast.get(node);
-        self.log.push(Found { position: self.position, start: at.start, end: at.end, message: message, notes: Vector.new() });
+        self.log.push(Found { position: self.position, instance: self.instance, start: at.start, end: at.end, message: message, notes: Vector.new() });
     }
 
     // Name a path for diagnostics.
@@ -1133,6 +1136,7 @@ extend Checker {
     // Check one function. Returns whether its summary changed.
     private function check(self: &mut Checker, id: usize, body: &Body, report: bool): bool {
         self.report = report;
+        self.instance = id as u32;
         self.split(body);
         self.buildPaths(body);
         self.buildOperands(body);
@@ -1337,6 +1341,7 @@ export function checkOwnership(compiler: &mut Compiler): void {
             const at = compiler.ast.get(node);
             compiler.sources.report(Severity.Note, at.start, at.end, message);
         }
+        compiler.explainUse(item.instance);
     }
     compiler.sources.sortFrom(before);
 }

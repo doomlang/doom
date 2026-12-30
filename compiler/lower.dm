@@ -3,8 +3,8 @@
 import { MUTABLE, READONLY } from "./ast.dm";
 import { Binding, Cleanup, CleanupKind, Compiler } from "./compiler.dm";
 import { Body, Instruction, Local, Op, OperandKind, Place, Projection } from "./mir.dm";
-import { AS_MUT_SLICE, AS_SLICE, AS_STR, EMPTY } from "./symbols.dm";
-import { ANY, ERROR, NEVER, NULL, OWNED, SHAREABLE, STR, TypeKind, USIZE, VOID } from "./types.dm";
+import { AS_MUT_SLICE, AS_SLICE, AS_STR, CLONE, EMPTY, RESULT } from "./symbols.dm";
+import { ANY, BOOL, ERROR, NEVER, NULL, OWNED, SHAREABLE, STR, TypeKind, USIZE, VOID } from "./types.dm";
 
 // The result of lowering an expression. A place can be read later, while an
 // operand is a constant. Both are 0 for void and diverging expressions.
@@ -162,6 +162,8 @@ extend Compiler {
     private function checkMove(self: &mut Compiler, id: u32, node: u32): void {
         const place = self.frame.body.place(id);
         const type = self.describe(place.type);
+        const clones = self.findMethod(place.type, CLONE) != null;
+        const advice = clones ? "borrow it with '&' or copy it with 'clone()'" : "borrow it with '&' or use 'replace'";
         if (place.isGlobal) {
             self.errorAt(node, `cannot move ${type} out of a global`);
             return;
@@ -174,11 +176,11 @@ extend Compiler {
                 return;
             }
             if (step.kind == Projection.Dereference) {
-                self.errorAt(node, `cannot move ${type} out of a reference, borrow it with '&' or use 'replace'`);
+                self.errorAt(node, `cannot move ${type} out of a reference, ${advice}`);
                 return;
             }
             if (step.kind == Projection.Index) {
-                self.errorAt(node, `cannot move ${type} out of an array element, borrow it with '&'`);
+                self.errorAt(node, `cannot move ${type} out of an array element, ${advice}`);
                 return;
             }
             if (self.dropMethod(owner) != null) {
@@ -303,9 +305,42 @@ extend Compiler {
 
     function mismatch(self: &mut Compiler, node: u32, found: u32, want: u32): Value {
         if (found != ERROR && want != ERROR) {
-            self.errorAt(node, `expected ${self.describe(want)}, found ${self.describe(found)}`);
+            const hint = self.conversionHint(node, found, want);
+            self.errorAt(node, `expected ${self.describe(want)}, found ${self.describe(found)}${hint.0}`);
+            if (hint.1 != "") {
+                const at = self.ast.get(node);
+                const place = hint.1.startsWith(".") ? at.end : at.start;
+                self.sources.suggest(at.start, place, place, hint.1);
+            }
         }
         return nothing(ERROR);
+    }
+
+    // How to convert a value, and text that does it before or after the value.
+    private function conversionHint(self: &mut Compiler, node: u32, found: u32, want: u32): (String, String) {
+        const isSimple = match (self.ast.get(node).kind) { Name | Member | Call | Index | Str | Template => true, _ => false };
+        const hint = (text: String, change: str) => (text, String.from(isSimple ? change : ""));
+        if (self.types.kind(want) == TypeKind.Reference && self.types.argument(want, 0) == found) {
+            const sign = self.types.isMutable(want) ? "&mut " : "&";
+            return hint(`, borrow it with '${sign.trim()}'`, sign);
+        }
+        const isNumber = (type: u32): bool => self.types.isInteger(type) || self.types.isFloat(type);
+        if (isNumber(found) && isNumber(want)) { return (`, convert it with 'as ${self.describe(want)}'`, String.new()); }
+        const inner = self.types.stripReferences(found);
+        if (want == BOOL) {
+            if (self.isOption(inner)) { return (String.from(", compare it with 'null'"), String.new()); }
+            if (self.isDeclared(inner, RESULT)) { return hint(String.from(", call 'isOk()'"), ".isOk()"); }
+        }
+        if (self.isOption(inner) && self.types.argument(inner, 0) == want) {
+            return (String.from(", use '??' for another value or '!' to stop when it is null"), String.new());
+        }
+        const target = self.types.get(want);
+        if (target.kind != TypeKind.Struct && target.kind != TypeKind.Enum) { return (String.new(), String.new()); }
+        const name = `to${self.text(self.ast.get(target.data).a)}`;
+        const symbol = self.symbols.add(&name);
+        const method = self.findMethod(inner, symbol);
+        if (method == null || self.ast.count(self.ast.get(method!.node).c) != 1) { return (String.new(), String.new()); }
+        return hint(`, call '${name}()'`, `.${name}()`);
     }
 
     // Convert a value to the requested type where the language does so

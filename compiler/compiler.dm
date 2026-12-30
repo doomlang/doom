@@ -7,8 +7,8 @@ import { derive } from "./derive.dm";
 import { parse, parseTokens } from "./parser.dm";
 import { Prepared, prepareAll } from "./reading.dm";
 import { Shapes } from "./shapes.dm";
-import { Sources } from "./source.dm";
-import { Symbols } from "./symbols.dm";
+import { Severity, Sources } from "./source.dm";
+import { SELF_TYPE, Symbols } from "./symbols.dm";
 import { Timings } from "./timings.dm";
 import { Types } from "./types.dm";
 import { Body, Operand, Projection } from "./mir.dm";
@@ -133,6 +133,13 @@ export struct Compiler {
     methods: Map<u64, Method | null>;
     instances: Vector<Instance>;
     instanceKeys: Map<String, u32>;
+    // Where generic instances were first needed: a node, and the instance
+    // that contains it.
+    uses: Map<u32, (u32, u32)>;
+    // A type and the interface it lacked for the last extension.
+    failedBound: (u32, u32) | null;
+    // The instance whose body is being lowered.
+    current: u32;
     foreign: Map<u32, u32>;
     constants: Map<u32, Constant>;
     // Globals with enum cases that references point to.
@@ -189,6 +196,9 @@ export struct Compiler {
             methods: Map.new(),
             instances: Vector.new(),
             instanceKeys: Map.new(),
+            uses: Map.new(),
+            failedBound: null,
+            current: 0xFFFFFFFF,
             foreign: Map.new(),
             constants: Map.new(),
             cases: Map.new(),
@@ -233,6 +243,25 @@ export struct Compiler {
     function errorAt(self: &mut Compiler, node: u32, message: str): void {
         const at = self.ast.get(node);
         self.sources.error(at.start, at.end, String.from(message));
+    }
+
+    // Tell how a program got to an error inside of a generic function.
+    function explainUse(self: &mut Compiler, instance: u32): void {
+        let id = instance;
+        for (const _ of 0..5) {
+            const use = self.uses.get(id).map((use) => *use);
+            if (use == null) { return; }
+            const (node, origin) = use!;
+            const item = &self.instances[id];
+            let types = Vector<String>.new();
+            for (const entry of &item.env.items) {
+                if (entry.name != SELF_TYPE) { types.push(`${self.text(entry.name)} = ${self.describe(entry.type)}`); }
+            }
+            const message = `'${self.text(self.ast.get(item.node).a)}' is used here with ${types.isEmpty() ? item.name.clone() : types.join(", ")}`;
+            const at = self.ast.get(node);
+            self.sources.report(Severity.Note, at.start, at.end, message);
+            id = origin;
+        }
     }
 
     // Whether failures in a function are reported where it was called.
