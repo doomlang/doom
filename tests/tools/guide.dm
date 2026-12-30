@@ -38,14 +38,14 @@ function blocks(file: str): Vector<Block> {
     return out;
 }
 
-test "examples in the guide" {
-    if (!supported()) { return; }
+// Check the blocks of one file.
+function examine(file: str, least: usize): void {
     const space = Workspace.new("guide");
-    const found = blocks("docs/guide.md");
-    assert(found.length > 20, "blocks");
+    const found = blocks(file);
+    assert(found.length >= least, "blocks");
     for (const block of &found) { space.write(&block.name, &block.text); }
     const wrong = parallelMap(found.asSlice(), (block) => space.doom(".", ["check", block.name.asStr()]) == null);
-    for (const (block, failed) of found.iterate().zip(wrong.iterate())) { assert(!*failed, `docs/guide.md ${block.name}`); }
+    for (const (block, failed) of found.iterate().zip(wrong.iterate())) { assert(!*failed, `${file} ${block.name}`); }
 }
 
 test "the library reference is current" {
@@ -54,4 +54,10 @@ test "the library reference is current" {
     const root = canonicalPath("std").expect("std");
     assert(space.doom(".", ["doc", &root, "-o", "std.md"]) != null);
     assert(space.read("std.md") == readText("docs/std.md").expect("docs/std.md"), "run `doom doc std -o docs/std.md`");
+}
+
+test "examples in the documentation" {
+    if (!supported()) { return; }
+    examine("docs/guide.md", 20);
+    examine("README.md", 1);
 }

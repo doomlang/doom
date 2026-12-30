@@ -59,6 +59,19 @@ function main(): void {
 }
 ```
 
+A variable can get its value later. The compiler checks that this happens
+before it is used. An assignment to a tuple changes several variables at once.
+
+```typescript
+function main(): void {
+    let size: str;
+    if (sizeOf<usize>() == 8) { size = "64"; } else { size = "32"; }
+    let (low, high) = (9, 4);
+    if (low > high) { (low, high) = (high, low); }
+    println(`${size} bits, ${low} to ${high}`);
+}
+```
+
 | Types | |
 |---|---|
 | `i8` `i16` `i32` `i64` `i128` `isize` | signed integers |
@@ -108,6 +121,9 @@ function main(): void {
     println(size > 5 ? "large" : "small");
 }
 ```
+
+Ranges are iterators outside of `for`, such as in `(0..10).reverse()` or
+`(1..=5).map((n) => n * n)`.
 
 `match` picks the first pattern that fits and must cover every case. A guard
 follows the pattern in parentheses.
