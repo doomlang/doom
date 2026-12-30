@@ -90,6 +90,11 @@ export struct Deque<T> implements Clone {
         return self.length == 0 ? null : Some(self.at(self.length - 1));
     }
 
+    // The elements from the front to the back.
+    function iterate(self: &Deque<T>): DequeIterator<T> {
+        return DequeIterator<T> { items: self, at: 0 };
+    }
+
     function clear(self: &mut Deque<T>): void {
         while (self.length > 0) {
             self.length -= 1;
@@ -106,3 +111,25 @@ export struct Deque<T> implements Clone {
 }
 
 unsafe extend<T extends ThreadSafe> Deque<T> implements ThreadSafe {}
+
+export struct DequeIterator<T> implements Iterator<&T> {
+    private items: &Deque<T>;
+    private at: usize;
+
+    function next(self: &mut DequeIterator<T>): (&T) | null {
+        if (self.at >= self.items.length) { return null; }
+        self.at += 1;
+        return Some(self.items.at(self.at - 1));
+    }
+}
+
+extend<T extends Display> Deque<T> implements Display {
+    function format(self: &Deque<T>, out: &mut String): void {
+        out.push("[");
+        for (const i of 0..self.length) {
+            if (i > 0) { out.push(", "); }
+            out.push(`${self.at(i)}`);
+        }
+        out.push("]");
+    }
+}

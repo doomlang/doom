@@ -62,7 +62,7 @@ test "editor requests" {
     client.send(`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":${open}}}`);
     const shown = client.receive();
     const problems = shown.get("params")!.get("diagnostics")!;
-    assert(problems.size() == 1 && problems[0].get("range")!.get("start")!.get("line")!.asInt() == 6, `${shown}`);
+    assert(problems.count() == 1 && problems[0].get("range")!.get("start")!.get("line")!.asInt() == 6, `${shown}`);
 
     const hover = client.at("textDocument/hover", 5, 13);
     assert(hover.contains("function add(left: i32, right: i32): i32") && hover.contains("Adds numbers."), &hover);

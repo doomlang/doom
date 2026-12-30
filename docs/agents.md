@@ -89,10 +89,7 @@ function main(): Result<void, String> {
     println(`${user.greet()}, ${user.age}`);
 
     let counts = Map<String, i32>.new();
-    for (const word of "a b a".split(" ")) {
-        const old = counts.get(word).map((count) => *count) ?? 0;
-        counts.set(word.toString(), old + 1);
-    }
+    for (const word of "a b a".split(" ")) { *counts.getOrSet(word.toString(), 0) += 1; }
     for (const (word, count) of &counts) { println(`${word}: ${count}`); }
 
     println(area(&Shape.Circle(1.0)) > area(&Shape.Dot));
@@ -122,8 +119,8 @@ test "parse" {
 - `'a'` is a `u8`. `"text"` is a `str`, a view. `String.from("text")` and
   `` `template` `` are a `String`, which owns its text. A `&String` can be
   passed as `str`.
-- `length` is a field of text, arrays, slices, `Vector`, and `Map`. `Set` has
-  `size()`.
+- `length` is a field of text, arrays, slices, and all collections, not a
+  method. What has to be counted has `count()`: iterators, `Json`, `BitSet`.
 - `for (const x of items)` gives references, so use `*x`. `for (const x of
   0..n)` gives numbers. `for (const x of vector.intoIterator())`
   takes the elements out of a vector.
@@ -134,7 +131,8 @@ test "parse" {
   `.expect("why")`. An unused `Result` is an error, `const _ = f();` ignores it.
 - `T | null` must be checked: `?? other`, `!`, or `if (x != null)`, after which
   a `const` can be used directly. There is no `?.`, use `.map(...)`.
-- `match` must cover every case. Its arms are expressions or blocks, guards
+- `match` must cover every case. A name of a constant compares with its value,
+  other names are new variables. Its arms are expressions or blocks, guards
   need parentheses: `n if (n < 0) => ...`.
 - Values that own memory move when they are assigned or passed. Pass `&x` to
   read, `&mut x` to change, and `x.clone()` to copy. A method that changes

@@ -70,7 +70,7 @@ export enum Json implements Clone, Display, Equal {
     }
 
     // Number of array items or object fields.
-    function size(self: &Json): usize {
+    function count(self: &Json): usize {
         return match (self) {
             Array(items) => items.length,
             Object(fields) => fields.length,
@@ -432,7 +432,7 @@ function fieldsToJson<T>(value: &T): Json {
     let writer = FieldWriter { out: Json.object() };
     visitFields(value, &mut writer);
     if (variant.length == 0) { return writer.out; }
-    if (writer.out.size() == 0) { return Json.from(variant); }
+    if (writer.out.count() == 0) { return Json.from(variant); }
     let outer = Json.object();
     outer.set(variant, writer.out);
     return outer;

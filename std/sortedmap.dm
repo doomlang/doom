@@ -9,18 +9,14 @@ const BLOCK_LIMIT: usize = 128;
 export struct SortedMap<K, V> {
     // None of the blocks is empty.
     private blocks: Vector<Vector<(K, V)>>;
-    private count: usize;
+    readonly length: usize;
 
     function new(): SortedMap<K, V> {
-        return SortedMap { blocks: Vector.new(), count: 0 };
-    }
-
-    function size(self: &SortedMap<K, V>): usize {
-        return self.count;
+        return SortedMap { blocks: Vector.new(), length: 0 };
     }
 
     function isEmpty(self: &SortedMap<K, V>): bool {
-        return self.count == 0;
+        return self.length == 0;
     }
 
     // Block and index of the first entry that is not below a key.
@@ -48,7 +44,7 @@ export struct SortedMap<K, V> {
     function set(self: &mut SortedMap<K, V>, key: K, value: V): V | null {
         let (block, index) = self.locate(&key);
         if (self.holds((block, index), &key)) { return Some(replace(&mut self.blocks[block][index].1, value)); }
-        self.count += 1;
+        self.length += 1;
         if (block == self.blocks.length) {
             // Above all keys: use the last block.
             if (block == 0 || self.blocks[block - 1].length >= BLOCK_LIMIT) {
@@ -91,7 +87,7 @@ export struct SortedMap<K, V> {
     }
 
     private function take(self: &mut SortedMap<K, V>, block: usize, index: usize): (K, V) {
-        self.count -= 1;
+        self.length -= 1;
         const entry = self.blocks[block].removeAt(index);
         if (self.blocks[block].isEmpty()) { self.blocks.removeAt(block); }
         return entry;
@@ -104,26 +100,26 @@ export struct SortedMap<K, V> {
 
     // The entry with the highest key.
     function last(self: &SortedMap<K, V>): (&K, &V) | null {
-        if (self.count == 0) { return null; }
+        if (self.length == 0) { return null; }
         const entry = self.blocks.last()!.last()!;
         return Some((&entry.0, &entry.1));
     }
 
     // Remove the entry with the lowest key.
     function popFirst(self: &mut SortedMap<K, V>): (K, V) | null {
-        return self.count == 0 ? null : Some(self.take(0, 0));
+        return self.length == 0 ? null : Some(self.take(0, 0));
     }
 
     // Remove the entry with the highest key.
     function popLast(self: &mut SortedMap<K, V>): (K, V) | null {
-        if (self.count == 0) { return null; }
+        if (self.length == 0) { return null; }
         const block = self.blocks.length - 1;
         return Some(self.take(block, self.blocks[block].length - 1));
     }
 
     function clear(self: &mut SortedMap<K, V>): void {
         self.blocks.clear();
-        self.count = 0;
+        self.length = 0;
     }
 
     // All entries in the order of their keys.

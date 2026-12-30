@@ -7,7 +7,7 @@ test "json round trip" {
     const value = Json.parse(text).expect("valid");
     assert(`${value}` == text, `${value}`);
     assert(value.get("a")![1].asNumber()! == -2.5 && value.get("a")![0].asInt()! == 1, "access");
-    assert(value.get("zz") == null && value.size() == 3, "missing");
+    assert(value.get("zz") == null && value.count() == 3, "missing");
     assert(Json.parse(&value.pretty(2)).expect("pretty") == value, "pretty text parses back");
     assert(Json.parse("{\"c\":[],\"b\":{},\"a\":[1,-2.5,true,null,\"x\\n\\\"\\u0001\"]}").expect("valid") == value, "order");
 }

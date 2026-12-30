@@ -317,7 +317,7 @@ A set of small numbers that needs one bit for each.
 - `function remove(self: &mut BitSet, value: usize): bool`  
   Remove a number. Returns whether it was there.
 - `function has(self: &BitSet, value: usize): bool`
-- `function size(self: &BitSet): usize`  
+- `function count(self: &BitSet): usize`  
   How many numbers are in the set.
 - `function isEmpty(self: &BitSet): bool`
 - `function clear(self: &mut BitSet): void`
@@ -1775,8 +1775,22 @@ A queue with constant-time access to both ends, stored in a ring buffer.
 - `function atMut(self: &mut Deque<T>, index: usize): &mut T`
 - `function front(self: &Deque<T>): (&T) | null`
 - `function back(self: &Deque<T>): (&T) | null`
+- `function iterate(self: &Deque<T>): DequeIterator<T>`  
+  The elements from the front to the back.
 - `function clear(self: &mut Deque<T>): void`
 - `function drop(self: &mut Deque<T>): void`
+
+### DequeIterator
+
+```doom
+export struct DequeIterator<T> implements Iterator<&T> {}
+```
+
+- `function next(self: &mut DequeIterator<T>): (&T) | null`
+
+### `extend<T extends Display> Deque<T> implements Display`
+
+- `function format(self: &Deque<T>, out: &mut String): void`
 
 ## std/fs
 
@@ -2010,13 +2024,14 @@ A priority queue that returns its largest element first.
 ### Heap
 
 ```doom
-export struct Heap<T> {}
+export struct Heap<T> {
+    readonly length: usize;
+}
 ```
 
 A priority queue that returns its largest element first.
 
 - `function new(): Heap<T>`
-- `function size(self: &Heap<T>): usize`
 - `function isEmpty(self: &Heap<T>): bool`
 - `function peek(self: &Heap<T>): (&T) | null`
 - `function push(self: &mut Heap<T>, value: T): void`
@@ -2260,7 +2275,7 @@ the order of their keys.
   Set a field of an object.
 - `function push(self: &mut Json, value: Json): void`  
   Append to an array.
-- `function size(self: &Json): usize`  
+- `function count(self: &Json): usize`  
   Number of array items or object fields.
 - `function asText(self: &Json): str | null`
 - `function asInt(self: &Json): i64 | null`
@@ -3130,7 +3145,9 @@ Hash sets that keep the order of insertion.
 ### Set
 
 ```doom
-export struct Set<T> implements Clone {}
+export struct Set<T> implements Clone {
+    readonly length: usize;
+}
 ```
 
 A hash set that iterates in insertion order.
@@ -3138,7 +3155,6 @@ A hash set that iterates in insertion order.
 - `function new(): Set<T>`
 - `function from(items: []T): Set<T>`  
   Copy the elements of a slice.
-- `function size(self: &Set<T>): usize`
 - `function isEmpty(self: &Set<T>): bool`
 - `function add(self: &mut Set<T>, value: T): bool`  
   Insert a value and return whether it was new.
@@ -3261,11 +3277,12 @@ binary searches, and changes move at most one block.
 ### SortedMap
 
 ```doom
-export struct SortedMap<K, V> {}
+export struct SortedMap<K, V> {
+    readonly length: usize;
+}
 ```
 
 - `function new(): SortedMap<K, V>`
-- `function size(self: &SortedMap<K, V>): usize`
 - `function isEmpty(self: &SortedMap<K, V>): bool`
 - `function set(self: &mut SortedMap<K, V>, key: K, value: V): V | null`  
   Add or replace an entry. Returns the value it replaces.

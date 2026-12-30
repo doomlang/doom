@@ -50,8 +50,8 @@ test "map" {
 test "set" {
     let a = Set.from([1, 2, 3]);
     const b = Set.from([2, 3, 4]);
-    assert(!a.add(2) && a.has(2) && a.size() == 3, "add");
-    assert(a.union(&b).size() == 4 && a.intersection(&b) == Set.from([3, 2]), "algebra");
+    assert(!a.add(2) && a.has(2) && a.length == 3, "add");
+    assert(a.union(&b).length == 4 && a.intersection(&b) == Set.from([3, 2]), "algebra");
     assert(`${a.difference(&b)}` == "{1}", "difference");
     assert(a.remove(1) && a.isSubsetOf(&b), "remove");
 }
@@ -224,4 +224,14 @@ test "maps compare and print" {
     assert(map == other);
     other.set("a", 3);
     assert(map != other);
+}
+
+test "loops over queues" {
+    let queue = Deque<i32>.new();
+    for (const i of 0..10) { queue.pushBack(i); }
+    for (const _ of 0..8) { queue.popFront(); }
+    queue.pushFront(7);
+    let sum = 0;
+    for (const item of &queue) { sum += *item; }
+    assert(sum == 24 && `${queue}` == "[7, 8, 9]" && queue.iterate().map((item) => *item).collect() == [7, 8, 9]);
 }

@@ -1,17 +1,14 @@
 // A priority queue that returns its largest element first.
 export struct Heap<T> {
     private items: Vector<T>;
+    readonly length: usize;
 
     function new(): Heap<T> {
-        return Heap<T> { items: Vector.new() };
-    }
-
-    function size(self: &Heap<T>): usize {
-        return self.items.length;
+        return Heap<T> { items: Vector.new(), length: 0 };
     }
 
     function isEmpty(self: &Heap<T>): bool {
-        return self.items.length == 0;
+        return self.length == 0;
     }
 
     function peek(self: &Heap<T>): (&T) | null {
@@ -20,6 +17,7 @@ export struct Heap<T> {
 
     function push(self: &mut Heap<T>, value: T): void {
         self.items.push(value);
+        self.length += 1;
         let at = self.items.length - 1;
         while (at > 0) {
             const parent = (at - 1) / 2;
@@ -30,9 +28,10 @@ export struct Heap<T> {
     }
 
     function pop(self: &mut Heap<T>): T | null {
-        if (self.items.length == 0) { return null; }
+        if (self.length == 0) { return null; }
+        self.length -= 1;
         const top = self.items.swapRemove(0);
-        const count = self.items.length;
+        const count = self.length;
         let at: usize = 0;
         while (true) {
             let child = at * 2 + 1;

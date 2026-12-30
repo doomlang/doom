@@ -4,9 +4,10 @@ import { Map, MapKeys } from "./map.dm";
 // A hash set that iterates in insertion order.
 export struct Set<T> implements Clone {
     private items: Map<T, bool>;
+    readonly length: usize;
 
     function new(): Set<T> {
-        return Set<T> { items: Map.new() };
+        return Set<T> { items: Map.new(), length: 0 };
     }
 
     // Copy the elements of a slice.
@@ -16,17 +17,15 @@ export struct Set<T> implements Clone {
         return set;
     }
 
-    function size(self: &Set<T>): usize {
-        return self.items.length;
-    }
-
     function isEmpty(self: &Set<T>): bool {
-        return self.items.length == 0;
+        return self.length == 0;
     }
 
     // Insert a value and return whether it was new.
     function add(self: &mut Set<T>, value: T): bool {
-        return self.items.set(value, true) == null;
+        const isNew = self.items.set(value, true) == null;
+        self.length = self.items.length;
+        return isNew;
     }
 
     function has<Q>(self: &Set<T>, value: Q): bool {
@@ -35,11 +34,14 @@ export struct Set<T> implements Clone {
 
     // Remove a value and return whether it was present.
     function remove<Q>(self: &mut Set<T>, value: Q): bool {
-        return self.items.remove(value) != null;
+        const isFound = self.items.remove(value) != null;
+        self.length = self.items.length;
+        return isFound;
     }
 
     function clear(self: &mut Set<T>): void {
         self.items.clear();
+        self.length = 0;
     }
 
     function iterate(self: &Set<T>): MapKeys<T, bool> {
@@ -77,7 +79,7 @@ extend<T extends Copy> Set<T> {
 
 extend<T> Set<T> implements Equal {
     function equals(self: &Set<T>, other: &Set<T>): bool {
-        return self.size() == other.size() && self.isSubsetOf(other);
+        return self.length == other.length && self.isSubsetOf(other);
     }
 }
 

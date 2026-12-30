@@ -7,7 +7,7 @@ test "sorted map" {
     let map = SortedMap<String, i32>.new();
     assert(map.first() == null && map.popLast() == null);
     for (const (i, name) of "pear apple plum fig".split(" ").enumerate()) { map.set(name.toString(), i as i32); }
-    assert(map.set(String.from("fig"), 9)! == 3 && map.size() == 4);
+    assert(map.set(String.from("fig"), 9)! == 3 && map.length == 4);
     assert(map.iterate().map((entry) => entry.0.clone()).collect().join(" ") == "apple fig pear plum");
     assert(*map.get(&String.from("pear"))! == 0 && !map.has(&String.from("kiwi")));
     assert(map.from(&String.from("g")).map((entry) => entry.0.clone()).collect().join(" ") == "pear plum");
@@ -33,7 +33,7 @@ test "sorted map like a simple one" {
         }
     }
     const wanted = (0 as u64..3000).filter((key) => present[*key]).collect();
-    assert(map.iterate().map((entry) => *entry.0).collect() == wanted && map.size() == wanted.length);
+    assert(map.iterate().map((entry) => *entry.0).collect() == wanted && map.length == wanted.length);
     for (const start of [0 as u64, 1500, 2999]) {
         assert(map.from(start).count() == wanted.asSlice().filter((key) => *key >= *start).length);
     }
@@ -42,7 +42,7 @@ test "sorted map like a simple one" {
 test "bit set" {
     let set = BitSet.new();
     assert(set.isEmpty() && set.add(3) && set.add(200) && !set.add(3) && set.add(64));
-    assert(set.iterate().collect() == [3, 64, 200] && set.size() == 3 && !set.has(1000));
+    assert(set.iterate().collect() == [3, 64, 200] && set.count() == 3 && !set.has(1000));
     let other = BitSet.new();
     other.add(64);
     other.add(65);

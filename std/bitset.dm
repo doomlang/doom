@@ -28,7 +28,7 @@ export struct BitSet implements Clone, Equal {
     }
 
     // How many numbers are in the set.
-    function size(self: &BitSet): usize {
+    function count(self: &BitSet): usize {
         let count: usize = 0;
         for (const word of &self.words) { count += word.countOnes() as usize; }
         return count;

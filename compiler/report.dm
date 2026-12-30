@@ -41,7 +41,7 @@ export function describe(sources: &Sources, out: &mut Json): void {
         notes.push(Json.array());
     }
     for (const i of 0..items.length) {
-        if (notes[i].size() > 0) { items[i].set("notes", notes[i].clone()); }
+        if (notes[i].count() > 0) { items[i].set("notes", notes[i].clone()); }
         out.push(items[i].clone());
     }
 }

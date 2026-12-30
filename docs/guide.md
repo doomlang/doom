@@ -444,7 +444,7 @@ function main(): void {
 
     let seen = Set<i32>.new();
     for (const value of [1, 2, 2, 3]) { seen.add(*value); }
-    println(seen.size());
+    println(seen.length);
 }
 ```
 
