@@ -37,6 +37,25 @@ test "text" {
     assert(lines == "[a][b][][c]", lines.asStr());
 }
 
+struct Point implements Display {
+    x: i32;
+
+    function format(self: &Self, out: &mut String): void {
+        out.push(`x=${self.x}`);
+    }
+}
+
+test "every displayable value converts to text" {
+    assert(42.toString() == "42");
+    assert((1.5).toString() == "1.5");
+    assert("a".toString() == "a");
+    assert(true.toString() == "true");
+    assert((-7).toString().padStart(4) == "  -7");
+    assert(Point { x: 3 }.toString() == "x=3");
+    const shown: &dyn Display = &Point { x: 4 };
+    assert(shown.toString() == "x=4");
+}
+
 test "durations and dates" {
     const start = Instant.now();
     sleep(Duration.fromMilliseconds(2));

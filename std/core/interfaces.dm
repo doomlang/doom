@@ -5,6 +5,12 @@ import { Chained, Counted, Filtered, Mapped, Skipped, Taken, Zipped } from "./it
 // Append readable text. Template literals and `println` use this.
 export interface Display {
     function format(self: &Self, out: &mut String): void;
+
+    function toString(self: &Self): String {
+        let out = String.new();
+        self.format(&mut out);
+        return out;
+    }
 }
 
 // Creates an independent copy. The compiler writes the methods of Clone,

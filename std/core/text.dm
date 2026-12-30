@@ -79,8 +79,8 @@ extend str implements Clone, Display, Equal, Ordered, Hashable {
         return unsafe { sliceFrom(self.pointer, self.length) };
     }
 
-    function toString(self: str): String {
-        return String.from(self);
+    function toString(self: &str): String {
+        return String.from(*self);
     }
 
     function startsWith(self: str, prefix: str): bool {
