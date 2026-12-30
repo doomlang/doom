@@ -68,6 +68,14 @@ export struct String implements Clone {
         self.length += text.length;
     }
 
+    // Append a copy of the first bytes, which must be whole characters.
+    function pushOwn(self: &mut String, count: usize): void {
+        if (count > self.length || self.asStr()[..count].length != count) { panic("text ends too early"); }
+        self.reserve(count);
+        unsafe { moveElements(pointerAdd(self.data, self.length), self.data, count); }
+        self.length += count;
+    }
+
     // Append one ASCII character.
     function pushAscii(self: &mut String, byte: u8): void {
         if (byte > 127) { panic("byte is not an ASCII character"); }

@@ -1,5 +1,5 @@
 import { Clone, Display, Equal, Float, Hashable, Integer, Ordered } from "./interfaces.dm";
-import { maxValue, minValue, sizeOf, strFrom, truncate, wrappingAdd, wrappingMul, wrappingSub, bitCast, addOverflow, subOverflow, mulOverflow } from "./intrinsics.dm";
+import { countOnes, leadingZeros, maxValue, minValue, trailingZeros, sizeOf, strFrom, truncate, wrappingAdd, wrappingMul, wrappingSub, bitCast, addOverflow, subOverflow, mulOverflow } from "./intrinsics.dm";
 import { String } from "../string.dm";
 
 // Finalizer from SplitMix64.
@@ -126,6 +126,21 @@ extend<T extends Integer> T implements Clone, Display, Ordered, Hashable, Equal 
     function rotateRight(self: T, count: u32): T {
         const bits = sizeOf<T>() as u32 * 8;
         return self.rotateLeft(bits - count % bits);
+    }
+
+    // Number of bits that are one.
+    function countOnes(self: T): u32 {
+        return countOnes(self);
+    }
+
+    // Number of zeros before the highest bit that is one.
+    function leadingZeros(self: T): u32 {
+        return leadingZeros(self);
+    }
+
+    // Number of zeros after the lowest bit that is one.
+    function trailingZeros(self: T): u32 {
+        return trailingZeros(self);
     }
 
     // Text in a base from 2 to 36.

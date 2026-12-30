@@ -210,7 +210,13 @@ extend str implements Clone, Display, Equal, Ordered, Hashable {
 
     function repeat(self: str, count: usize): String {
         let out = String.withCapacity(self.length * count);
-        for (const _ of 0..count) { out.push(self); }
+        if (count == 0) { return out; }
+        out.push(self);
+        // Copying what is there already doubles it.
+        while (out.length < self.length * count) {
+            const part = out.length.min(self.length * count - out.length);
+            out.pushOwn(part);
+        }
         return out;
     }
 

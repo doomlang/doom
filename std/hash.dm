@@ -5,12 +5,34 @@ import { wordAt } from "./core/text.dm";
 // CRC-32 with the polynomial used by zip and png.
 export function crc32(bytes: []u8): u32 {
     let value: u32 = 0xFFFFFFFF;
-    for (const byte of bytes) {
-        value ^= *byte as u32;
-        for (const _ of 0..8) { value = (value & 1) == 1 ? value >> 1 ^ 0xEDB88320 : value >> 1; }
+    let rest = bytes;
+    // Eight bytes at a time, each with the table for its place.
+    while (rest.length >= 8) {
+        const word = value ^ (rest[0] as u32 | rest[1] as u32 << 8 | rest[2] as u32 << 16 | rest[3] as u32 << 24);
+        value = CRC[7][(word & 255) as usize] ^ CRC[6][(word >> 8 & 255) as usize]
+            ^ CRC[5][(word >> 16 & 255) as usize] ^ CRC[4][(word >> 24) as usize]
+            ^ CRC[3][rest[4]] ^ CRC[2][rest[5]] ^ CRC[1][rest[6]] ^ CRC[0][rest[7]];
+        rest = rest[8..];
     }
+    for (const byte of rest) { value = value >> 8 ^ CRC[0][((value ^ *byte as u32) & 255) as usize]; }
     return ~value;
 }
+
+const CRC: [[u32; 256]; 8] = comptime {
+    let tables: [[u32; 256]; 8] = [[0; 256]; 8];
+    for (const i of 0..256) {
+        let value = i as u32;
+        for (const _ of 0..8) { value = (value & 1) == 1 ? value >> 1 ^ 0xEDB88320 : value >> 1; }
+        tables[0][i] = value;
+    }
+    for (const place of 1..8) {
+        for (const i of 0..256) {
+            const last = tables[place - 1][i];
+            tables[place][i] = last >> 8 ^ tables[0][(last & 255) as usize];
+        }
+    }
+    tables
+};
 
 // A fast 128-bit hash that recognizes contents, such as files in a cache. It
 // offers no protection against data that somebody chose to collide, and the

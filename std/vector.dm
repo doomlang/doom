@@ -36,9 +36,7 @@ export struct Vector<T> implements Clone {
     }
 
     function clone(self: &Vector<T>): Vector<T> {
-        let out = Vector<T>.withCapacity(self.length);
-        for (const i of 0..self.length) { out.push(copyOf(&self[i])); }
-        return out;
+        return Vector<T>.from(self.asSlice());
     }
 
     function isEmpty(self: &Vector<T>): bool {
@@ -159,8 +157,30 @@ export struct Vector<T> implements Clone {
     // Append copies of the elements of a slice.
     function append(self: &mut Vector<T>, items: []T): void {
         self.reserve(items.length);
+        if (!needsDrop<T>()) {
+            unsafe { moveElements(pointerAdd(self.data, self.length), items.pointer, items.length); }
+            self.length += items.length;
+            return;
+        }
         for (const i of 0..items.length) {
             unsafe { pointerWrite(pointerAdd(self.data, self.length), copyOf(&items[i])); }
+            self.length += 1;
+        }
+    }
+
+    // Append copies of the elements that start `distance` before the end, and
+    // repeat them until `count` were added.
+    function repeatEnd(self: &mut Vector<T>, distance: usize, count: usize): void {
+        if (distance == 0 && count > 0 || distance > self.length) { panic("vector repeat out of bounds"); }
+        self.reserve(count);
+        const from = self.length - distance;
+        if (!needsDrop<T>() && count <= distance) {
+            unsafe { moveElements(pointerAdd(self.data, self.length), pointerAdd(self.data, from), count); }
+            self.length += count;
+            return;
+        }
+        for (const i of 0..count) {
+            unsafe { pointerWrite(pointerAdd(self.data, self.length), copyOf(&*pointerAdd(self.data, from + i))); }
             self.length += 1;
         }
     }
@@ -168,7 +188,10 @@ export struct Vector<T> implements Clone {
     function resize(self: &mut Vector<T>, length: usize, value: T): void {
         if (length < self.length) { self.truncate(length); }
         self.reserve(length - self.length);
-        while (self.length < length) { self.push(copyOf(&value)); }
+        while (self.length < length) {
+            unsafe { pointerWrite(pointerAdd(self.data, self.length), copyOf(&value)); }
+            self.length += 1;
+        }
     }
 
     function swap(self: &mut Vector<T>, left: usize, right: usize): void {
