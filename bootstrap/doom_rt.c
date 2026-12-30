@@ -940,6 +940,10 @@ int64_t doom_rt_time(bool monotonic) {
     return (int64_t)now.tv_sec * 1000000000 + now.tv_nsec;
 #endif
 }
+uintptr_t doom_rt_find(const uint8_t *text, uintptr_t length, const uint8_t *wanted, uintptr_t count) {
+    return doom_rt_find_bytes(text, length, wanted, count);
+}
+
 void doom_rt_sleep(int64_t nanoseconds) {
     if (nanoseconds <= 0) return;
 #if defined(_WIN32)
@@ -1844,6 +1848,333 @@ int64_t doom_rt_poll(int64_t *items, uintptr_t count, int64_t milliseconds) {
     return status;
 }
 #endif
+
+// Event queues for asynchronous programs
+//
+// A queue collects tokens of tasks that can continue: because a socket became
+// ready, or because `doom_rt_events_wake` named them from any thread. Linux
+// uses epoll, macOS and the BSDs use kqueue, and other systems use poll.
+// Interests end after they were reported once.
+
+#if defined(__linux__)
+#define EVENTS_EPOLL 1
+#include <sys/epoll.h>
+#include <sys/eventfd.h>
+#elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__) || defined(__DragonFly__)
+#define EVENTS_KQUEUE 1
+#include <sys/event.h>
+#endif
+
+typedef struct { uint64_t token; uint32_t interest; } event_waiter;
+typedef struct {
+    int64_t socket;
+    uint32_t count, capacity;
+    event_waiter *waiters;
+} event_socket;
+typedef struct {
+    uint64_t *tokens;
+    uintptr_t count, capacity;
+} event_tokens;
+typedef struct {
+    uint32_t owners;
+    uint32_t lock;
+    uint32_t sleeping;
+    event_tokens woken, ready;
+    event_socket *sockets;
+    uintptr_t socket_count;
+#if defined(EVENTS_EPOLL)
+    int queue, alarm;
+#elif defined(EVENTS_KQUEUE)
+    int queue;
+    // Changes travel with the next wait. Those that fail come back as events.
+    struct kevent *changes;
+    int change_count, change_capacity;
+#elif defined(_WIN32)
+    SOCKET alarm;
+    struct sockaddr_in alarm_address;
+#endif
+} event_queue;
+
+static void events_push(event_tokens *list, uint64_t token) {
+    if (list->count == list->capacity) {
+        uintptr_t capacity = list->capacity ? list->capacity * 2 : 64;
+        uint64_t *grown = realloc(list->tokens, capacity * sizeof *grown);
+        if (!grown) abort();
+        list->tokens = grown;
+        list->capacity = capacity;
+    }
+    list->tokens[list->count++] = token;
+}
+static void events_lock(event_queue *own) {
+    while (__atomic_exchange_n(&own->lock, 1, __ATOMIC_ACQUIRE)) doom_rt_yield();
+}
+static void events_unlock(event_queue *own) { __atomic_store_n(&own->lock, 0, __ATOMIC_RELEASE); }
+
+void *doom_rt_events_new(void) {
+    event_queue *own = calloc(1, sizeof *own);
+    if (!own) return NULL;
+    own->owners = 1;
+#if defined(EVENTS_EPOLL)
+    own->queue = epoll_create1(EPOLL_CLOEXEC);
+    own->alarm = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    struct epoll_event event = {.events = EPOLLIN | EPOLLET, .data.fd = own->alarm};
+    if (own->queue < 0 || own->alarm < 0 || epoll_ctl(own->queue, EPOLL_CTL_ADD, own->alarm, &event) < 0) {
+        if (own->queue >= 0) close(own->queue);
+        if (own->alarm >= 0) close(own->alarm);
+        free(own);
+        return NULL;
+    }
+#elif defined(EVENTS_KQUEUE)
+    own->queue = kqueue();
+    if (own->queue < 0) {
+        free(own);
+        return NULL;
+    }
+    fcntl(own->queue, F_SETFD, FD_CLOEXEC);
+    struct kevent event;
+    EV_SET(&event, 0, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, NULL);
+    kevent(own->queue, &event, 1, NULL, 0, NULL);
+#elif defined(_WIN32)
+    // A socket that sends to itself wakes the thread.
+    WSADATA data;
+    WSAStartup(0x0202, &data);
+    own->alarm = socket(AF_INET, SOCK_DGRAM, 0);
+    own->alarm_address.sin_family = AF_INET;
+    own->alarm_address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int size = sizeof own->alarm_address;
+    u_long mode = 1;
+    if (own->alarm == INVALID_SOCKET || bind(own->alarm, (struct sockaddr *)&own->alarm_address, size)
+        || getsockname(own->alarm, (struct sockaddr *)&own->alarm_address, &size) || ioctlsocket(own->alarm, FIONBIO, &mode)) {
+        if (own->alarm != INVALID_SOCKET) closesocket(own->alarm);
+        free(own);
+        return NULL;
+    }
+#endif
+    return own;
+}
+void *doom_rt_events_share(void *events) {
+    if (events) __atomic_add_fetch(&((event_queue *)events)->owners, 1, __ATOMIC_RELAXED);
+    return events;
+}
+void doom_rt_events_free(void *events) {
+    event_queue *own = events;
+    if (!own || __atomic_sub_fetch(&own->owners, 1, __ATOMIC_ACQ_REL)) return;
+#if defined(EVENTS_EPOLL)
+    close(own->queue);
+    close(own->alarm);
+#elif defined(EVENTS_KQUEUE)
+    close(own->queue);
+    free(own->changes);
+#elif defined(_WIN32)
+    closesocket(own->alarm);
+#endif
+    for (uintptr_t index = 0; index < own->socket_count; index++) free(own->sockets[index].waiters);
+    free(own->sockets);
+    free(own->woken.tokens);
+    free(own->ready.tokens);
+    free(own);
+}
+
+// Any thread can call this.
+void doom_rt_events_wake(void *events, uint64_t token) {
+    event_queue *own = events;
+    if (!own) return;
+    events_lock(own);
+    events_push(&own->woken, token);
+    events_unlock(own);
+    if (!__atomic_exchange_n(&own->sleeping, 0, __ATOMIC_SEQ_CST)) return;
+#if defined(EVENTS_EPOLL)
+    uint64_t one = 1;
+    ssize_t done = write(own->alarm, &one, sizeof one);
+    (void)done;
+#elif defined(EVENTS_KQUEUE)
+    struct kevent event;
+    EV_SET(&event, 0, EVFILT_USER, 0, NOTE_TRIGGER, 0, NULL);
+    kevent(own->queue, &event, 1, NULL, 0, NULL);
+#elif defined(_WIN32)
+    sendto(own->alarm, "", 1, 0, (struct sockaddr *)&own->alarm_address, sizeof own->alarm_address);
+#endif
+}
+
+static event_socket *events_socket(event_queue *own, int64_t socket_id) {
+#if defined(EVENTS_EPOLL) || defined(EVENTS_KQUEUE)
+    // File descriptors are small numbers.
+    uintptr_t index = (uintptr_t)socket_id;
+#else
+    uintptr_t index = 0;
+    while (index < own->socket_count && own->sockets[index].socket != socket_id) index++;
+#endif
+    if (index >= own->socket_count) {
+        uintptr_t count = index + 1 > own->socket_count * 2 ? index + 1 : own->socket_count * 2;
+#if !defined(EVENTS_EPOLL) && !defined(EVENTS_KQUEUE)
+        count = index + 1;
+#endif
+        event_socket *grown = realloc(own->sockets, count * sizeof *grown);
+        if (!grown) abort();
+        memset(grown + own->socket_count, 0, (count - own->socket_count) * sizeof *grown);
+        own->sockets = grown;
+        own->socket_count = count;
+        own->sockets[index].socket = socket_id;
+    }
+    return &own->sockets[index];
+}
+static uint32_t events_interest(const event_socket *item) {
+    uint32_t interest = 0;
+    for (uint32_t index = 0; index < item->count; index++) interest |= item->waiters[index].interest;
+    return interest;
+}
+#if defined(EVENTS_EPOLL)
+static int events_arm(event_queue *own, int64_t socket_id, uint32_t interest) {
+    struct epoll_event event = {.events = EPOLLONESHOT, .data.fd = (int)socket_id};
+    if (interest & 1) event.events |= EPOLLIN | EPOLLRDHUP;
+    if (interest & 2) event.events |= EPOLLOUT;
+    if (!epoll_ctl(own->queue, EPOLL_CTL_MOD, (int)socket_id, &event)) return 0;
+    return errno == ENOENT ? epoll_ctl(own->queue, EPOLL_CTL_ADD, (int)socket_id, &event) : -1;
+}
+#endif
+
+// Report a token once when a socket can be read (1) or written (2). A socket
+// that cannot be watched reports at once, so that its next use finds the
+// error.
+void doom_rt_events_watch(void *events, int64_t socket_id, uint32_t interest, uint64_t token) {
+    event_queue *own = events;
+    if (socket_id < 0) {
+        events_push(&own->ready, token);
+        return;
+    }
+    event_socket *item = events_socket(own, socket_id);
+    uint32_t index = 0;
+    while (index < item->count && item->waiters[index].token != token) index++;
+    if (index == item->count) {
+        if (item->count == item->capacity) {
+            uint32_t capacity = item->capacity ? item->capacity * 2 : 2;
+            event_waiter *grown = realloc(item->waiters, capacity * sizeof *grown);
+            if (!grown) abort();
+            item->waiters = grown;
+            item->capacity = capacity;
+        }
+        item->waiters[item->count++] = (event_waiter){token, 0};
+    }
+    item->waiters[index].interest = interest;
+#if defined(EVENTS_EPOLL)
+    if (events_arm(own, socket_id, events_interest(item)) < 0) {
+        item->waiters[index] = item->waiters[--item->count];
+        events_push(&own->ready, token);
+    }
+#elif defined(EVENTS_KQUEUE)
+    for (uint32_t bit = 1; bit <= 2; bit++) {
+        if (!(interest & bit)) continue;
+        if (own->change_count == own->change_capacity) {
+            int capacity = own->change_capacity ? own->change_capacity * 2 : 64;
+            struct kevent *grown = realloc(own->changes, (size_t)capacity * sizeof *grown);
+            if (!grown) abort();
+            own->changes = grown;
+            own->change_capacity = capacity;
+        }
+        EV_SET(&own->changes[own->change_count], (uintptr_t)socket_id, bit == 1 ? EVFILT_READ : EVFILT_WRITE, EV_ADD | EV_ONESHOT, 0, 0, NULL);
+        own->change_count++;
+    }
+#endif
+}
+
+static void events_report(event_queue *own, event_socket *item, uint32_t bits) {
+    uint32_t left = 0;
+    for (uint32_t index = 0; index < item->count; index++) {
+        if (item->waiters[index].interest & bits) events_push(&own->ready, item->waiters[index].token);
+        else item->waiters[left++] = item->waiters[index];
+    }
+    item->count = left;
+}
+
+// Wait until something can continue, but not longer than a time, or without a
+// limit when it is negative. Stores tokens and returns their number.
+int64_t doom_rt_events_wait(void *events, uint64_t *tokens, uintptr_t limit, int64_t nanoseconds) {
+    event_queue *own = events;
+    if (own->ready.count || nanoseconds == 0) {
+        nanoseconds = 0;
+    } else {
+        __atomic_store_n(&own->sleeping, 1, __ATOMIC_SEQ_CST);
+        events_lock(own);
+        if (own->woken.count) nanoseconds = 0;
+        events_unlock(own);
+    }
+    // Rounding up avoids short waits that end too early.
+    int64_t milliseconds = nanoseconds < 0 ? -1 : nanoseconds > 3600000000000 ? 3600000 : (nanoseconds + 999999) / 1000000;
+    (void)milliseconds;
+#if defined(EVENTS_EPOLL)
+    struct epoll_event found[256];
+    int count = epoll_wait(own->queue, found, 256, (int)milliseconds);
+    __atomic_store_n(&own->sleeping, 0, __ATOMIC_SEQ_CST);
+    for (int index = 0; index < count; index++) {
+        if (found[index].data.fd == own->alarm) continue;
+        event_socket *item = events_socket(own, found[index].data.fd);
+        uint32_t flags = found[index].events, bits = 0;
+        if (flags & (EPOLLIN | EPOLLRDHUP | EPOLLHUP | EPOLLERR)) bits |= 1;
+        if (flags & (EPOLLOUT | EPOLLHUP | EPOLLERR)) bits |= 2;
+        events_report(own, item, bits);
+        if (item->count && events_arm(own, found[index].data.fd, events_interest(item)) < 0) events_report(own, item, 3);
+    }
+#elif defined(EVENTS_KQUEUE)
+    struct kevent found[256];
+    struct timespec wait = {nanoseconds / 1000000000, nanoseconds % 1000000000};
+    int count = kevent(own->queue, own->changes, own->change_count, found, 256, nanoseconds < 0 ? NULL : &wait);
+    __atomic_store_n(&own->sleeping, 0, __ATOMIC_SEQ_CST);
+    own->change_count = 0;
+    for (int index = 0; index < count; index++) {
+        if (found[index].filter == EVFILT_USER) continue;
+        uint32_t bits = found[index].filter == EVFILT_READ ? 1 : 2;
+        events_report(own, events_socket(own, (int64_t)found[index].ident), bits);
+    }
+#elif defined(__wasi__)
+    if (nanoseconds > 0) doom_rt_sleep(nanoseconds);
+#else
+    struct pollfd *list = malloc((own->socket_count + 1) * sizeof *list);
+    if (!list) abort();
+    unsigned used = 0;
+#if defined(_WIN32)
+    list[used++] = (struct pollfd){own->alarm, POLLIN, 0};
+#endif
+    for (uintptr_t index = 0; index < own->socket_count; index++) {
+        uint32_t interest = events_interest(&own->sockets[index]);
+        if (!interest) {
+            // Forget sockets that nobody waits for.
+            free(own->sockets[index].waiters);
+            own->sockets[index--] = own->sockets[--own->socket_count];
+            continue;
+        }
+        short wanted = (short)(((interest & 1) ? POLLIN : 0) | ((interest & 2) ? POLLOUT : 0));
+        list[used++] = (struct pollfd){(socket_type)own->sockets[index].socket, wanted, 0};
+    }
+    int count = poll(list, used, (int)milliseconds);
+    __atomic_store_n(&own->sleeping, 0, __ATOMIC_SEQ_CST);
+    unsigned first = 0;
+#if defined(_WIN32)
+    first = 1;
+    char byte;
+    if (count > 0 && list[0].revents) while (recv(own->alarm, &byte, 1, 0) > 0) {}
+#endif
+    for (unsigned index = first; count > 0 && index < used; index++) {
+        short flags = list[index].revents;
+        uint32_t bits = ((flags & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) ? 1 : 0) | ((flags & (POLLOUT | POLLHUP | POLLERR | POLLNVAL)) ? 2 : 0);
+        if (bits) events_report(own, &own->sockets[index - first], bits);
+    }
+    free(list);
+#endif
+    uintptr_t done = 0;
+    while (done < limit && done < own->ready.count) {
+        tokens[done] = own->ready.tokens[done];
+        done++;
+    }
+    own->ready.count -= done;
+    memmove(own->ready.tokens, own->ready.tokens + done, own->ready.count * sizeof *tokens);
+    events_lock(own);
+    uintptr_t taken = 0;
+    while (done < limit && taken < own->woken.count) tokens[done++] = own->woken.tokens[taken++];
+    own->woken.count -= taken;
+    memmove(own->woken.tokens, own->woken.tokens + taken, own->woken.count * sizeof *tokens);
+    events_unlock(own);
+    return (int64_t)done;
+}
 
 // Encrypted connections
 //
