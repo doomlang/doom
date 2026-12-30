@@ -10,9 +10,9 @@ between versions.
   with inferred lifetimes, compile-time code, derived methods, async
   functions, SIMD vectors, and 128-bit integers.
 - **Library.** Text, regular expressions, collections, big integers, files,
-  processes, TCP and UDP, encrypted connections, HTTP/1.1, threads, channels,
+  processes, TCP and UDP, encrypted connections, HTTP/1.1, WebSockets, threads, channels,
   an async executor, JSON, TOML, CSV, compression, hashing, encryption,
-  logging, dates, random numbers, and more. See the
+  logging, measurements, dates, random numbers, and more. See the
   [reference](docs/std.md).
 - **C.** Imported headers, exported functions, generated headers, static and
   shared libraries, structs, unions, callbacks, and variadic calls.
@@ -80,5 +80,5 @@ and `tests/tools` runs the command line tool, including every example in the
 guide.
 
 `tools/fuzz.py` feeds damaged programs to the compiler and the formatter. The
-last runs, about 200000 programs, found four defects, which are fixed, and ended
+last runs, about 220000 programs, found four defects, which are fixed, and ended
 without new ones.
