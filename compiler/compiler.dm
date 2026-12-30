@@ -130,6 +130,8 @@ export struct Compiler {
     // Memoized answers per type: 0 unknown, 1 yes, 2 no.
     copyable: Vector<u8>;
     shareable: Vector<u8>;
+    // Types and interfaces whose implementation is being looked up.
+    searching: Vector<(u32, u32)>;
     droppable: Vector<u8>;
     borrowing: Vector<u8>;
     // Types whose destructors have been requested.
@@ -165,6 +167,7 @@ export struct Compiler {
             machine: Machine.new(),
             copyable: Vector.new(),
             shareable: Vector.new(),
+            searching: Vector.new(),
             droppable: Vector.new(),
             borrowing: Vector.new(),
             dropped: Map.new(),

@@ -678,16 +678,21 @@ extend Compiler {
             const found = self.listedItems(info.interfaces, self.owner(ty.data), self.typeEnv(id), contract);
             if (found != null) { return found; }
         }
+        // Whether an extension applies can depend on the same question.
+        for (const entry of &self.searching) { if (entry.0 == id && entry.1 == contract) { return null; } }
+        self.searching.push((id, contract));
+        let result: Vector<u32> | null = null;
         for (const i of 0..self.extensions.length) {
             const extension = self.extensions[i];
             const interfaces = self.ast.get(extension).d;
             if (interfaces == 0) { continue; }
             const env = self.matchExtend(extension, id);
             if (env == null) { continue; }
-            const found = self.listedItems(interfaces, self.owner(extension), env!, contract);
-            if (found != null) { return found; }
+            result = self.listedItems(interfaces, self.owner(extension), env!, contract);
+            if (result.isSome()) { break; }
         }
-        return null;
+        const _ = self.searching.pop();
+        return result;
     }
 
     private function listedItems(self: &mut Compiler, interfaces: u32, module: u32, env: Env, contract: u32): Vector<u32> | null {
