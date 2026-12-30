@@ -54,7 +54,19 @@ jobs:
           ulimit -s 65520 || true
           build/doom test tests/std tests/language --cflag -fsanitize=address,undefined --cflag -fno-sanitize-recover=undefined
       - name: Threads
-        run: build/doom test tests/std/threads.dm tests/std/async.dm tests/std/http.dm tests/std/websocket.dm --cflag -fsanitize=thread
+        run: build/doom test tests/std/threads.dm tests/std/async.dm tests/std/http.dm tests/std/http2.dm tests/std/tls.dm tests/std/websocket.dm tests/language/kernels.dm --cflag -fsanitize=thread
+
+  kernels:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      # PoCL runs OpenCL on the processor.
+      DOOM_GPU: any
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y pocl-opencl-icd ocl-icd-libopencl1
+      - run: sh tools/bootstrap.sh
+      - run: build/doom test tests/language/kernels.dm std/gpu.dm
 
   wasi:
     runs-on: ubuntu-24.04
