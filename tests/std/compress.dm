@@ -95,6 +95,7 @@ test "repeating the end of a vector" {
 }
 
 test "a better match just before the end" {
-    // The two bytes after such a match once became the same match again.
-    for (const end of ["", "]", "]}", "]}\n"]) { agree(`xab-abcdefgh-xabcdefgh${*end}`.bytes()); }
+    // The two bytes after such a long match once became the same match again.
+    const long = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEF";
+    for (const end of ["", "]", "]}", "]}\n"]) { agree(`xab-${long}-x${long}${*end}`.bytes()); }
 }
