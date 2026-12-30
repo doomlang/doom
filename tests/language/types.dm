@@ -252,3 +252,27 @@ test "closures that own their captures" {
     for (const handler of &button.handlers) { text.push(handler(&button.label)); }
     assert(text == "hi okok", text.asStr());
 }
+
+function wordsFor(kind: i32): []str {
+    return match (kind) {
+        0 => ["zero", "null"],
+        1 => ["one"],
+        _ => [],
+    };
+}
+
+test "slices of literals live as long as the program" {
+    assert(wordsFor(0) == ["zero", "null"]);
+    assert(wordsFor(1).length == 1 && wordsFor(2).length == 0);
+    const table: []i64 = [-1, 2, 9223372036854775807];
+    assert(table[0] == -1 && table[2] > 2);
+}
+
+test "containers compare with slices and literals" {
+    const items = Vector.from([1 as u8, 2, 3]);
+    assert(items == [1, 2, 3]);
+    assert(items != [1, 2]);
+    assert(items == items.asSlice() && items[1..] == [2, 3]);
+    const fixed: [u8; 3] = [1, 2, 3];
+    assert(fixed == items && items == fixed && fixed == [1, 2, 3]);
+}

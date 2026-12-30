@@ -146,7 +146,7 @@ extend Compiler {
     }
 
     // The element type of values that can be viewed as slices.
-    private function elementOf(self: &mut Compiler, type: u32): u32 {
+    function elementOf(self: &mut Compiler, type: u32): u32 {
         const kind = self.types.kind(type);
         if (kind == TypeKind.Array || kind == TypeKind.Slice) { return self.types.argument(type, 0); }
         const method = self.viewMethod(type, AS_SLICE);
@@ -169,7 +169,7 @@ extend Compiler {
         return self.findMethod(exclusive, name) != null;
     }
 
-    private function viewSlice(self: &mut Compiler, node: u32, value: Value, exclusive: bool): Value | null {
+    function viewSlice(self: &mut Compiler, node: u32, value: Value, exclusive: bool): Value | null {
         const kind = self.types.kind(value.type);
         if (kind == TypeKind.Slice) {
             if (exclusive || !self.types.isMutable(value.type)) { return value; }

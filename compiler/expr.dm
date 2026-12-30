@@ -600,11 +600,23 @@ extend Compiler {
             if (negated) { return Value { place: 0, operand: present, type: BOOL }; }
             return self.compute(Op.Unary, Tok.Bang as u32, BOOL, present, 0, 0, node);
         }
-        const (left, right) = self.pair(n.a, n.b, ANY);
+        const (left, right) = self.sides(node, n);
         const equal = self.equal(node, left, right);
         if (!negated || equal.type == ERROR) { return equal; }
         const operand = self.use(equal, node);
         return self.compute(Op.Unary, Tok.Bang as u32, BOOL, operand, 0, 0, node);
+    }
+
+    // Lower both sides of a comparison. Array literals adopt the element type
+    // of the slice or container on their left.
+    private function sides(self: &mut Compiler, node: u32, n: Node): (Value, Value) {
+        if (self.ast.get(n.b).kind != Kind.Array) { return self.pair(n.a, n.b, ANY); }
+        const raw = self.raw(n.a, ANY);
+        const left = self.stabilize(self.follow(raw, n.a), n.b, n.a);
+        const element = left.type == ERROR || left.type == NEVER ? ERROR : self.elementOf(left.type);
+        const items = self.expr(n.b, element == ERROR ? ANY : self.types.slice(element, false));
+        const view = element == ERROR ? null : self.viewSlice(node, left, false);
+        return (view ?? left, items);
     }
 
     // View both sides as `str` when one of them is.
@@ -628,6 +640,11 @@ extend Compiler {
         if (left.type != right.type) {
             if (self.isOption(left.type) && !self.isOption(right.type)) { return self.equalPayload(node, left, right); }
             if (self.isOption(right.type) && !self.isOption(left.type)) { return self.equalPayload(node, right, left); }
+            const element = self.elementOf(left.type);
+            if (element != ERROR && element == self.elementOf(right.type)) {
+                const (x, y) = (self.viewSlice(node, left, false), self.viewSlice(node, right, false));
+                if (x != null && y != null) { return self.equal(node, x!, y!); }
+            }
             self.errorAt(node, `cannot compare ${self.describe(left.type)} with ${self.describe(right.type)}`);
             return nothing(ERROR);
         }
@@ -1100,6 +1117,14 @@ extend Compiler {
             // An empty slice borrows nothing.
             return self.constant(OperandKind.Zero, inner, 0);
         }
+        if (kind == TypeKind.Slice && !self.types.isMutable(inner) && self.isConstantList(n)) {
+            // Slices of literals live as long as the program.
+            const type = self.types.add(TypeKind.Array, count, [element]);
+            const instance = self.comptimeInstance(node, self.frame.env.clone(), self.frame.module, type);
+            if (instance == null) { return nothing(ERROR); }
+            const constant = Constant { type: type, instance: instance, inlined: self.frame.body.operand(0) };
+            return self.constantValue(constant, 0, node);
+        }
         let operands = Vector<u32>.new();
         for (const i of 0..count) {
             const item = self.ast.item(n.a, i);
@@ -1114,6 +1139,18 @@ extend Compiler {
         }
         const type = self.types.add(TypeKind.Array, count, [element]);
         return self.compute(Op.Aggregate, 0, type, self.frame.body.addList(&operands), 0, 0, node);
+    }
+
+    // Whether every item of an array is a number, bool, or text.
+    private function isConstantList(self: &Compiler, n: Node): bool {
+        for (const i of 0..self.ast.count(n.a)) {
+            let item = self.ast.get(self.ast.item(n.a, i));
+            if (item.kind == Kind.Unary && item.b == Tok.Minus as u32) { item = self.ast.get(item.a); }
+            if (item.kind != Kind.Int && item.kind != Kind.Float && item.kind != Kind.Str && item.kind != Kind.Bool) {
+                return false;
+            }
+        }
+        return true;
     }
 
     // Declare a value that several branches assign. Its type may be fixed later.
