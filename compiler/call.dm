@@ -815,6 +815,7 @@ extend Compiler {
         const result = n.b != 0 ? self.resolve(n.b) : wanted;
         const module = self.frame.module;
         const env = self.frame.env.clone();
+        const (diagnostics, errors) = (self.sources.diagnostics.length, self.sources.errors);
         self.begin(Frame.new(module, env.clone(), result));
         self.frame.isClosure = true;
         self.frame.inferResult = result == ANY;
@@ -830,6 +831,11 @@ extend Compiler {
             self.frame.cleanups.truncate(mark);
         }
         const frame = self.finish();
+        if (frame.laterResult != ANY) {
+            self.sources.diagnostics.truncate(diagnostics);
+            self.sources.errors = errors;
+            return self.closure(node, n, known, frame.laterResult, flags);
+        }
         const final_ = frame.body.result == ANY ? VOID : frame.body.result;
         const captures = frame.captures;
         self.instances.push(Instance {

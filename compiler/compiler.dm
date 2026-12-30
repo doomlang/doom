@@ -10,7 +10,7 @@ import { Shapes } from "./shapes.dm";
 import { Severity, Sources } from "./source.dm";
 import { SELF_TYPE, Symbols } from "./symbols.dm";
 import { Timings } from "./timings.dm";
-import { Types } from "./types.dm";
+import { ANY, Types } from "./types.dm";
 import { Body, Operand, Projection } from "./mir.dm";
 import { canonicalPath, readDirectory, readText } from "std/fs";
 import { replace } from "std/memory";
@@ -738,6 +738,8 @@ export struct Frame {
     context: u32;
     // The result type is still being inferred from a closure body.
     inferResult: bool;
+    // An optional type that a closure returns after its first result was null.
+    laterResult: u32;
     deferDepth: u32;
 
     function new(module: u32, env: Env, result: u32): Frame {
@@ -755,6 +757,7 @@ export struct Frame {
             isClosure: false,
             context: 0,
             inferResult: false,
+            laterResult: ANY,
             deferDepth: 0,
         };
     }

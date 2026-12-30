@@ -5,7 +5,7 @@ import { Tok } from "./lexer.dm";
 import { Value, nothing } from "./lower.dm";
 import { Op, OperandKind, Projection } from "./mir.dm";
 import { EMPTY, FUTURE, ITERATE, NEXT, RESULT } from "./symbols.dm";
-import { ANY, BOOL, ERROR, NEVER, TypeKind, USIZE, VOID } from "./types.dm";
+import { ANY, BOOL, ERROR, NEVER, NULL, TypeKind, USIZE, VOID } from "./types.dm";
 import { replace } from "std/memory";
 
 extend Compiler {
@@ -176,6 +176,15 @@ extend Compiler {
             }
             self.returnValue(nothing(VOID), node);
             return;
+        }
+        if (result == NULL && self.frame.isClosure) {
+            const later = self.typeOf(n.a, ANY);
+            if (later != NULL && later != ERROR && later != NEVER) {
+                // The closure is lowered again with this result.
+                if (self.frame.laterResult == ANY) { self.frame.laterResult = self.isOption(later) ? later : self.optionOf(later); }
+                self.returnValue(nothing(ERROR), node);
+                return;
+            }
         }
         const value = self.expr(n.a, infer ? ANY : result);
         if (infer && value.type != NEVER && value.type != ERROR) { self.setResult(value.type); }
