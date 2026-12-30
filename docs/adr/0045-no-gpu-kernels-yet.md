@@ -1,5 +1,7 @@
 # 0045 Leave GPU kernels out of the first release
 
+Replaced by [0055](0055-kernels.md).
+
 ## Decision
 
 The language has no `@gpu` functions for now. Programs that need a GPU call

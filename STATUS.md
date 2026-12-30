@@ -8,11 +8,13 @@ between versions.
 - **Language.** Everything in the [guide](docs/guide.md): functions,
   closures, structs, enums, interfaces, generics, pattern matching, ownership
   with inferred lifetimes, compile-time code, derived methods, async
-  functions, SIMD vectors, and 128-bit integers.
+  functions, SIMD vectors, 128-bit integers, and kernels for
+  graphics cards.
 - **Library.** Text, regular expressions, collections, big integers, files,
-  processes, TCP and UDP, encrypted connections, HTTP/1.1, WebSockets, threads, channels,
+  processes, TCP and UDP, encrypted clients and servers, HTTP/1.1 and HTTP/2,
+  WebSockets, threads, channels,
   an async executor, JSON, TOML, CSV, compression, hashing, encryption,
-  logging, measurements, dates, random numbers, and more. See the
+  logging, measurements, dates, time zones, random numbers, and more. See the
   [reference](docs/std.md).
 - **C.** Imported headers, exported functions, generated headers, static and
   shared libraries, structs, unions, callbacks, and variadic calls.
@@ -43,9 +45,12 @@ pushed since they were written.
 
 - Checking starts from the beginning for every build, and types are checked on
   one thread.
-- `std/tls` connects clients. It has no servers, so put a proxy in front of
-  them. It does not work on Windows and WASI, and ends at TLS 1.2 on macOS.
-- `std/http` speaks HTTP/1.1 only.
+- `std/tls` ends at TLS 1.2 on macOS, where servers also cannot offer HTTP/2 on
+  encrypted connections. It does not work on WASI. The code for Windows has
+  never run, because Wine lacks what it needs.
+- Kernels need OpenCL to use a graphics card. They were tested with the one of
+  an Apple M5 only. The compiler does not find two calls that change the same
+  element.
 - Compile-time code cannot use 128-bit integers.
 - The async executor uses one thread. Looking up a host name blocks it.
 - Imported headers leave out inline functions, `long double`, and variables of
@@ -68,7 +73,7 @@ different or missing:
 | `doom emit --kind bytecode\|hir\|mir\|ssa` | `doom build --emit c\|obj\|lib\|shared\|header` |
 | `doom run` in a VM | builds a program and starts it |
 | `f16` | missing |
-| `@gpu kernel` | missing, see [0045](docs/adr/0045-no-gpu-kernels-yet.md) |
+| `@gpu kernel` and devices | `kernel` and `dispatch`, see [0055](docs/adr/0055-kernels.md) |
 | `--compiler-device` | missing. The compiler uses threads, which were faster, see [0043](docs/adr/0043-threads-instead-of-a-gpu.md) |
 | allocator parameters | one global allocator and `std/arena` |
 | storing into parts of a variable without a value | `let x: T;` needs a complete value first |

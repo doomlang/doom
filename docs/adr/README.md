@@ -22,13 +22,16 @@ which 0028 replaced. They are kept as history.
 - [0042 A registry server in DOOM](0042-registry-server.md)
 - [0043 Compile with threads instead of a GPU](0043-threads-instead-of-a-gpu.md)
 - [0044 Release builds of several files](0044-release-builds-of-several-files.md)
-- [0045 Leave GPU kernels out of the first release](0045-no-gpu-kernels-yet.md)
 - [0046 Support Linux with glibc 2.35 or musl](0046-oldest-linux.md)
 - [0047 Give every map a seed for its hashes](0047-hashes-with-a-seed.md)
 - [0048 Borrow arguments of generic functions that take `&T`](0048-generic-functions-borrow.md)
 - [0049 Let `?` turn errors into text](0049-errors-as-text.md)
 - [0050 Wait with event queues in async programs](0050-event-queues-for-async.md)
 - [0051 A registry with accounts at doompkg.org](0051-registry-with-accounts.md)
+- [0052 Take encrypted connections from the system](0052-encryption-of-the-system.md)
+- [0053 Keep HTTP/2 apart from sockets](0053-http2-without-sockets.md)
+- [0054 Read the time zones of the system](0054-time-zones-of-the-system.md)
+- [0055 Kernels are functions that also run on graphics cards](0055-kernels.md)
 
 ## History
 

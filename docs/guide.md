@@ -577,6 +577,39 @@ function dot(left: []f32, right: []f32): f32 {
 function main(): void { println(dot([1.0; 20], [2.0; 20])); }
 ```
 
+## Kernels
+
+A `kernel` is a function that is called once for every index below a count.
+`dispatch` makes all calls at the same time, with threads and with the
+graphics card if that is faster:
+
+```typescript
+kernel brighten(index: usize, out: []mut f32, from: []f32, by: f32): void {
+    out[index] = (from[index] * by).min(1.0);
+}
+
+function main(): void {
+    const from = [0.25 as f32, 0.5, 0.75];
+    let out: [f32; 3] = [0.0; 3];
+    brighten.dispatch(from.length, &mut out, &from, 1.5);
+    println(out[2]);
+}
+```
+
+The parameters after the index are numbers, structs of numbers, and slices of
+them. A kernel can call other functions, but it cannot use the heap, text,
+closures, or recursion. Checks work as everywhere: an index out of bounds
+stops the program.
+
+The calls run in any order. Two of them should only change the same element
+through `Atomic<u32>` or `Atomic<i32>` of `std/sync`. The compiler does not
+check this.
+
+Graphics cards can round functions such as `sin` differently in the last
+digit. Start a program with `DOOM_GPU=off` to only use threads, or with
+`DOOM_GPU=require` to only use the card and learn why if it cannot.
+`graphicsCard()` of `std/gpu` returns its name.
+
 ## Calling C
 
 Import a header and use its functions, types, and constants. The compiler

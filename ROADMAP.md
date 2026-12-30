@@ -17,7 +17,7 @@ A milestone is done when its exit criteria are covered by tests that run.
 | M7 Parallel and incremental builds | mostly | every phase except type checking uses all cores, and finished objects are reused. Checking starts over every time |
 | M8 GPU compiler research | done | measured, and slower than threads for realistic projects, see [0043](docs/adr/0043-threads-instead-of-a-gpu.md) |
 | M9 Ecosystem | done | packages, language server, formatter, warnings, documentation, debuggers, a registry server, and tools for AI agents |
-| M10 Long term | partly | async functions, reflection, WebAssembly, and freestanding programs are done. GPU kernels are [postponed](docs/adr/0045-no-gpu-kernels-yet.md) |
+| M10 Long term | partly | async functions, reflection, WebAssembly, freestanding programs, and kernels are done. Kernels run on [graphics cards](docs/adr/0055-kernels.md) |
 
 ## Before a first release
 
@@ -31,11 +31,10 @@ A milestone is done when its exit criteria are covered by tests that run.
 
 - Check types on several threads
 - Keep the results of checking between runs
-- Encrypted connections on Windows
 
 ## Later
 
-- GPU kernels, which need a design of their own first
+- Memory that stays on the graphics card between two kernels
 - `f16` numbers
 - Independent review of the borrow checker and of `unsafe` code in `std`
 - Generic parameters that are numbers

@@ -1,6 +1,6 @@
 ---
 title: Features
-description: Ownership without lifetimes, enums and pattern matching, compile-time code, async, SIMD, C headers, and one tool for everything.
+description: Ownership without lifetimes, enums and pattern matching, compile-time code, async, SIMD, graphics cards, C headers, and one tool for everything.
 path: /features
 order: 2
 ---
@@ -86,6 +86,32 @@ function main(): void {
 
 Only values that are safe to share can reach another thread. Forgetting a
 lock is an error of the compiler, not a surprise in production.
+
+## Graphics cards without another language
+
+```typescript
+kernel mandelbrot(index: usize, out: []mut u32, width: usize): void {
+    const x = (index % width) as f32 / width as f32 * 3.0 - 2.0;
+    const y = (index / width) as f32 / width as f32 * 3.0 - 1.5;
+    let (a, b): (f32, f32) = (0.0, 0.0);
+    while (out[index] < 1000 && a * a + b * b < 4.0) {
+        (a, b) = (a * a - b * b + x, 2.0 * a * b + y);
+        out[index] += 1;
+    }
+}
+
+function main(): void {
+    let out = Vector<u32>.new();
+    out.resize(1024 * 1024, 0);
+    mandelbrot.dispatch(out.length, &mut out, 1024);
+    println(out[600 * 1024 + 300]);
+}
+```
+
+A `kernel` is an ordinary function that is called for every index. Threads
+start with the work, and the graphics card takes over when it is faster. An
+index out of bounds stops the program there too, with the line where it
+happened.
 
 ## Compile-time code is ordinary code
 

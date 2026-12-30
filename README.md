@@ -79,7 +79,11 @@ not change starts in 4.
 formats, lints, documents, publishes packages, cross-compiles, and speaks to
 your editor. The download is about one megabyte.
 
-**Batteries that weigh nothing.** HTTP, TLS, WebSockets, JSON, async,
+**Your graphics card is one keyword away.** A `kernel` is an ordinary function
+that runs for every index. Threads start with the work, and the graphics card
+takes over when that is faster. Checks stay on there too.
+
+**Batteries that weigh nothing.** HTTP/2, TLS, WebSockets, JSON, async,
 threads, regular expressions, compression, cryptography, SIMD, and more come
 with the language. Programs contain only what they use.
 
