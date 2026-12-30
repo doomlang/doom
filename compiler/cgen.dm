@@ -567,7 +567,7 @@ struct Emitter {
             self.names[i] = `F->${self.names[i]}`;
         }
         for (const i of 0..self.moved.length) { fields.push(`bool m${i}; `); }
-        self.declare(Symbol.Frame, id, `typedef struct { ${fields}uint32_t state; } R${id};\n${self.scope}void y${id}(R${id} *F);\n`);
+        self.declare(Symbol.Frame, id, `typedef struct { ${fields}uint32_t s0; } R${id};\n${self.scope}void y${id}(R${id} *F);\n`);
 
         self.flags = "F->";
         self.resumes = 0;
@@ -595,9 +595,9 @@ struct Emitter {
         self.mark(self.compiler.instances[id as usize].node);
         self.line(`${prototype} {`);
         self.line(`R${id} *F = &((E${id} *)((doom_block *)env - 1))->frame;`);
-        self.line("switch (F->state) {");
+        self.line("switch (F->s0) {");
         for (const i of 1..self.resumes + 1) { self.line(`case ${i}: goto S${i};`); }
-        self.line("default: F->state = UINT32_MAX;");
+        self.line("default: F->s0 = UINT32_MAX;");
         self.line("}");
         self.out.push(&code);
         self.out.push("}\n");
@@ -782,7 +782,7 @@ struct Emitter {
             Branch => { self.line(`if (!${self.operand(body, i.a)}) goto L${i.b};`); },
             Suspend => {
                 self.resumes += 1;
-                self.line(`F->state = ${self.resumes}; return (${self.typeName(body.result)}){0};`);
+                self.line(`F->s0 = ${self.resumes}; return (${self.typeName(body.result)}){0};`);
                 self.out.push(`S${self.resumes}:;\n`);
             },
             Return if (body.resumable) => { self.line("return F->l0;"); },
@@ -818,7 +818,7 @@ struct Emitter {
         const block = `E${i.a}`;
         self.declare(Symbol.Block, i.a, `typedef struct { doom_block head; void *slots[${count.max(1)}]; ${fields}${resumable ? `R${i.a} frame; ` : String.new()}} ${block};\n${self.scope}void x${i.a}(void *env);\n`);
         // The first call moves the captures into the frame.
-        const release = resumable ? ` if (p->frame.state) y${i.a}(&p->frame); else {${drops} }` : drops;
+        const release = resumable ? ` if (p->frame.s0) y${i.a}(&p->frame); else {${drops} }` : drops;
         self.release(Symbol.Block, i.a, `${self.scope}void x${i.a}(void *env) { ${block} *p = env;${release} doom_rt_release(p, sizeof *p, _Alignof(${block})); }\n`);
         self.line(`{ ${block} *block = doom_rt_allocate(sizeof(${block}), _Alignof(${block}));`);
         self.line(`if (!block) doom_rt_trap("out of memory", ${self.location(i.node)});`);

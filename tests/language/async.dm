@@ -152,3 +152,11 @@ test "defer runs at the end" {
     run(deferred(&log));
     assert(log.replace(String.new()) == "body defer ");
 }
+
+// The state of a function has a name of its own in C.
+async function named(state: i32, s1: i32): i32 {
+    await yieldNow();
+    return state * s1;
+}
+
+test "parameters with any name" { assert(run(named(6, 7)) == 42); }
