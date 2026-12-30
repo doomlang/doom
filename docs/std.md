@@ -121,8 +121,12 @@ export struct AsyncListener {}
 A listener whose `accept` lets other tasks run.
 
 - `function bind(host: str, port: u16): Result<AsyncListener, IoError>`
+- `function share(self: &AsyncListener): AsyncListener`  
+  Accept connections of the same address in another task or thread.
 - `function port(self: &AsyncListener): Result<u16, IoError>`
 - `async function accept(self: &AsyncListener): Result<AsyncStream, IoError>`
+- `function ready(self: &AsyncListener): Future<void>`  
+  Wait until somebody connects, unless another task is faster.
 
 ### AsyncStream
 
@@ -141,6 +145,37 @@ A connection whose reads and writes let other tasks run.
   Write every byte.
 - `function finish(self: &mut AsyncStream): Result<void, IoError>`  
   Tell the peer that no more data follows.
+
+### Signal
+
+```doom
+export struct Signal {}
+```
+
+Lets tasks of one executor tell each other that something happened.
+
+- `function new(): Signal`
+- `function wait(self: &Signal): Future<void>`  
+  Wait for the next notification.
+- `function notifyOne(self: &Signal): void`  
+  Continue the task that waits longest.
+- `function notifyAll(self: &Signal): void`
+
+### Workers
+
+```doom
+export struct Workers {}
+```
+
+Threads for work that would keep the other tasks of an executor waiting,
+such as long calculations. They end after the value was destroyed.
+
+- `function start(count: usize): Result<Workers, IoError>`
+- `function share(self: &Workers): Workers`  
+  Use the same threads from another thread.
+- `function run<R>(self: &Workers, work: (move () => R) & ThreadSafe): Future<R>`  
+  Do work on one of the threads. It starts now, and still runs to its
+  end when the future is dropped.
 
 ## std/base64
 
@@ -556,6 +591,19 @@ Work that runs next to the future that started it.
   Continue the work and return whether it is finished.
 - `function drop(self: &mut Task): void`
 
+### Waker
+
+```doom
+export struct Waker {}
+```
+
+Lets a task continue that waits for something other than a socket or the
+time. Any thread can use it.
+
+- `function wake(self: &Waker): void`  
+  The task is polled again. It may already be finished, which is no error.
+- `function drop(self: &mut Waker): void`
+
 ### FutureContext
 
 ```doom
@@ -563,16 +611,22 @@ export struct FutureContext {
     waits: Vector<Wait>;
     deadline: i64;
     spawned: Vector<Task>;
+    events: *mut void;
+    task: u64;
+    awaitsWaker: bool;
 }
 ```
 
 Collects what the polled futures wait for.
 
-- `function new(): FutureContext`
+- `function new(): FutureContext`  
+  Without an executor, wakers have no effect.
 - `function wakeAt(self: &mut FutureContext, nanoseconds: i64): void`  
   Poll again at a time on the monotonic clock. Zero polls at once.
 - `function wakeOn(self: &mut FutureContext, handle: i64, read: bool, write: bool): void`  
   Poll again when a socket can be read or written.
+- `function waker(self: &mut FutureContext): Waker`  
+  Poll again when somebody calls `wake` on the result.
 
 ### Future
 
@@ -1437,6 +1491,12 @@ export const sliceMarker = 0
 ## std/core/text
 
 ```doom
+export function findBytes(bytes: []u8, wanted: []u8): usize
+```
+
+Offset of the first occurrence, or the length without one.
+
+```doom
 export function hashBytes(bytes: []u8, seed: u64): u64
 ```
 
@@ -2106,7 +2166,16 @@ export struct Headers implements Clone {}
 - `function set(self: &mut Headers, name: str, value: str): void`  
   Replace all headers with a name by one.
 - `function remove(self: &mut Headers, name: str): void`
-- `function iterate(self: &Headers): SliceIterator<(String, String)>`
+- `function iterate(self: &Headers): HeaderIterator`  
+  Iterate over names and values.
+
+### HeaderIterator
+
+```doom
+export struct HeaderIterator implements Iterator<(str, str)> {}
+```
+
+- `function next(self: &mut HeaderIterator): (str, str) | null`
 
 ### Request
 
@@ -2190,12 +2259,32 @@ export function get(url: str): Result<Response, IoError>
 export function post(url: str, contentType: str, body: []u8): Result<Response, IoError>
 ```
 
+### ServerOptions
+
 ```doom
-export async function serve(listener: AsyncListener, handle: move (Request) => Response): Result<void, IoError>
+export struct ServerOptions implements Clone {
+    bodyLimit: usize;
+    timeout: Duration;
+    stopsOnInterrupt: bool;
+}
+```
+
+- `function new(): ServerOptions`
+
+```doom
+export function serve(listener: AsyncListener, handle: move (Request) => Response): Future<Result<void, IoError>>
 ```
 
 Answer requests until accepting connections fails. Every connection has its
 own task, and `handle` runs on the thread of the executor.
+
+```doom
+export function serveAsync(listener: AsyncListener, options: ServerOptions, handle: move (Request) => Future<Response>): Future<Result<void, IoError>>
+```
+
+Like `serve`, for functions that wait for something. Other requests are
+answered in the meantime. Several threads can serve one address, each with
+its own executor and a `share` of the listener.
 
 ## std/io
 
@@ -3732,6 +3821,7 @@ A date and time in UTC in the Gregorian calendar.
 
 - `function now(): DateTime`
 - `function fromUnix(nanoseconds: i64): DateTime`
+- `function fromUnixSeconds(seconds: i64): DateTime`
 - `function unixSeconds(self: &DateTime): i64`  
   Seconds since the Unix epoch.
 - `function weekday(self: &DateTime): u32`  
@@ -3741,6 +3831,8 @@ A date and time in UTC in the Gregorian calendar.
 - `function plusSeconds(self: &DateTime, seconds: i64): DateTime`
 - `function equals(self: &DateTime, other: &DateTime): bool`
 - `function compare(self: &DateTime, other: &DateTime): i32`
+- `function toHttp(self: &DateTime): String`  
+  The form of dates in HTTP, such as "Sun, 06 Nov 1994 08:49:37 GMT".
 - `function format(self: &DateTime, out: &mut String): void`  
   RFC 3339, with milliseconds when there is a fraction.
 
@@ -3901,6 +3993,10 @@ A growable array that owns its elements.
 - `function isEmpty(self: &Vector<T>): bool`
 - `function reserve(self: &mut Vector<T>, additional: usize): void`  
   Make room for more elements.
+- `unsafe function spare(self: &mut Vector<T>, count: usize): *mut T`  
+  Room for more elements behind the last one. `assumeWritten` adds those
+  that were written there.
+- `unsafe function assumeWritten(self: &mut Vector<T>, count: usize): void`
 - `function push(self: &mut Vector<T>, value: T): void`
 - `function pop(self: &mut Vector<T>): T | null`
 - `function at(self: &Vector<T>, index: usize): &T`
