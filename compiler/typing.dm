@@ -1,6 +1,6 @@
 // Type expressions, layout properties, method lookup, and conformance.
 import { ASYNC, EXPORTED, EXTERN_C, INTRINSIC, KERNEL, Kind, MUTABLE, Node, UNSAFE } from "./ast.dm";
-import { Compiler, EntityKind, Env, Method, Constant } from "./compiler.dm";
+import { Compiler, EntityKind, Env, Method, Constant, plural } from "./compiler.dm";
 import { OperandKind, Operand } from "./mir.dm";
 import { COPY, DROP, FLOAT, INTEGER, OPTION, SELF_TYPE, STRING } from "./symbols.dm";
 import { Tok } from "./lexer.dm";
@@ -151,7 +151,7 @@ extend Compiler {
         const n = self.ast.get(declaration);
         if (self.ast.count(n.b) as usize != items.length) {
             const name = self.text(n.a);
-            self.errorAt(node, `'${name}' expects ${self.ast.count(n.b)} type arguments, found ${items.length}`);
+            self.errorAt(node, `'${name}' expects ${plural(self.ast.count(n.b), "type argument")}, found ${items.length}`);
             return ERROR;
         }
         if (!self.checkBounds(node, n.b, declaration, items)) { return ERROR; }

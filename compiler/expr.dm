@@ -419,7 +419,9 @@ extend Compiler {
         const raw = self.raw(left, want);
         let first = self.follow(raw, left);
         first = self.stabilize(first, right, left);
-        const guide = first.type == NULL || first.type == NEVER ? ANY : first.type;
+        // Text compares as `str`, so an owned string sets no expectation.
+        const open = first.type == NULL || first.type == NEVER || self.types.kind(first.type) == TypeKind.Struct;
+        const guide = open ? ANY : first.type;
         if (self.isLiteral(right)) {
             const second = self.expr(right, guide);
             return (first, second);

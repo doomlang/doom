@@ -1,6 +1,6 @@
 // Lowering of calls, closures, and dynamic dispatch.
 import { ASYNC, EXTERN_C, INTRINSIC, KERNEL, Kind, Node, PRIVATE, UNSAFE } from "./ast.dm";
-import { Binding, Compiler, EntityKind, Env, Frame, Instance, InstanceKind, Method, MethodTable } from "./compiler.dm";
+import { Binding, Compiler, EntityKind, Env, Frame, Instance, InstanceKind, Method, MethodTable, plural } from "./compiler.dm";
 import { Value, nothing } from "./lower.dm";
 import { Op, OperandKind, Projection } from "./mir.dm";
 import { AS_SLICE, EMPTY, SELF_TYPE } from "./symbols.dm";
@@ -197,7 +197,7 @@ extend Compiler {
         const info = self.ast.functionInfo(method);
         const count = self.ast.count(method.c);
         if (count == 0 || count as usize != items.length + 1) {
-            self.errorAt(node, `'${self.text(name)}' expects ${count.max(1) - 1} arguments, found ${items.length}`);
+            self.errorAt(node, `'${self.text(name)}' expects ${plural(count.max(1) - 1, "argument")}, found ${items.length}`);
             return nothing(ERROR);
         }
         const receiver = self.ast.get(self.ast.get(self.ast.item(method.c, 0)).b);
@@ -250,7 +250,7 @@ extend Compiler {
         let params = self.types.argumentList(value.type);
         const result = params.pop()!;
         if (params.length != items.length) {
-            self.errorAt(node, `this function expects ${params.length} arguments, found ${items.length}`);
+            self.errorAt(node, `this function expects ${plural(params.length as u32, "argument")}, found ${items.length}`);
             return nothing(ERROR);
         }
         const operand = self.hold(value, items.length > 0, node);
@@ -317,7 +317,7 @@ extend Compiler {
         const params = n.b;
         let env = method.env.clone();
         if (types.length > self.ast.count(params) as usize) {
-            self.errorAt(node, `'${self.text(n.a)}' expects ${self.ast.count(params)} type arguments, found ${types.length}`);
+            self.errorAt(node, `'${self.text(n.a)}' expects ${plural(self.ast.count(params), "type argument")}, found ${types.length}`);
             return nothing(ERROR);
         }
         for (const i of 0..types.length) { env.add(self.ast.get(self.ast.item(params, i as u32)).a, types[i]); }
@@ -328,7 +328,7 @@ extend Compiler {
             return nothing(ERROR);
         }
         if ((total - skip) as usize != items.length) {
-            self.errorAt(node, `'${self.text(n.a)}' expects ${total - skip} arguments, found ${items.length}`);
+            self.errorAt(node, `'${self.text(n.a)}' expects ${plural(total - skip, "argument")}, found ${items.length}`);
             return nothing(ERROR);
         }
         if (want != ANY && items.length == 0 && !self.allBound(params, &env)) {

@@ -124,7 +124,7 @@ export struct Compiler {
             symbols: Symbols.new(),
             types: Types.new(),
             modules: Vector.new(),
-            standard: standard,
+            standard: normalize(&standard),
             owners: Map.new(),
             extensions: Vector.new(),
             instances: Vector.new(),
@@ -363,6 +363,11 @@ export struct MethodTable {
 }
 
 // Remove `.` and resolvable `..` segments.
+// "1 argument" or "2 arguments".
+export function plural(count: u32, noun: str): String {
+    return `${count} ${noun}${count == 1 ? "" : "s"}`;
+}
+
 export function normalize(path: str): String {
     let parts = Vector<str>.new();
     for (const part of path.split("/")) {
