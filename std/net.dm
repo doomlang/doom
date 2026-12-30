@@ -10,6 +10,10 @@ extern "C" {
     function doom_rt_socket_write(socket: i64, from: *const u8, count: usize): i64;
     function doom_rt_socket_shutdown(socket: i64): i64;
     function doom_rt_socket_timeout(socket: i64, milliseconds: i64): i64;
+    function doom_rt_socket_blocking(socket: i64, blocking: bool): i64;
+    function doom_rt_socket_send_to(socket: i64, from: *const u8, count: usize, address: *const u8, size: usize): i64;
+    function doom_rt_socket_receive_from(socket: i64, to: *mut u8, count: usize, address: *mut u8, size: *mut usize): i64;
+    function doom_rt_socket_address(host: *const u8, length: usize, port: u16, socket: i64, address: *mut u8, size: *mut usize): i64;
     function doom_rt_socket_close(socket: i64): i64;
     function doom_rt_poll(items: *mut i64, count: usize, milliseconds: i64): i64;
 }
@@ -61,6 +65,17 @@ export struct TcpStream {
         return Ok();
     }
 
+    // Without blocking, operations that would wait fail with `WouldBlock`.
+    function setBlocking(self: &mut TcpStream, blocking: bool): Result<void, IoError> {
+        checkStatus(unsafe { doom_rt_socket_blocking(self.handle, blocking) })?;
+        return Ok();
+    }
+
+    // Write what fits without waiting, and return the number of bytes.
+    function writeSome(self: &mut TcpStream, bytes: []u8): Result<usize, IoError> {
+        return Ok(checkStatus(unsafe { doom_rt_socket_write(self.handle, bytes.pointer, bytes.length) })? as usize);
+    }
+
     function drop(self: &mut TcpStream): void {
         unsafe { doom_rt_socket_close(self.handle); }
     }
@@ -83,7 +98,80 @@ export struct TcpListener {
         return Ok(TcpStream { handle: checkStatus(unsafe { doom_rt_socket_accept(self.handle) })? });
     }
 
+    // Without blocking, `accept` fails with `WouldBlock` instead of waiting.
+    function setBlocking(self: &TcpListener, blocking: bool): Result<void, IoError> {
+        checkStatus(unsafe { doom_rt_socket_blocking(self.handle, blocking) })?;
+        return Ok();
+    }
+
     function drop(self: &mut TcpListener): void {
+        unsafe { doom_rt_socket_close(self.handle); }
+    }
+}
+
+// The sender or receiver of a datagram.
+export struct Address {
+    private bytes: [u8; 128];
+    private size: usize;
+
+    function equals(self: &Address, other: &Address): bool {
+        return self.bytes[..self.size] == other.bytes[..other.size];
+    }
+}
+
+// A datagram that arrived.
+export struct Packet {
+    bytes: Vector<u8>;
+    from: Address;
+}
+
+// Sends and receives datagrams.
+export struct UdpSocket {
+    readonly handle: i64;
+
+    // Port zero picks a free port.
+    function bind(host: str, port: u16): Result<UdpSocket, IoError> {
+        return Ok(UdpSocket { handle: checkStatus(unsafe { doom_rt_socket_open(host.pointer, host.length, port, 3) })? });
+    }
+
+    function port(self: &UdpSocket): Result<u16, IoError> {
+        return Ok(checkStatus(unsafe { doom_rt_socket_port(self.handle) })? as u16);
+    }
+
+    // Look up an address that this socket can send to.
+    function resolve(self: &UdpSocket, host: str, port: u16): Result<Address, IoError> {
+        let address = Address { bytes: [0; 128], size: 0 };
+        checkStatus(unsafe {
+            doom_rt_socket_address(host.pointer, host.length, port, self.handle, &mut address.bytes[0], &mut address.size)
+        })?;
+        return Ok(address);
+    }
+
+    function send(self: &UdpSocket, bytes: []u8, to: &Address): Result<void, IoError> {
+        checkStatus(unsafe { doom_rt_socket_send_to(self.handle, bytes.pointer, bytes.length, &to.bytes[0], to.size) })?;
+        return Ok();
+    }
+
+    // Wait for the next datagram.
+    function receive(self: &UdpSocket): Result<Packet, IoError> {
+        let bytes = Vector<u8>.new();
+        bytes.resize(65535, 0);
+        let from = Address { bytes: [0; 128], size: 0 };
+        const pointer = bytes.asMutSlice().pointer;
+        const count = checkStatus(unsafe {
+            doom_rt_socket_receive_from(self.handle, pointer, 65535, &mut from.bytes[0], &mut from.size)
+        })?;
+        bytes.truncate(count as usize);
+        return Ok(Packet { bytes: bytes, from: from });
+    }
+
+    // Limit how long `receive` waits. Zero waits forever.
+    function setTimeout(self: &UdpSocket, limit: Duration): Result<void, IoError> {
+        checkStatus(unsafe { doom_rt_socket_timeout(self.handle, limit.milliseconds()) })?;
+        return Ok();
+    }
+
+    function drop(self: &mut UdpSocket): void {
         unsafe { doom_rt_socket_close(self.handle); }
     }
 }
