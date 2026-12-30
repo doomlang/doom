@@ -849,7 +849,8 @@ struct Parser {
             const level = precedence(operator);
             if (level == 0 || level < minimum) { break; }
             self.at += 1;
-            const right = self.binary(level + 1)?;
+            // `a ?? b ?? c` tries the values in order.
+            const right = self.binary(operator == Tok.QuestionQuestion ? level : level + 1)?;
             left = self.add(Kind.Binary, start, left, right, operator as u32, 0);
         }
         return Ok(left);

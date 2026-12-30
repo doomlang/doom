@@ -1,3 +1,4 @@
+import { Equal } from "./interfaces.dm";
 import { panic } from "./intrinsics.dm";
 
 // `T | null` is another spelling of `Option<T>`, and `null` of `None`.
@@ -38,6 +39,16 @@ export enum Option<T> {
     // Move the value out and leave null behind.
     function take(self: &mut Option<T>): T | null {
         return replace(self, null);
+    }
+}
+
+extend<T extends Equal> Option<T> implements Equal {
+    function equals(self: &Option<T>, other: &Option<T>): bool {
+        return match ((self, other)) {
+            (Some(left), Some(right)) => *left == *right,
+            (None, None) => true,
+            _ => false,
+        };
     }
 }
 

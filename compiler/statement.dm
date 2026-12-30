@@ -4,7 +4,7 @@ import { Binding, Cleanup, CleanupKind, Compiler, Loop } from "./compiler.dm";
 import { Tok } from "./lexer.dm";
 import { Value, nothing } from "./lower.dm";
 import { Op, OperandKind, Projection } from "./mir.dm";
-import { EMPTY, NEXT, RESULT } from "./symbols.dm";
+import { EMPTY, ITERATE, NEXT, RESULT } from "./symbols.dm";
 import { ANY, BOOL, ERROR, NEVER, TypeKind, USIZE, VOID } from "./types.dm";
 
 extend Compiler {
@@ -466,7 +466,7 @@ extend Compiler {
     }
 
     private function itemLoop(self: &mut Compiler, node: u32, n: Node): void {
-        const raw = self.raw(n.b, ANY);
+        let raw = self.raw(n.b, ANY);
         if (raw.type == ERROR || raw.type == NEVER) {
             self.declareNames(n.a, ERROR);
             return;
@@ -499,7 +499,17 @@ extend Compiler {
             self.place(exit, node);
             return;
         }
-        const found = self.findMethod(self.types.stripReferences(raw.type), NEXT);
+        let found = self.findMethod(self.types.stripReferences(raw.type), NEXT);
+        const collection = self.findMethod(self.types.stripReferences(raw.type), ITERATE);
+        if (found == null && collection != null) {
+            // Collections such as maps create an iterator that borrows them.
+            raw = self.callMethod(n.b, collection!, self.follow(raw, n.b));
+            if (raw.type == ERROR) {
+                self.declareNames(n.a, ERROR);
+                return;
+            }
+            found = self.findMethod(raw.type, NEXT);
+        }
         if (found == null) {
             self.errorAt(n.b, `${self.describe(raw.type)} cannot be iterated`);
             self.declareNames(n.a, ERROR);

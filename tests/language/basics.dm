@@ -114,3 +114,26 @@ test "defer runs in reverse order" {
     }
     assert(order == "abc", order.asStr());
 }
+
+test "chained fallbacks" {
+    const (a, b): (i32 | null, i32 | null) = (null, 2);
+    assert((a ?? b ?? 3) == 2, "second value");
+    assert((a ?? a ?? 3) == 3, "last value");
+}
+
+test "comparing optional values" {
+    const (a, b): (i32 | null, i32 | null) = (null, 2);
+    assert(a != b && b == 2 && a == null, "numbers");
+    const name: String | null = String.from("x");
+    assert(name == Some(String.from("x")), "strings");
+}
+
+test "iterating over collections" {
+    let map = Map<String, i32>.new();
+    map.set(String.from("a"), 1);
+    map.set(String.from("b"), 2);
+    let text = String.new();
+    for (const (key, value) of &map) { text.push(`${key}${value}`); }
+    for (const (key, _) of map) { text.push(key); }
+    assert(text == "a1b2ab", &text);
+}
