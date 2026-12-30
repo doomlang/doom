@@ -1,5 +1,0 @@
-[package]
-name = "registry"
-version = "0.1.0"
-description = "A server that keeps packages and hands them out"
-license = "MIT"

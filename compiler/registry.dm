@@ -1,5 +1,6 @@
 // Registries that packages are published to and downloaded from. A registry
-// is a directory or the URL of a server, see registry/README.md.
+// is a directory or the URL of a server, see
+// https://github.com/doomlang/registry-server.
 import { ARCHIVE_LIMIT, pack, unpack } from "./archive.dm";
 import { cacheDirectory, describe, Graph, isPackageName } from "./package.dm";
 import { VERSION } from "./options.dm";
@@ -18,13 +19,21 @@ import { encodeComponent, Uri } from "std/uri";
 
 type Step<T> = Result<T, String>;
 
-// Where packages come from: DOOM_REGISTRY, or the server of the last login.
-export function address(): Step<String> {
-    const found = environment("DOOM_REGISTRY") ?? (credentials().get("default") ?? &Json.Null).asText().map((text) => text.toString());
-    if (found == null || found!.isEmpty()) {
-        return Err(String.from("no registry is known, use 'doom login URL' or set DOOM_REGISTRY to a URL or a directory"));
-    }
-    return Ok(found!.stripSuffix("/").map((text) => text.toString()) ?? found!);
+const PUBLIC: str = "https://api.doompkg.org";
+
+// Where people create accounts and tokens for the public registry.
+const WEBSITE: str = "https://doompkg.org";
+
+// Where packages come from: DOOM_REGISTRY, the server of the last login, or
+// the public registry.
+export function address(): String {
+    const given = environment("DOOM_REGISTRY") ?? textAt(&credentials(), "default");
+    return given.isEmpty() ? String.from(PUBLIC) : (given.stripSuffix("/") ?? given.asStr()).toString();
+}
+
+// Where a token for a registry comes from, for people who need one.
+export function tokenPage(place: str): String | null {
+    return place == PUBLIC ? Some(`${WEBSITE}/settings/tokens`) : null;
 }
 
 function isRemote(place: str): bool {
@@ -51,7 +60,7 @@ function releases(place: str, name: str): Step<Vector<Release>> {
         }
         return Ok(out);
     }
-    const reply = ask("GET", `${place}/api/v1/packages/${name}`, "", [])?;
+    const reply = ask("GET", `${place}/api/v1/packages/${name}/versions`, "", [])?;
     if (reply.status == 404) { return Err(`the registry has no package '${name}'`); }
     const about = reply.json()?;
     for (const item of (about.get("versions") ?? &Json.array()).asArray()) {
@@ -66,7 +75,7 @@ function releases(place: str, name: str): Step<Vector<Release>> {
 // The highest version that satisfies a requirement.
 export function pickVersion(name: str, wanted: &Requirement): Step<Version> {
     let best: Version | null = null;
-    for (const item of releases(&address()?, name)?.intoIterator()) {
+    for (const item of releases(&address(), name)?.intoIterator()) {
         if (item.yanked || !wanted.accepts(&item.version)) { continue; }
         if (best == null || best! < item.version) { best = item.version; }
     }
@@ -76,7 +85,7 @@ export function pickVersion(name: str, wanted: &Requirement): Step<Version> {
 // The directory with the files of a published version. Downloads stay in the
 // cache.
 export function obtain(name: str, version: &Version): Step<String> {
-    const place = address()?;
+    const place = address();
     if (!isRemote(&place)) { return Ok(`${place}/${name}/${version}`); }
     const cache = `${cacheDirectory()?}/registry/${encode(Sha256.digest(place.bytes())[..8])}`;
     const target = `${cache}/${name}/${version}`;
@@ -119,7 +128,7 @@ export function publish(graph: &Graph, checkOnly: bool): Step<String> {
         if (textAt(&about, "description").isEmpty()) { return Ok(`${title} is ready, a 'description' in doom.toml would help others`); }
         return Ok(`${title} is ready, ${archive.length} bytes`);
     }
-    const place = address()?;
+    const place = address();
     if (isRemote(&place)) {
         const reply = ask("PUT", `${place}/api/v1/packages/${package.name}/${package.version!}`, &token(&place)?, &archive)?;
         if (reply.status != 201) { return Err(`cannot publish ${title}: ${reply.problem()}`); }
@@ -140,7 +149,7 @@ export function publish(graph: &Graph, checkOnly: bool): Step<String> {
 
 // Take a version back, so that no new package chooses it, or undo this.
 export function yank(name: str, version: str, undo: bool): Step<String> {
-    const place = address()?;
+    const place = address();
     if (!isRemote(&place)) { return Err(String.from("only registries on a server can take versions back")); }
     if (!isPackageName(name) || Version.parse(version) == null) { return Err(`'${name}@${version}' is not a package with a version`); }
     const action = undo ? "restore" : "yank";
@@ -150,7 +159,7 @@ export function yank(name: str, version: str, undo: bool): Step<String> {
 }
 
 export function search(words: str): Step<String> {
-    const place = address()?;
+    const place = address();
     let out = String.new();
     if (!isRemote(&place)) {
         let names = readDirectory(&place).mapErr((error) => `cannot read '${place}': ${error}`)?;
@@ -206,7 +215,9 @@ function token(place: str): Step<String> {
     if (own != null) { return Ok(own!); }
     const known = credentials();
     const found = (known.get("tokens") ?? &Json.Null).get(place).map((item) => item.asText() ?? "") ?? "";
-    if (found.isEmpty()) { return Err(`use 'doom login ${place}' first, or set DOOM_TOKEN`); }
+    if (found.isEmpty()) {
+        return Err(place == PUBLIC ? `use 'doom login' first, with a token from ${tokenPage(place)!}, or set DOOM_TOKEN` : `use 'doom login ${place}' first, or set DOOM_TOKEN`);
+    }
     return Ok(found.toString());
 }
 

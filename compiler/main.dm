@@ -225,8 +225,11 @@ function managePackage(options: &Options): Result<void, String> {
         return Ok();
     }
     if (command == "login") {
-        const url = options.input.isEmpty() ? registry.address()? : options.input.clone();
-        if (isTerminal(0)) { printError(`Token for ${url}:`); }
+        const url = options.input.isEmpty() ? registry.address() : options.input.clone();
+        if (isTerminal(0)) {
+            const page = registry.tokenPage(&url);
+            printError(page == null ? `Token for ${url}:` : `Create a token at ${page!} and paste it here:`);
+        }
         const secret = readLine().mapErr((error) => `cannot read the token: ${error}`)? ?? String.new();
         println(registry.login(&url, secret.trim())?);
         return Ok();
