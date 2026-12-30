@@ -56,7 +56,7 @@ DOOM_COLD static void doom_rt_trap(const char *message, const char *place) {
     doom_rt_panic(DOOM_STR(message, doom_rt_length(message)), place);
 }
 
-DOOM_COLD static void doom_rt_unreachable(void) {
+DOOM_COLD __attribute__((unused)) static void doom_rt_unreachable(void) {
     doom_rt_trap("entered unreachable code", "compiler");
 }
 
@@ -107,6 +107,12 @@ static inline int32_t doom_rt_str_compare(doom_str left, doom_str right) {
 
 // Hosted support.
 
+typedef struct {
+    const char *name;
+    void (*run)(void);
+} doom_test;
+
+int32_t doom_rt_run_tests(const doom_test *tests, uintptr_t count);
 void doom_rt_start(int argc, char **argv);
 int32_t doom_rt_finish(int32_t status);
 

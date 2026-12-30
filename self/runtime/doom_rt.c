@@ -32,6 +32,7 @@
 #include <dirent.h>
 #include <unistd.h>
 #if defined(__APPLE__)
+#include <mach-o/dyld.h>
 #include <sys/random.h>
 #endif
 #if !defined(__wasi__)
@@ -129,6 +130,44 @@ DOOM_COLD void doom_rt_panic(doom_str message, const char *place) {
     fflush(stderr);
     if (getenv("DOOM_ABORT")) abort();
     _Exit(101);
+}
+
+// Path of the running program.
+int64_t doom_rt_executable(uint8_t *to, uintptr_t limit) {
+#if defined(_WIN32)
+    DWORD count = GetModuleFileNameA(NULL, (char *)to, (DWORD)limit);
+    return count == 0 || count >= limit ? -STATUS_OTHER : (int64_t)count;
+#elif defined(__APPLE__)
+    uint32_t size = (uint32_t)limit;
+    return _NSGetExecutablePath((char *)to, &size) == 0 ? (int64_t)strlen((const char *)to) : -STATUS_OTHER;
+#elif defined(__linux__)
+    ssize_t count = readlink("/proc/self/exe", (char *)to, limit);
+    return count < 0 ? status_of(errno) : (int64_t)count;
+#else
+    (void)to;
+    (void)limit;
+    return -STATUS_UNSUPPORTED;
+#endif
+}
+
+// Run compiled tests in order, starting at the index in the first argument.
+// The file in the second argument receives one byte per passed test, so the
+// caller can skip a test that stopped the program and continue after it.
+int32_t doom_rt_run_tests(const doom_test *tests, uintptr_t count) {
+    uintptr_t start = argument_count > 1 ? strtoul(arguments[1], NULL, 10) : 0;
+    FILE *progress = argument_count > 2 ? fopen(arguments[2], "ab") : NULL;
+    for (uintptr_t i = start; i < count; i++) {
+        printf("test %s ... ", tests[i].name);
+        fflush(stdout);
+        tests[i].run();
+        puts("ok");
+        if (progress) {
+            fputc('.', progress);
+            fflush(progress);
+        }
+    }
+    if (progress) fclose(progress);
+    return doom_rt_finish(0);
 }
 
 int32_t doom_rt_argument_count(void) { return argument_count; }

@@ -3,6 +3,7 @@
 import { Compiler, InstanceKind } from "./compiler.dm";
 import { Tok } from "./lexer.dm";
 import { Body, Instruction, Op, OperandKind, Place, Projection } from "./mir.dm";
+import { EMPTY } from "./symbols.dm";
 import { BOOL, ERROR, F32, I32, NEVER, STR, TypeKind, VOID } from "./types.dm";
 import { replace } from "std/memory";
 
@@ -19,6 +20,11 @@ struct Emitter {
     wraps: Map<u32, bool>;
     // Places moved out of a local of the current function.
     moved: Vector<u32>;
+    // Names of the locals of the current function.
+    names: Vector<String>;
+    // Whether to describe source lines for debuggers.
+    debug: bool;
+    lastLine: u32;
 
     // Types
 
@@ -156,7 +162,7 @@ struct Emitter {
         return name;
     }
 
-    private function signature(self: &mut Emitter, id: u32, name: str, environment: bool): String {
+    private function signature(self: &mut Emitter, id: u32, name: str, environment: bool, names: []String): String {
         const params = self.compiler.instances[id as usize].parameters.clone();
         const isGlobal = self.compiler.instances[id as usize].kind == InstanceKind.Global;
         const result = isGlobal ? VOID : self.compiler.instances[id as usize].result;
@@ -164,17 +170,22 @@ struct Emitter {
         if (environment) { text.push("void *env"); }
         for (const i of 0..params.length) {
             if (text.length > 0) { text.push(", "); }
-            text.push(`${self.typeName(params[i])} l${i + 1}`);
+            const name = names.length > 0 ? names[i + 1].asStr() : "";
+            if (name.length > 0) {
+                text.push(`${self.typeName(params[i])} ${name}`);
+            } else {
+                text.push(`${self.typeName(params[i])} l${i + 1}`);
+            }
         }
         if (text.length == 0) { text.push("void"); }
         return `${self.typeName(result)} ${name}(${text})`;
     }
 
-    private function prototype(self: &mut Emitter, id: u32): String {
+    private function prototype(self: &mut Emitter, id: u32, names: []String): String {
         const kind = self.compiler.instances[id as usize].kind;
         const exported = self.compiler.instances[id as usize].exported;
         const name = self.functionName(id);
-        const text = self.signature(id, &name, kind == InstanceKind.Closure);
+        const text = self.signature(id, &name, kind == InstanceKind.Closure, names);
         return kind == InstanceKind.Foreign ? `extern ${text}` : exported ? text : `static ${text}`;
     }
 
@@ -192,7 +203,7 @@ struct Emitter {
 
     // Text of a place without its last steps.
     private function partial(self: &mut Emitter, body: &Body, place: Place, count: u32): String {
-        let text = place.isGlobal ? `g${place.local}` : `l${place.local}`;
+        let text = place.isGlobal ? `g${place.local}` : self.names[place.local as usize].clone();
         let type = place.isGlobal
             ? self.compiler.instances[place.local as usize].result
             : body.locals[place.local as usize].type;
@@ -403,19 +414,52 @@ struct Emitter {
 
     function function(self: &mut Emitter, id: u32, body: &Body): void {
         self.findMoves(body);
-        const text = self.prototype(id);
+        self.nameLocals(body);
+        const names = replace(&mut self.names, Vector.new());
+        const text = self.prototype(id, &names);
+        self.names = names;
+        self.lastLine = 0;
+        self.mark(self.compiler.instances[id as usize].node);
         self.out.push(`${text} {\n`);
         for (const i of 0..body.locals.length) {
             const local = body.locals[i];
             const isParameter = i > 0 && i <= body.parameters as usize;
             if (!isParameter && local.type != VOID && local.type != NEVER && local.type != ERROR) {
-                self.line(`${self.typeName(local.type)} l${i};`);
+                self.line(`${self.typeName(local.type)} ${self.names[i]};`);
             }
             if (local.needsDrop) { self.line(`bool v${i} = 0;`); }
         }
         for (const i of 0..self.moved.length) { self.line(`bool m${i} = 0;`); }
-        for (const instruction of &body.code) { self.instruction(body, *instruction); }
+        for (const instruction of &body.code) {
+            self.mark(instruction.node);
+            self.instruction(body, *instruction);
+        }
         self.out.push("}\n");
+    }
+
+    // Start a source line for debuggers.
+    private function mark(self: &mut Emitter, node: u32): void {
+        if (!self.debug || node == 0) { return; }
+        const at = self.compiler.sources.locate(self.compiler.ast.get(node).start);
+        if (at.line == self.lastLine) { return; }
+        self.lastLine = at.line;
+        self.out.push(`#line ${at.line} ${quoted(&self.compiler.sources.files[at.file].path)}\n`);
+    }
+
+    // Keep source names in debug builds when they are unique and safe in C.
+    private function nameLocals(self: &mut Emitter, body: &Body): void {
+        self.names.clear();
+        let seen = Map<u32, bool>.new();
+        for (const i of 0..body.locals.length) {
+            const local = body.locals[i];
+            if (!self.debug || local.name == EMPTY) {
+                self.names.push(`l${i}`);
+                continue;
+            }
+            const text = self.compiler.text(local.name);
+            const unique = seen.set(local.name, true) == null && isSafeName(text);
+            self.names.push(unique ? String.from(text) : `${text}_${i}`);
+        }
     }
 
     private function list(self: &mut Emitter, body: &Body, id: u32, first: str): String {
@@ -798,7 +842,7 @@ struct Emitter {
 
     // Program
 
-    function program(self: &mut Emitter, main: u32 | null): void {
+    function program(self: &mut Emitter, main: u32 | null, tests: bool): void {
         // Bodies first, because they request types, wrappers, and destructors.
         let bodies = Vector<String>.new();
         for (const id of 0..self.compiler.instances.length) {
@@ -816,6 +860,7 @@ struct Emitter {
             at += 1;
         }
         const text = self.declarations();
+        const restart = self.debug ? "#line 1 \"generated\"\n" : "";
         self.out = String.from("// Generated by the DOOM compiler.\n#include \"doom_rt.h\"\n\n");
         self.out.push(&text);
         for (const id of &self.destroyed) { self.out.push(`static void d${id}(${self.typeName(*id)} *p);\n`); }
@@ -824,7 +869,8 @@ struct Emitter {
         for (const id of 0..self.wrapped.length) { self.wrapper(self.wrapped[id]); }
         for (const part of &destructors) { self.out.push(part); }
         for (const part of &bodies) { self.out.push(part); }
-        self.entry(main);
+        self.out.push(restart);
+        if (tests) { self.testEntry(); } else { self.entry(main); }
     }
 
     private function take(self: &mut Emitter): String {
@@ -853,7 +899,7 @@ struct Emitter {
                 const type = self.compiler.instances[id].result;
                 self.out.push(`static ${self.typeName(type)} g${id};\n`);
             }
-            const text = self.prototype(id as u32);
+            const text = self.prototype(id as u32, []);
             self.out.push(`${text};\n`);
         }
         return self.take();
@@ -882,7 +928,7 @@ struct Emitter {
 
     // A named function used as a closure ignores its environment.
     private function wrapper(self: &mut Emitter, id: u32): void {
-        const text = self.signature(id, `w${id}`, true);
+        const text = self.signature(id, `w${id}`, true, []);
         const count = self.compiler.instances[id as usize].parameters.length;
         let arguments = String.new();
         for (const i of 0..count) { arguments.push(`${i > 0 ? ", " : ""}l${i + 1}`); }
@@ -929,10 +975,32 @@ struct Emitter {
         self.out.push("}\n");
     }
 
-    private function entry(self: &mut Emitter, main: u32 | null): void {
+    private function globals(self: &mut Emitter): void {
         self.out.push("\nstatic void doom_globals(void) {\n");
         for (const id of self.globalOrder().intoIterator()) { self.line(`${self.functionName(id)}();`); }
         self.out.push("}\n");
+    }
+
+    // A program that runs every test.
+    private function testEntry(self: &mut Emitter): void {
+        self.globals();
+        self.out.push("\nstatic const doom_test tests[] = {\n");
+        let count: usize = 0;
+        for (const id of 0..self.compiler.instances.length) {
+            if (self.compiler.instances[id].kind != InstanceKind.Test) { continue; }
+            const name = self.compiler.text(self.compiler.ast.get(self.compiler.instances[id].node).a);
+            self.line(`{${quoted(name)}, ${self.functionName(id as u32)}},`);
+            count += 1;
+        }
+        self.out.push("    {0, 0},\n};\n\nint main(int argc, char **argv) {\n");
+        self.line("doom_rt_start(argc, argv);");
+        self.line("doom_globals();");
+        self.line(`return doom_rt_run_tests(tests, ${count});`);
+        self.out.push("}\n");
+    }
+
+    private function entry(self: &mut Emitter, main: u32 | null): void {
+        self.globals();
         if (main == null) {
             self.out.push("\nvoid doom_initialize(void) { doom_globals(); }\n");
             return;
@@ -985,6 +1053,28 @@ function pointerSized(kind: TypeKind): bool {
     return kind == TypeKind.Isize || kind == TypeKind.Usize;
 }
 
+// Words that C or the runtime header use.
+const TAKEN = [
+    "auto", "break", "case", "char", "const", "continue", "default", "do", "double", "else", "enum", "extern", "float",
+    "for", "goto", "if", "inline", "int", "long", "register", "restrict", "return", "short", "signed", "sizeof",
+    "static", "struct", "switch", "typedef", "typeof", "union", "unsigned", "void", "volatile", "while", "asm", "bool",
+    "true", "false", "main", "env", "tests", "unix", "linux", "offsetof", "alignas", "alignof", "constexpr", "nullptr",
+    "static_assert", "thread_local", "from", "expected", "i",
+];
+
+function isSafeName(name: str): bool {
+    for (const word of TAKEN) {
+        if (*word == name) { return false; }
+    }
+    // Generated names are one letter and digits.
+    const bytes = name.bytes();
+    let digits = bytes.length > 1;
+    for (const byte of bytes[1..]) {
+        if (*byte < '0' || *byte > '9') { digits = false; }
+    }
+    return !digits && !name.startsWith("doom_") && !name.startsWith("DOOM_") && !name.startsWith("_") && !name.endsWith("_t");
+}
+
 function operatorOf(value: u32): Tok {
     const all = [
         Tok.Plus, Tok.Minus, Tok.Star, Tok.Slash, Tok.Percent, Tok.LessLess, Tok.GreaterGreater, Tok.Amp, Tok.Pipe,
@@ -1015,7 +1105,7 @@ function quoted(text: str): String {
 }
 
 // Translate every lowered function to C.
-export function emitC(compiler: &mut Compiler, main: u32 | null): String {
+export function emitC(compiler: &mut Compiler, main: u32 | null, tests: bool, debug: bool): String {
     let emitter = Emitter {
         compiler: compiler,
         out: String.new(),
@@ -1025,7 +1115,10 @@ export function emitC(compiler: &mut Compiler, main: u32 | null): String {
         wrapped: Vector.new(),
         wraps: Map.new(),
         moved: Vector.new(),
+        names: Vector.new(),
+        debug: debug,
+        lastLine: 0,
     };
-    emitter.program(main);
+    emitter.program(main, tests);
     return emitter.out;
 }

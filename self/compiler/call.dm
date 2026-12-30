@@ -555,8 +555,15 @@ extend Compiler {
     function lowerInstance(self: &mut Compiler, index: u32): void {
         const node = self.instances[index as usize].node;
         const n = self.ast.get(node);
-        const info = self.ast.functionInfo(n);
         const module = self.instances[index as usize].module;
+        if (n.kind == Kind.Test) {
+            self.begin(Frame.new(module, Env.new(), VOID));
+            self.functionBody(n.b, node);
+            const frame = self.finish();
+            self.instances[index as usize].body = frame.body;
+            return;
+        }
+        const info = self.ast.functionInfo(n);
         const result = self.instances[index as usize].result;
         if ((info.flags & ASYNC) != 0) { self.errorAt(node, "'async' functions are not supported yet"); }
         if ((info.flags & KERNEL) != 0) { self.errorAt(node, "'kernel' functions are not supported yet"); }
@@ -795,6 +802,18 @@ extend Compiler {
     private function intrinsic(self: &mut Compiler, node: u32, name: u32, types: []u32, operands: []u32, result: u32): Value {
         const text = self.text(name);
         if (text == "needsDrop") { return self.integer(BOOL, self.needsDrop(types[0]) ? 1 : 0); }
+        if (text == "assert") {
+            const good = self.label();
+            const bad = self.label();
+            self.branch(operands[0], bad, node);
+            self.jump(good, node);
+            self.place(bad, node);
+            self.emit(Op.Intrinsic, 0, 0, self.symbols.add("panic"), self.frame.body.addList([operands[1]]), 0, node);
+            self.emit(Op.Unreachable, 0, 0, 0, 0, 0, node);
+            self.frame.live = false;
+            self.place(good, node);
+            return nothing(VOID);
+        }
         if (text == "typeName") {
             const symbol = self.symbols.add(&self.describe(types[0]));
             return self.constant(OperandKind.Text, STR, symbol as u64);

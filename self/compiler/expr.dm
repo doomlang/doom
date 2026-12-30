@@ -519,18 +519,23 @@ extend Compiler {
             return nothing(ERROR);
         }
         const inner = self.types.argument(value.type, 0);
+        // `a ?? b` stays optional when `b` is.
+        const kind = self.ast.get(n.b).kind;
+        const plain = kind == Kind.Call || kind == Kind.Name || kind == Kind.Member || kind == Kind.Index;
+        const result = plain && self.typeOf(n.b, inner) == value.type ? value.type : inner;
         const source = self.materialize(value, n.a);
-        const dest = self.local(EMPTY, inner, true, node);
+        const dest = self.local(EMPTY, result, true, node);
         const missing = self.label();
         const end = self.label();
         const present = self.isPresent(source, node);
         self.branch(present, missing, node);
         const payload = self.placeValue(self.project(source, Projection.Payload, 0, 1, inner));
-        const operand = self.use(payload, n.a);
+        const found = self.coerce(n.a, payload, result);
+        const operand = self.use(found, n.a);
         self.initialize(dest, operand, node);
         self.jump(end, node);
         self.place(missing, node);
-        const other = self.expr(n.b, inner);
+        const other = self.expr(n.b, result);
         const second = self.use(other, n.b);
         self.initialize(dest, second, node);
         self.jump(end, node);

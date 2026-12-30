@@ -6,6 +6,7 @@ extern "C" {
     function doom_rt_argument_count(): i32;
     function doom_rt_argument(index: i32): *const u8;
     function doom_rt_c_length(text: *const u8): usize;
+    function doom_rt_executable(to: *mut u8, limit: usize): i64;
     function doom_rt_exit(status: i32): never;
     function doom_rt_environment(name: *const u8, length: usize): *const u8;
     function doom_rt_spawn(argv: *const *const u8, directory: *const u8, streams: *mut i64): i64;
@@ -32,6 +33,13 @@ export function args(): Vector<String> {
 // The path used to start this program.
 export function programName(): String {
     return unsafe { fromC(doom_rt_argument(0)) };
+}
+
+// Absolute path of the running program.
+export function executablePath(): Result<String, IoError> {
+    let bytes: [u8; 4096] = [0; 4096];
+    const count = checkStatus(unsafe { doom_rt_executable(&mut bytes[0], 4096) })?;
+    return Ok(String.fromUtf8(bytes[0..count as usize]) ?? String.from("?"));
 }
 
 export function environment(name: str): String | null {

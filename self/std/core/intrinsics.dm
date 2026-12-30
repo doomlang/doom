@@ -7,6 +7,8 @@ export extern "intrinsic" {
     function minValue<T>(): T;
     function maxValue<T>(): T;
     function panic(message: str): never;
+    // Stop the program unless a condition holds.
+    function assert(condition: bool, message: str): void;
 
     // Destruction
     function forget<T>(value: T): void;
@@ -45,9 +47,4 @@ export extern "intrinsic" {
     unsafe function atomicOr<T>(place: *mut T, value: T): T;
     unsafe function atomicCompareSwap<T>(place: *mut T, expected: T, value: T): T;
     function atomicFence(): void;
-}
-
-// Stop the program unless a condition holds.
-export function assert(condition: bool, message: str): void {
-    if (!condition) { panic(message); }
 }
