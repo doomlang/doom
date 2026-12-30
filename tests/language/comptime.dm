@@ -161,7 +161,7 @@ enum Mixed { None, Byte(x: u8), Pair(a: u8, b: i64) }
 test "sizes agree with compiled code" {
     assert(comptime sizeOf<Mixed>() == sizeOf<Mixed>() && comptime sizeOf<Signed>() == sizeOf<Signed>());
     assert(comptime sizeOf<(i32 | null, u8)>() == sizeOf<(i32 | null, u8)>());
-    assert(comptime sizeOf<[Result<i32, String>; 3]>() == sizeOf<[Result<i32, String>; 3]>());
+    assert(comptime sizeOf<[Result<i32, f64>; 3]>() == sizeOf<[Result<i32, f64>; 3]>());
     assert(comptime alignOf<Mixed>() == alignOf<Mixed>() && comptime sizeOf<Wide>() == 8);
     const signs = comptime [Signed.Below as i64, Signed.Above as i64, Wide.Small as i64, Wide.Large as i64];
     assert(signs == [-5, 7, -1, 5000000000]);

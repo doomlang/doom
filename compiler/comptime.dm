@@ -53,6 +53,8 @@ struct Code {
     size: usize;
     // Failures belong to the caller.
     tracked: bool;
+    // Whether it is part of the standard library.
+    library: bool;
 }
 
 // A captured value inside the block of an owned closure.
@@ -424,6 +426,23 @@ extend Compiler {
         return result;
     }
 
+    // Whether the size of a type depends on the size of pointers.
+    private function holdsPointers(self: &mut Compiler, type: u32): bool {
+        const ty = self.types.get(type);
+        return match (ty.kind) {
+            Isize | Usize | Pointer | ForeignFunction | Str | Slice | Function | Reference => true,
+            Array => self.holdsPointers(self.types.argument(type, 0)),
+            Tuple | Struct | Enum => {
+                const variants = ty.kind == TypeKind.Enum ? self.fieldCount(type) : 1;
+                for (const variant of 0..variants) {
+                    for (const part of self.partsOf(type, variant).intoIterator()) { if (self.holdsPointers(part)) { return true; } }
+                }
+                false
+            },
+            _ => false,
+        };
+    }
+
     // Types of the fields of a tuple or struct, or of the payload of a variant.
     function partsOf(self: &mut Compiler, type: u32, variant: u32): Vector<u32> {
         const kind = self.types.kind(type);
@@ -502,7 +521,9 @@ extend Compiler {
             offsets.push(size);
             size += layout.size;
         }
-        const code = Rc.new(Code { body: body, labels: labels, offsets: offsets, size: size, tracked: self.isTracked(instance) });
+        const library = self.modules[self.instances[instance].module].path.startsWith(&`${self.standard}/`);
+        const tracked = self.isTracked(instance);
+        const code = Rc.new(Code { body, labels, offsets, size, tracked, library });
         self.machine.codes.set(instance, code.share());
         return Ok(code);
     }
@@ -1143,6 +1164,13 @@ extend Compiler {
             return self.machine.write(dest + 8, 8, args[1]);
         }
         if (i.dest != 0) { self.refuseWide(type)?; }
+        // Containers may work with the sizes in the memory of this machine, but
+        // the program must not see them when its own sizes are different.
+        const isMeasure = name == "sizeOf" || name == "alignOf";
+        if (isMeasure && self.narrow && !call.code.get().library && self.holdsPointers(inner)) {
+            const shown = self.describe(inner);
+            return Err(self.machine.fail(&`the size of ${shown} on this target is not known at compile time`));
+        }
         const bits = self.types.isInteger(inner) ? self.types.bits(inner) : 64;
         const value: u64 = match (name.asStr()) {
             "sizeOf" => width as u64,

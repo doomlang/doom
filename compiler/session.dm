@@ -9,7 +9,7 @@ import { Options } from "./options.dm";
 import { Reuse } from "./reuse.dm";
 import { describe } from "./report.dm";
 import { Severity } from "./source.dm";
-import { compileC, headerReader, programCommand, stem, targetSystem, temporaryDirectory } from "./toolchain.dm";
+import { compileC, hasShortPointers, headerReader, programCommand, stem, targetSystem, temporaryDirectory } from "./toolchain.dm";
 import { Timings } from "./timings.dm";
 import { Deque } from "std/deque";
 import { createDirectories, isDirectory, readBytes, readDirectory, readText, removeTree, rename, writeText } from "std/fs";
@@ -73,6 +73,7 @@ export struct Session {
         let compiler = Compiler.new(`${self.home}/std`);
         compiler.packages = self.options.graph.clone();
         compiler.headers = headerReader(&self.options);
+        compiler.narrow = hasShortPointers(&self.options.target);
         compiler.timings = Timings.new(self.options.timings);
         compiler.period = self.period;
         if (self.text != null) { compiler.overlays.set(self.options.input.clone(), self.text!.clone()); }

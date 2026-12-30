@@ -1,4 +1,5 @@
 // Builds programs in several C files and reuses compiled objects.
+import { sizeOf } from "std/core/intrinsics";
 import { readDirectory } from "std/fs";
 import { supported, Workspace } from "./workspace.dm";
 
@@ -49,4 +50,14 @@ test "changes only compile the parts they affect" {
     assert(objects(&space).length == first.length + 1);
     assert(space.doom(".", ["build", "main.dm", "--release", "-o", "fast"]) != null);
     assert(space.run(".", "./fast", []) == "21333604\n");
+}
+
+test "sizes of pointers on other targets" {
+    if (!supported()) { return; }
+    const space = Workspace.new("sizes");
+    space.write("main.dm", `import { sizeOf } from "std/core/intrinsics";
+        const COUNT: usize = comptime { [1 as u8, 2].toVector().length };
+        function main(): void { println(comptime sizeOf<String>() + COUNT); }`);
+    assert(space.doom(".", ["run", "main.dm"]) == Some(`${sizeOf<String>() + 2}\n`));
+    assert(space.doom(".", ["check", "main.dm", "--target", "wasm32-wasi"]) == null);
 }

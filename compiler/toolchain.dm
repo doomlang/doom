@@ -31,6 +31,13 @@ export function targetSystem(options: &Options): System {
     return target.contains("linux") ? System.Linux : System.Other;
 }
 
+// Whether pointers of a target have 32 bits.
+export function hasShortPointers(target: str): bool {
+    const processor = target.split("-").next() ?? "";
+    return ["wasm32", "riscv32", "arm", "i386", "i586", "i686", "x86", "mips", "powerpc", "thumb"].iterate()
+        .some((name) => processor == *name) || processor.startsWith("armv") || processor.startsWith("thumbv");
+}
+
 function runCommand(command: &Command, what: str): bool {
     return match (command.run()) {
         Ok(status) => status == 0,

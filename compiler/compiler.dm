@@ -122,6 +122,8 @@ export struct Compiler {
     // Files that were read before their modules are added.
     prepared: Map<String, Prepared>;
     standard: String;
+    // Pointers of the target have 32 bits.
+    narrow: bool;
     packages: Graph;
     headers: HeaderReader;
     // Declaring module of methods and declarations.
@@ -179,6 +181,7 @@ export struct Compiler {
             moduleIds: Map.new(),
             prepared: Map.new(),
             standard: normalize(&standard),
+            narrow: false,
             packages: Graph.new(),
             headers: HeaderReader.new(),
             owners: Map.new(),
