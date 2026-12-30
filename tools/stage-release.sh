@@ -28,19 +28,32 @@ if [ -n "$inputs" ]; then
     exit 2
 fi
 revision=$(git rev-parse --verify HEAD)
-mkdir -p "$(dirname "$output")"
-mkdir "$output"
+if [ -e "$output" ] || [ -L "$output" ]; then
+    echo "Release output already exists: $output" >&2
+    exit 2
+fi
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 
+# Build and package the same committed revision even if the checkout
+# changes while the bootstrap is running.
+snapshot=$work/source
+mkdir "$snapshot"
+git archive "$revision" Cargo.toml Cargo.lock bootstrap/rust compiler runtime std examples \
+    tools/bootstrap-c11.sh tools/smoke-release.sh docs/release-bundle.md > "$work/sources.tar"
+tar -xf "$work/sources.tar" -C "$snapshot"
+cd "$snapshot"
+
 build=$root/target
 cargo build --locked --release --workspace --target "$target" --target-dir "$build"
-binaries=$build/$target/release
+binaries=$work/tools
+mkdir "$binaries"
+cp "$build/$target/release/doom" "$build/$target/release/doom-bootstrap" "$binaries/"
 "$binaries/doom" emit --kind bytecode compiler/emit.dm -o "$work/stage1.dvm"
 "$binaries/doom" run "$work/stage1.dvm" --fuel 800000000 -- \
     emit compiler/emit.dm --std-dir std -o "$work/reference.dvm"
-"$root/tools/bootstrap-c11.sh" --vm "$binaries/doom" "$work/reference.dvm" \
+"$snapshot/tools/bootstrap-c11.sh" --vm "$binaries/doom" "$work/reference.dvm" \
     "$work/c11" "$work/reference.dvm"
 
 bundle=$work/bundle
@@ -48,9 +61,8 @@ mkdir -p "$bundle/bin" "$bundle/libexec"
 cp "$binaries/doom" "$binaries/doom-bootstrap" "$bundle/bin/"
 cp "$work/c11/doomc" "$bundle/bin/doomc"
 cp "$work/c11/doomc.dvm" "$bundle/libexec/doomc.dvm"
-git archive "$revision" std runtime examples compiler > "$work/sources.tar"
-tar -xf "$work/sources.tar" -C "$bundle"
-cp "$root/docs/release-bundle.md" "$bundle/README.md"
+cp -R std runtime examples compiler "$bundle/"
+cp docs/release-bundle.md "$bundle/README.md"
 {
     "$bundle/bin/doom" --version
     "$bundle/bin/doomc" --version
@@ -66,6 +78,8 @@ cp "$root/docs/release-bundle.md" "$bundle/README.md"
         done
     fi
 } > "$bundle/BUILD-INFO.txt"
-"$root/tools/smoke-release.sh" "$bundle"
+"$snapshot/tools/smoke-release.sh" "$bundle"
+mkdir -p "$(dirname "$output")"
+mkdir "$output"
 cp -R "$bundle/." "$output/"
 printf '%s\n' "$output"
