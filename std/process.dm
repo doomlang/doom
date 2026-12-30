@@ -151,10 +151,10 @@ export struct Command {
 }
 
 extend Command {
-    // Run with the given input, collect both outputs, and stop the program
-    // when it takes longer than the limit.
-    function capture(self: &mut Command, input: []u8, limit: Duration): Result<Capture, IoError> {
-        self.stdin(Stream.Pipe);
+    // Collect both outputs, and stop the program when it takes longer than
+    // the limit. Without an input the program reads that of the caller.
+    function capture(self: &mut Command, input: []u8 | null, limit: Duration): Result<Capture, IoError> {
+        self.stdin(input == null ? Stream.Inherit : Stream.Pipe);
         self.stdout(Stream.Pipe);
         self.stderr(Stream.Pipe);
         let child = self.spawn()?;
@@ -163,9 +163,10 @@ extend Command {
         let first = Thread.start(move () => readAll(output))?;
         let second = Thread.start(move () => readAll(errors))?;
         const into = child.streams[0];
-        const bytes = Vector<u8>.from(input);
+        const bytes = Vector<u8>.from(input ?? []);
         // A program that ends without reading its input is not an error.
         let writer = Thread.start(move () => {
+            if (into < 0) { return; }
             const _ = writeAll(into, &bytes);
             unsafe { doom_rt_close(into); }
         })?;

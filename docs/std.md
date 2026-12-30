@@ -2357,9 +2357,9 @@ Describes a program to start. Arguments are passed without a shell.
 
 ### `extend Command`
 
-- `function capture(self: &mut Command, input: []u8, limit: Duration): Result<Capture, IoError>`  
-  Run with the given input, collect both outputs, and stop the program
-  when it takes longer than the limit.
+- `function capture(self: &mut Command, input: []u8 | null, limit: Duration): Result<Capture, IoError>`  
+  Collect both outputs, and stop the program when it takes longer than
+  the limit. Without an input the program reads that of the caller.
 
 ### Child
 
