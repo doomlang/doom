@@ -1,6 +1,8 @@
 # DOOM — Language and Compiler Specification v0.2
 
 > Status: proposed engineering baseline, not a released language standard. Audience: human maintainers and local AI coding agents. DOOM is the selected project name; public branding clearance remains open. Examples describe intended syntax, not existing executable code.
+>
+> Notes about "the bootstrap" in this document refer to the first implementation in Rust, which [decision 0028](docs/adr/0028-compiler-in-doom-with-a-c-seed.md) replaced. [STATUS.md](STATUS.md) lists where the implementation differs from this document.
 
 ## 1. Mission and priorities
 
