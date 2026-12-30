@@ -1,0 +1,835 @@
+// Lowering of calls, closures, and dynamic dispatch.
+import { ASYNC, EXTERN_C, INTRINSIC, KERNEL, Kind, Node, PRIVATE, UNSAFE } from "./ast.dm";
+import { Binding, Compiler, EntityKind, Env, Frame, Instance, InstanceKind, Method, MethodTable } from "./compiler.dm";
+import { Value, nothing } from "./lower.dm";
+import { Op, OperandKind, Projection } from "./mir.dm";
+import { AS_SLICE, EMPTY, SELF_TYPE } from "./symbols.dm";
+import { ANY, BOOL, ERROR, NEVER, STR, TypeKind, VOID } from "./types.dm";
+import { replace } from "std/memory";
+
+extend Compiler {
+    function call(self: &mut Compiler, node: u32, n: Node, want: u32): Value {
+        const callee = self.ast.get(n.a);
+        const items = self.ast.itemsOf(n.b);
+        const types = self.resolveList(n.c);
+        if (callee.kind == Kind.Name && self.findBinding(callee.a) == null) {
+            const entity = self.lookup(callee.a);
+            if (entity != null && entity!.kind == EntityKind.Function) {
+                return self.invoke(node, self.freeFunction(entity!.id), null, &items, &types, want);
+            }
+            if (entity == null) {
+                const variant = self.bareVariant(node, callee.a, n.b, want);
+                if (variant != null) { return variant!; }
+            }
+        }
+        if (callee.kind == Kind.Member) {
+            const space = self.moduleNamed(callee.a);
+            if (space != null) {
+                const entity = self.exported(space!, callee.b);
+                if (entity != null && entity!.kind == EntityKind.Function) {
+                    return self.invoke(node, self.freeFunction(entity!.id), null, &items, &types, want);
+                }
+            } else {
+                const owner = self.staticType(callee.a, want);
+                if (owner != null) { return self.staticCall(node, n, callee, owner!, &items, &types, want); }
+                return self.memberCall(node, callee, &items, &types, want);
+            }
+        }
+        const value = self.raw(n.a, ANY);
+        return self.callValue(node, value, &items);
+    }
+
+    function freeFunction(self: &Compiler, id: u32): Method {
+        return Method { node: id, module: self.owner(id), env: Env.new() };
+    }
+
+    // `Type.function(...)` or `Enum.Variant(...)`
+    private function staticCall(
+        self: &mut Compiler, node: u32, n: Node, callee: Node, owner: u32, items: []u32, types: []u32, want: u32,
+    ): Value {
+        let type = owner;
+        if (type == ERROR) {
+            // The type arguments were left open. Infer them from the call.
+            const inner = self.openType(callee.a);
+            if (inner == null) { return nothing(ERROR); }
+            const declaration = self.ast.get(inner!);
+            const variants = declaration.kind == Kind.Enum ? declaration.c : 0;
+            if (self.namedMethod(variants, callee.b) != 0) {
+                self.errorAt(node, `the type arguments of '${self.text(declaration.a)}' cannot be inferred here`);
+                return nothing(ERROR);
+            }
+            const method = self.namedMethod(self.ast.typeInfo(declaration).methods, callee.b);
+            if (method == 0) {
+                self.errorAt(node, `'${self.text(declaration.a)}' has no function '${self.text(callee.b)}'`);
+                return nothing(ERROR);
+            }
+            const found = Method { node: method, module: self.owner(inner!), env: Env.new() };
+            return self.invokeGeneric(node, found, declaration.b, inner!, items, types, want);
+        }
+        if (self.findVariant(type, callee.b) != null) { return self.construct(node, type, callee.b, n.b); }
+        const method = self.findMethod(type, callee.b);
+        if (method == null) {
+            self.errorAt(node, `${self.describe(type)} has no function '${self.text(callee.b)}'`);
+            return nothing(ERROR);
+        }
+        return self.invoke(node, method!, null, items, types, want);
+    }
+
+    private function openType(self: &mut Compiler, node: u32): u32 | null {
+        const n = self.ast.get(node);
+        if (n.kind == Kind.Name) { return self.lookup(n.a)!.id; }
+        if (n.kind == Kind.Member) {
+            const space = self.moduleNamed(n.a);
+            if (space != null) { return self.exported(space!, n.b)!.id; }
+        }
+        return null;
+    }
+
+    private function memberCall(self: &mut Compiler, node: u32, callee: Node, items: []u32, types: []u32, want: u32): Value {
+        const state = self.snapshot();
+        const base = self.placeOf(callee.a, false, ANY);
+        if (base.type == ERROR || base.type == NEVER) { return base; }
+        if (self.hasIndex(callee.a) && self.takesMutable(base.type, callee.b)) {
+            self.rollback(state);
+            const exclusive = self.placeOf(callee.a, true, ANY);
+            return self.methodCall(node, exclusive, callee.b, items, types, want);
+        }
+        return self.methodCall(node, base, callee.b, items, types, want);
+    }
+
+    // Whether a method call changes its receiver.
+    private function takesMutable(self: &mut Compiler, base: u32, name: u32): bool {
+        const type = self.types.stripReferences(base);
+        const method = self.findMethod(type, name);
+        if (method == null) { return false; }
+        const params = self.ast.get(method!.node).c;
+        if (self.ast.count(params) == 0) { return false; }
+        const first = self.ast.get(self.ast.get(self.ast.item(params, 0)).b);
+        return first.kind == Kind.TypeReference && first.b == 1;
+    }
+
+    function methodCall(self: &mut Compiler, node: u32, base: Value, name: u32, items: []u32, types: []u32, want: u32): Value {
+        let value = base;
+        while (true) {
+            const method = self.findMethod(value.type, name);
+            if (method != null) { return self.invoke(node, method!, Some(value), items, types, want); }
+            const kind = self.types.kind(value.type);
+            if (kind == TypeKind.Dyn) { return self.dynamicCall(node, value, name, items); }
+            if (kind != TypeKind.Reference) { break; }
+            value = self.dereference(value, node);
+        }
+        if (value.type == ERROR || value.type == NEVER) { return value; }
+        // A field can hold a function.
+        if (self.types.kind(value.type) == TypeKind.Struct && self.findField(value.type, name) != null) {
+            const callee = self.field(node, value, name);
+            return self.callValue(node, callee, items);
+        }
+        const mutable = self.takesMutableSlice(value.type, name);
+        const kind = self.types.kind(value.type);
+        const viewable = kind == TypeKind.Array || kind == TypeKind.Struct || kind == TypeKind.Slice;
+        if (viewable) {
+            const slice = self.viewSlice(node, value, mutable);
+            if (slice != null) {
+                const method = self.findMethod(slice!.type, name);
+                if (method != null) { return self.invoke(node, method!, slice, items, types, want); }
+            }
+        }
+        if (value.type != STR) {
+            const method = self.findMethod(STR, name);
+            const text = method == null ? null : self.textOf(value, node);
+            if (text != null) { return self.invoke(node, method!, text, items, types, want); }
+        }
+        self.errorAt(node, `${self.describe(value.type)} has no method '${self.text(name)}'`);
+        return nothing(ERROR);
+    }
+
+    // The element type of values that can be viewed as slices.
+    private function elementOf(self: &mut Compiler, type: u32): u32 {
+        const kind = self.types.kind(type);
+        if (kind == TypeKind.Array || kind == TypeKind.Slice) { return self.types.argument(type, 0); }
+        const method = self.viewMethod(type, AS_SLICE);
+        if (method == null) { return ERROR; }
+        const saved = self.enter(method!.module, method!.env.clone());
+        const result = self.resolve(self.ast.functionInfo(self.ast.get(method!.node)).result);
+        self.leave(saved);
+        return self.types.kind(result) == TypeKind.Slice ? self.types.argument(result, 0) : ERROR;
+    }
+
+    // Whether only mutable slices of a container provide a method.
+    private function takesMutableSlice(self: &mut Compiler, type: u32, name: u32): bool {
+        const kind = self.types.kind(type);
+        if (kind != TypeKind.Array && kind != TypeKind.Slice && kind != TypeKind.Struct) { return false; }
+        const element = self.elementOf(type);
+        if (element == ERROR) { return false; }
+        const shared = self.types.slice(element, false);
+        if (self.findMethod(shared, name) != null) { return false; }
+        const exclusive = self.types.slice(element, true);
+        return self.findMethod(exclusive, name) != null;
+    }
+
+    private function viewSlice(self: &mut Compiler, node: u32, value: Value, exclusive: bool): Value | null {
+        const kind = self.types.kind(value.type);
+        if (kind == TypeKind.Slice) {
+            if (exclusive || !self.types.isMutable(value.type)) { return value; }
+            return self.retype(value, self.types.slice(self.types.argument(value.type, 0), false), node);
+        }
+        if (!exclusive) { return self.sliceOf(value, false, node); }
+        const place = self.materialize(value, node);
+        if (!self.requireMutable(place, node)) { return nothing(ERROR); }
+        return self.sliceOf(self.borrow(place, true, node), true, node);
+    }
+
+    // Call a method through a method table.
+    private function dynamicCall(self: &mut Compiler, node: u32, value: Value, name: u32, items: []u32): Value {
+        const ty = self.types.get(value.type);
+        const interface_ = self.ast.get(ty.data);
+        let slot: u32 = 0;
+        while (slot < self.ast.count(interface_.c)) {
+            if (self.ast.get(self.ast.item(interface_.c, slot)).a == name) { break; }
+            slot += 1;
+        }
+        if (slot == self.ast.count(interface_.c)) {
+            self.errorAt(node, `${self.describe(value.type)} has no method '${self.text(name)}'`);
+            return nothing(ERROR);
+        }
+        const id = self.ast.item(interface_.c, slot);
+        const method = self.ast.get(id);
+        const info = self.ast.functionInfo(method);
+        const count = self.ast.count(method.c);
+        if (count == 0 || count as usize != items.length + 1) {
+            self.errorAt(node, `'${self.text(name)}' expects ${count.max(1) - 1} arguments, found ${items.length}`);
+            return nothing(ERROR);
+        }
+        const receiver = self.ast.get(self.ast.get(self.ast.item(method.c, 0)).b);
+        const place = value.place;
+        if (receiver.b == 1 && !self.requireMutable(place, node)) { return nothing(ERROR); }
+        const pointer = self.use(self.borrow(place, receiver.b == 1, node), node);
+        let env = self.bindParams(interface_.b, &self.types.argumentList(value.type));
+        env.add(SELF_TYPE, value.type);
+        const saved = self.enter(self.owner(ty.data), env);
+        let params = Vector<u32>.new();
+        for (const i of 1..count) { params.push(self.resolveValue(self.ast.get(self.ast.item(method.c, i)).b)); }
+        const result = self.resolve(info.result);
+        self.leave(saved);
+        const list = self.arguments(items, &params);
+        return self.finishCall(Op.CallMethod, node, pointer, list, slot, result);
+    }
+
+    // Lower arguments whose parameter types are known.
+    private function arguments(self: &mut Compiler, items: []u32, params: []u32): u32 {
+        let operands = Vector<u32>.new();
+        for (const i of 0..items.length) {
+            const value = self.expr(items[i], params[i]);
+            operands.push(self.hold(value, i + 1 < items.length, items[i]));
+        }
+        return self.frame.body.addList(&operands);
+    }
+
+    private function finishCall(self: &mut Compiler, op: Op, node: u32, a: u32, list: u32, c: u32, result: u32): Value {
+        if (result == VOID || result == NEVER) {
+            self.emit(op, 0, 0, a, list, c, node);
+            if (result == NEVER) {
+                self.emit(Op.Unreachable, 0, 0, 0, 0, 0, node);
+                self.frame.live = false;
+            }
+            return nothing(result);
+        }
+        return self.compute(op, 0, result, a, list, c, node);
+    }
+
+    // Call a function value.
+    function callValue(self: &mut Compiler, node: u32, callee: Value, items: []u32): Value {
+        const value = self.follow(callee, node);
+        if (value.type == ERROR || value.type == NEVER) { return value; }
+        const kind = self.types.kind(value.type);
+        if (kind != TypeKind.Function && kind != TypeKind.ForeignFunction) {
+            self.errorAt(node, `${self.describe(value.type)} is not callable`);
+            return nothing(ERROR);
+        }
+        if (kind == TypeKind.ForeignFunction) { self.requireUnsafe(node, "calling a C function pointer"); }
+        let params = self.types.argumentList(value.type);
+        const result = params.pop()!;
+        if (params.length != items.length) {
+            self.errorAt(node, `this function expects ${params.length} arguments, found ${items.length}`);
+            return nothing(ERROR);
+        }
+        const operand = self.hold(value, items.length > 0, node);
+        const list = self.arguments(items, &params);
+        return self.finishCall(Op.CallValue, node, operand, list, 0, result);
+    }
+
+    // Generic calls
+
+    // Call a function of a generic type whose arguments are still open.
+    private function invokeGeneric(
+        self: &mut Compiler, node: u32, method: Method, params: u32, declaration: u32, items: []u32, types: []u32, want: u32,
+    ): Value {
+        const n = self.ast.get(method.node);
+        let env = Env.new();
+        for (const i of 0..items.length.min(self.ast.count(n.c) as usize)) {
+            const param = self.ast.get(self.ast.item(n.c, i as u32));
+            if (self.allBound(params, &env)) { break; }
+            const type = self.typeOf(items[i], ANY);
+            const saved = self.enter(method.module, env.clone());
+            self.unify(param.b, type, params, &mut env);
+            self.leave(saved);
+        }
+        let arguments = Vector<u32>.new();
+        for (const i of 0..self.ast.count(params)) {
+            const bound = env.get(self.ast.get(self.ast.item(params, i)).a);
+            if (bound == null) {
+                const name = self.text(self.ast.get(declaration).a);
+                self.errorAt(node, `the type arguments of '${name}' cannot be inferred here`);
+                return nothing(ERROR);
+            }
+            arguments.push(bound!);
+        }
+        const type = self.apply(node, declaration, &arguments);
+        if (type == ERROR) { return nothing(ERROR); }
+        const found = self.findMethod(type, n.a);
+        return self.invoke(node, found!, null, items, types, want);
+    }
+
+    private function allBound(self: &Compiler, params: u32, env: &Env): bool {
+        for (const i of 0..self.ast.count(params)) {
+            if (env.get(self.ast.get(self.ast.item(params, i)).a) == null) { return false; }
+        }
+        return true;
+    }
+
+    private function checkAccess(self: &mut Compiler, node: u32, method: &Method, flags: u32): void {
+        const name = self.ast.get(method.node).a;
+        if ((flags & PRIVATE) != 0 && method.module != self.frame.module) {
+            self.errorAt(node, `'${self.text(name)}' is private`);
+        }
+        if ((flags & UNSAFE) != 0 && self.frame.unsafeDepth == 0) {
+            self.errorAt(node, `calling unsafe function '${self.text(name)}' requires an 'unsafe' block`);
+        }
+    }
+
+    // Call a function or method and infer its type arguments.
+    function invoke(
+        self: &mut Compiler, node: u32, method: Method, receiver: Value | null, items: []u32, types: []u32, want: u32,
+    ): Value {
+        const n = self.ast.get(method.node);
+        const info = self.ast.functionInfo(n);
+        self.checkAccess(node, &method, info.flags);
+        const params = n.b;
+        let env = method.env.clone();
+        if (types.length > self.ast.count(params) as usize) {
+            self.errorAt(node, `'${self.text(n.a)}' expects ${self.ast.count(params)} type arguments, found ${types.length}`);
+            return nothing(ERROR);
+        }
+        for (const i of 0..types.length) { env.add(self.ast.get(self.ast.item(params, i as u32)).a, types[i]); }
+        const skip: u32 = receiver != null ? 1 : 0;
+        const total = self.ast.count(n.c);
+        if (total < skip) {
+            self.errorAt(node, `'${self.text(n.a)}' is not a method, call it on its type`);
+            return nothing(ERROR);
+        }
+        if ((total - skip) as usize != items.length) {
+            self.errorAt(node, `'${self.text(n.a)}' expects ${total - skip} arguments, found ${items.length}`);
+            return nothing(ERROR);
+        }
+        if (want != ANY && items.length == 0 && !self.allBound(params, &env)) {
+            self.inferResult(&method, info.result, params, want, &mut env);
+        }
+
+        let operands = Vector<u32>.new();
+        operands.resize(total as usize, 0);
+        // Literals and closures wait for types inferred from other arguments.
+        for (const round of 0 as u32..3) {
+            for (const i of 0..items.length) {
+                const item = items[i];
+                const kind = self.isLiteral(item) ? 1 as u32 : self.ast.get(item).kind == Kind.Closure ? 2 : 0;
+                if (kind != round) { continue; }
+                const param = self.ast.get(self.ast.item(n.c, i as u32 + skip));
+                const value = self.argument(item, param.b, params, method.module, &mut env);
+                if (value.type == ERROR) { return nothing(ERROR); }
+                if (value.type == NEVER) { operands[i + skip as usize] = self.use(value, item); }
+                operands[i + skip as usize] = self.hold(value, i + 1 < items.length, item);
+            }
+        }
+        if (want != ANY && !self.allBound(params, &env)) {
+            self.inferResult(&method, info.result, params, want, &mut env);
+        }
+        let bound = Vector<u32>.new();
+        for (const i of 0..self.ast.count(params)) {
+            const name = self.ast.get(self.ast.item(params, i)).a;
+            const type = env.get(name);
+            if (type == null) {
+                self.errorAt(node, `type argument '${self.text(name)}' of '${self.text(n.a)}' cannot be inferred`);
+                return nothing(ERROR);
+            }
+            bound.push(type!);
+        }
+        if (!self.checkMethodBounds(node, params, &method, &env)) { return nothing(ERROR); }
+
+        const saved = self.enter(method.module, env.clone());
+        const result = self.resolve(info.result);
+        const selfType = skip == 1 ? self.resolveValue(self.ast.get(self.ast.item(n.c, 0)).b) : ERROR;
+        self.leave(saved);
+        if (receiver != null) {
+            const value = self.adapt(node, receiver!, selfType);
+            if (value.type == ERROR) { return value; }
+            operands[0] = self.use(value, node);
+        }
+        if ((info.flags & INTRINSIC) != 0) { return self.intrinsic(node, n.a, &bound, &operands, result); }
+        const instance = self.instance(method.node, method.module, env);
+        const list = self.frame.body.addList(&operands);
+        return self.finishCall(Op.Call, node, instance, list, 0, result);
+    }
+
+    private function inferResult(self: &mut Compiler, method: &Method, result: u32, params: u32, want: u32, env: &mut Env): void {
+        const saved = self.enter(method.module, env.clone());
+        const inner = self.ast.get(result).kind != Kind.TypeOption && self.isOption(want)
+            ? self.types.argument(want, 0) : want;
+        self.unify(result, inner, params, env);
+        self.leave(saved);
+    }
+
+    private function checkMethodBounds(self: &mut Compiler, node: u32, params: u32, method: &Method, env: &Env): bool {
+        let ok = true;
+        const saved = self.enter(method.module, env.clone());
+        for (const i of 0..self.ast.count(params)) {
+            const param = self.ast.get(self.ast.item(params, i));
+            for (const b of 0..self.ast.count(param.b)) {
+                const bound = self.ast.item(param.b, b);
+                const type = env.get(param.a)!;
+                if (self.conforms(type, bound)) { continue; }
+                const name = self.text(self.ast.get(bound).b);
+                self.errorAt(node, `${self.describe(type)} does not implement ${name}`);
+                ok = false;
+            }
+        }
+        self.leave(saved);
+        return ok;
+    }
+
+    // Lower one argument, binding type parameters that its type reveals.
+    private function argument(self: &mut Compiler, item: u32, type: u32, params: u32, module: u32, env: &mut Env): Value {
+        if (self.isResolvable(type, params, env)) {
+            const saved = self.enter(module, env.clone());
+            const want = self.resolveValue(type);
+            self.leave(saved);
+            if (want == ERROR) { return nothing(ERROR); }
+            return self.expr(item, want);
+        }
+        const shape = self.ast.get(type);
+        const n = self.ast.get(item);
+        let value = nothing(ERROR);
+        if (n.kind == Kind.Closure && shape.kind == Kind.TypeFunction) {
+            const saved = self.enter(module, env.clone());
+            let known = Vector<u32>.new();
+            for (const i of 0..self.ast.count(shape.a)) {
+                const param = self.ast.item(shape.a, i);
+                known.push(self.isResolvable(param, params, env) ? self.resolveValue(param) : ANY);
+            }
+            const result = self.isResolvable(shape.b, params, env) ? self.resolve(shape.b) : ANY;
+            self.leave(saved);
+            value = self.closure(item, n, &known, result);
+        } else {
+            // Pass on the known shape, such as `&T` for `&value`.
+            value = self.raw(item, ANY);
+        }
+        if (value.type == ERROR || value.type == NEVER) { return value; }
+        if (!self.requireValue(item, value.type)) { return nothing(ERROR); }
+        const saved = self.enter(module, env.clone());
+        self.unify(type, value.type, params, env);
+        self.frame.env = env.clone();
+        const complete = self.isResolvable(type, params, env);
+        const want = complete ? self.resolveValue(type) : ANY;
+        self.leave(saved);
+        return self.coerce(item, value, want);
+    }
+
+    // Convert a receiver to the declared type of `self`.
+    private function adapt(self: &mut Compiler, node: u32, value: Value, want: u32): Value {
+        const target = self.types.get(want);
+        if (target.kind == TypeKind.Reference && self.types.argument(want, 0) == value.type) {
+            const place = self.materialize(value, node);
+            const exclusive = target.data == 1;
+            if (exclusive && !self.requireMutable(place, node)) { return nothing(ERROR); }
+            return self.borrow(place, exclusive, node);
+        }
+        return self.coerce(node, value, want);
+    }
+
+    // Call a method whose arguments are already lowered.
+    function callWith(self: &mut Compiler, node: u32, method: Method, receiver: Value, rest: []Value): Value {
+        const n = self.ast.get(method.node);
+        const info = self.ast.functionInfo(n);
+        const saved = self.enter(method.module, method.env.clone());
+        const result = self.resolve(info.result);
+        let params = Vector<u32>.new();
+        for (const i of 0..self.ast.count(n.c)) { params.push(self.resolveValue(self.ast.get(self.ast.item(n.c, i)).b)); }
+        self.leave(saved);
+        if (params.length != rest.length + 1 || n.b != 0) {
+            self.errorAt(node, `'${self.text(n.a)}' does not have the expected signature`);
+            return nothing(ERROR);
+        }
+        let operands = Vector<u32>.new();
+        const first = self.adapt(node, receiver, params[0]);
+        if (first.type == ERROR) { return first; }
+        operands.push(self.use(first, node));
+        for (const i of 0..rest.length) {
+            const value = self.coerce(node, rest[i], params[i + 1]);
+            if (value.type == ERROR) { return value; }
+            operands.push(self.use(value, node));
+        }
+        const instance = self.instance(method.node, method.module, method.env);
+        const list = self.frame.body.addList(&operands);
+        return self.finishCall(Op.Call, node, instance, list, 0, result);
+    }
+
+    function callMethod(self: &mut Compiler, node: u32, method: Method, receiver: Value): Value {
+        return self.callWith(node, method, receiver, []);
+    }
+
+    // Instances
+
+    // The compiled form of a function for one set of type arguments.
+    function instance(self: &mut Compiler, node: u32, module: u32, env: Env): u32 {
+        const n = self.ast.get(node);
+        const info = self.ast.functionInfo(n);
+        const foreign = (info.flags & EXTERN_C) != 0;
+        let key = `${foreign && info.body == 0 ? 0 : node}`;
+        if (foreign && info.body == 0) { key.push(self.text(n.a)); }
+        for (const item of &env.items) { key.push(`,${item.type}`); }
+        const known = self.instanceKeys.get(key.asStr());
+        if (known != null) { return *known!; }
+        const saved = self.enter(module, env.clone());
+        let params = Vector<u32>.new();
+        for (const i of 0..self.ast.count(n.c)) { params.push(self.resolveValue(self.ast.get(self.ast.item(n.c, i)).b)); }
+        const result = self.resolve(info.result);
+        self.leave(saved);
+        let name = String.from(self.text(n.a));
+        const owner = env.get(SELF_TYPE);
+        if (owner != null) { name = `${self.describe(owner!)}.${name}`; }
+        self.instances.push(Instance {
+            kind: foreign && info.body == 0 ? InstanceKind.Foreign : InstanceKind.Function,
+            node: node,
+            module: module,
+            env: env,
+            name: name,
+            parameters: params,
+            result: result,
+            exported: foreign,
+            body: null,
+        });
+        const id = self.instances.length as u32 - 1;
+        self.instanceKeys.set(key, id);
+        return id;
+    }
+
+    function addGlobal(self: &mut Compiler, node: u32, module: u32, type: u32): u32 {
+        self.instances.push(Instance {
+            kind: InstanceKind.Global,
+            node: node,
+            module: module,
+            env: Env.new(),
+            name: String.from(self.text(self.ast.get(node).a)),
+            parameters: Vector.new(),
+            result: type,
+            exported: false,
+            body: null,
+        });
+        return self.instances.length as u32 - 1;
+    }
+
+    // Start lowering another function. `finish` returns to the current one.
+    function begin(self: &mut Compiler, frame: Frame): void {
+        const current = replace(&mut self.frame, frame);
+        self.outer.push(current);
+        // Local 0 holds the result.
+        self.local(EMPTY, self.frame.body.result, true, 0);
+        self.frame.body.locals[0].needsDrop = false;
+    }
+
+    function finish(self: &mut Compiler): Frame {
+        const current = self.outer.pop()!;
+        return replace(&mut self.frame, current);
+    }
+
+    // Lower the body of an instance.
+    function lowerInstance(self: &mut Compiler, index: u32): void {
+        const node = self.instances[index as usize].node;
+        const n = self.ast.get(node);
+        const info = self.ast.functionInfo(n);
+        const module = self.instances[index as usize].module;
+        const result = self.instances[index as usize].result;
+        if ((info.flags & ASYNC) != 0) { self.errorAt(node, "'async' functions are not supported yet"); }
+        if ((info.flags & KERNEL) != 0) { self.errorAt(node, "'kernel' functions are not supported yet"); }
+        if (info.body == 0) {
+            self.errorAt(node, `'${self.text(n.a)}' has no body`);
+            return;
+        }
+        self.begin(Frame.new(module, self.instances[index as usize].env.clone(), result));
+        if ((info.flags & UNSAFE) != 0) { self.frame.unsafeDepth = 1; }
+        for (const i of 0..self.ast.count(n.c)) {
+            const param = self.ast.item(n.c, i);
+            const type = self.instances[index as usize].parameters[i as usize];
+            self.parameter(param, type);
+        }
+        self.functionBody(info.body, node);
+        const frame = self.finish();
+        self.instances[index as usize].body = frame.body;
+    }
+
+    private function parameter(self: &mut Compiler, node: u32, type: u32): void {
+        const name = self.ast.get(node).a;
+        const place = self.local(name, type, false, node);
+        self.frame.body.parameters += 1;
+        self.markLive(place, node);
+        self.schedule(place);
+        self.frame.bindings.push(Binding { name: name, place: place, type: type });
+    }
+
+    // Lower a block that ends its function.
+    private function functionBody(self: &mut Compiler, body: u32, node: u32): void {
+        const block = self.ast.get(body);
+        const value = self.block(body, VOID);
+        if (value.type != VOID && value.type != NEVER && value.type != ERROR && block.b != 0) {
+            self.errorAt(block.b, "use 'return' to return a value from a function");
+        }
+        if (!self.frame.live) { return; }
+        const result = self.frame.body.result;
+        if (result != VOID && result != ERROR) {
+            self.errorAt(node, `'${self.text(self.ast.get(node).a)}' can end without returning ${self.describe(result)}`);
+        }
+        self.unwind(0, node);
+        self.emit(Op.Return, 0, 0, 0, 0, 0, node);
+        self.frame.live = false;
+    }
+
+    // Return a value from the current position.
+    function leaveFunction(self: &mut Compiler, value: Value, node: u32): void {
+        if (value.type != VOID && value.type != NEVER && value.type != ERROR) {
+            const operand = self.use(value, node);
+            self.emit(Op.Assign, 0, 1, operand, 0, 0, node);
+        }
+        self.unwind(0, node);
+        self.emit(Op.Return, 0, 0, 0, 0, 0, node);
+        self.frame.live = false;
+    }
+
+    // Function values
+
+    // Use a declared function as a value.
+    function functionValue(self: &mut Compiler, node: u32, id: u32, want: u32): Value {
+        const n = self.ast.get(id);
+        const info = self.ast.functionInfo(n);
+        const kind = self.types.kind(want);
+        const foreign = kind == TypeKind.ForeignFunction;
+        let env = Env.new();
+        const count = self.ast.count(n.c);
+        if ((foreign || kind == TypeKind.Function) && self.types.get(want).count == count + 1) {
+            const saved = self.enter(self.owner(id), Env.new());
+            for (const i of 0..count) {
+                self.unify(self.ast.get(self.ast.item(n.c, i)).b, self.types.argument(want, i), n.b, &mut env);
+            }
+            self.unify(info.result, self.types.argument(want, count), n.b, &mut env);
+            self.leave(saved);
+        }
+        if (!self.allBound(n.b, &env)) {
+            self.errorAt(node, `the type arguments of '${self.text(n.a)}' cannot be inferred here`);
+            return nothing(ERROR);
+        }
+        if ((info.flags & INTRINSIC) != 0) {
+            self.errorAt(node, "a compiler intrinsic cannot be used as a value");
+            return nothing(ERROR);
+        }
+        if ((info.flags & UNSAFE) != 0) { self.requireUnsafe(node, "using an unsafe function as a value"); }
+        let ordered = Env.new();
+        for (const i of 0..self.ast.count(n.b)) {
+            const name = self.ast.get(self.ast.item(n.b, i)).a;
+            ordered.add(name, env.get(name)!);
+        }
+        const instance = self.instance(id, self.owner(id), ordered);
+        let types = Vector<u32>.new();
+        types.append(&self.instances[instance as usize].parameters);
+        types.push(self.instances[instance as usize].result);
+        const type = self.types.add(foreign ? TypeKind.ForeignFunction : TypeKind.Function, 0, &types);
+        return self.compute(Op.MakeClosure, 0, type, instance, 0, 0, node);
+    }
+
+    // Lower a closure. Unknown parameter types are ANY, and an unknown result
+    // is taken from the body.
+    function closure(self: &mut Compiler, node: u32, n: Node, known: []u32, wanted: u32): Value {
+        const count = self.ast.count(n.a);
+        if (known.length > 0 && known.length != count as usize) {
+            self.errorAt(node, `this function takes ${count} parameters, expected ${known.length}`);
+            return nothing(ERROR);
+        }
+        let params = Vector<u32>.new();
+        for (const i of 0..count) {
+            const id = self.ast.item(n.a, i);
+            const param = self.ast.get(id);
+            let type = param.b != 0 ? self.resolveValue(param.b) : ERROR;
+            if (param.b == 0) {
+                type = known.length > 0 ? known[i as usize] : ANY;
+                if (type == ANY) {
+                    self.errorAt(id, `the type of '${self.text(param.a)}' cannot be inferred, add an annotation`);
+                    return nothing(ERROR);
+                }
+            }
+            params.push(type);
+        }
+        const result = n.b != 0 ? self.resolve(n.b) : wanted;
+        const module = self.frame.module;
+        const env = self.frame.env.clone();
+        self.begin(Frame.new(module, env.clone(), result));
+        self.frame.isClosure = true;
+        self.frame.inferResult = result == ANY;
+        for (const i of 0..count) { self.parameter(self.ast.item(n.a, i), params[i as usize]); }
+        if (self.ast.get(n.c).kind == Kind.Block) {
+            self.functionBodyOf(n.c, node);
+        } else {
+            const mark = self.frame.cleanups.length;
+            const value = result == VOID ? self.raw(n.c, ANY) : self.expr(n.c, result);
+            if (self.frame.inferResult && value.type != NEVER) { self.setResult(value.type); }
+            const returned = self.frame.body.result == VOID ? nothing(VOID) : value;
+            self.leaveFunction(returned, n.c);
+            self.frame.cleanups.truncate(mark);
+        }
+        const frame = self.finish();
+        const final_ = frame.body.result == ANY ? VOID : frame.body.result;
+        const captures = frame.captures;
+        self.instances.push(Instance {
+            kind: InstanceKind.Closure,
+            node: node,
+            module: module,
+            env: env,
+            name: String.from("closure"),
+            parameters: Vector.from(&params),
+            result: final_,
+            exported: false,
+            body: frame.body,
+        });
+        const instance = self.instances.length as u32 - 1;
+        params.push(final_);
+        const type = self.types.add(TypeKind.Function, 0, &params);
+        let environment: u32 = 0;
+        if (captures.length > 0) {
+            const pointer = self.types.pointer(VOID, true);
+            let items = Vector<u32>.new();
+            for (const capture of &captures) {
+                const reference = self.borrow(capture.place, capture.changed, node);
+                items.push(self.use(self.retype(reference, pointer, node), node));
+            }
+            const array = self.types.add(TypeKind.Array, items.length as u32, [pointer]);
+            const list = self.frame.body.addList(&items);
+            const storage = self.compute(Op.Aggregate, 0, array, list, 0, 0, node);
+            const reference = self.borrow(storage.place, true, node);
+            environment = self.use(self.retype(reference, pointer, node), node);
+        }
+        return self.compute(Op.MakeClosure, 0, type, instance, environment, 0, node);
+    }
+
+    private function functionBodyOf(self: &mut Compiler, body: u32, node: u32): void {
+        const value = self.block(body, VOID);
+        const block = self.ast.get(body);
+        if (value.type != VOID && value.type != NEVER && value.type != ERROR && block.b != 0) {
+            self.errorAt(block.b, "use 'return' to return a value from a block");
+        }
+        if (!self.frame.live) { return; }
+        if (self.frame.inferResult) { self.setResult(VOID); }
+        const result = self.frame.body.result;
+        if (result != VOID && result != ERROR) {
+            self.errorAt(node, `this function can end without returning ${self.describe(result)}`);
+        }
+        self.leaveFunction(nothing(VOID), node);
+    }
+
+    // Fix the inferred result type of a closure.
+    function setResult(self: &mut Compiler, type: u32): void {
+        self.frame.inferResult = false;
+        self.frame.body.result = type;
+        self.setType(1, type);
+        self.frame.body.locals[0].needsDrop = false;
+    }
+
+    // Convert `&T` to `&dyn Interface`.
+    function makeDynamic(self: &mut Compiler, node: u32, value: Value, want: u32): Value {
+        const type = self.types.argument(value.type, 0);
+        const dynamic = self.types.argument(want, 0);
+        if (self.types.isMutable(want) && !self.types.isMutable(value.type)) {
+            return self.mismatch(node, value.type, want);
+        }
+        const interface_ = self.types.get(dynamic).data;
+        const items = self.types.argumentList(dynamic);
+        if (!self.implementsInterface(type, interface_, &items)) {
+            const name = self.text(self.ast.get(interface_).a);
+            self.errorAt(node, `${self.describe(type)} does not implement ${name}`);
+            return nothing(ERROR);
+        }
+        const table = self.methodTable(node, type, dynamic);
+        const operand = self.use(value, node);
+        return self.compute(Op.MakeDyn, 0, want, operand, table, 0, node);
+    }
+
+    private function methodTable(self: &mut Compiler, node: u32, type: u32, dynamic: u32): u32 {
+        for (const i of 0..self.tables.length) {
+            const table = &self.tables[i];
+            if (table.type == type && table.contract == dynamic) { return i as u32; }
+        }
+        let methods = Vector<u32>.new();
+        const list = self.ast.get(self.types.get(dynamic).data).c;
+        for (const i of 0..self.ast.count(list)) {
+            const declared = self.ast.get(self.ast.item(list, i));
+            const first = self.ast.count(declared.c) == 0 ? 0 : self.ast.get(self.ast.item(declared.c, 0)).b;
+            if (declared.b != 0 || self.ast.get(first).kind != Kind.TypeReference) {
+                self.errorAt(node, `method '${self.text(declared.a)}' cannot be called through 'dyn'`);
+                return 0;
+            }
+            const method = self.findMethod(type, declared.a);
+            if (method == null) { continue; }
+            methods.push(self.instance(method!.node, method!.module, method!.env));
+        }
+        self.tables.push(MethodTable { type: type, contract: dynamic, methods: methods });
+        return self.tables.length as u32 - 1;
+    }
+
+    // Intrinsics
+
+    private function intrinsic(self: &mut Compiler, node: u32, name: u32, types: []u32, operands: []u32, result: u32): Value {
+        const text = self.text(name);
+        if (text == "needsDrop") { return self.integer(BOOL, self.needsDrop(types[0]) ? 1 : 0); }
+        if (text == "typeName") {
+            const symbol = self.symbols.add(&self.describe(types[0]));
+            return self.constant(OperandKind.Text, STR, symbol as u64);
+        }
+        if (text == "pointerRead" || text == "pointerWrite" || text == "dropInPlace") {
+            const pointer = self.operandPlace(operands[0], node);
+            const place = self.project(pointer, Projection.Dereference, 0, 0, types[0]);
+            if (text == "pointerRead") {
+                const operand = self.frame.body.addOperand(OperandKind.Copy, types[0], place as u64);
+                return self.compute(Op.Assign, 0, types[0], operand, 0, 0, node);
+            }
+            if (text == "pointerWrite") {
+                self.emit(Op.Assign, 0, place, operands[1], 0, 0, node);
+            } else if (self.needsDrop(types[0])) {
+                self.requireDrop(types[0]);
+                self.emit(Op.DropValue, 0, place, 0, 0, 0, node);
+            }
+            return nothing(VOID);
+        }
+        const list = self.frame.body.addList(operands);
+        const arguments = self.frame.body.addList(types);
+        if (result != VOID && result != NEVER) {
+            return self.compute(Op.Intrinsic, 0, result, name, list, arguments, node);
+        }
+        self.emit(Op.Intrinsic, 0, 0, name, list, arguments, node);
+        if (result == NEVER) {
+            self.emit(Op.Unreachable, 0, 0, 0, 0, 0, node);
+            self.frame.live = false;
+        }
+        return nothing(result);
+    }
+
+    // Store an operand so that a place can start from it.
+    private function operandPlace(self: &mut Compiler, operand: u32, node: u32): u32 {
+        const type = self.frame.body.operand(operand).type;
+        return self.materialize(Value { place: 0, operand: operand, type: type }, node);
+    }
+}
