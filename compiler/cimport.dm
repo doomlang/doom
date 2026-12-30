@@ -463,6 +463,16 @@ struct TypeReader {
                         self.at = start;
                         break;
                     }
+                    // Names that newer versions of Clang give to its own types.
+                    const builtin = match (word) {
+                        "__size_t" => "usize",
+                        "__signed_size_t" | "__ptrdiff_t" => "isize",
+                        _ => "",
+                    };
+                    if (!builtin.isEmpty()) {
+                        found = CType.new(builtin, Shape.Value);
+                        continue;
+                    }
                     // Clang can leave out the keyword of an unnamed type.
                     const known = self.binder.typedefs.get(word);
                     if (known != null) { found = known!.clone(); } else { found = self.binder.untagged(word); }
