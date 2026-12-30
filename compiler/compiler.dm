@@ -5,6 +5,7 @@ import { Machine } from "./comptime.dm";
 import { Graph } from "./package.dm";
 import { derive } from "./derive.dm";
 import { parse } from "./parser.dm";
+import { Shapes } from "./shapes.dm";
 import { Sources } from "./source.dm";
 import { Symbols } from "./symbols.dm";
 import { Timings } from "./timings.dm";
@@ -140,6 +141,7 @@ export struct Compiler {
     // Types and interfaces whose implementation is being looked up.
     searching: Vector<(u32, u32)>;
     droppable: Vector<u8>;
+    shapes: Shapes;
     borrowing: Vector<u8>;
     // Types whose destructors have been requested.
     dropped: Map<u32, bool>;
@@ -184,6 +186,7 @@ export struct Compiler {
             shareable: Vector.new(),
             searching: Vector.new(),
             droppable: Vector.new(),
+            shapes: Shapes.new(),
             borrowing: Vector.new(),
             dropped: Map.new(),
             frame: Frame.new(0, Env.new(), 0),

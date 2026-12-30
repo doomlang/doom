@@ -176,3 +176,13 @@ function unset(early: bool): i32 {
     table[0] = 1; //! 'table' may not have a value yet
     return number; //! 'number' may not have a value yet
 }
+
+struct Outer { others: Vector<Inner>; }
+struct Inner { back: Vector<Outer>; text: str; }
+
+function typesInCircles(): Outer {
+    const text = String.from("gone");
+    let outer = Outer { others: Vector.new() };
+    outer.others.push(Inner { back: Vector.new(), text: text.asStr() }); //! 'text' does not live long enough for this borrow
+    return outer;
+}

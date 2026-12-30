@@ -9,10 +9,14 @@
 import { Kind } from "./ast.dm";
 import { Compiler, InstanceKind } from "./compiler.dm";
 import { Body, Instruction, Op, OperandKind, Projection } from "./mir.dm";
+import { Lent, threadsFor } from "./share.dm";
 import { Severity } from "./source.dm";
 import { EMPTY, SELF } from "./symbols.dm";
 import { OWNED, SHAREABLE, TypeKind } from "./types.dm";
+import { pointerAdd } from "std/core/intrinsics";
 import { replace } from "std/memory";
+import { Atomic, Mutex } from "std/sync";
+import { parallelFor, yieldNow } from "std/thread";
 
 enum Part {
     Field,
@@ -102,9 +106,23 @@ const NONE: u32 = 0xFFFFFFFF;
 // Root of paths that start at a captured variable.
 const CAPTURED: u32 = 0xFFFFFFFE;
 
+// An error with notes about other places.
+struct Found {
+    position: usize;
+    start: u32;
+    end: u32;
+    message: String;
+    notes: Vector<(u32, String)>;
+}
+
 struct Checker {
-    compiler: &mut Compiler;
-    summaries: Vector<Summary>;
+    compiler: &Compiler;
+    // Summaries of all functions. Other threads only write those that this
+    // one does not read yet.
+    summaries: *mut Summary;
+    // Errors, and the position in the order of functions that each belongs to.
+    log: Vector<Found>;
+    position: usize;
     // State of the function being checked
     report: bool;
     blocks: Vector<Block>;
@@ -206,6 +224,33 @@ function emptySummary(parameters: usize): Summary {
 }
 
 extend Checker {
+    private function new(compiler: &Compiler, summaries: *mut Summary): Checker {
+        return Checker {
+            compiler: compiler,
+            summaries: summaries,
+            log: Vector.new(),
+            position: 0,
+            report: false,
+            blocks: Vector.new(),
+            elements: Vector.new(),
+            paths: Vector.new(),
+            loans: Vector.new(),
+            loanIds: Map.new(),
+            parameters: 0,
+            held: Vector.new(),
+            active: Vector.new(),
+            escaped: Vector.new(),
+            result: emptySummary(0),
+            tracked: Vector.new(),
+            reported: Vector.new(),
+            borrowed: Vector.new(),
+            operandStarts: Vector.new(),
+            operandList: Vector.new(),
+            deaths: Vector.new(),
+            deathStarts: Vector.new(),
+        };
+    }
+
     // Split a body into blocks.
     private function split(self: &mut Checker, body: &Body): void {
         self.blocks.clear();
@@ -409,18 +454,20 @@ extend Checker {
         const name = self.describe(body, self.paths[moved as usize]);
         const source = self.compiler.ast.get(origin == null ? 0 : *origin!);
         if (source.kind == Kind.Let && source.c == 0) {
-            self.compiler.errorAt(node, `${name} may not have a value yet`);
+            self.fail(node, `${name} may not have a value yet`);
             return;
         }
-        const before = self.compiler.sources.errors;
-        self.compiler.errorAt(node, `${name} was moved and can no longer be used`);
-        if (self.compiler.sources.errors == before) { return; }
+        self.fail(node, `${name} was moved and can no longer be used`);
         if (origin != null) { self.note(*origin!, *origin! == node ? "it was moved here in an earlier loop iteration" : "it was moved here"); }
     }
 
     private function note(self: &mut Checker, node: u32, message: str): void {
+        self.log[self.log.length - 1].notes.push((node, String.from(message)));
+    }
+
+    private function fail(self: &mut Checker, node: u32, message: String): void {
         const at = self.compiler.ast.get(node);
-        self.compiler.sources.report(Severity.Note, at.start, at.end, String.from(message));
+        self.log.push(Found { position: self.position, start: at.start, end: at.end, message: message, notes: Vector.new() });
     }
 
     // Name a path for diagnostics.
@@ -490,11 +537,11 @@ extend Checker {
 
     // Keep only the loans a type can hold.
     private function fit(self: &mut Checker, type: u32, held: Held): Held {
-        if (!self.compiler.holdsBorrow(type)) { return Held.empty(); }
+        if (!self.compiler.shapes.holdsBorrow(type)) { return Held.empty(); }
         if (!self.isReference(type)) { return Held { outer: Vector.new(), inner: held.all() }; }
         const kind = self.compiler.types.kind(type);
         const deep = kind == TypeKind.Function
-            || kind != TypeKind.Str && self.compiler.holdsBorrow(self.compiler.types.argument(type, 0));
+            || kind != TypeKind.Str && self.compiler.shapes.holdsBorrow(self.compiler.types.argument(type, 0));
         return deep ? held : Held { outer: held.outer, inner: Vector.new() };
     }
 
@@ -565,7 +612,7 @@ extend Checker {
 
     // Add loans to the values stored in a local.
     private function addInner(self: &mut Checker, local: u32, body: &Body, loans: []u32): void {
-        if (loans.length == 0 || !self.compiler.holdsBorrow(body.locals[local as usize].type)) { return; }
+        if (loans.length == 0 || !self.compiler.shapes.holdsBorrow(body.locals[local as usize].type)) { return; }
         const wasEmpty = self.held[local as usize].isEmpty();
         merge(&mut self.held[local as usize].inner, loans);
         if (wasEmpty) { self.active.push(local); }
@@ -616,7 +663,7 @@ extend Checker {
             for (const loan of &loans) { if (*loan < self.symbols()) { symbols.push(*loan); } }
             merge(&mut self.result.escapes, &symbols);
             if (symbols.length > 0 && self.report && path.root == CAPTURED) {
-                self.compiler.errorAt(node, "a closure cannot keep a reference that it receives as an argument");
+                self.fail(node, String.from("a closure cannot keep a reference that it receives as an argument"));
             }
             return;
         }
@@ -735,19 +782,17 @@ extend Checker {
     private function reportConflict(self: &mut Checker, body: &Body, path: Path, loan: Loan, write: bool, node: u32): void {
         if (!self.report) { return; }
         const name = self.describe(body, path);
-        const before = self.compiler.sources.errors;
         const action = write ? "changed, moved, or mutably borrowed" : "used";
         const kind = loan.exclusive ? "mutably borrowed" : "borrowed";
-        self.compiler.errorAt(node, `${name} cannot be ${action} while it is ${kind}`);
-        if (self.compiler.sources.errors > before && loan.node != node) { self.note(loan.node, "it is borrowed here"); }
+        self.fail(node, `${name} cannot be ${action} while it is ${kind}`);
+        if (loan.node != node) { self.note(loan.node, "it is borrowed here"); }
     }
 
     private function tooShort(self: &mut Checker, body: &Body, path: Path, node: u32): void {
         const name = self.describe(body, path);
-        const before = self.compiler.sources.errors;
-        self.compiler.errorAt(node, `${name} does not live long enough for this borrow`);
+        self.fail(node, `${name} does not live long enough for this borrow`);
         const type = body.locals[path.root as usize].type;
-        if (self.compiler.sources.errors > before && path.count == 0 && self.compiler.types.isOwnedFunction(type)) {
+        if (path.count == 0 && self.compiler.types.isOwnedFunction(type)) {
             self.note(node, "the type of a function that owns its captures is written `move (A) => B`");
         }
     }
@@ -830,7 +875,7 @@ extend Checker {
                 for (const n of 0..values.length) {
                     const type = body.operand(self.operandList[first as usize + n]).type;
                     if (self.compiler.types.kind(type) != TypeKind.Reference || !self.compiler.types.isMutable(type)) { continue; }
-                    if (!self.compiler.holdsBorrow(self.compiler.types.argument(type, 0))) { continue; }
+                    if (!self.compiler.shapes.holdsBorrow(self.compiler.types.argument(type, 0))) { continue; }
                     let given = Vector<u32>.new();
                     for (const m of 0..values.length) { if (m != n) { merge(&mut given, &values[m].all()); } }
                     const targets = self.targetsOf(&values[n], type);
@@ -942,25 +987,15 @@ extend Checker {
     }
 
     // Loans of the places that a reference argument lets a callee change.
-    private function targetsOf(self: &mut Checker, held: &Held, type: u32): Vector<u32> {
+    private function targetsOf(self: &Checker, held: &Held, type: u32): Vector<u32> {
         const isReference = self.isReference(type);
         const inner = isReference && self.compiler.types.kind(type) != TypeKind.Str && self.compiler.types.kind(type) != TypeKind.Function
             ? self.compiler.types.argument(type, 0) : type;
-        return isReference && !self.canChange(inner, &mut Vector.new()) ? held.outer.clone() : held.all();
+        return isReference && !self.compiler.shapes.canChange(inner) ? held.outer.clone() : held.all();
     }
 
-    // Whether a type contains mutable references.
-    private function canChange(self: &mut Checker, type: u32, seen: &mut Vector<u32>): bool {
-        if (seen.asSlice().contains(&type)) { return false; }
-        seen.push(type);
-        const kind = self.compiler.types.kind(type);
-        if (kind == TypeKind.Reference || kind == TypeKind.Slice) {
-            return self.compiler.types.isMutable(type) || self.canChange(self.compiler.types.argument(type, 0), seen);
-        }
-        if (kind == TypeKind.Dyn || kind == TypeKind.Function) { return true; }
-        for (const item of self.compiler.types.argumentList(type).intoIterator()) { if (self.canChange(item, seen)) { return true; } }
-        for (const part of self.compiler.parts(type).intoIterator()) { if (self.canChange(part, seen)) { return true; } }
-        return false;
+    private function summary(self: &Checker, id: u32): &Summary {
+        return unsafe { &*pointerAdd(self.summaries, id as usize) };
     }
 
     private function applySummary(self: &mut Checker, body: &Body, id: u32, values: &Vector<Held>): Held {
@@ -970,15 +1005,15 @@ extend Checker {
             for (const value of values) { merge(&mut all, &value.all()); }
             return Held { outer: all.clone(), inner: all };
         }
-        const outer = translated(&self.summaries[id as usize].outer, values);
-        const inner = translated(&self.summaries[id as usize].inner, values);
+        const outer = translated(&self.summary(id).outer, values);
+        const inner = translated(&self.summary(id).inner, values);
         for (const i of 0..values.length) {
-            const flow = translated(&self.summaries[id as usize].flows[i], values);
+            const flow = translated(&self.summary(id).flows[i], values);
             if (flow.length == 0) { continue; }
             const targets = self.targetsOf(&values[i], self.compiler.instances[id as usize].parameters[i]);
             self.storeBehind(body, &targets, &flow);
         }
-        const escapes = translated(&self.summaries[id as usize].escapes, values);
+        const escapes = translated(&self.summary(id).escapes, values);
         if (escapes.length > 0) {
             self.outlive(&escapes);
             let symbols = Vector<u32>.new();
@@ -989,23 +1024,6 @@ extend Checker {
     }
 
     // Liveness
-
-    // Whether destroying a value runs code that can use its references.
-    private function dropUses(self: &mut Checker, type: u32): bool {
-        if (!self.compiler.needsDrop(type) || !self.compiler.holdsBorrow(type)) { return false; }
-        if (self.compiler.types.isOwnedFunction(type)) { return true; }
-        const method = self.compiler.dropMethod(type);
-        if (method != null) {
-            const module = method!.module;
-            // Collections only destroy their elements.
-            const isLibrary = self.compiler.modules[module as usize].path.startsWith(self.compiler.standard.asStr());
-            if (!isLibrary) { return true; }
-            for (const item of self.compiler.types.argumentList(type).intoIterator()) { if (self.dropUses(item)) { return true; } }
-            return false;
-        }
-        for (const part of self.compiler.parts(type).intoIterator()) { if (self.dropUses(part)) { return true; } }
-        return false;
-    }
 
     // Collect the locals an instruction uses and the one it replaces.
     private function usesOf(self: &mut Checker, body: &Body, at: usize, uses: &mut Vector<u32>): u32 {
@@ -1021,7 +1039,7 @@ extend Checker {
             End => { defined = i.a; },
             Drop => {
                 const path = self.paths[i.dest as usize];
-                if (self.dropUses(body.place(i.dest).type)) { self.addUse(path, uses); }
+                if (self.compiler.shapes.dropUses(body.place(i.dest).type)) { self.addUse(path, uses); }
                 return NONE;
             },
             _ => {},
@@ -1094,6 +1112,24 @@ extend Checker {
 
     // Functions
 
+    // Check functions that call each other.
+    private function checkGroup(self: &mut Checker, group: &Vector<u32>): void {
+        // Summaries only grow, so this ends when loans stop flowing further.
+        let pending = group.length > 1 || self.compiler.calls(group[0], group[0]);
+        while (pending) {
+            pending = false;
+            for (const id of group) { if (self.checkInstance(*id, false)) { pending = true; } }
+        }
+        for (const id of group) { self.checkInstance(*id, true); }
+    }
+
+    private function checkInstance(self: &mut Checker, id: u32, report: bool): bool {
+        return match (&self.compiler.instances[id].body) {
+            Some(body) => self.check(id as usize, body, report),
+            None => false,
+        };
+    }
+
     // Check one function. Returns whether its summary changed.
     private function check(self: &mut Checker, id: usize, body: &Body, report: bool): bool {
         self.report = report;
@@ -1114,7 +1150,7 @@ extend Checker {
         for (const _ of 0..body.locals.length) { self.held.push(Held.empty()); }
         let any = false;
         for (const local of &body.locals) {
-            const holds = self.compiler.holdsBorrow(local.type);
+            const holds = self.compiler.shapes.holdsBorrow(local.type);
             if (holds) { any = true; }
             self.tracked.push(holds);
         }
@@ -1207,9 +1243,9 @@ extend Checker {
             const type = self.compiler.instances[id].parameters[i];
             const kind = self.compiler.types.kind(type);
             if (kind != TypeKind.Reference || self.compiler.types.kind(self.compiler.types.argument(type, 0)) == TypeKind.Dyn) { continue; }
-            if (!self.compiler.holdsBorrow(self.compiler.types.argument(type, 0))) { self.result.flows[i].clear(); }
+            if (!self.compiler.shapes.holdsBorrow(self.compiler.types.argument(type, 0))) { self.result.flows[i].clear(); }
         }
-        const known = &mut self.summaries[id];
+        const known = unsafe { &mut *pointerAdd(self.summaries, id) };
         let changed = merge(&mut known.outer, &self.result.outer);
         if (merge(&mut known.inner, &self.result.inner)) { changed = true; }
         if (merge(&mut known.escapes, &self.result.escapes)) { changed = true; }
@@ -1258,46 +1294,60 @@ function listOperands(body: &Body, i: Instruction, out: &mut Vector<u32>): void 
 //
 // A function is checked after those it calls, so that their summaries are
 // complete. Functions that call each other repeat until nothing changes.
+// Several threads take functions in this order, and wait for the summaries
+// that others have not finished.
 export function checkOwnership(compiler: &mut Compiler): void {
-    const count = compiler.instances.length;
-    let checker = Checker {
-        compiler: compiler,
-        summaries: Vector.new(),
-        report: false,
-        blocks: Vector.new(),
-        elements: Vector.new(),
-        paths: Vector.new(),
-        loans: Vector.new(),
-        loanIds: Map.new(),
-        parameters: 0,
-        held: Vector.new(),
-        active: Vector.new(),
-        escaped: Vector.new(),
-        result: emptySummary(0),
-        tracked: Vector.new(),
-        reported: Vector.new(),
-        borrowed: Vector.new(),
-        operandStarts: Vector.new(),
-        operandList: Vector.new(),
-        deaths: Vector.new(),
-        deathStarts: Vector.new(),
-    };
-    const before = checker.compiler.sources.diagnostics.length;
-    for (const id of 0..count) {
-        const parameters = checker.compiler.instances[id].parameters.length;
-        checker.summaries.push(emptySummary(parameters));
+    if (compiler.instances.isEmpty()) { return; }
+    compiler.describeShapes();
+    const before = compiler.sources.diagnostics.length;
+    let summaries = Vector<Summary>.new();
+    let finished = Vector<Atomic<bool>>.new();
+    let work: usize = 0;
+    for (const instance of &compiler.instances) {
+        summaries.push(emptySummary(instance.parameters.length));
+        finished.push(Atomic.new(false));
+        work += match (&instance.body) { Some(body) => body.code.length, None => 0 };
     }
-    for (const group of callGroups(checker.compiler).intoIterator()) {
-        const isRecursive = group.length > 1 || checker.compiler.calls(group[0], group[0]);
-        // Summaries only grow, so this ends when loans stop flowing further.
-        let pending = isRecursive;
-        while (pending) {
-            pending = false;
-            for (const id of &group) { if (checkInstance(&mut checker, *id as usize, false)) { pending = true; } }
+    const groups = callGroups(compiler);
+    const next = Atomic.new<usize>(0);
+    const logs = Mutex.new(Vector<Found>.new());
+    const lent = Lent.new<Compiler>(compiler);
+    const address = &mut summaries[0] as *mut Summary as usize;
+    parallelFor(threadsFor(work, 20000), (_) => {
+        const shared = lent.get();
+        let checker = Checker.new(shared, address as *mut Summary);
+        while (true) {
+            const position = next.add(1);
+            if (position >= groups.length) { break; }
+            const group = &groups[position];
+            for (const id of group) { waitForCalls(shared, group, *id, &finished); }
+            checker.position = position;
+            checker.checkGroup(group);
+            for (const id of group) { finished[*id].store(true); }
         }
-        for (const id of &group) { checkInstance(&mut checker, *id as usize, true); }
+        logs.with((all) => { for (const found of replace(&mut checker.log, Vector.new()).intoIterator()) { all.push(found); } });
+    });
+    let found = replace(logs.lock().getMut(), Vector.new());
+    found.sortBy((a, b) => a.position.compare(&b.position));
+    for (const item of found.intoIterator()) {
+        const errors = compiler.sources.errors;
+        compiler.sources.error(item.start, item.end, item.message);
+        if (compiler.sources.errors == errors) { continue; }
+        for (const (node, message) of item.notes.intoIterator()) {
+            const at = compiler.ast.get(node);
+            compiler.sources.report(Severity.Note, at.start, at.end, message);
+        }
     }
-    checker.compiler.sources.sortFrom(before);
+    compiler.sources.sortFrom(before);
+}
+
+function waitForCalls(compiler: &Compiler, group: &Vector<u32>, id: u32, finished: &Vector<Atomic<bool>>): void {
+    const body = &compiler.instances[id].body;
+    if (body == null) { return; }
+    for (const i of &body!.code) {
+        if (i.op != Op.Call || finished[i.a].load() || group.contains(&i.a)) { continue; }
+        while (!finished[i.a].load()) { yieldNow(); }
+    }
 }
 
 extend Compiler {
@@ -1317,7 +1367,7 @@ struct Visit {
 }
 
 // Functions that call each other in groups, each one after the groups it
-// calls. This is Tarjan's algorithm with a stack of its own, because chains
+// calls, and groups that do not depend on each other next to each other. This is Tarjan's algorithm with a stack of its own, because chains
 // of calls can be long.
 function callGroups(compiler: &Compiler): Vector<Vector<u32>> {
     const count = compiler.instances.length;
@@ -1377,13 +1427,27 @@ function callGroups(compiler: &Compiler): Vector<Vector<u32>> {
             groups.push(group);
         }
     }
-    return groups;
+    return byDepth(compiler, groups);
 }
 
-function checkInstance(checker: &mut Checker, id: usize, report: bool): bool {
-    const body = checker.compiler.instances[id].body.take();
-    if (body == null) { return false; }
-    const changed = checker.check(id, &body!, report);
-    checker.compiler.instances[id].body = body;
-    return changed;
+// Sort groups by the length of the longest chain of calls below them.
+function byDepth(compiler: &Compiler, groups: Vector<Vector<u32>>): Vector<Vector<u32>> {
+    let depths = Vector<u32>.new();
+    depths.resize(compiler.instances.length, 0);
+    let levels = Vector<Vector<Vector<u32>>>.new();
+    for (const group of groups.intoIterator()) {
+        let depth: u32 = 0;
+        for (const id of &group) {
+            match (&compiler.instances[*id].body) {
+                Some(body) => { for (const i of &body.code) { if (i.op == Op.Call) { depth = depth.max(depths[i.a]); } } },
+                None => {},
+            }
+        }
+        for (const id of &group) { depths[*id] = depth + 1; }
+        while (levels.length <= depth as usize) { levels.push(Vector.new()); }
+        levels[depth].push(group);
+    }
+    let out = Vector<Vector<u32>>.new();
+    for (const level of levels.intoIterator()) { for (const group of level.intoIterator()) { out.push(group); } }
+    return out;
 }
