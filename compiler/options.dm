@@ -14,6 +14,8 @@ export struct Options implements Clone {
     cc: String;
     runner: String;
     flags: Vector<String>;
+    // Flags that optimize across the C files of a release build.
+    crossFile: Vector<String>;
     links: Vector<String>;
     rest: Vector<String>;
     // Every path that was given. `input` is the last one.
@@ -52,6 +54,7 @@ export function parseOptions(all: []String): Result<Options, String> {
         cc: environment("DOOM_CC") ?? String.from("clang"),
         runner: String.new(),
         flags: Vector.new(),
+        crossFile: Vector.new(),
         links: Vector.new(),
         rest: Vector.new(),
         paths: Vector.new(),

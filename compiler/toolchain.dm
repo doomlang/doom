@@ -1,6 +1,7 @@
 // Runs the C compiler, archiver, and linker.
 import { Timings } from "./timings.dm";
 import { HeaderReader } from "./cimport.dm";
+import { linkCacheFlag } from "./crossfile.dm";
 import { Options } from "./options.dm";
 import * as packages from "./package.dm";
 import {
@@ -48,7 +49,7 @@ function splitCommand(text: str): Command {
     return command;
 }
 
-function compilerCommand(options: &Options): Command {
+export function compilerCommand(options: &Options): Command {
     let command = splitCommand(&options.cc);
     if (options.target.length > 0) { command.arg(`--target=${options.target}`); }
     if (options.freestanding) {
@@ -84,7 +85,7 @@ function compileFlags(options: &Options, home: str): Vector<String> {
     const mode: []str = options.release ? ["-O2"] : ["-O0", "-g", "-gno-column-info"];
     for (const flag of mode) { flags.push(String.from(*flag)); }
     if (options.emit == "shared" && targetSystem(options) != System.Windows) { flags.push(String.from("-fPIC")); }
-    for (const flag of &options.flags) { flags.push(flag.clone()); }
+    for (const list of [&options.crossFile, &options.flags]) { for (const flag of *list) { flags.push(flag.clone()); } }
     return flags;
 }
 
@@ -254,6 +255,12 @@ export function compileC(options: &Options, home: str, units: []String, director
     if (options.emit == "shared") { link.arg("-shared"); }
     if (!options.release) { link.arg("-g"); }
     for (const flag of &options.flags) { link.arg(flag); }
+    if (!options.crossFile.isEmpty()) {
+        link.arg("-O2");
+        for (const flag of &options.crossFile) { link.arg(flag); }
+        const cache = linkCacheFlag(options);
+        if (cache != null) { link.arg(&cache!); }
+    }
     link.arg("-o");
     link.arg(output);
     for (const file of &objects.files) { link.arg(file); }

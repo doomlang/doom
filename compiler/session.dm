@@ -1,5 +1,6 @@
 // Checks, builds, and runs programs, for the command line and for agents.
 import { Compiler } from "./compiler.dm";
+import { crossFileFlags } from "./crossfile.dm";
 import { Finished } from "./comptime.dm";
 import * as driver from "./driver.dm";
 import { Entry } from "./driver.dm";
@@ -87,8 +88,9 @@ export struct Session {
     private function translate(self: &mut Session, entry: Entry, reuse: &mut Reuse): Vector<String> | null {
         let compiler = self.prepare();
         const debug = !self.options.release && self.options.emit != "c";
-        // Optimization works best on a whole program.
-        const split = debug && (self.options.emit == "exe" || self.options.emit == "shared");
+        self.options.crossFile = crossFileFlags(&self.options);
+        const isProgram = self.options.emit == "exe" || self.options.emit == "shared";
+        const split = isProgram && (debug || !self.options.crossFile.isEmpty());
         const units = compiler.load(&self.options.input) ? compiler.translate(entry, debug, split) : null;
         const _ = self.report(&mut compiler);
         // Warnings must appear again, and headers depend on other files.

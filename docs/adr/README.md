@@ -21,6 +21,7 @@ which 0028 replaced. They are kept as history.
 - [0041 Run pieces of code inside the compiler and serve agents](0041-tools-for-agents.md)
 - [0042 A registry server in DOOM](0042-registry-server.md)
 - [0043 Compile with threads instead of a GPU](0043-threads-instead-of-a-gpu.md)
+- [0044 Release builds of several files](0044-release-builds-of-several-files.md)
 
 ## History
 
