@@ -339,7 +339,13 @@ export struct Session {
                 } else {
                     status = command.run().ok() ?? 1;
                 }
-                const count = (readBytes(&progress).ok() ?? Vector<u8>.new()).length;
+                const noted = readBytes(&progress).ok();
+                if (noted == null && status == 0) {
+                    self.fail(`the tests cannot write to '${directory}', give the command of --runner access to it`);
+                    tested.failed += 1;
+                    break;
+                }
+                const count = (noted ?? Vector<u8>.new()).length;
                 tested.passed += count as u32;
                 if (status == 0) { break; }
                 if (!self.quiet) { println("FAILED"); }
