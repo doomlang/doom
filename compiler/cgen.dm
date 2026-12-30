@@ -506,13 +506,14 @@ struct Emitter {
     // Start a source line for debuggers.
     private function mark(self: &mut Emitter, node: u32): void {
         if (!self.debug || node == 0) { return; }
-        const at = self.compiler.sources.locate(self.compiler.ast.get(node).start);
-        if (at.line == self.lastLine && at.file as u32 == self.lastFile) { return; }
-        self.lastLine = at.line;
-        self.out.push(`\n#line ${at.line}`);
-        if (at.file as u32 != self.lastFile) {
-            self.lastFile = at.file as u32;
-            self.out.push(` ${quoted(&self.compiler.sources.files[at.file].path)}`);
+        const hint = self.lastFile == NO_FILE ? (0 as usize, 0 as u32) : (self.lastFile as usize, self.lastLine);
+        const (file, line) = self.compiler.sources.lineAt(self.compiler.ast.get(node).start, hint);
+        if (line == self.lastLine && file as u32 == self.lastFile) { return; }
+        self.lastLine = line;
+        self.out.push(`\n#line ${line}`);
+        if (file as u32 != self.lastFile) {
+            self.lastFile = file as u32;
+            self.out.push(` ${quoted(&self.compiler.sources.files[file].path)}`);
         }
         self.out.push("\n");
     }

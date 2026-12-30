@@ -9,6 +9,7 @@ import * as lint from "./lint.dm";
 import * as packages from "./package.dm";
 import { Graph } from "./package.dm";
 import { Timings } from "./timings.dm";
+import { Reuse } from "./reuse.dm";
 import * as server from "./server.dm";
 import { Severity, Sources } from "./source.dm";
 import { compileC, headerReader, programCommand, stem, targetSystem, temporaryDirectory } from "./toolchain.dm";
@@ -19,7 +20,7 @@ import { processorCount } from "std/thread";
 import { writeJsonText } from "std/json";
 import { IoError, System } from "std/os";
 import { fileName, relative } from "std/path";
-import { canonicalPath, createDirectories, exists, isDirectory, readBytes, readDirectory, readText, removeTree, writeText } from "std/fs";
+import { canonicalPath, createDirectories, exists, isDirectory, readBytes, readDirectory, readText, removeTree, rename, writeText } from "std/fs";
 
 export const VERSION = "0.3.0";
 
@@ -109,13 +110,18 @@ function prepare(options: &Options, home: str): Compiler {
     return compiler;
 }
 
-function translate(options: &Options, home: str, entry: Entry): Vector<String> | null {
+function translate(options: &Options, home: str, entry: Entry, reuse: &mut Reuse): Vector<String> | null {
     let compiler = prepare(options, home);
     const debug = !options.release && options.emit != "c";
     // Optimization works best on a whole program.
     const split = debug && (options.emit == "exe" || options.emit == "shared");
     const units = compiler.load(&options.input) ? compiler.translate(entry, debug, split) : null;
     const _ = report(&mut compiler);
+    // Warnings must appear again, and headers depend on other files.
+    if (!compiler.sources.diagnostics.isEmpty() || compiler.modules.iterate().some((item) => item.path.endsWith(".h"))) {
+        reuse.base.clear();
+    }
+    for (const module of &compiler.modules) { reuse.add(&module.path); }
     return units;
 }
 
@@ -143,7 +149,29 @@ function outputPath(options: &Options): String {
 }
 
 function build(options: &Options, home: str, entry: Entry, output: str): bool {
-    const units = translate(options, home, entry);
+    let reuse = Reuse.new(options, home, entry, output);
+    if (reuse.isCurrent(output)) { return true; }
+    return buildAnew(options, home, entry, output, &mut reuse);
+}
+
+// Build a program for a single use, and return its path. It lies in the cache
+// or, when it cannot be reused, in a directory of its own.
+function buildOnce(options: &Options, home: str, entry: Entry, directory: str): String | null {
+    let reuse = Reuse.new(options, home, entry, "");
+    const suffix = targetSystem(options) == System.Windows ? ".exe" : "";
+    const cached = `${reuse.base}${suffix}`;
+    if (reuse.isCurrent(&cached)) { return cached; }
+    const _ = createDirectories(directory);
+    const program = `${directory}/${stem(&options.input)}${suffix}`;
+    if (!buildAnew(options, home, entry, &program, &mut reuse)) { return null; }
+    // Other processes can run the old program at this moment.
+    if (reuse.base.isEmpty() || rename(&program, &cached).isErr()) { return program; }
+    reuse.store(&cached);
+    return cached;
+}
+
+function buildAnew(options: &Options, home: str, entry: Entry, output: str, reuse: &mut Reuse): bool {
+    const units = translate(options, home, entry, reuse);
     if (units == null) { return false; }
     if (options.emit == "c") {
         const written = writeText(output, &units![0]);
@@ -155,6 +183,7 @@ function build(options: &Options, home: str, entry: Entry, output: str): bool {
     const result = compileC(options, home, &units!, &directory, output);
     const _ = removeTree(&directory);
     if (result.isErr()) { return finish(result) == 0; }
+    reuse.store(output);
     return true;
 }
 
@@ -172,11 +201,10 @@ function writeHeader(options: &Options, home: str): bool {
 
 function run(options: &Options, home: str): i32 {
     const directory = `${temporaryDirectory()}-run`;
-    const _ = createDirectories(&directory);
-    const program = `${directory}/${stem(&options.input)}`;
+    const program = buildOnce(options, home, Entry.Main, &directory);
     let status: i32 = 1;
-    if (build(options, home, Entry.Main, &program)) {
-        let command = programCommand(options, &program);
+    if (program != null) {
+        let command = programCommand(options, &program!);
         for (const item of &options.rest) { command.arg(item); }
         status = match (command.run()) {
             Ok(status) => status,
@@ -244,17 +272,17 @@ function testFile(options: &Options, home: str, path: str): (u32, u32) {
     own.graph = options.graph.clone();
     const directory = `${temporaryDirectory()}-test`;
     const _ = createDirectories(&directory);
-    const program = `${directory}/test`;
+    const program = buildOnce(&own, home, Entry.Tests, &directory);
     let passed: u32 = 0;
     let failed: u32 = 0;
     println(path);
-    if (!build(&own, home, Entry.Tests, &program)) {
+    if (program == null) {
         failed = 1;
     } else {
         let start: usize = 0;
         while (true) {
             const progress = `${directory}/progress-${start}`;
-            let command = programCommand(options, &program);
+            let command = programCommand(options, &program!);
             command.arg(`${start}`);
             command.arg(&progress);
             const status = command.run().ok() ?? 1;

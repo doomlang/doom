@@ -186,7 +186,7 @@ struct Objects {
 }
 
 // Size and age of a program, which change when it is updated.
-function describeFile(command: str): String {
+export function describeFile(command: str): String {
     if (command.contains("/")) { return describePath(command); }
     const list = environment("PATH") ?? String.new();
     for (const directory of list.split(system() == System.Windows ? ";" : ":")) {
@@ -207,8 +207,8 @@ function describePath(path: str): String {
 
 const DAY: i64 = 86400000000000;
 
-// Once a day, delete objects that are older than a month.
-function prune(cache: str): void {
+// Once a day, delete objects and programs that are older than a month.
+export function prune(cache: str): void {
     const marker = `${cache}/pruned`;
     const now = unixNanoseconds();
     const last = metadata(&marker);

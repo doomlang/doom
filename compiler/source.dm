@@ -66,6 +66,21 @@ export struct Sources {
         return low;
     }
 
+    // File and line of a position. Searches close to the last answer are fast.
+    function lineAt(self: &Sources, position: u32, last: (usize, u32)): (usize, u32) {
+        const known = &self.files[last.0];
+        const line = last.1 as usize;
+        if (line > 0 && position >= known.base && (position - known.base) as usize < known.text.length) {
+            const offset = (position - known.base) as usize;
+            for (const next of line - 1..(line + 3).min(known.lines.length)) {
+                const isBefore = next + 1 == known.lines.length || offset < known.lines[next + 1];
+                if (known.lines[next] <= offset && isBefore) { return (last.0, next as u32 + 1); }
+            }
+        }
+        const at = self.locate(position);
+        return (at.file, at.line);
+    }
+
     function locate(self: &Sources, position: u32): Location {
         const index = self.fileOf(position);
         const file = &self.files[index];

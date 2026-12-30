@@ -1122,6 +1122,14 @@ export const sliceMarker = 0
 export function hashBytes(bytes: []u8): u64
 ```
 
+A fast hash for maps. The result can change between versions.
+
+```doom
+export function wordAt(bytes: []u8, at: usize): u64
+```
+
+Eight bytes in the order of the machine.
+
 ```doom
 export function utf8Width(bytes: []u8, index: usize): usize
 ```
@@ -1438,6 +1446,21 @@ export function crc32(bytes: []u8): u32
 ```
 
 CRC-32 with the polynomial used by zip and png.
+
+### Fingerprint
+
+```doom
+export struct Fingerprint implements Clone {}
+```
+
+A fast 128-bit hash that recognizes contents, such as files in a cache. It
+offers no protection against data that somebody chose to collide, and the
+result depends on the byte order of the machine.
+
+- `function new(): Fingerprint`
+- `function update(self: &mut Fingerprint, bytes: []u8): void`  
+  Add a sequence of bytes. How they are divided into calls matters.
+- `function finish(self: &Fingerprint): [u64; 2]`
 
 ### Sha256
 
