@@ -24,6 +24,12 @@ test "spacing" {
     check("const a = `x ${ b+1 } y`;", "const a = `x ${ b+1 } y`;\n");
 }
 
+test "ambiguous signs keep their spacing" {
+    check("const a = b ? -1 : *c;", "const a = b ? -1 : *c;\n");
+    check("type A = []*const T;", "type A = []*const T;\n");
+    check("for (const a of &b) {}", "for (const a of &b) {}\n");
+}
+
 test "indentation" {
     check("function f(): void {\nif (a) {\nb();\n}\n}", "function f(): void {\n    if (a) {\n        b();\n    }\n}\n");
     check("const a = b\n+ c;", "const a = b\n    + c;\n");

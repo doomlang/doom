@@ -1,6 +1,6 @@
 // Source formatting. The formatter keeps the author's line breaks and decides
 // indentation and spacing. It works on tokens, so comments always survive.
-import { lex, Tok } from "./lexer.dm";
+import { isContextual, lex, Tok } from "./lexer.dm";
 import { Sources } from "./source.dm";
 import { Symbols } from "./symbols.dm";
 
@@ -112,7 +112,7 @@ function endsOperand(tok: Tok): bool {
 
 // Tokens that end an operand in some places only, as in `[]*const T` and `a ? -b : c`.
 function isUnclear(tok: Tok): bool {
-    return tok == Tok.RightBracket || tok == Tok.Question || tok == Tok.Bang;
+    return tok == Tok.RightBracket || tok == Tok.Question || tok == Tok.Bang || isContextual(tok);
 }
 
 function isKeyword(tok: Tok): bool {
