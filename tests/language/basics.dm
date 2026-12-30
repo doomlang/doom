@@ -190,3 +190,11 @@ test "deferred statements have their own scope" {
     }
     assert(order == [0, 1, 2, 3]);
 }
+
+function deep(x: &&i32): i32 { return **x + 0; }
+
+test "two borrows at once" {
+    const x = 4;
+    const list: Vector<(&&i32) | null> = Vector.from([Some(&&x), null]);
+    assert(deep(&&x) == 4 && x > 3 && deep(&&x) < 5 && list.length == 2);
+}

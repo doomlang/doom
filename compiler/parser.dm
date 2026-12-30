@@ -117,6 +117,15 @@ struct Parser {
         return Ok();
     }
 
+    // Consume one '&' where an operand starts. '&&' borrows twice there.
+    private function borrows(self: &mut Parser): bool {
+        if (self.kind() != Tok.AmpAmp) { return self.take(Tok.Amp); }
+        const at = self.at;
+        self.tokens[at].kind = Tok.Amp;
+        self.tokens[at].start += 1;
+        return true;
+    }
+
     function ident(self: &mut Parser): Parsed {
         const kind = self.kind();
         if (kind == Tok.Ident || isContextual(kind)) { return Ok(self.bump().symbol); }
@@ -604,9 +613,10 @@ struct Parser {
 
     function typeOperand(self: &mut Parser): Parsed {
         const start = self.start();
-        if (self.take(Tok.Amp)) {
+        if (self.borrows()) {
             const exclusive: u32 = self.take(Tok.Mut) ? 1 : 0;
-            const inner = self.typePrimary()?;
+            const isNested = self.kind() == Tok.Amp || self.kind() == Tok.AmpAmp;
+            const inner = isNested ? self.typeOperand()? : self.typePrimary()?;
             return Ok(self.add(Kind.TypeReference, start, inner, exclusive, 0, 0));
         }
         if (self.take(Tok.Star)) {
@@ -1012,11 +1022,12 @@ struct Parser {
 
     function unary(self: &mut Parser): Parsed {
         const start = self.start();
-        const kind = self.kind();
+        const isBorrow = self.borrows();
+        const kind = isBorrow ? Tok.Amp : self.kind();
         const prefix = match (kind) { Minus | Bang | Tilde | Amp | Star | Await => true, _ => false };
         if (!prefix || kind == Tok.Await && !self.startsOperand(1)) { return self.postfix(); }
         self.enter()?;
-        self.at += 1;
+        if (!isBorrow) { self.at += 1; }
         const exclusive: u32 = kind == Tok.Amp && self.take(Tok.Mut) ? 1 : 0;
         const operand = self.unary()?;
         self.depth -= 1;
@@ -1044,7 +1055,7 @@ struct Parser {
                     parens -= 1;
                     if (parens < 0) { return 0; }
                 },
-                Ident | Int | LeftBracket | RightBracket | Comma | Dot | Amp | Star | Pipe | Arrow | Semicolon
+                Ident | Int | LeftBracket | RightBracket | Comma | Dot | Amp | AmpAmp | Star | Pipe | Arrow | Semicolon
                     | Mut | Const | Null | Dyn | Colon => {},
                 _ => { return 0; },
             }

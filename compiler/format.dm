@@ -145,7 +145,10 @@ function closes(tok: Tok): bool {
 // Whether two tokens on one line are separated. `before` precedes `left`, and
 // `written` tells whether the author put a space here, which decides where
 // tokens alone are ambiguous: `a < b` and `Vector<T>`, `c ? a : b` and `x?`.
-function separated(before: Tok, left: Tok, right: Tok, written: bool): bool {
+function separated(before: Tok, first: Tok, second: Tok, written: bool): bool {
+    // Two borrows at once, as in `&&T`.
+    const left = first == Tok.AmpAmp && !endsOperand(before) ? Tok.Amp : first;
+    const right = second == Tok.AmpAmp && !endsOperand(first) ? Tok.Amp : second;
     if (left == Tok.LeftBrace && right == Tok.RightBrace) { return false; }
     if (right == Tok.Comma || right == Tok.Semicolon) { return false; }
     if (left == Tok.Comma || left == Tok.Semicolon) { return true; }

@@ -18,6 +18,7 @@ test "spacing" {
     check("const a=b==c&&!d;", "const a = b == c && !d;\n");
     check("function f( a:&mut T ,b:[ ]u8 ):void{}", "function f(a: &mut T, b: []u8): void {}\n");
     check("import {a,b} from \"x\";", "import { a, b } from \"x\";\n");
+    check("const a: &&T = &&b && !c;", "const a: &&T = &&b && !c;\n");
     check("import * as x from \"x\";", "import * as x from \"x\";\n");
     check("const a = -b * -c - d;", "const a = -b * -c - d;\n");
     check("const a: Vector<Box<T>> = c ? x : y;", "const a: Vector<Box<T>> = c ? x : y;\n");
