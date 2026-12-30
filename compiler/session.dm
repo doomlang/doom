@@ -1,5 +1,6 @@
 // Checks, builds, and runs programs, for the command line and for agents.
 import { Compiler } from "./compiler.dm";
+import { Finished } from "./comptime.dm";
 import * as driver from "./driver.dm";
 import { Entry } from "./driver.dm";
 import * as lint from "./lint.dm";
@@ -11,7 +12,7 @@ import { compileC, headerReader, programCommand, stem, targetSystem, temporaryDi
 import { Timings } from "./timings.dm";
 import { Deque } from "std/deque";
 import { createDirectories, isDirectory, readBytes, readDirectory, readText, removeTree, rename, writeText } from "std/fs";
-import { printError } from "std/io";
+import { printError, writeAll } from "std/io";
 import { Json } from "std/json";
 import { System } from "std/os";
 import { args, Child, Command, executablePath, Stream } from "std/process";
@@ -187,8 +188,57 @@ export struct Session {
         return true;
     }
 
+    // Analyze a piece of code that can run inside the compiler, which takes
+    // less time than building it.
+    private function plain(self: &mut Session, entry: Entry): (Compiler, u32) | null {
+        const options = &self.options;
+        const isPlain = !options.release && options.target.isEmpty() && options.runner.isEmpty() && options.rest.isEmpty();
+        if (self.text == null || !isPlain) { return null; }
+        let compiler = self.prepare();
+        if (!compiler.load(&options.input)) { return null; }
+        const main = compiler.analyze(entry);
+        // Problems are reported when the program is built.
+        return compiler.sources.diagnostics.isEmpty() ? Some((compiler, main ?? 0)) : null;
+    }
+
+    // The result is null when only a real process can run the program.
+    private function runInside(self: &mut Session): Finished | null {
+        const plain = self.plain(Entry.Main);
+        if (plain == null) { return null; }
+        let (compiler, main) = plain!;
+        return compiler.simulate(main);
+    }
+
+    private function testInside(self: &mut Session): Tested | null {
+        const plain = self.plain(Entry.Tests);
+        if (plain == null) { return null; }
+        let (compiler, _) = plain!;
+        let results = Vector<(String, Finished)>.new();
+        for (const id of compiler.tests().intoIterator()) {
+            const name = compiler.text(compiler.ast.get(compiler.instances[id].node).a).toString();
+            const finished = compiler.simulate(id);
+            if (finished == null) { return null; }
+            results.push((name, finished!));
+        }
+        let tested = Tested { passed: 0, failed: 0, tests: Json.array() };
+        for (const (name, finished) of &results) {
+            const passed = finished.status == 0;
+            if (passed) { tested.passed += 1; } else { tested.failed += 1; }
+            const output = `${readable(&finished.output)}${readable(&finished.errors)}`;
+            if (!self.quiet) { println(`test ${name} ... ${output}${passed ? "ok" : "FAILED"}`); }
+            tested.tests.push(testResult(&self.options.input, name, passed, output));
+        }
+        return tested;
+    }
+
     // Build and run a program in the terminal. Returns its exit status.
     function run(self: &mut Session): i32 {
+        const finished = self.runInside();
+        if (finished != null) {
+            const _ = writeAll(1, &finished!.output);
+            const _ = writeAll(2, &finished!.errors);
+            return finished!.status;
+        }
         const directory = `${temporaryDirectory()}-run`;
         const program = self.buildOnce(Entry.Main, &directory);
         let status: i32 = 1;
@@ -208,7 +258,19 @@ export struct Session {
     }
 
     // Build and run a program and describe what happened.
-    function runQuietly(self: &mut Session, input: []u8, limit: Duration): Json {
+    function runQuietly(self: &mut Session, input: []u8 | null, limit: Duration): Json {
+        const begin = Instant.now();
+        const finished = self.runInside();
+        if (finished != null) {
+            let out = Json.object();
+            out.set("ok", Json.Bool(finished!.status == 0));
+            out.set("status", Json.Int(finished!.status as i64));
+            out.set("stdout", Json.Text(readable(&finished!.output)));
+            out.set("stderr", Json.Text(readable(&finished!.errors)));
+            out.set("milliseconds", Json.Int(begin.elapsed().milliseconds()));
+            out.set("diagnostics", self.diagnostics.clone());
+            return out;
+        }
         const directory = `${temporaryDirectory()}-run`;
         const program = self.buildOnce(Entry.Main, &directory);
         let out = Json.object();
@@ -243,11 +305,13 @@ export struct Session {
     // Run the tests of the input. One that stops the program does not stop
     // the others.
     function testFile(self: &mut Session, limit: Duration): Tested {
+        if (!self.quiet) { println(&self.options.input); }
+        const inside = self.testInside();
+        if (inside != null) { return inside!; }
         const directory = `${temporaryDirectory()}-test`;
         const _ = createDirectories(&directory);
         const program = self.buildOnce(Entry.Tests, &directory);
         let tested = Tested { passed: 0, failed: 0, tests: Json.array() };
-        if (!self.quiet) { println(&self.options.input); }
         if (program == null) {
             tested.failed = 1;
         } else {
@@ -259,7 +323,7 @@ export struct Session {
                 command.arg(&progress);
                 let status: i32 | null = 1;
                 if (self.quiet) {
-                    match (command.capture(&[], limit)) {
+                    match (command.capture([], limit)) {
                         Ok(result) => {
                             status = result.status;
                             describeTests(&self.options.input, &readable(&result.stdout), &readable(&result.stderr), status == null, &mut tested.tests);
@@ -390,6 +454,15 @@ function readable(bytes: []u8): String {
     return String.fromUtf8(bytes) ?? String.fromUtf8Lossy(bytes);
 }
 
+function testResult(file: str, name: str, passed: bool, output: String): Json {
+    let item = Json.object();
+    item.set("file", Json.from(file));
+    item.set("name", Json.from(name));
+    item.set("ok", Json.Bool(passed));
+    if (!output.isEmpty()) { item.set("output", Json.Text(output)); }
+    return item;
+}
+
 // Divide the output of a test program into its tests.
 function describeTests(file: str, output: str, errors: str, timedOut: bool, out: &mut Json): void {
     let rest = output;
@@ -405,14 +478,10 @@ function describeTests(file: str, output: str, errors: str, timedOut: bool, out:
         const part = next == null ? rest : rest[..next! + 1];
         const isLast = next == null;
         const passed = part.endsWith("ok\n");
-        let item = Json.object();
-        item.set("file", Json.from(file));
-        item.set("name", Json.from(name));
-        item.set("ok", Json.Bool(passed));
         let text = String.from(passed ? part[..part.length - 3] : part);
         if (isLast && !passed) { text.push(errors); }
+        let item = testResult(file, name, passed, text);
         if (isLast && timedOut) { item.set("timedOut", Json.Bool(true)); }
-        if (!text.isEmpty()) { item.set("output", Json.Text(text)); }
         out.push(item);
         if (isLast) { return; }
         rest = rest[next! + 1..];

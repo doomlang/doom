@@ -1,6 +1,5 @@
 // Command-line options.
 import { Graph } from "./package.dm";
-import { isTerminal, readInput } from "std/io";
 import { environment } from "std/process";
 import { Duration } from "std/time";
 
@@ -40,13 +39,6 @@ export struct Options implements Clone {
     // C sources of packages.
     native: Vector<String>;
     graph: Graph;
-}
-
-extend Options {
-    // Standard input for a program whose output is collected.
-    function runInput(self: &Options): Vector<u8> {
-        return isTerminal(0) ? Vector.new() : readInput().ok() ?? Vector.new();
-    }
 }
 
 export function parseOptions(all: []String): Result<Options, String> {

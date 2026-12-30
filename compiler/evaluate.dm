@@ -51,7 +51,7 @@ export function openToRun(options: Options, home: str, text: str): Session {
 }
 
 // Work on a text or on the input file, and describe the outcome.
-export function evaluate(options: Options, home: str, task: Task, text: String | null, input: []u8): Json {
+export function evaluate(options: Options, home: str, task: Task, text: String | null, input: []u8 | null): Json {
     let session = match (text) {
         Some(text) => task == Task.Run ? openToRun(options, home, &text) : open(options, home, &text, Final.Discard),
         None => Session.new(options, home),

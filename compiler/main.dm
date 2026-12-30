@@ -298,7 +298,7 @@ function useText(given: Options, home: str, text: String): i32 {
     const isRun = command == "eval" || command == "run";
     if (options.json) {
         const task = isRun ? Task.Run : command == "test" ? Task.Test : Task.Check;
-        const result = evaluate(options, home, task, text, []);
+        const result = evaluate(options, home, task, text, null);
         println(&result);
         return result.get("ok")!.asBool() == true ? 0 : 1;
     }
@@ -315,8 +315,7 @@ function work(options: Options, home: str): i32 {
     if (session.options.command == "test") { return session.test(); }
     if (session.options.command == "run") {
         if (!session.quiet) { return session.run(); }
-        const input = session.options.runInput();
-        const result = session.runQuietly(&input, session.options.limit);
+        const result = session.runQuietly(null, session.options.limit);
         println(&result);
         return result.get("ok")!.asBool() == true ? 0 : 1;
     }

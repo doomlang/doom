@@ -26,3 +26,4 @@ comptime const FILE = readText("x").isOk(); //! the C function 'doom_rt_open' ca
 function main(): void {
     println(comptime add(100)); //! integer overflow
 }
+const wide: i128 = comptime { let x: i128 = 5; x * 3 }; //! 128-bit integers cannot be computed at compile time

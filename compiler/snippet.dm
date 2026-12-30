@@ -33,7 +33,8 @@ function startsDeclaration(symbols: &Symbols, tokens: []Token, at: usize): bool 
     const next = tokens[(at + 1).min(tokens.length - 1)];
     const word = symbols.text(tokens[at].symbol);
     return match (tokens[at].kind) {
-        Import | Export | Function | Struct | Enum | Interface | Extend | Extern | At | Comptime => true,
+        Import | Export | Function | Struct | Enum | Interface | Extend | Extern | At => true,
+        Comptime => next.kind == Tok.Const,
         Type => next.kind == Tok.Ident,
         Async => next.kind == Tok.Function,
         Unsafe => next.kind == Tok.Function || next.kind == Tok.Extern,

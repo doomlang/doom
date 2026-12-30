@@ -153,3 +153,18 @@ function generic<T>(): usize {
 test "generic code" {
     assert(generic<u32>() == 8 && generic<u8>() == 2, "each instance has its own value");
 }
+
+enum Wide { Large = 5000000000, Small = -1 }
+enum Signed { Below = -5, Above = 7 }
+enum Mixed { None, Byte(x: u8), Pair(a: u8, b: i64) }
+
+test "sizes agree with compiled code" {
+    assert(comptime sizeOf<Mixed>() == sizeOf<Mixed>() && comptime sizeOf<Signed>() == sizeOf<Signed>());
+    assert(comptime sizeOf<(i32 | null, u8)>() == sizeOf<(i32 | null, u8)>());
+    assert(comptime sizeOf<[Result<i32, String>; 3]>() == sizeOf<[Result<i32, String>; 3]>());
+    assert(comptime alignOf<Mixed>() == alignOf<Mixed>() && comptime sizeOf<Wide>() == 8);
+    const signs = comptime [Signed.Below as i64, Signed.Above as i64, Wide.Small as i64, Wide.Large as i64];
+    assert(signs == [-5, 7, -1, 5000000000]);
+    const mixed = comptime [Mixed.Pair(1, 2), Mixed.Byte(3), Mixed.None];
+    assert(match (&mixed[0]) { Pair(a, b) => *a == 1 && *b == 2, _ => false });
+}

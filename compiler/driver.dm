@@ -323,6 +323,13 @@ extend Compiler {
         return main;
     }
 
+    // Instances of the tests in the root modules.
+    function tests(self: &Compiler): Vector<u32> {
+        let out = Vector<u32>.new();
+        for (const id of 0..self.instances.length) { if (self.instances[id].kind == InstanceKind.Test) { out.push(id as u32); } }
+        return out;
+    }
+
     // Describe the exported functions of a library for C programs.
     function describeLibrary(self: &mut Compiler): String | null {
         const _ = self.analyze(Entry.Library);

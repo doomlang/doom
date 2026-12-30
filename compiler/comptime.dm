@@ -7,17 +7,28 @@ import { Tok } from "./lexer.dm";
 import { Value } from "./lower.dm";
 import { Body, Instruction, Op, OperandKind, Place, Projection } from "./mir.dm";
 import { Severity } from "./source.dm";
-import { BOOL, F32, F64, STR, TypeKind, VOID } from "./types.dm";
+import { BOOL, F32, F64, I32, STR, TypeKind, VOID } from "./types.dm";
 import { bitCast, countOnes, leadingZeros, trailingZeros, truncate, wrappingAdd, wrappingMul, wrappingSub } from "std/core/intrinsics";
 import { Rc } from "std/box";
 
 const MAX_STEPS: u64 = 200000000;
 const MAX_MEMORY: usize = 268435456;
 const MAX_DEPTH: u32 = 400;
+// Programs that need more than this are faster when they are compiled.
+const PROGRAM_STEPS: u64 = 5000000;
+const MAX_OUTPUT: usize = 1048576;
 // Addresses from here on name functions.
 const FUNCTIONS: u64 = 0xFFFF000000000000;
 
 export struct Fault {}
+
+// What a program did that ran inside the compiler.
+export struct Finished {
+    status: i32;
+    output: Vector<u8>;
+    errors: Vector<u8>;
+    steps: u64;
+}
 
 type Step<T> = Result<T, Fault>;
 
@@ -29,6 +40,9 @@ struct Block {
 struct Layout {
     size: usize;
     align: usize;
+    // Bytes of the tag of an enum, and where payloads start.
+    tag: usize;
+    payload: usize;
 }
 
 // A body with the positions of its labels and locals.
@@ -54,6 +68,12 @@ struct Call {
     moved: Vector<u32>;
 }
 
+// Effects of a program that runs inside the compiler.
+export struct World {
+    output: Vector<u8>;
+    errors: Vector<u8>;
+}
+
 export struct Machine {
     private blocks: Vector<Block>;
     private free: Vector<u32>;
@@ -67,7 +87,13 @@ export struct Machine {
     // Addresses of evaluated globals by instance.
     computed: Map<u32, u64>;
     private problem: String;
+    // Where it happened, and whether the program itself stopped, unlike an
+    // operation that cannot be performed here.
     private at: u32;
+    private isPanic: bool;
+    private limit: u64;
+    // What a whole program printed, or null for compile-time code.
+    private world: World | null;
 
     function new(): Machine {
         return Machine {
@@ -83,6 +109,9 @@ export struct Machine {
             computed: Map.new(),
             problem: String.new(),
             at: 0,
+            isPanic: false,
+            limit: MAX_STEPS,
+            world: null,
         };
     }
 
@@ -91,6 +120,16 @@ export struct Machine {
     function fail(self: &mut Machine, message: str): Fault {
         if (self.problem.length == 0) { self.problem = String.from(message); }
         return Fault {};
+    }
+
+    private function wide(self: &mut Machine): Fault {
+        return self.fail("128-bit integers cannot be computed at compile time");
+    }
+
+    // Stop because of a mistake in the program.
+    private function trap(self: &mut Machine, message: str): Fault {
+        self.isPanic = true;
+        return self.fail(message);
     }
 
     private function allocate(self: &mut Machine, size: usize): Step<u64> {
@@ -131,7 +170,7 @@ export struct Machine {
 
     // Read up to eight bytes as an unsigned number.
     function read(self: &mut Machine, address: u64, size: usize): Step<u64> {
-        if (size > 8) { return Err(self.fail("128-bit integers cannot be computed at compile time")); }
+        if (size > 8) { return Err(self.wide()); }
         const (block, offset) = self.locate(address, size)?;
         const data = &self.blocks[block].data;
         let value: u64 = 0;
@@ -293,39 +332,44 @@ extend Compiler {
         const known = self.machine.layouts.get(type);
         if (known != null) { return *known!; }
         const ty = self.types.get(type);
-        const plain = (size: usize): Layout => Layout { size: size, align: size.max(1) };
+        const plain = (size: usize): Layout => Layout { size: size, align: size.max(1), tag: 0, payload: 0 };
         const result: Layout = match (ty.kind) {
             Bool | I8 | U8 => plain(1),
             I16 | U16 => plain(2),
             I32 | U32 | F32 => plain(4),
             I64 | U64 | Isize | Usize | F64 | Pointer | ForeignFunction => plain(8),
             I128 | U128 => plain(16),
-            Str | Slice | Function => Layout { size: 16, align: 8 },
+            Str | Slice | Function => Layout { size: 16, align: 8, tag: 0, payload: 0 },
             Reference => {
                 const isDynamic = self.types.kind(self.types.argument(type, 0)) == TypeKind.Dyn;
-                Layout { size: isDynamic ? 16 : 8, align: 8 }
+                Layout { size: isDynamic ? 16 : 8, align: 8, tag: 0, payload: 0 }
             },
             Array => {
                 const inner = self.layout(self.types.argument(type, 0));
-                Layout { size: inner.size * ty.data as usize, align: inner.align }
+                Layout { size: inner.size * ty.data as usize, align: inner.align, tag: 0, payload: 0 }
             },
             Simd => {
                 const inner = self.layout(self.types.argument(type, 0));
-                Layout { size: inner.size * ty.data as usize, align: inner.align }
+                Layout { size: inner.size * ty.data as usize, align: inner.align, tag: 0, payload: 0 }
             },
             Tuple | Struct => {
                 const ends = self.offsetsOf(type, 0);
-                Layout { size: ends.get()[ends.get().length - 2], align: ends.get()[ends.get().length - 1] }
+                Layout { size: ends.get()[ends.get().length - 2], align: ends.get()[ends.get().length - 1], tag: 0, payload: 0 }
             },
             Enum => {
                 let size: usize = 0;
+                let align: usize = 1;
                 for (const v of 0..self.fieldCount(type)) {
                     const ends = self.offsetsOf(type, v);
                     size = size.max(ends.get()[ends.get().length - 2]);
+                    align = align.max(ends.get()[ends.get().length - 1]);
                 }
-                Layout { size: (8 + size + 7) / 8 * 8, align: 8 }
+                const tag: usize = match (self.tagType(type)) { "uint8_t" => 1, "uint16_t" => 2, "int32_t" => 4, _ => 8 };
+                const payload = (tag + align - 1) / align * align;
+                const whole = align.max(tag);
+                Layout { size: (payload + size + whole - 1) / whole * whole, align: whole, tag: tag, payload: payload }
             },
-            _ => Layout { size: 0, align: 1 },
+            _ => Layout { size: 0, align: 1, tag: 0, payload: 0 },
         };
         self.machine.layouts.set(type, result);
         return result;
@@ -366,12 +410,20 @@ extend Compiler {
     // Address of a field, or of a payload value behind the tag.
     function partAddress(self: &mut Compiler, address: u64, type: u32, variant: u32, index: u32): u64 {
         const offset = self.offsetsOf(type, variant).get()[index];
-        return address + offset as u64 + (self.types.kind(type) == TypeKind.Enum ? 8 : 0);
+        const start = self.types.kind(type) == TypeKind.Enum ? self.layout(type).payload : 0;
+        return address + offset as u64 + start as u64;
+    }
+
+    // Number that tells the variants of an enum apart.
+    private function tagAt(self: &mut Compiler, address: u64, type: u32): Step<i64> {
+        const size = self.layout(type).tag;
+        const bits = self.machine.read(address, size)?;
+        return Ok(size == 4 ? bitCast32(bits) as i64 : bitCast64(bits));
     }
 
     // Variant of the enum value at an address.
     function variantAt(self: &mut Compiler, address: u64, type: u32): Step<u32> {
-        const tag = bitCast64(self.machine.read(address, 8)?);
+        const tag = self.tagAt(address, type)?;
         const declaration = self.types.get(type).data;
         for (const v of 0..self.fieldCount(type)) { if (self.discriminant(declaration, v) == tag) { return Ok(v); } }
         return Err(self.machine.fail("compile-time code uses an invalid enum value"));
@@ -439,7 +491,7 @@ extend Compiler {
             const i = body.code[next];
             next += 1;
             self.machine.steps += 1;
-            if (self.machine.steps > MAX_STEPS) { return Err(self.machine.fail("compile-time code runs too long")); }
+            if (self.machine.steps > self.machine.limit) { return Err(self.machine.fail("compile-time code runs too long")); }
             match (i.op) {
                 Jump => { next = code.get().labels[i.a]; },
                 Branch => { if (self.scalar(&call, i.a)? == 0) { next = code.get().labels[i.b]; } },
@@ -496,6 +548,7 @@ extend Compiler {
     // Bits of an operand of at most eight bytes.
     private function scalar(self: &mut Compiler, call: &Call, id: u32): Step<u64> {
         const operand = call.code.get().body.operand(id);
+        if (self.types.isInteger(operand.type) && self.types.bits(operand.type) > 64) { return Err(self.machine.wide()); }
         return match (operand.kind) {
             Copy | Move => {
                 const at = self.address(call, operand.value as u32)?;
@@ -706,12 +759,12 @@ extend Compiler {
                 const data = self.machine.read(holder, 8)?;
                 const length = self.machine.read(holder + 8, 8)?;
                 self.machine.release(holder, true);
-                if (from > to || to > length) { return Err(self.machine.fail("slice range out of bounds")); }
+                if (from > to || to > length) { return Err(self.machine.trap(type == STR ? "string range out of bounds" : "slice range out of bounds")); }
                 if (type == STR) {
                     for (const edge of [from, to]) {
                         const first = *edge < length ? self.machine.read(data + *edge, 1)? : 0;
                         if ((first & 0xC0) == 0x80) {
-                            return Err(self.machine.fail("string range splits a UTF-8 character"));
+                            return Err(self.machine.trap("string range splits a UTF-8 character"));
                         }
                     }
                 }
@@ -721,8 +774,8 @@ extend Compiler {
             },
             Tag => {
                 const from = self.address(call, i.a)?;
-                const tag = self.machine.read(from, 8)?;
-                self.machine.write(dest, size, tag)?;
+                const tag = self.tagAt(from, body.place(i.a).type)?;
+                self.machine.write(dest, size, unsigned(tag))?;
             },
             Call => {
                 self.invokeCode(i.a, 0, null, call, i.b, dest)?;
@@ -771,16 +824,16 @@ extend Compiler {
             },
             CheckIndex => {
                 const (at, length) = (self.scalar(call, i.a)?, self.scalar(call, i.b)?);
-                if (at >= length) { return Err(self.machine.fail(`index ${at} is out of bounds for length ${length}`)); }
+                if (at >= length) { return Err(self.machine.trap(`index ${at} is out of bounds for length ${length}`)); }
             },
             Trap => {
                 const message = self.text(i.a).toString();
-                return Err(self.machine.fail(&message));
+                return Err(self.machine.trap(&message));
             },
             TrapUnless => {
                 if (self.scalar(call, i.a)? == 0) {
                     const message = self.text(i.b).toString();
-                    return Err(self.machine.fail(&message));
+                    return Err(self.machine.trap(&message));
                 }
             },
             Empty => {},
@@ -854,7 +907,7 @@ extend Compiler {
         const work = self.machine.allocate(size)?;
         if (kind == TypeKind.Enum) {
             const tag = self.discriminant(self.types.get(type).data, variant);
-            self.machine.write(work, 8, unsigned(tag))?;
+            self.machine.write(work, self.layout(type).tag, unsigned(tag))?;
         }
         for (const n of 0..count) {
             const at = kind == TypeKind.Array
@@ -907,7 +960,7 @@ extend Compiler {
         }
         if (operator == Tok.LessLess || operator == Tok.GreaterGreater) {
             const bits = self.types.bits(type) as u64;
-            if (b >= bits) { return Err(self.machine.fail("shift count out of range")); }
+            if (b >= bits) { return Err(self.machine.trap("shift count out of range")); }
             if (operator == Tok.LessLess) { return Ok(self.masked(type, a << b)); }
             return Ok(self.types.isSigned(type) ? self.masked(type, unsigned(self.signed(type, a) >> b)) : a >> b);
         }
@@ -917,7 +970,7 @@ extend Compiler {
     private function integerResult(self: &mut Compiler, operator: Tok, type: u32, a: u64, b: u64): Step<u64> {
         const isSigned = self.types.isSigned(type);
         if (operator == Tok.Slash || operator == Tok.Percent) {
-            if (b == 0) { return Err(self.machine.fail("division by zero")); }
+            if (b == 0) { return Err(self.machine.trap("division by zero")); }
             if (!isSigned) { return Ok(operator == Tok.Slash ? a / b : a % b); }
         }
         if (operator == Tok.Amp) { return Ok(a & b); }
@@ -935,12 +988,12 @@ extend Compiler {
             };
             const limit: i64 = bits == 64 ? 0 : 1 as i64 << (bits - 1);
             if (result == null || bits < 64 && (result! < -limit || result! >= limit)) {
-                return Err(self.machine.fail("integer overflow"));
+                return Err(self.machine.trap("integer overflow"));
             }
             return Ok(self.masked(type, unsigned(result!)));
         }
         const result = match (operator) { Plus => a.checkedAdd(b), Minus => a.checkedSub(b), _ => a.checkedMul(b) };
-        if (result == null || self.masked(type, result!) != result!) { return Err(self.machine.fail("integer overflow")); }
+        if (result == null || self.masked(type, result!) != result!) { return Err(self.machine.trap("integer overflow")); }
         return Ok(result!);
     }
 
@@ -958,7 +1011,7 @@ extend Compiler {
             const fits = negative
                 ? self.types.isSigned(to) && back == wide
                 : kept == value && (!self.types.isSigned(to) || back >= 0);
-            if (!fits) { return Err(self.machine.fail("integer cast out of range")); }
+            if (!fits) { return Err(self.machine.trap("integer cast out of range")); }
             return self.machine.write(dest, size, kept);
         }
         if (fromFloat && toInteger) {
@@ -967,7 +1020,7 @@ extend Compiler {
             const isSigned = self.types.isSigned(to);
             const high = (2.0).pow((isSigned ? bits - 1 : bits) as f64);
             const fits = value < high && (isSigned ? bits == 64 ? value >= -high : value > -high - 1.0 : value > -1.0);
-            if (!fits) { return Err(self.machine.fail("float cast out of range")); }
+            if (!fits) { return Err(self.machine.trap("float cast out of range")); }
             const kept = isSigned ? self.masked(to, unsigned(value as i64)) : value as u64;
             return self.machine.write(dest, size, kept);
         }
@@ -1001,7 +1054,7 @@ extend Compiler {
         const name = self.text(i.a).toString();
         if (name == "panic") {
             const message = self.textValue(call, body.item(i.b, 0))?;
-            return Err(self.machine.fail(&message));
+            return Err(self.machine.trap(&message));
         }
         if (name == "forget" || name == "requireStatic" || name == "atomicFence") { return Ok(); }
         const size = i.dest == 0 ? 0 as usize : self.layout(type).size;
@@ -1070,7 +1123,10 @@ extend Compiler {
                     _ => wrappingMul(args[0], args[1]),
                 };
                 // Overflow is an answer here, not a failure.
-                if (exact.isErr()) { self.machine.problem.clear(); }
+                if (exact.isErr()) {
+                    self.machine.problem.clear();
+                    self.machine.isPanic = false;
+                }
                 self.machine.write(args[2], width, self.masked(inner, wrapped))?;
                 exact.isErr() ? 1 : 0
             },
@@ -1128,6 +1184,7 @@ extend Compiler {
             },
             _ => {},
         }
+        if (self.machine.world != null && self.effect(&name, &args, dest)?) { return Ok(); }
         const (x, y) = (floatOf(F64, args[0]), floatOf(F64, args[1]));
         const value = match (name.asStr()) {
             "sqrt" => x.sqrt(), "pow" => x.pow(y), "floor" => x.floor(), "ceil" => x.ceil(), "round" => x.round(),
@@ -1138,10 +1195,77 @@ extend Compiler {
         };
         return self.machine.write(dest, 8, value.toBits());
     }
+
+    // Whole programs
+
+    // Runtime functions that only whole programs may call. Those that are
+    // missing have effects outside the program or depend on them.
+    private function effect(self: &mut Compiler, name: str, args: []u64, dest: u64): Step<bool> {
+        match (name) {
+            "doom_rt_write" => {
+                const bytes = self.machine.bytes(args[1], args[2] as usize)?;
+                const world = &mut self.machine.world!;
+                if (args[0] != 1 && args[0] != 2 || world.output.length + world.errors.length + bytes.length > MAX_OUTPUT) { return Ok(false); }
+                if (args[0] == 1) { world.output.append(&bytes); } else { world.errors.append(&bytes); }
+                self.machine.write(dest, 8, args[2])?;
+            },
+            "doom_rt_mutex_new" => {
+                const block = self.machine.allocate(1)?;
+                self.machine.write(dest, 8, block)?;
+            },
+            "doom_rt_mutex_free" => { self.machine.release(args[0], false); },
+            // There is a single thread.
+            "doom_rt_mutex_lock" | "doom_rt_mutex_unlock" => {},
+            _ => { return Ok(false); },
+        }
+        return Ok(true);
+    }
+
+    // Run a checked program, or one of its tests. The result is null when it
+    // does something that only a real process can do. Nothing outside has
+    // changed then.
+    function simulate(self: &mut Compiler, start: u32): Finished | null {
+        self.machine = Machine.new();
+        self.machine.limit = PROGRAM_STEPS;
+        self.machine.world = World { output: Vector.new(), errors: Vector.new() };
+        const status = self.simulated(start);
+        const world = self.machine.world.take()!;
+        if (status.isOk()) { return Finished { status: status.ok()!, output: world.output, errors: world.errors, steps: self.machine.steps }; }
+        if (!self.machine.isPanic || self.machine.at == 0) { return null; }
+        const place = self.sources.place(self.ast.get(self.machine.at).start);
+        let errors = world.errors;
+        errors.append(`panic: ${self.machine.problem}\n  at ${place}\n`.bytes());
+        return Finished { status: 101, output: world.output, errors: errors, steps: self.machine.steps };
+    }
+
+    // Why the last program could not run here.
+    function problem(self: &Compiler): str {
+        return self.machine.problem.asStr();
+    }
+
+    private function simulated(self: &mut Compiler, start: u32): Step<i32> {
+        for (const i of 0..self.initializers.length) { self.computeGlobal(self.initializers[i])?; }
+        const type = self.instances[start].result;
+        const result = self.machine.allocate(self.layout(type).size.max(4))?;
+        const code = self.code(start)?;
+        self.execute(code, 0, 0, result)?;
+        if (self.finisher == 0) { return self.machine.read(result, 4).map((bits) => type == I32 ? bitCast32(bits) : 0); }
+        // The finisher takes the result of `main` and returns the status.
+        const finisher = self.code(self.finisher)?;
+        const base = self.machine.allocate(finisher.get().size)?;
+        self.machine.copy(base + finisher.get().offsets[1] as u64, result, self.layout(type).size)?;
+        const status = self.machine.allocate(4)?;
+        self.execute(finisher, base, 0, status)?;
+        return self.machine.read(status, 4).map(bitCast32);
+    }
 }
 
 function unsigned(value: i64): u64 {
     return unsafe { bitCast<i64, u64>(value) };
+}
+
+function bitCast32(value: u64): i32 {
+    return unsafe { bitCast<u32, i32>(truncate<u32, u64>(value)) };
 }
 
 function bitCast64(value: u64): i64 {
