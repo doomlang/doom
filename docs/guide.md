@@ -432,7 +432,8 @@ function main(): void {
 ```
 
 `for (const item of values)` visits references to the elements of an array,
-slice, or `&vector`. Looping over a `Vector` itself takes its elements out.
+slice, or `Vector`. `values.intoIterator()` takes the elements out instead, and
+`for (let item of ...)` gives a variable that can change.
 
 ## Modules
 

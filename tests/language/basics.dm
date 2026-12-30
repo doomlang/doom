@@ -217,3 +217,16 @@ test "functions that report failures at their call" {
     const unwrap: (i32 | null) => i32 = required;
     assert(shelf.item(1) == 5 && read(0) == 4 && required(Some(3)) == 3 && unwrap(6) == 6);
 }
+
+test "loop variables that change" {
+    let total = 0;
+    for (let i of 0..3) {
+        i *= 2;
+        total += i;
+    }
+    for (let text of [String.from("a"), String.from("b")].toVector().intoIterator()) {
+        text.push("!");
+        total += text.length as i32;
+    }
+    assert(total == 10);
+}

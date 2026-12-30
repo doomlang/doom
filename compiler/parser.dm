@@ -46,6 +46,17 @@ function compound(kind: Tok): Tok {
     };
 }
 
+// What to write instead of words that start statements in other languages.
+const HABITS = [
+    ("var", "use 'let' or 'const'"), ("mut", "use 'let' for a variable that changes"), ("fn", "use 'function'"), ("func", "use 'function'"),
+    ("def", "use 'function'"), ("class", "use 'struct', and 'interface' for common methods"), ("impl", "use 'extend', or write methods inside the struct"),
+    ("trait", "use 'interface'"), ("pub", "use 'export'"), ("use", "use 'import { name } from \"std/module\";'"), ("elif", "use 'else if'"),
+    ("throw", "return an error with 'return Err(...);'"), ("try", "errors are values: pass them on with '?' or use 'match'"),
+    ("do", "use 'while (true)' and 'break'"), ("loop", "use 'while (true)'"), ("switch", "use 'match'"),
+    ("new", "call a function of the type, such as 'Map.new()'"), ("delete", "values are freed when their owner ends"),
+    ("static", "declare constants outside of functions"), ("public", "use 'export', everything else is private to the file"),
+];
+
 struct Parser {
     ast: &mut Ast;
     sources: &mut Sources;
@@ -90,6 +101,7 @@ struct Parser {
         if (self.kind() == kind) { return Ok(self.bump()); }
         // A missing semicolon is clearest at the end of the previous token.
         if (kind == Tok.Semicolon && self.at > 0) {
+            if (self.kind() == Tok.LeftBrace && self.tokens[self.at - 1].kind == Tok.RightParen) { self.habitBefore()?; }
             const end = self.tokens[self.at - 1].end;
             self.sources.error(end, end + 1, String.from("expected ';'"));
             return Err(Failure {});
@@ -97,6 +109,29 @@ struct Parser {
         const found = self.kind();
         const message = `expected '${kind.text()}', found '${found.text()}'`;
         return Err(self.fail(&message));
+    }
+
+    // Explain a word of another language at the current position.
+    function habit(self: &mut Parser): Result<void, Failure> {
+        if (self.kind() != Tok.Ident || self.ahead(1) != Tok.Ident && self.ahead(1) != Tok.LeftBrace) { return Ok(); }
+        const word = self.symbols.text(self.tokens[self.at].symbol).toString();
+        for (const (name, advice) of &HABITS) { if (*name == word) { return Err(self.fail(&`unknown word '${word}', ${advice}`)); } }
+        return Ok();
+    }
+
+    // The same for `switch (value) {`, seen from the brace.
+    private function habitBefore(self: &mut Parser): Result<void, Failure> {
+        let at = self.at - 1;
+        let open = 1;
+        while (at > 1 && open > 0) {
+            at -= 1;
+            if (self.tokens[at].kind == Tok.RightParen) { open += 1; }
+            if (self.tokens[at].kind == Tok.LeftParen) { open -= 1; }
+        }
+        const token = self.tokens[at.max(1) - 1];
+        if (token.kind != Tok.Ident || self.symbols.text(token.symbol) != "switch") { return Ok(); }
+        self.at = at - 1;
+        return Err(self.fail("unknown word 'switch', use 'match'"));
     }
 
     // Consume one '>' and split longer operators that start with it.
@@ -129,7 +164,8 @@ struct Parser {
     function ident(self: &mut Parser): Parsed {
         const kind = self.kind();
         if (kind == Tok.Ident || isContextual(kind)) { return Ok(self.bump().symbol); }
-        return Err(self.fail("expected an identifier"));
+        const isMut = kind == Tok.Mut && self.at > 0 && self.tokens[self.at - 1].kind == Tok.Let;
+        return Err(self.fail(isMut ? "'let' variables can always change, remove 'mut'" : "expected an identifier"));
     }
 
     // Member names may reuse keywords.
@@ -311,7 +347,10 @@ struct Parser {
                 self.expect(Tok.Semicolon)?;
                 self.add(Kind.Alias, start, name, params, ty, flags)
             },
-            _ => { return Err(self.fail("expected a declaration")); },
+            _ => {
+                self.habit()?;
+                return Err(self.fail("expected a declaration"));
+            },
         };
         items.push(node);
         return Ok();
@@ -745,6 +784,7 @@ struct Parser {
 
     function statement(self: &mut Parser, inBlock: bool): Parsed {
         const start = self.start();
+        self.habit()?;
         match (self.kind()) {
             LeftBrace => { return self.block(); },
             Unsafe => {
@@ -894,13 +934,15 @@ struct Parser {
         if (self.kind() == Tok.Const || self.kind() == Tok.Let) {
             const save = self.at;
             self.at += 1;
+            const mutable: u32 = self.tokens[save].kind == Tok.Let ? 1 : 0;
             const pattern = self.bindingPattern()?;
+            if (self.isWord("in")) { return Err(self.fail("use 'of' to visit the elements")); }
             if (self.take(Tok.Of)) {
                 const items = self.expression()?;
                 self.expect(Tok.RightParen)?;
                 const body = self.block()?;
                 self.distinctNames(pattern);
-                return Ok(self.add(Kind.ForOf, start, pattern, items, body, 0));
+                return Ok(self.add(Kind.ForOf, start, pattern, items, body, mutable));
             }
             self.at = save;
         }
@@ -1297,10 +1339,18 @@ struct Parser {
             },
             _ => {
                 if (self.isName(0)) {
+                    if (self.ahead(1) == Tok.Ident) { self.habit()?; }
                     self.at += 1;
                     return Ok(self.add(Kind.Name, start, token.symbol, 0, 0, 0));
                 }
             },
+        }
+        const before = self.at == 0 ? Tok.None : self.tokens[self.at - 1].kind;
+        if (token.kind == Tok.Equal && (before == Tok.EqualEqual || before == Tok.BangEqual)) {
+            const symbol = before.text();
+            self.fail(&`use '${symbol}', which compares values`);
+            self.sources.suggest(token.start, token.start, token.end, String.new());
+            return Err(Failure {});
         }
         return Err(self.fail("expected an expression"));
     }

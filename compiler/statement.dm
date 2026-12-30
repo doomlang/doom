@@ -492,7 +492,7 @@ extend Compiler {
         const pattern = self.ast.get(n.a);
         const current = self.frame.body.addOperand(OperandKind.Copy, type, counter as u64);
         if (pattern.kind == Kind.BindPattern) {
-            const local = self.local(pattern.a, type, false, n.a);
+            const local = self.local(pattern.a, type, n.d == 1, n.a);
             self.emit(Op.Assign, 0, local, current, 0, 0, node);
             self.schedule(local);
             self.frame.bindings.push(Binding { name: pattern.a, place: local, type: type });
@@ -543,7 +543,7 @@ extend Compiler {
             const at = self.frame.body.addOperand(OperandKind.Copy, USIZE, counter as u64);
             const element = self.types.argument(slice!.type, 0);
             const item = self.project(place, Projection.Index, at, 0, element);
-            self.destructure(n.a, item, self.types.isMutable(slice!.type) ? 2 : 1, false);
+            self.destructure(n.a, item, self.types.isMutable(slice!.type) ? 2 : 1, n.d == 1);
             self.body(n.c, exit, next);
             self.place(next, node);
             self.closeScope(mark, node);
@@ -589,9 +589,9 @@ extend Compiler {
         const payload = self.project(item.place, Projection.Payload, 0, 1, inner);
         if (self.ast.get(n.a).kind == Kind.TuplePattern && self.types.kind(inner) == TypeKind.Reference) {
             const target = self.dereference(self.placeValue(payload), n.a);
-            self.destructure(n.a, target.place, self.types.isMutable(inner) ? 2 : 1, false);
+            self.destructure(n.a, target.place, self.types.isMutable(inner) ? 2 : 1, n.d == 1);
         } else {
-            self.destructure(n.a, payload, 0, false);
+            self.destructure(n.a, payload, 0, n.d == 1);
         }
         self.frame.loops.push(Loop { label: replace(&mut self.frame.label, 0), exit: exit, next: next, cleanups: mark });
         self.block(n.c, VOID);

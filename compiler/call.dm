@@ -138,6 +138,7 @@ extend Compiler {
         if (viewable) {
             const slice = self.viewSlice(node, value, mutable);
             if (slice != null) {
+                if (slice!.type == ERROR) { return nothing(ERROR); }
                 const method = self.findMethod(slice!.type, name);
                 if (method != null) { return self.invoke(node, method!, slice, items, types, want); }
             }
@@ -675,7 +676,8 @@ extend Compiler {
         const block = self.ast.get(body);
         const value = self.block(body, VOID);
         if (value.type != VOID && value.type != NEVER && value.type != ERROR && block.b != 0) {
-            self.errorAt(block.b, "use 'return' to return a value from a function");
+            self.wantReturn(block.b, "function");
+            return;
         }
         if (!self.frame.live) { return; }
         const result = self.frame.body.result;
@@ -841,11 +843,21 @@ extend Compiler {
         return self.compute(Op.MakeClosure, 0, type, instance, environment, borrowed, node);
     }
 
+    // Report a last expression that has no `return`.
+    function wantReturn(self: &mut Compiler, node: u32, what: str): void {
+        const n = self.ast.get(node);
+        self.errorAt(node, `use 'return' to return a value from a ${what}`);
+        const text = self.sourceText(node);
+        self.sources.suggest(n.start, n.start, n.end, `return ${text};`);
+    }
+
     private function functionBodyOf(self: &mut Compiler, body: u32, node: u32): void {
         const value = self.block(body, VOID);
         const block = self.ast.get(body);
         if (value.type != VOID && value.type != NEVER && value.type != ERROR && block.b != 0) {
-            self.errorAt(block.b, "use 'return' to return a value from a block");
+            self.wantReturn(block.b, "block");
+            if (self.frame.inferResult) { self.setResult(value.type); }
+            return;
         }
         if (!self.frame.live) { return; }
         if (self.frame.inferResult) { self.setResult(VOID); }

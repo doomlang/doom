@@ -36,7 +36,7 @@ extend Compiler {
         const value = self.block(block, VOID);
         const tail = self.ast.get(block).b;
         if (value.type != VOID && value.type != NEVER && value.type != ERROR && tail != 0) {
-            self.errorAt(tail, "use 'return' to return a value from a function");
+            self.wantReturn(tail, "function");
         }
         if (self.frame.live) {
             if (self.types.argument(future, 0) != VOID) {

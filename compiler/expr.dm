@@ -536,7 +536,11 @@ extend Compiler {
             const accepted = !divides && (self.types.isInteger(lane) || !bitwise && self.types.isFloat(lane)
                 || bitwise && left.type == BOOL);
             if (!accepted) {
-                self.errorAt(node, `operator '${symbol}' does not accept ${self.describe(left.type)}`);
+                const isText = operator == Tok.Plus as u32 && (left.type == STR || self.describe(left.type) == "String");
+                const target = self.types.stripReferences(left.type);
+                const isReference = target != left.type && (self.types.isInteger(target) || self.types.isFloat(target));
+                const advice = isText ? ", join text with a template: `${a}${b}`" : isReference ? ", read the number with '*'" : "";
+                self.errorAt(node, `operator '${symbol}' does not accept ${self.describe(left.type)}${advice}`);
                 return nothing(ERROR);
             }
             if (left.type != right.type) {

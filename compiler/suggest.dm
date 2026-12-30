@@ -19,6 +19,20 @@ const FAMILIAR = [
     ("parseFloat", "parseF64"), ("peek", "last"), ("collect", "toVector"),
 ];
 
+// Types and values of other languages, and what to use instead.
+const FOREIGN = [
+    ("string", "'str' for a view of text or 'String' for text that is owned"), ("number", "'i32', 'i64', 'usize', or 'f64'"),
+    ("any", "a type parameter or 'dyn' with an interface"), ("unknown", "a type parameter or 'dyn' with an interface"),
+    ("Array", "'Vector<T>', or a slice '[]T' for a parameter"), ("Promise", "'async function' with the type of the value"),
+    ("Option", "'T | null'"), ("Optional", "'T | null'"), ("Error", "an enum or 'String' as error of 'Result<T, E>'"),
+    ("console", "'println(...)'"), ("undefined", "'null'"), ("nil", "'null'"), ("None", "'null'"), ("nullptr", "'null'"), ("this", "'self'"),
+    ("True", "'true'"), ("False", "'false'"), ("printf", "'println(...)' with a template"), ("Math", "methods of numbers such as 'x.sqrt()'"),
+    ("boolean", "'bool'"), ("int", "'i32'"), ("uint", "'u32'"), ("long", "'i64'"), ("float", "'f32'"), ("double", "'f64'"), ("byte", "'u8'"),
+    ("char", "'u8' for a byte or 'u32' for a character"), ("Vec", "'Vector'"), ("HashMap", "'Map'"), ("Dict", "'Map'"), ("Record", "'Map'"),
+    ("HashSet", "'Set'"), ("BTreeMap", "'SortedMap'"), ("BigInteger", "'BigInt'"), ("RegExp", "'Regex'"), ("setTimeout", "'sleep' of std/time or std/async"),
+    ("require", "'import'"), ("fetch", "'Client' of std/http"), ("process", "the functions of std/process"),
+];
+
 // Number of single-byte edits between two names. Exchanged neighbors count
 // as one edit.
 export function editDistance(left: str, right: str): usize {
@@ -66,7 +80,28 @@ extend Compiler {
         for (const known of self.modules[self.frame.module as usize].scope.keys()) { nearest.consider(self.text(*known)); }
         if (nearest.distance > 0 && self.missingImport(node, &word, "name")) { return; }
         const start = self.ast.get(node).start;
+        if (nearest.distance > 1 && self.explainName(start, "name", &word)) { return; }
         self.unknown(start, `unknown name '${word}'`, &word, &nearest.name);
+    }
+
+    function unknownType(self: &mut Compiler, node: u32, word: str): void {
+        const start = self.ast.get(node).start;
+        if (!self.explainName(start, "type", word)) { self.errorAt(node, `unknown type '${word}'`); }
+    }
+
+    // Explain a name of another language.
+    private function explainName(self: &mut Compiler, start: u32, what: str, word: str): bool {
+        for (const (name, advice) of &FOREIGN) {
+            if (*name != word) { continue; }
+            const end = start + word.length as u32;
+            self.sources.error(start, end, `unknown ${what} '${word}', use ${*advice}`);
+            const plain = advice.trimStart()[1..advice.length - 1];
+            // Only a single name can take its place.
+            const isName = advice.endsWith("'") && plain.bytes().every((byte) => *byte >= '0' && *byte <= 'z' && *byte != '<');
+            if (isName) { self.sources.suggest(start, start, end, String.from(plain)); }
+            return true;
+        }
+        return false;
     }
 
     // Report a wrong name and offer another one if there is any.
@@ -93,6 +128,10 @@ extend Compiler {
         }
         const near = self.familiar(type, &word);
         const start = self.memberStart(node);
+        const grows = ["push", "pop", "append", "insert", "remove", "shift", "unshift", "splice", "add", "clear"];
+        if (near.isEmpty() && self.types.kind(type) == TypeKind.Array && grows.iterate().some((name) => word == *name)) {
+            return self.unknown(start, `${message}, its length is fixed, use 'Vector.from([...])'`, &word, "");
+        }
         if (near == word) { return self.unknown(start, `'${word}' needs a slice that can change, ${self.describe(type)} is shared`, &word, ""); }
         self.unknown(start, &message, &word, &near);
         // A field takes the place of the whole call.

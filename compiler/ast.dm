@@ -36,7 +36,7 @@ export enum Kind {
     If,         // condition, block, else branch
     While,      // condition, block
     For,        // initializer, condition, update, block
-    ForOf,      // pattern, iterated expression, block
+    ForOf,      // pattern, iterated expression, block, 1 for `let`
     Break,      // label or 0
     Continue,   // label or 0
     Labeled,    // label, loop

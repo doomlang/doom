@@ -125,8 +125,8 @@ test "parse" {
 - `length` is a field of text, arrays, slices, `Vector`, and `Map`. `Set` has
   `size()`.
 - `for (const x of items)` gives references, so use `*x`. `for (const x of
-  0..n)` gives numbers. `for (const x of vector)` takes the elements out, use
-  `&vector` to keep it.
+  0..n)` gives numbers. `for (const x of vector.intoIterator())`
+  takes the elements out of a vector.
 - Closures of `map`, `filter`, and `some` get references as well:
   `items.map((x) => *x + 1)`.
 - `==` compares values. Comparing a reference with a value needs `*`.
