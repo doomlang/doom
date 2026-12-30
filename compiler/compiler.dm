@@ -121,6 +121,8 @@ export struct Compiler {
     instanceKeys: Map<String, u32>;
     foreign: Map<u32, u32>;
     constants: Map<u32, Constant>;
+    // Globals with enum cases that references point to.
+    cases: Map<u64, u32>;
     // Globals in initialization order.
     initializers: Vector<u32>;
     // Method tables of dynamic interface values: (type, interface type, first instance).
@@ -171,6 +173,7 @@ export struct Compiler {
             instanceKeys: Map.new(),
             foreign: Map.new(),
             constants: Map.new(),
+            cases: Map.new(),
             initializers: Vector.new(),
             tables: Vector.new(),
             lowered: 0,

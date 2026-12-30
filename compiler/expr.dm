@@ -399,15 +399,58 @@ extend Compiler {
         const inner = want == ANY ? ANY
             : kind == TypeKind.Reference || kind == TypeKind.Pointer ? self.types.argument(want, 0)
             : kind == TypeKind.Slice ? want : ANY;
-        const value = self.placeOf(n.a, exclusive, inner);
+        const state = self.snapshot();
+        let value = self.placeOf(n.a, exclusive, inner);
         if (value.type == ERROR || value.type == NEVER) { return value; }
         if (!self.requireValue(n.a, value.type)) { return nothing(ERROR); }
+        const case_ = exclusive || target.kind != Kind.Member ? 0 : self.plainCase(value);
+        if (case_ != 0) {
+            self.rollback(state);
+            value = self.caseValue(n.a, value.type, case_);
+        }
         // `&value` of a reference passes the reference on when that fits.
         const nested = inner != ANY && self.types.kind(inner) == TypeKind.Reference;
         if (self.types.kind(value.type) == TypeKind.Reference && inner != ANY && !nested) { return value; }
         const place = self.materialize(value, node);
         if (exclusive && !self.requireMutable(place, node)) { return nothing(ERROR); }
         return self.borrow(place, exclusive, node);
+    }
+
+    // The number of an enum case without a payload that was just built, plus
+    // one, or zero for other values.
+    private function plainCase(self: &Compiler, value: Value): u32 {
+        const body = &self.frame.body;
+        if (value.place == 0 || self.types.kind(value.type) != TypeKind.Enum) { return 0; }
+        for (const i of (0..body.code.length).reverse()) {
+            const last = body.code[i];
+            if (last.op == Op.Aggregate) { return last.dest == value.place && last.a == 0 ? last.kind : 0; }
+            if (last.op != Op.Live) { return 0; }
+        }
+        return 0;
+    }
+
+    // Such a case is stored once, so that references to it last forever.
+    private function caseValue(self: &mut Compiler, node: u32, type: u32, kind: u32): Value {
+        const key = type as u64 << 32 | kind as u64;
+        let instance = self.cases.get(key).map((known) => *known) ?? 0;
+        if (instance == 0) {
+            self.begin(Frame.new(self.frame.module, Env.new(), VOID));
+            const made = self.compute(Op.Aggregate, kind, type, 0, 0, 0, node);
+            instance = self.addGlobal(node, self.frame.module, type);
+            self.frame.body.places.push(globalPlace(instance, type));
+            const place = self.frame.body.places.length as u32 - 1;
+            const operand = self.use(made, node);
+            self.emit(Op.Assign, 0, place, operand, 0, 0, node);
+            self.closeScope(0, node);
+            self.emit(Op.Return, 0, 0, 0, 0, 0, node);
+            const frame = self.finish();
+            self.instances[instance].body = frame.body;
+            self.initializers.push(instance);
+            self.comptimes.push(instance);
+            self.cases.set(key, instance);
+        }
+        self.frame.body.places.push(globalPlace(instance, type));
+        return self.placeValue(self.frame.body.places.length as u32 - 1);
     }
 
     // Lower both operands of an operator and look through references. A

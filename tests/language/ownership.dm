@@ -187,3 +187,18 @@ test "arguments without references do not extend a borrow" {
     counter.seen.push(second);
     assert(counter.value == 6 && counter.seen.asSlice() == [1, 2, 6]);
 }
+
+enum Level { Low, High(name: String) }
+
+function levelOf(items: []Level, index: usize): &Level {
+    return items.get(index) ?? &Level.Low;
+}
+
+function always(): &Level { return &Level.Low; }
+
+test "references to plain enum cases last forever" {
+    const items = [Level.High(String.from("top"))];
+    assert(match (levelOf(&items, 0)) { High(name) => name == "top", Low => false });
+    assert(match (levelOf(&items, 1)) { High(_) => false, Low => true });
+    assert(match (always()) { High(_) => false, Low => true });
+}
