@@ -1,7 +1,6 @@
 import { Chunks, SliceIterator, Windows } from "./iterators.dm";
 import { Display, Equal, Hashable, Ordered } from "./interfaces.dm";
 import { mutSliceFrom, panic, pointerAdd, pointerRead, pointerWrite, sliceFrom } from "./intrinsics.dm";
-import { mixHash } from "./numbers.dm";
 import { allocate, moveElements, release } from "../memory.dm";
 import { String } from "../string.dm";
 import { Vector } from "../vector.dm";
@@ -198,10 +197,10 @@ extend<T extends Equal> []T implements Equal {
 }
 
 extend<T extends Hashable> []T implements Hashable {
-    function hash(self: &[]T): u64 {
+    function hash(self: &[]T, seed: u64): u64 {
         const items = *self;
-        let hash = mixHash(items.length as u64);
-        for (const i of 0..items.length) { hash = mixHash(hash ^ items[i].hash()); }
+        let hash = items.length.hash(seed);
+        for (const i of 0..items.length) { hash = items[i].hash(hash); }
         return hash;
     }
 }
@@ -214,8 +213,8 @@ extend<T extends Display> [T; _] implements Display {
 }
 
 extend<T extends Hashable> [T; _] implements Hashable {
-    function hash(self: &Self): u64 {
-        return self[..].hash();
+    function hash(self: &Self, seed: u64): u64 {
+        return self[..].hash(seed);
     }
 }
 

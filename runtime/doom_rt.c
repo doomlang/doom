@@ -164,7 +164,12 @@ static void restore_console(void) {
 }
 #endif
 
+// Key for the hashes of maps. Libraries without a start keep this value.
+uint64_t doom_rt_secret = 0x243F6A8885A308D3;
+int64_t doom_rt_random(uint8_t *to, uintptr_t count);
+
 void doom_rt_start(int argc, char **argv) {
+    doom_rt_random((uint8_t *)&doom_rt_secret, sizeof doom_rt_secret);
     argument_count = argc;
     arguments = argv;
 #if defined(_WIN32)
@@ -946,7 +951,7 @@ void doom_rt_sleep(int64_t nanoseconds) {
 #endif
 }
 int64_t doom_rt_random(uint8_t *to, uintptr_t count) {
-#if defined(__APPLE__) || defined(__wasi__)
+#if !defined(_WIN32)
     while (count > 0) {
         uintptr_t chunk = count < 256 ? count : 256;
         if (getentropy(to, chunk) < 0) return status_of(errno);
@@ -954,24 +959,10 @@ int64_t doom_rt_random(uint8_t *to, uintptr_t count) {
         count -= chunk;
     }
     return 0;
-#elif defined(_WIN32)
+#else
     BOOLEAN(NTAPI * fill)(PVOID, ULONG) =
         (BOOLEAN(NTAPI *)(PVOID, ULONG))(void *)GetProcAddress(LoadLibraryA("advapi32.dll"), "SystemFunction036");
     return fill && fill(to, (ULONG)count) ? 0 : -RT_OTHER;
-#else
-    int file = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
-    if (file < 0) return status_of(errno);
-    while (count > 0) {
-        int64_t done = doom_rt_read(file, to, count);
-        if (done <= 0) {
-            close(file);
-            return done < 0 ? done : -RT_OTHER;
-        }
-        to += done;
-        count -= (uintptr_t)done;
-    }
-    close(file);
-    return 0;
 #endif
 }
 

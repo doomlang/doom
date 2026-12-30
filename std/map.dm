@@ -2,6 +2,7 @@
 import { replace } from "./memory.dm";
 import { Vector } from "./vector.dm";
 import { Iterator } from "./core/interfaces.dm";
+import { hashSeed } from "./core/numbers.dm";
 
 const EMPTY: u32 = 0xFFFFFFFF;
 
@@ -18,10 +19,11 @@ struct Entry<K, V> implements Clone {
 export struct Map<K, V> implements Clone {
     private entries: Vector<Entry<K, V> | null>;
     private slots: Vector<u32>;
+    private seed: u64;
     readonly length: usize;
 
     function new(): Map<K, V> {
-        return Map<K, V> { entries: Vector.new(), slots: Vector.new(), length: 0 };
+        return Map<K, V> { entries: Vector.new(), slots: Vector.new(), seed: hashSeed(), length: 0 };
     }
 
     function isEmpty(self: &Map<K, V>): bool {
@@ -49,7 +51,7 @@ export struct Map<K, V> implements Clone {
 
     private function find<Q>(self: &Map<K, V>, key: &Q): u32 {
         if (self.length == 0) { return EMPTY; }
-        return self.slots[self.locate(key.hash(), key)];
+        return self.slots[self.locate(key.hash(self.seed), key)];
     }
 
     private function rebuild(self: &mut Map<K, V>, count: usize): void {
@@ -79,25 +81,41 @@ export struct Map<K, V> implements Clone {
 
     // Insert or overwrite a value and return the one it replaced.
     function set(self: &mut Map<K, V>, key: K, value: V): V | null {
+        const (index, unused) = self.place(key, value);
+        if (unused == null) { return null; }
+        match (&mut self.entries[index]) {
+            Some(entry) => { return replace(&mut entry.value, unused!); },
+            None => { return null; },
+        }
+    }
+
+    // The value of a key, after inserting the given one if there is none.
+    //
+    //     *counts.getOrSet(word, 0) += 1;
+    function getOrSet(self: &mut Map<K, V>, key: K, value: V): &mut V {
+        const (index, _) = self.place(key, value);
+        match (&mut self.entries[index]) {
+            Some(entry) => { return &mut entry.value; },
+            None => { panic("the entry of a map is missing"); },
+        }
+    }
+
+    // Index of the entry for a key, and the value if it was not needed.
+    private function place(self: &mut Map<K, V>, key: K, value: V): (usize, V | null) {
         // Removed entries keep their slots, so they count toward the load.
         if ((self.entries.length + 1) * 4 > self.slots.length * 3) {
             let count: usize = 8;
             while ((self.length + 1) * 2 > count) { count *= 2; }
             self.rebuild(count);
         }
-        const hash = key.hash();
+        const hash = key.hash(self.seed);
         const slot = self.locate(hash, &key);
         const index = self.slots[slot];
-        if (index != EMPTY) {
-            match (&mut self.entries[index as usize]) {
-                Some(entry) => { return replace(&mut entry.value, value); },
-                None => {},
-            }
-        }
+        if (index != EMPTY) { return (index as usize, Some(value)); }
         self.slots[slot] = self.entries.length as u32;
         self.entries.push(Some(Entry<K, V> { hash, key, value }));
         self.length += 1;
-        return null;
+        return (self.entries.length - 1, null);
     }
 
     function get<Q>(self: &Map<K, V>, key: Q): (&V) | null {

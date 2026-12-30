@@ -5,7 +5,6 @@ import {
 import { moveElements, reallocate, release } from "./memory.dm";
 import { Clone, Display, Equal, Hashable, Iterator, Ordered } from "./core/interfaces.dm";
 import { String } from "./string.dm";
-import { mixHash } from "./core/numbers.dm";
 
 // A growable array that owns its elements.
 export struct Vector<T> implements Clone {
@@ -270,8 +269,8 @@ extend<T extends Equal> Vector<T> implements Equal {
 }
 
 extend<T extends Hashable> Vector<T> implements Hashable {
-    function hash(self: &Vector<T>): u64 {
-        return self.asSlice().hash();
+    function hash(self: &Vector<T>, seed: u64): u64 {
+        return self.asSlice().hash(seed);
     }
 }
 

@@ -1,24 +1,29 @@
 import { Clone, Display, Equal, Hashable, Iterator, Ordered } from "./interfaces.dm";
-import { bitCast, pointerRead, sliceFrom, strFrom, wrappingMul } from "./intrinsics.dm";
-import { mixHash } from "./numbers.dm";
+import { bitCast, pointerRead, sliceFrom, strFrom } from "./intrinsics.dm";
+import { hashWords } from "./numbers.dm";
 import { String } from "../string.dm";
 import { Vector } from "../vector.dm";
 
-// A fast hash for maps. The result can change between versions.
-export function hashBytes(bytes: []u8): u64 {
-    const factor: u64 = 0x9E3779B97F4A7C15;
-    let hash = bytes.length as u64;
-    let at: usize = 0;
-    while (bytes.length - at >= 8) {
-        hash = wrappingMul(hash.rotateLeft(23) ^ wordAt(bytes, at), factor);
-        at += 8;
+// A fast hash for maps, which depends on a seed. `std/hash` has hashes that
+// other programs know.
+export function hashBytes(bytes: []u8, seed: u64): u64 {
+    let state = seed ^ bytes.length as u64;
+    let rest = bytes;
+    while (rest.length > 16) {
+        state = hashWords(wordAt(rest, 0), wordAt(rest, 8), state);
+        rest = rest[16..];
     }
-    let rest: u64 = 0;
-    while (at < bytes.length) {
-        rest = rest << 8 | bytes[at] as u64;
-        at += 1;
-    }
-    return mixHash(wrappingMul(hash.rotateLeft(23) ^ rest, factor));
+    // The last parts may overlap.
+    const count = rest.length;
+    if (count >= 8) { return hashWords(wordAt(rest, 0), wordAt(rest, count - 8), state); }
+    if (count >= 4) { return hashWords(halfAt(rest, 0), halfAt(rest, count - 4), state); }
+    if (count == 0) { return hashWords(0, 0, state); }
+    return hashWords(rest[0] as u64 | rest[count / 2] as u64 << 8 | rest[count - 1] as u64 << 16, 0, state);
+}
+
+function halfAt(bytes: []u8, at: usize): u64 {
+    const part = &bytes[at..at + 4];
+    return unsafe { bitCast<[u8; 4], u32>(pointerRead(part.pointer as *const [u8; 4])) } as u64;
 }
 
 // Eight bytes in the order of the machine.
@@ -84,8 +89,8 @@ extend str implements Clone, Display, Equal, Ordered, Hashable {
         return *self < *other ? -1 : *self > *other ? 1 : 0;
     }
 
-    function hash(self: &str): u64 {
-        return hashBytes(self.bytes());
+    function hash(self: &str, seed: u64): u64 {
+        return hashBytes(self.bytes(), seed);
     }
 
     function isEmpty(self: str): bool {

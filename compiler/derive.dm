@@ -85,14 +85,14 @@ function compareText(shape: &Shape): String {
 }
 
 function hashText(shape: &Shape): String {
-    let out = `function hash(self: &${shape.full}): u64 { let state: u64 = 17; `;
-    for (const field of &shape.fields) { out.push(`state = state.rotateLeft(23) ^ self.${field}.hash(); `); }
+    let out = `function hash(self: &${shape.full}, seed: u64): u64 { let state = seed; `;
+    for (const field of &shape.fields) { out.push(`state = self.${field}.hash(state); `); }
     if (shape.variants.length > 0) {
         out.push("match (self) { ");
         for (const i of 0..shape.variants.length) {
             const (name, count) = &shape.variants[i];
-            out.push(`${name}${names("a", *count)} => { state = (${i} as u64).hash(); `);
-            for (const n of 0..*count) { out.push(`state = state.rotateLeft(23) ^ a${n}.hash(); `); }
+            out.push(`${name}${names("a", *count)} => { state = (${i} as u64).hash(state); `);
+            for (const n of 0..*count) { out.push(`state = a${n}.hash(state); `); }
             out.push("}, ");
         }
         out.push("} ");

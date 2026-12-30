@@ -1,6 +1,5 @@
 // Tuples compare, hash, and print like their items in order.
 import { Display, Equal, Hashable, Ordered } from "./interfaces.dm";
-import { mixHash } from "./numbers.dm";
 import { String } from "../string.dm";
 
 export const tupleMarker = 0;
@@ -20,8 +19,8 @@ extend<A extends Ordered, B extends Ordered> (A, B) implements Ordered {
 }
 
 extend<A extends Hashable, B extends Hashable> (A, B) implements Hashable {
-    function hash(self: &(A, B)): u64 {
-        return mixHash(mixHash(self.0.hash()) ^ self.1.hash());
+    function hash(self: &(A, B), seed: u64): u64 {
+        return self.1.hash(self.0.hash(seed));
     }
 }
 
@@ -52,8 +51,8 @@ extend<A extends Ordered, B extends Ordered, C extends Ordered> (A, B, C) implem
 }
 
 extend<A extends Hashable, B extends Hashable, C extends Hashable> (A, B, C) implements Hashable {
-    function hash(self: &(A, B, C)): u64 {
-        return mixHash(mixHash(mixHash(self.0.hash()) ^ self.1.hash()) ^ self.2.hash());
+    function hash(self: &(A, B, C), seed: u64): u64 {
+        return self.2.hash(self.1.hash(self.0.hash(seed)));
     }
 }
 
@@ -88,8 +87,8 @@ extend<A extends Ordered, B extends Ordered, C extends Ordered, D extends Ordere
 }
 
 extend<A extends Hashable, B extends Hashable, C extends Hashable, D extends Hashable> (A, B, C, D) implements Hashable {
-    function hash(self: &(A, B, C, D)): u64 {
-        return mixHash(mixHash(mixHash(mixHash(self.0.hash()) ^ self.1.hash()) ^ self.2.hash()) ^ self.3.hash());
+    function hash(self: &(A, B, C, D), seed: u64): u64 {
+        return self.3.hash(self.2.hash(self.1.hash(self.0.hash(seed))));
     }
 }
 

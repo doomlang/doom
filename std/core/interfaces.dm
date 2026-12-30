@@ -30,9 +30,13 @@ export interface Ordered {
     function compare(self: &Self, other: &Self): i32;
 }
 
-// Equal values must return equal hashes.
+// Equal values must return equal hashes for the same seed. Every run of a
+// program uses another one, so nobody can choose keys that collide in a map.
+// For several parts, the hash of one is the seed of the next:
+//
+//     return self.last.hash(self.first.hash(seed));
 export interface Hashable {
-    function hash(self: &Self): u64;
+    function hash(self: &Self, seed: u64): u64;
 }
 
 // Runs before the fields of a value are destroyed.

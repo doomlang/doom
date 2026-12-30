@@ -1,6 +1,7 @@
 // Values computed by the compiler.
 import { Box } from "std/box";
 import { crc32, Sha256 } from "std/hash";
+import { multiplyHigh } from "std/core/intrinsics";
 import { encode } from "std/hex";
 
 function fibonacci(n: u64): u64 {
@@ -167,4 +168,18 @@ test "sizes agree with compiled code" {
     assert(signs == [-5, 7, -1, 5000000000]);
     const mixed = comptime [Mixed.Pair(1, 2), Mixed.Byte(3), Mixed.None];
     assert(match (&mixed[0]) { Pair(a, b) => *a == 1 && *b == 2, _ => false });
+}
+
+test "products of 128 bits" {
+    const high = comptime { multiplyHigh(0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF) };
+    assert(high == 0xFFFFFFFFFFFFFFFE && multiplyHigh(1 << 40, 1 << 30) == 64);
+}
+
+test "maps at compile time" {
+    const total = comptime {
+        let seen = Map<str, i32>.new();
+        for (const word of ["a", "bcde", "a", "a long word with many letters"]) { *seen.getOrSet(word, 0) += 1; }
+        seen.length as i32 * 10 + *seen.get("a")!
+    };
+    assert(total == 32);
 }

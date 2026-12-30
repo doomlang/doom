@@ -65,7 +65,7 @@ export struct Uuid implements Clone, Display, Equal, Hashable, Ordered {
         return 0;
     }
 
-    function hash(self: &Uuid): u64 {
-        return self.bytes.hash();
+    function hash(self: &Uuid, seed: u64): u64 {
+        return self.bytes.hash(seed);
     }
 }

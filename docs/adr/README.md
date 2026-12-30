@@ -24,6 +24,7 @@ which 0028 replaced. They are kept as history.
 - [0044 Release builds of several files](0044-release-builds-of-several-files.md)
 - [0045 Leave GPU kernels out of the first release](0045-no-gpu-kernels-yet.md)
 - [0046 Support Linux with glibc 2.35 or musl](0046-oldest-linux.md)
+- [0047 Give every map a seed for its hashes](0047-hashes-with-a-seed.md)
 
 ## History
 

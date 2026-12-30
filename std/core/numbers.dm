@@ -1,13 +1,33 @@
 import { Clone, Display, Equal, Float, Hashable, Integer, Ordered } from "./interfaces.dm";
-import { countOnes, leadingZeros, maxValue, minValue, trailingZeros, sizeOf, strFrom, truncate, wrappingAdd, wrappingMul, wrappingSub, bitCast, addOverflow, subOverflow, mulOverflow } from "./intrinsics.dm";
+import { countOnes, leadingZeros, maxValue, minValue, multiplyHigh, trailingZeros, sizeOf, strFrom, truncate, wrappingAdd, wrappingMul, wrappingSub, bitCast, addOverflow, subOverflow, mulOverflow } from "./intrinsics.dm";
 import { String } from "../string.dm";
 
-// Finalizer from SplitMix64.
+extern "C" {
+    // A random number that the runtime picks when a program starts.
+    const doom_rt_secret: u64;
+}
+
+// The seed for hashes of new maps. Compile-time code always gets the same.
+export function hashSeed(): u64 {
+    return unsafe { doom_rt_secret };
+}
+
+// Finalizer from SplitMix64. Always gives the same result for a number.
 export function mixHash(value: u64): u64 {
     let x = wrappingAdd(value, 0x9E3779B97F4A7C15);
     x = wrappingMul(x ^ (x >> 30), 0xBF58476D1CE4E5B9);
     x = wrappingMul(x ^ (x >> 27), 0x94D049BB133111EB);
     return x ^ (x >> 31);
+}
+
+// Both halves of a product of 128 bits.
+export function foldedProduct(left: u64, right: u64): u64 {
+    return wrappingMul(left, right) ^ multiplyHigh(left, right);
+}
+
+// Hash two words. Without the seed, nobody can tell which ones collide.
+export function hashWords(first: u64, second: u64, seed: u64): u64 {
+    return foldedProduct(first ^ seed, second ^ seed.rotateLeft(32) ^ 0x9E3779B97F4A7C15);
 }
 
 // Append digits in a base from 2 to 36.
@@ -80,8 +100,9 @@ extend<T extends Integer> T implements Clone, Display, Ordered, Hashable, Equal 
         return *self == *other;
     }
 
-    function hash(self: &T): u64 {
-        return mixHash(truncate<u64, T>(*self));
+    function hash(self: &T, seed: u64): u64 {
+        const high = sizeOf<T>() <= 8 ? 0 : truncate<u64, T>(*self >> (sizeOf<T>() * 4) as T);
+        return hashWords(truncate<u64, T>(*self), high, seed);
     }
 
     function min(self: T, other: T): T {
@@ -404,7 +425,7 @@ extend bool implements Clone, Display, Ordered, Hashable, Equal {
     function equals(self: &bool, other: &bool): bool {
         return *self == *other;
     }
-    function hash(self: &bool): u64 {
-        return mixHash(*self ? 1 : 0);
+    function hash(self: &bool, seed: u64): u64 {
+        return hashWords(*self ? 1 : 0, 0, seed);
     }
 }

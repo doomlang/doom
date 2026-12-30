@@ -9,12 +9,7 @@ function main(): void {
         text.push(`w${state % limit} `);
     }
     let counts = Map<str, i64>.new();
-    for (const word of text.split(" ")) {
-        match (counts.getMut(word)) {
-            Some(count) => { *count += 1; },
-            None => { counts.set(word, 1); },
-        }
-    }
+    for (const word of text.split(" ")) { *counts.getOrSet(word, 0) += 1; }
     let list = Vector<(str, i64)>.new();
     for (const (word, count) of &counts) { list.push((*word, *count)); }
     list.sortBy((a, b) => a.1 != b.1 ? b.1.compare(&a.1) : a.0.compare(&b.0));

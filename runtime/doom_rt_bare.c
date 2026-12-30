@@ -36,3 +36,7 @@ WEAK int memcmp(const void *left, const void *right, size_t count) {
     }
     return 0;
 }
+
+// Key for the hashes of maps, which a program can fill with a random number
+// before it creates the first one.
+__attribute__((weak)) uint64_t doom_rt_secret = 0x243F6A8885A308D3;

@@ -1,5 +1,6 @@
 // Checksums and cryptographic digests.
 import { truncate, wrappingAdd, wrappingMul } from "./core/intrinsics.dm";
+import { foldedProduct } from "./core/numbers.dm";
 import { wordAt } from "./core/text.dm";
 
 // CRC-32 with the polynomial used by zip and png.
@@ -60,20 +61,14 @@ export struct Fingerprint implements Clone {
     }
 
     private function add(self: &mut Fingerprint, first: u64, second: u64): void {
-        const low = fold(self.low ^ first, second ^ 0x082EFA98EC4E6C89);
-        self.high = wrappingAdd(fold(self.high ^ second, first ^ 0x452821E638D01377), self.low);
+        const low = foldedProduct(self.low ^ first, second ^ 0x082EFA98EC4E6C89);
+        self.high = wrappingAdd(foldedProduct(self.high ^ second, first ^ 0x452821E638D01377), self.low);
         self.low = low;
     }
 
     function finish(self: &Fingerprint): [u64; 2] {
-        return [fold(self.low ^ 0xBE5466CF34E90C6C, self.high ^ 0xC0AC29B7C97C50DD), fold(self.high, 0x9E3779B97F4A7C15) ^ self.low];
+        return [foldedProduct(self.low ^ 0xBE5466CF34E90C6C, self.high ^ 0xC0AC29B7C97C50DD), foldedProduct(self.high, 0x9E3779B97F4A7C15) ^ self.low];
     }
-}
-
-// Both halves of the product.
-function fold(left: u64, right: u64): u64 {
-    const product = wrappingMul(left as u128, right as u128);
-    return truncate<u64, u128>(product) ^ (product >> 64) as u64;
 }
 
 const ROUNDS: [u32; 64] = [

@@ -216,8 +216,8 @@ export struct BigInt implements Clone, Display, Equal, Hashable, Ordered {
         return self.negative ? -order : order;
     }
 
-    function hash(self: &BigInt): u64 {
-        return self.words.hash() ^ self.negative as u64;
+    function hash(self: &BigInt, seed: u64): u64 {
+        return self.negative.hash(self.words.hash(seed));
     }
 
     function format(self: &BigInt, out: &mut String): void {

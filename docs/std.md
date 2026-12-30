@@ -254,7 +254,7 @@ export struct BigInt implements Clone, Display, Equal, Hashable, Ordered {}
   Divide by a power of two, rounded towards zero.
 - `function equals(self: &BigInt, other: &BigInt): bool`
 - `function compare(self: &BigInt, other: &BigInt): i32`
-- `function hash(self: &BigInt): u64`
+- `function hash(self: &BigInt, seed: u64): u64`
 - `function format(self: &BigInt, out: &mut String): void`
 
 ## std/binary
@@ -624,9 +624,13 @@ A negative result orders `self` first. Enables `<`, `<=`, `>`, and `>=`.
 
 ### Hashable
 
-Equal values must return equal hashes.
+Equal values must return equal hashes for the same seed. Every run of a
+program uses another one, so nobody can choose keys that collide in a map.
+For several parts, the hash of one is the seed of the next:
 
-- `function hash(self: &Self): u64`
+return self.last.hash(self.first.hash(seed));
+
+- `function hash(self: &Self, seed: u64): u64`
 
 ### Drop
 
@@ -809,6 +813,12 @@ function wrappingSub<T>(left: T, right: T): T
 ```doom
 function wrappingMul<T>(left: T, right: T): T
 ```
+
+```doom
+function multiplyHigh(left: u64, right: u64): u64
+```
+
+The upper 64 bits of a product of 128 bits.
 
 ```doom
 function addOverflow<T>(left: T, right: T, out: *mut T): bool
@@ -1127,10 +1137,28 @@ The items of the iterators that a function returns, one after the other.
 ## std/core/numbers
 
 ```doom
+export function hashSeed(): u64
+```
+
+The seed for hashes of new maps. Compile-time code always gets the same.
+
+```doom
 export function mixHash(value: u64): u64
 ```
 
-Finalizer from SplitMix64.
+Finalizer from SplitMix64. Always gives the same result for a number.
+
+```doom
+export function foldedProduct(left: u64, right: u64): u64
+```
+
+Both halves of a product of 128 bits.
+
+```doom
+export function hashWords(first: u64, second: u64, seed: u64): u64
+```
+
+Hash two words. Without the seed, nobody can tell which ones collide.
 
 ```doom
 export function formatUnsigned(value: u64, base: u64, out: &mut String): void
@@ -1152,7 +1180,7 @@ Append digits in a base from 2 to 36.
 - `function format(self: &T, out: &mut String): void`
 - `function compare(self: &T, other: &T): i32`
 - `function equals(self: &T, other: &T): bool`
-- `function hash(self: &T): u64`
+- `function hash(self: &T, seed: u64): u64`
 - `function min(self: T, other: T): T`
 - `function max(self: T, other: T): T`
 - `function clamp(self: T, low: T, high: T): T`
@@ -1241,7 +1269,7 @@ Append digits in a base from 2 to 36.
 - `function format(self: &bool, out: &mut String): void`
 - `function compare(self: &bool, other: &bool): i32`
 - `function equals(self: &bool, other: &bool): bool`
-- `function hash(self: &bool): u64`
+- `function hash(self: &bool, seed: u64): u64`
 
 ## std/core/option
 
@@ -1360,7 +1388,7 @@ export const sliceMarker = 0
 
 ### `extend<T extends Hashable> []T implements Hashable`
 
-- `function hash(self: &[]T): u64`
+- `function hash(self: &[]T, seed: u64): u64`
 
 ### `extend<T extends Display> [T; _] implements Display`
 
@@ -1368,7 +1396,7 @@ export const sliceMarker = 0
 
 ### `extend<T extends Hashable> [T; _] implements Hashable`
 
-- `function hash(self: &Self): u64`
+- `function hash(self: &Self, seed: u64): u64`
 
 ### `extend<T extends Equal> [T; _] implements Equal`
 
@@ -1392,10 +1420,11 @@ export const sliceMarker = 0
 ## std/core/text
 
 ```doom
-export function hashBytes(bytes: []u8): u64
+export function hashBytes(bytes: []u8, seed: u64): u64
 ```
 
-A fast hash for maps. The result can change between versions.
+A fast hash for maps, which depends on a seed. `std/hash` has hashes that
+other programs know.
 
 ```doom
 export function wordAt(bytes: []u8, at: usize): u64
@@ -1425,7 +1454,7 @@ export function isUtf8(bytes: []u8): bool
 - `function format(self: &str, out: &mut String): void`
 - `function equals(self: &str, other: &str): bool`
 - `function compare(self: &str, other: &str): i32`
-- `function hash(self: &str): u64`
+- `function hash(self: &str, seed: u64): u64`
 - `function isEmpty(self: str): bool`
 - `function bytes(self: str): []u8`
 - `function toString(self: &str): String`
@@ -1526,7 +1555,7 @@ export const tupleMarker = 0
 
 ### `extend<A extends Hashable, B extends Hashable> (A, B) implements Hashable`
 
-- `function hash(self: &(A, B)): u64`
+- `function hash(self: &(A, B), seed: u64): u64`
 
 ### `extend<A extends Display, B extends Display> (A, B) implements Display`
 
@@ -1542,7 +1571,7 @@ export const tupleMarker = 0
 
 ### `extend<A extends Hashable, B extends Hashable, C extends Hashable> (A, B, C) implements Hashable`
 
-- `function hash(self: &(A, B, C)): u64`
+- `function hash(self: &(A, B, C), seed: u64): u64`
 
 ### `extend<A extends Display, B extends Display, C extends Display> (A, B, C) implements Display`
 
@@ -1558,7 +1587,7 @@ export const tupleMarker = 0
 
 ### `extend<A extends Hashable, B extends Hashable, C extends Hashable, D extends Hashable> (A, B, C, D) implements Hashable`
 
-- `function hash(self: &(A, B, C, D)): u64`
+- `function hash(self: &(A, B, C, D), seed: u64): u64`
 
 ### `extend<A extends Display, B extends Display, C extends Display, D extends Display> (A, B, C, D) implements Display`
 
@@ -2385,6 +2414,10 @@ same way, so a `Map<String, T>` can be searched with a `str`.
 - `function isEmpty(self: &Map<K, V>): bool`
 - `function set(self: &mut Map<K, V>, key: K, value: V): V | null`  
   Insert or overwrite a value and return the one it replaced.
+- `function getOrSet(self: &mut Map<K, V>, key: K, value: V): &mut V`  
+  The value of a key, after inserting the given one if there is none.
+  
+  *counts.getOrSet(word, 0) += 1;
 - `function get<Q>(self: &Map<K, V>, key: Q): (&V) | null`
 - `function getMut<Q>(self: &mut Map<K, V>, key: Q): (&mut V) | null`
 - `function has<Q>(self: &Map<K, V>, key: Q): bool`
@@ -3296,7 +3329,7 @@ Owned, growable UTF-8 text. Every `str` method is available on a String.
 - `function format(self: &String, out: &mut String): void`
 - `function equals(self: &String, other: &String): bool`
 - `function compare(self: &String, other: &String): i32`
-- `function hash(self: &String): u64`
+- `function hash(self: &String, seed: u64): u64`
 
 ## std/sync
 
@@ -3723,7 +3756,7 @@ export struct Uuid implements Clone, Display, Equal, Hashable, Ordered {
 - `function format(self: &Uuid, out: &mut String): void`
 - `function equals(self: &Uuid, other: &Uuid): bool`
 - `function compare(self: &Uuid, other: &Uuid): i32`
-- `function hash(self: &Uuid): u64`
+- `function hash(self: &Uuid, seed: u64): u64`
 
 ## std/vector
 
@@ -3800,7 +3833,7 @@ export struct VectorIterator<T> implements Iterator<T> {}
 
 ### `extend<T extends Hashable> Vector<T> implements Hashable`
 
-- `function hash(self: &Vector<T>): u64`
+- `function hash(self: &Vector<T>, seed: u64): u64`
 
 ## std/websocket
 

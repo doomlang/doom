@@ -149,8 +149,8 @@ extend String implements Display, Equal, Ordered, Hashable {
         return self.asStr().compare(&other.asStr());
     }
 
-    function hash(self: &String): u64 {
-        return self.asStr().hash();
+    function hash(self: &String, seed: u64): u64 {
+        return self.asStr().hash(seed);
     }
 }
 

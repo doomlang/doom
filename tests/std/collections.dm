@@ -204,3 +204,11 @@ test "vectors take the elements of others" {
     all.pushAll(Vector.from([String.from("b"), String.from("c")]));
     assert(all.join(",") == "a,b,c");
 }
+
+test "values that are inserted when they are missing" {
+    let counts = Map<String, i32>.new();
+    for (const word of ["a", "b", "a"]) { *counts.getOrSet(String.from(word), 0) += 1; }
+    counts.remove("b");
+    *counts.getOrSet(String.from("b"), 5) += 1;
+    assert(counts.length == 2 && *counts.get("a")! == 2 && counts.set(String.from("b"), 0) == Some(6));
+}

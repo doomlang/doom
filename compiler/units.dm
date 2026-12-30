@@ -9,6 +9,7 @@ import { Compiler, InstanceKind } from "./compiler.dm";
 import { Lent } from "./share.dm";
 import { TypeKind } from "./types.dm";
 import { mixHash } from "std/core/numbers";
+import { Fingerprint } from "std/hash";
 import { parallelMap } from "std/thread";
 
 // What a generated name stands for.
@@ -63,7 +64,7 @@ struct Splitter {
 
     private function nominal(self: &Splitter, node: u32): u64 {
         const module = &self.compiler.modules[self.compiler.owner(node)];
-        return mixHash(module.path.hash() ^ self.compiler.text(self.compiler.ast.get(node).a).hash());
+        return mixHash(numberFor(&module.path) ^ numberFor(self.compiler.text(self.compiler.ast.get(node).a)));
     }
 
     private function numberTypes(self: &mut Splitter): void {
@@ -85,9 +86,9 @@ struct Splitter {
     private function numberInstances(self: &mut Splitter): void {
         let used = Map<u64, bool>.new();
         for (const instance of &self.compiler.instances) {
-            let hash = mixHash(self.compiler.modules[instance.module].path.hash() ^ instance.name.hash());
+            let hash = mixHash(numberFor(&self.compiler.modules[instance.module].path) ^ numberFor(&instance.name));
             if (instance.kind == InstanceKind.Closure || instance.kind == InstanceKind.Global) {
-                hash = mixHash(hash ^ self.compiler.sourceText(instance.node).hash());
+                hash = mixHash(hash ^ numberFor(self.compiler.sourceText(instance.node)));
             }
             for (const item of &instance.env.items) { hash = mixHash(hash ^ self.typeNumbers[item.type]); }
             for (const type of &instance.parameters) { hash = mixHash(hash ^ self.typeNumbers[*type]); }
@@ -253,6 +254,13 @@ struct Unit {
     }
 }
 
+// Hashes for maps differ in every run, and these must not.
+function numberFor(text: str): u64 {
+    let state = Fingerprint.new();
+    state.update(text.bytes());
+    return state.finish()[0];
+}
+
 // Take a number that is not in use yet. They have at most 13 digits.
 function claim(used: &mut Map<u64, bool>, hash: u64): u64 {
     let number = hash >> 24;
@@ -341,7 +349,7 @@ export function splitProgram(compiler: &Compiler, declarations: &Vector<Piece>, 
         const id = (piece.key & 0xFFFFFFFF) as u32;
         const kind = piece.key >> 32;
         const order = mixHash(kind << 60 ^ (kind == Symbol.Destructor as u64 ? splitter.typeNumbers[id] : splitter.instanceNumbers[id]));
-        const module = compiler.modules[piece.module].path.hash();
+        const module = numberFor(&compiler.modules[piece.module].path);
         const size = sizes[piece.module];
         const isSmall = size < UNIT_SIZE / 2;
         const files = powerAbove((isSmall ? small : size) / UNIT_SIZE + 1);

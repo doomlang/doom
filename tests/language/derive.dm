@@ -34,7 +34,7 @@ struct Mixed implements Clone, Equal {
 
 extend Box<Tree> implements Ordered, Hashable {
     function compare(self: &Box<Tree>, other: &Box<Tree>): i32 { return self.get().compare(other.get()); }
-    function hash(self: &Box<Tree>): u64 { return self.get().hash(); }
+    function hash(self: &Box<Tree>, seed: u64): u64 { return self.get().hash(seed); }
 }
 
 test "structs" {
@@ -44,7 +44,7 @@ test "structs" {
     assert(`${a}` == "Point { x: 1, y: 2 }", `${a}`);
     let seen = Set<Point>.new();
     seen.add(a);
-    assert(seen.has(&Point { x: 1, y: 2 }) && !seen.has(&b) && a.hash() != b.hash(), "hashing");
+    assert(seen.has(&Point { x: 1, y: 2 }) && !seen.has(&b) && a.hash(1) != b.hash(1) && a.hash(1) != a.hash(2), "hashing");
     assert(Empty {} == Empty {} && `${Empty {}}` == "Empty", "empty");
 }
 
@@ -63,7 +63,7 @@ test "enums" {
     assert(leaf < value && value < branch && branch == branch.clone() && leaf != value, "comparison");
     assert(value < Tree.Value(3, String.from("throw")) && value < Tree.Value(4, String.new()), "payload order");
     assert(`${branch} ${leaf}` == "Branch(Value(3, three)) Leaf", `${branch} ${leaf}`);
-    assert(branch.hash() == branch.clone().hash() && leaf.hash() != value.hash(), "hashing");
+    assert(branch.hash(1) == branch.clone().hash(1) && leaf.hash(1) != value.hash(1), "hashing");
 }
 
 test "deep copies" {
