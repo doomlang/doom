@@ -41,6 +41,16 @@ test "indentation" {
     );
 }
 
+test "attributes" {
+    check("@repr(\"C\")\nstruct A {}", "@repr(\"C\")\nstruct A {}\n");
+    check("@caller\nfunction f(): void {}", "@caller\nfunction f(): void {}\n");
+    check(
+        "extend A {\n@caller\nfunction f(): void {\na();\n}\n}",
+        "extend A {\n    @caller\n    function f(): void {\n        a();\n    }\n}\n",
+    );
+    check("extend A {\n@caller export function f(): void {}\n}", "extend A {\n    @caller export function f(): void {}\n}\n");
+}
+
 test "comments and blank lines" {
     check("// a\n\n\n\nconst b = 1; // c  \n\n", "// a\n\nconst b = 1; // c\n");
     check("function f(): void {\n\n/* x */ a();\n\n}", "function f(): void {\n    /* x */ a();\n}\n");

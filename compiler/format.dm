@@ -200,6 +200,14 @@ function columnOf(text: str, at: usize): usize {
     return line == null ? at : at - line! - 1;
 }
 
+// The token after a position, without comments.
+function nextToken(pieces: []Piece, position: usize): Tok {
+    for (const piece of pieces[position + 1..]) {
+        if (piece.kind == PieceKind.Token) { return piece.tok; }
+    }
+    return Tok.Eof;
+}
+
 function render(text: str, pieces: []Piece): String {
     let out = String.new();
     let brackets = Vector<Bracket>.new();
@@ -210,8 +218,9 @@ function render(text: str, pieces: []Piece): String {
     let before = Tok.None;
     let last = Tok.None;
     let lastKind = PieceKind.Token;
-    // Whether an attribute such as `@repr("C")` is open. A declaration follows it.
-    let isAttribute = false;
+    // How many brackets surround the open attribute, such as `@repr("C")` or
+    // `@caller`. A declaration follows it.
+    let attribute: usize | null = null;
     let baseOpen = false;
     // Where the trailing comment of the previous line starts, here and in the source.
     let column: usize = 0;
@@ -255,9 +264,10 @@ function render(text: str, pieces: []Piece): String {
         lastKind = piece.kind;
         if (isComment) { continue; }
         if (closes(piece.tok)) { closed = brackets.pop().map((bracket) => bracket.indent) ?? 0; }
-        if (piece.tok == Tok.At && brackets.length == 0) { isAttribute = true; }
-        const ended = isAttribute && brackets.length == 0 && piece.tok == Tok.RightParen;
-        if (ended) { isAttribute = false; }
+        if (piece.tok == Tok.At) { attribute = brackets.length; }
+        const isLast = piece.tok == Tok.RightParen || last == Tok.At && nextToken(pieces, i) != Tok.LeftParen;
+        const ended = isLast && attribute == brackets.length;
+        if (ended) { attribute = null; }
         const open = !finishes(piece.tok) && !ended;
         if (brackets.length == 0) {
             baseOpen = open;
