@@ -163,6 +163,59 @@ export function decode(text: str): Vector<u8> | null
 Decode either alphabet, with or without padding. Returns null for
 malformed input, including nonzero unused bits.
 
+## std/bigint
+
+Whole numbers of any size.
+
+### BigInt
+
+```doom
+export struct BigInt implements Clone, Display, Equal, Hashable, Ordered {}
+```
+
+- `function from(value: i64): BigInt`
+- `function fromU64(value: u64): BigInt`
+- `function parse(text: str): BigInt | null`  
+  Read decimal digits with an optional sign.
+- `function fromBytes(bytes: []u8): BigInt`  
+  Read the digits of a number without a sign, the highest byte first.
+- `function toBytes(self: &BigInt): Vector<u8>`  
+  The absolute value, the highest byte first, without leading zeros.
+- `function toI64(self: &BigInt): i64 | null`  
+  The value, unless it needs more bits.
+- `function toU64(self: &BigInt): u64 | null`
+- `function isZero(self: &BigInt): bool`
+- `function isNegative(self: &BigInt): bool`
+- `function isOdd(self: &BigInt): bool`
+- `function bitLength(self: &BigInt): usize`  
+  Number of bits of the absolute value.
+- `function bit(self: &BigInt, index: usize): bool`  
+  Whether a bit of the absolute value is set.
+- `function negated(self: &BigInt): BigInt`
+- `function abs(self: &BigInt): BigInt`
+- `function plus(self: &BigInt, other: &BigInt): BigInt`
+- `function minus(self: &BigInt, other: &BigInt): BigInt`
+- `function times(self: &BigInt, other: &BigInt): BigInt`
+- `function divideBy(self: &BigInt, other: &BigInt): (BigInt, BigInt)`  
+  The quotient, rounded towards zero, and the rest, which has the sign of
+  this number. The divisor must not be zero.
+- `function modulo(self: &BigInt, other: &BigInt): BigInt`  
+  The rest that is not negative, for a positive divisor.
+- `function pow(self: &BigInt, exponent: u32): BigInt`
+- `function powModulo(self: &BigInt, exponent: &BigInt, modulus: &BigInt): BigInt`  
+  This number to a power that is not negative, modulo a positive number.
+  The time depends on the values, so do not use it with secret keys.
+- `function gcd(self: &BigInt, other: &BigInt): BigInt`  
+  The largest number that divides both.
+- `function shiftLeft(self: &BigInt, count: usize): BigInt`  
+  Multiply by a power of two.
+- `function shiftRight(self: &BigInt, count: usize): BigInt`  
+  Divide by a power of two, rounded towards zero.
+- `function equals(self: &BigInt, other: &BigInt): bool`
+- `function compare(self: &BigInt, other: &BigInt): i32`
+- `function hash(self: &BigInt): u64`
+- `function format(self: &BigInt, out: &mut String): void`
+
 ## std/binary
 
 Fixed-width and variable-length integers in byte buffers.
@@ -204,6 +257,47 @@ advancing, when the input is too short or malformed.
 - `function bigEndian<T extends Integer>(self: &mut ByteReader): T | null`
 - `function varint(self: &mut ByteReader): u64 | null`
 - `function signedVarint(self: &mut ByteReader): i64 | null`
+
+## std/bitset
+
+A set of small numbers that needs one bit for each.
+
+### BitSet
+
+```doom
+export struct BitSet implements Clone, Equal {}
+```
+
+A set of small numbers that needs one bit for each.
+
+- `function new(): BitSet`
+- `function add(self: &mut BitSet, value: usize): bool`  
+  Add a number. Returns whether it is new.
+- `function remove(self: &mut BitSet, value: usize): bool`  
+  Remove a number. Returns whether it was there.
+- `function has(self: &BitSet, value: usize): bool`
+- `function size(self: &BitSet): usize`  
+  How many numbers are in the set.
+- `function isEmpty(self: &BitSet): bool`
+- `function clear(self: &mut BitSet): void`
+- `function addAll(self: &mut BitSet, other: &BitSet): void`  
+  Add all numbers of another set.
+- `function keepAll(self: &mut BitSet, other: &BitSet): void`  
+  Remove all numbers that are not in another set.
+- `function removeAll(self: &mut BitSet, other: &BitSet): void`  
+  Remove all numbers of another set.
+- `function iterate(self: &BitSet): BitSetNumbers`  
+  The numbers in increasing order.
+- `function equals(self: &BitSet, other: &BitSet): bool`  
+  Sets with the same numbers are equal, whatever their capacity.
+
+### BitSetNumbers
+
+```doom
+export struct BitSetNumbers implements Iterator<usize> {}
+```
+
+- `function next(self: &mut BitSetNumbers): usize | null`
 
 ## std/box
 
@@ -1429,6 +1523,66 @@ export const tupleMarker = 0
 
 - `function format(self: &(A, B, C, D), out: &mut String): void`
 
+## std/crypto
+
+Message authentication, keys from passwords, and encryption with a shared
+key. The time of these functions does not depend on secret values.
+
+For connections use `std/tls`, and for random keys `secureBytes` from
+`std/random`.
+
+```doom
+export function constantTimeEquals(left: []u8, right: []u8): bool
+```
+
+Whether two texts are equal, in a time that does not tell where they differ.
+
+### Hmac
+
+```doom
+export struct Hmac implements Clone {}
+```
+
+Authenticate a message with a secret key: HMAC with SHA-256.
+
+- `function new(key: []u8): Hmac`
+- `function sign(key: []u8, message: []u8): [u8; 32]`  
+  The code of one message. Compare codes with `constantTimeEquals`.
+- `function update(self: &mut Hmac, bytes: []u8): void`
+- `function finish(self: Hmac): [u8; 32]`
+
+```doom
+export function keyFromPassword(password: []u8, salt: []u8, rounds: u32, out: []mut u8): void
+```
+
+Fill a key from a password: PBKDF2 with HMAC and SHA-256. Use a random salt
+of 16 bytes for each password, and at least 600000 rounds.
+
+```doom
+export function deriveKey(secret: []u8, salt: []u8, purpose: []u8, out: []mut u8): void
+```
+
+Fill keys from a secret that is already random: HKDF with SHA-256. The
+purpose separates keys from the same secret. At most 8160 bytes.
+
+```doom
+export function encrypt(key: &[u8; 32], nonce: &[u8; 12], extra: []u8, message: []u8): Vector<u8>
+```
+
+Encrypt a message: ChaCha20 and Poly1305, following RFC 8439. The result is
+16 bytes longer, and detects every change. `extra` is protected against
+changes too, but not part of the result.
+
+Never use a nonce twice with the same key: count messages, or make a new
+key for each.
+
+```doom
+export function decrypt(key: &[u8; 32], nonce: &[u8; 12], extra: []u8, sealed: []u8): Vector<u8> | null
+```
+
+Decrypt the result of `encrypt`. Null when the key, nonce, or `extra` are
+different, or someone changed the bytes.
+
 ## std/csv
 
 Comma-separated values from RFC 4180.
@@ -1760,6 +1914,24 @@ Incremental SHA-256.
   The digest of one message.
 - `function update(self: &mut Sha256, bytes: []u8): void`
 - `function finish(self: Sha256): [u8; 32]`
+
+### Sha512
+
+```doom
+export struct Sha512 implements Clone {}
+```
+
+- `function new(): Sha512`
+- `function digest(bytes: []u8): [u8; 64]`  
+  The digest of one message.
+- `function update(self: &mut Sha512, bytes: []u8): void`
+- `function finish(self: Sha512): [u8; 64]`
+
+```doom
+export function sha1(bytes: []u8): [u8; 20]
+```
+
+SHA-1, for old formats and protocols only: it is not secure.
 
 ## std/heap
 
@@ -2101,6 +2273,55 @@ variant, or an object from that name to the payload.
 ### `extend<V extends ToJson> Map<String, V> implements ToJson`
 
 - `function toJson(self: &Map<String, V>): Json`
+
+## std/log
+
+Log lines with a level, the time, and named values.
+
+const log = Logger.new(Level.Info).with("server", "a1");
+log.info("listening");
+log.with("port", 8080).warn("no certificate");
+
+Loggers are ordinary values: pass them to the code that needs one. Threads
+can share a logger, and lines do not mix.
+
+### Level
+
+```doom
+export enum Level {
+    Debug,
+    Info,
+    Warn,
+    Error,
+    Off,
+}
+```
+
+### Logger
+
+```doom
+export struct Logger implements Clone {
+    level: Level;
+    json: bool;
+}
+```
+
+- `function new(level: Level): Logger`  
+  Write to standard error everything from a level on.
+- `function to(file: i64, level: Level): Logger`  
+  Write to an open file.
+- `function levelNamed(name: str): Level | null`  
+  The level with a name such as `info`, for settings.
+- `function with<T extends Display>(self: &Logger, name: str, value: T): Logger`  
+  A logger that adds a named value to its lines.
+- `function enabled(self: &Logger, level: Level): bool`  
+  Whether lines of a level are written, to skip expensive messages.
+- `function debug<T extends Display>(self: &Logger, message: T): void`
+- `function info<T extends Display>(self: &Logger, message: T): void`
+- `function warn<T extends Display>(self: &Logger, message: T): void`
+- `function error<T extends Display>(self: &Logger, message: T): void`
+- `function line(self: &Logger, level: Level, message: str, time: &DateTime): String`  
+  The line that a message becomes.
 
 ## std/map
 
@@ -2548,6 +2769,20 @@ Stop immediately. Values in scope are not destroyed.
 export function id(): i64
 ```
 
+```doom
+export function catchInterrupts(): void
+```
+
+Let the program finish its work when someone asks it to stop, with Ctrl-C or
+from the system. After this call `interrupted` tells about the first
+request, and a second one ends the program at once.
+
+```doom
+export function interrupted(): bool
+```
+
+Whether the program should stop. Needs `catchInterrupts`.
+
 ### Stream
 
 ```doom
@@ -2628,6 +2863,9 @@ A running program. Destruction closes its pipes and does not stop it.
   Close standard input and wait. Signals report 128 plus their number.
 - `function waitFor(self: &mut Child, limit: Duration): Result<i32 | null, IoError>`  
   Wait for a limited time and return null when the program still runs.
+- `function stop(self: &mut Child): Result<void, IoError>`  
+  Ask the process to finish. Unsupported on Windows, where only `kill`
+  works.
 - `function kill(self: &mut Child): Result<void, IoError>`
 - `function drop(self: &mut Child): void`
 
@@ -2930,6 +3168,50 @@ Lanes chosen by a comparison.
 - `function sqrt(self: V): V`
 - `function dot(self: V, other: V): T`  
   Sum of the products of matching lanes.
+
+## std/sortedmap
+
+A map that keeps its keys in order.
+
+The entries are in blocks, which split when they are full. Lookups are
+binary searches, and changes move at most one block.
+
+### SortedMap
+
+```doom
+export struct SortedMap<K, V> {}
+```
+
+- `function new(): SortedMap<K, V>`
+- `function size(self: &SortedMap<K, V>): usize`
+- `function isEmpty(self: &SortedMap<K, V>): bool`
+- `function set(self: &mut SortedMap<K, V>, key: K, value: V): V | null`  
+  Add or replace an entry. Returns the value it replaces.
+- `function get(self: &SortedMap<K, V>, key: &K): (&V) | null`
+- `function getMut(self: &mut SortedMap<K, V>, key: &K): (&mut V) | null`
+- `function has(self: &SortedMap<K, V>, key: &K): bool`
+- `function remove(self: &mut SortedMap<K, V>, key: &K): V | null`
+- `function first(self: &SortedMap<K, V>): (&K, &V) | null`  
+  The entry with the lowest key.
+- `function last(self: &SortedMap<K, V>): (&K, &V) | null`  
+  The entry with the highest key.
+- `function popFirst(self: &mut SortedMap<K, V>): (K, V) | null`  
+  Remove the entry with the lowest key.
+- `function popLast(self: &mut SortedMap<K, V>): (K, V) | null`  
+  Remove the entry with the highest key.
+- `function clear(self: &mut SortedMap<K, V>): void`
+- `function iterate(self: &SortedMap<K, V>): SortedEntries<K, V>`  
+  All entries in the order of their keys.
+- `function from(self: &SortedMap<K, V>, key: &K): SortedEntries<K, V>`  
+  The entries from a key on. Use `takeWhile` for an upper end.
+
+### SortedEntries
+
+```doom
+export struct SortedEntries<K, V> implements Iterator<(&K, &V)> {}
+```
+
+- `function next(self: &mut SortedEntries<K, V>): (&K, &V) | null`
 
 ## std/string
 
@@ -3376,6 +3658,31 @@ export function resolveUri(base: str, reference: str): String | null
 
 The URI that a reference means inside of a document at `base`, which must
 have a scheme.
+
+## std/uuid
+
+Universally unique identifiers, following RFC 9562.
+
+### Uuid
+
+```doom
+export struct Uuid implements Clone, Display, Equal, Hashable, Ordered {
+    bytes: [u8; 16];
+}
+```
+
+- `function random(): Result<Uuid, IoError>`  
+  Version 4: random.
+- `function timed(): Result<Uuid, IoError>`  
+  Version 7: begins with the time, so later ones sort higher, which
+  suits the keys of databases.
+- `function parse(text: str): Uuid | null`  
+  Read the form `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`.
+- `function version(self: &Uuid): u8`
+- `function format(self: &Uuid, out: &mut String): void`
+- `function equals(self: &Uuid, other: &Uuid): bool`
+- `function compare(self: &Uuid, other: &Uuid): i32`
+- `function hash(self: &Uuid): u64`
 
 ## std/vector
 
