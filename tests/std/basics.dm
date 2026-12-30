@@ -11,6 +11,19 @@ test "integers" {
     assert((250 as u8).saturatingAdd(9) == 255 && (-100 as i8).saturatingSub(100) == -128, "saturation");
 }
 
+test "wrapping arithmetic" {
+    assert(250.wrappingAdd(10) == 260);
+    const byte: u8 = 250;
+    assert(byte.wrappingAdd(10) == 4 && byte.wrappingMul(2) == 244);
+    assert((3 as u8).wrappingSub(5) == 254);
+}
+
+test "both float types have the same functions" {
+    const x: f32 = 2.25;
+    assert(x.sqrt() == 1.5 && x.floor() == 2.0 && (-x).abs() == x);
+    assert(x.max(3.0) == 3.0 && x.clamp(0.0, 1.0) == 1.0 && x.pow(2.0) == 5.0625);
+}
+
 test "floats" {
     assert((2.0).sqrt() * (2.0).sqrt() - 2.0 < 1e-15, "sqrt");
     assert(radians(180.0) == PI && (PI / 2.0).sin() == 1.0, "trigonometry");

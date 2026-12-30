@@ -157,6 +157,19 @@ extend<T extends Integer> T implements Clone, Display, Ordered, Hashable, Equal 
         return mulOverflow(self, other, &mut out) ? null : Some(out);
     }
 
+    // Arithmetic that drops the bits that do not fit.
+    function wrappingAdd(self: T, other: T): T {
+        return wrappingAdd(self, other);
+    }
+
+    function wrappingSub(self: T, other: T): T {
+        return wrappingSub(self, other);
+    }
+
+    function wrappingMul(self: T, other: T): T {
+        return wrappingMul(self, other);
+    }
+
     // Arithmetic that stops at the nearest limit of the type.
     function saturatingAdd(self: T, other: T): T {
         return self.checkedAdd(other) ?? (other < 0 ? minValue<T>() : maxValue<T>());
@@ -231,82 +244,6 @@ extend f64 implements Clone, Display, Ordered, Equal {
     function toBits(self: f64): u64 {
         return unsafe { bitCast<f64, u64>(self) };
     }
-    function sqrt(self: f64): f64 {
-        return unsafe { sqrt(self) };
-    }
-    function floor(self: f64): f64 {
-        return unsafe { floor(self) };
-    }
-    function ceil(self: f64): f64 {
-        return unsafe { ceil(self) };
-    }
-    // Halfway cases round away from zero.
-    function round(self: f64): f64 {
-        return unsafe { round(self) };
-    }
-    function trunc(self: f64): f64 {
-        return unsafe { trunc(self) };
-    }
-    // Angles are in radians.
-    function sin(self: f64): f64 {
-        return unsafe { sin(self) };
-    }
-    function cos(self: f64): f64 {
-        return unsafe { cos(self) };
-    }
-    function tan(self: f64): f64 {
-        return unsafe { tan(self) };
-    }
-    function asin(self: f64): f64 {
-        return unsafe { asin(self) };
-    }
-    function acos(self: f64): f64 {
-        return unsafe { acos(self) };
-    }
-    function atan(self: f64): f64 {
-        return unsafe { atan(self) };
-    }
-    function exp(self: f64): f64 {
-        return unsafe { exp(self) };
-    }
-    // Natural logarithm.
-    function log(self: f64): f64 {
-        return unsafe { log(self) };
-    }
-    function log2(self: f64): f64 {
-        return unsafe { log2(self) };
-    }
-    function log10(self: f64): f64 {
-        return unsafe { log10(self) };
-    }
-    function cbrt(self: f64): f64 {
-        return unsafe { cbrt(self) };
-    }
-    function abs(self: f64): f64 {
-        return unsafe { fabs(self) };
-    }
-    function pow(self: f64, exponent: f64): f64 {
-        return unsafe { pow(self, exponent) };
-    }
-    // The angle of the point (x, self).
-    function atan2(self: f64, x: f64): f64 {
-        return unsafe { atan2(self, x) };
-    }
-    function hypot(self: f64, other: f64): f64 {
-        return unsafe { hypot(self, other) };
-    }
-    function isFinite(self: f64): bool {
-        return self - self == 0.0;
-    }
-    function min(self: f64, other: f64): f64 {
-        return self < other || other != other ? self : other;
-    }
-    function max(self: f64, other: f64): f64 {
-        return self > other || other != other ? self : other;
-    }
-    function clamp(self: f64, low: f64, high: f64): f64 {
-        return self.max(low).min(high);
-    }
 }
 
 extend f32 implements Clone, Display, Ordered, Equal {
@@ -331,6 +268,109 @@ extend f32 implements Clone, Display, Ordered, Equal {
     }
     function toBits(self: f32): u32 {
         return unsafe { bitCast<f32, u32>(self) };
+    }
+}
+
+// Mathematical functions. They compute with 64 bits.
+extend<T extends Float> T {
+    function sqrt(self: T): T {
+        return unsafe { sqrt(self as f64) } as T;
+    }
+
+    function floor(self: T): T {
+        return unsafe { floor(self as f64) } as T;
+    }
+
+    function ceil(self: T): T {
+        return unsafe { ceil(self as f64) } as T;
+    }
+
+    // Halfway cases round away from zero.
+    function round(self: T): T {
+        return unsafe { round(self as f64) } as T;
+    }
+
+    function trunc(self: T): T {
+        return unsafe { trunc(self as f64) } as T;
+    }
+
+    // Angles are in radians.
+    function sin(self: T): T {
+        return unsafe { sin(self as f64) } as T;
+    }
+
+    function cos(self: T): T {
+        return unsafe { cos(self as f64) } as T;
+    }
+
+    function tan(self: T): T {
+        return unsafe { tan(self as f64) } as T;
+    }
+
+    function asin(self: T): T {
+        return unsafe { asin(self as f64) } as T;
+    }
+
+    function acos(self: T): T {
+        return unsafe { acos(self as f64) } as T;
+    }
+
+    function atan(self: T): T {
+        return unsafe { atan(self as f64) } as T;
+    }
+
+    function exp(self: T): T {
+        return unsafe { exp(self as f64) } as T;
+    }
+
+    // Natural logarithm.
+    function log(self: T): T {
+        return unsafe { log(self as f64) } as T;
+    }
+
+    function log2(self: T): T {
+        return unsafe { log2(self as f64) } as T;
+    }
+
+    function log10(self: T): T {
+        return unsafe { log10(self as f64) } as T;
+    }
+
+    function cbrt(self: T): T {
+        return unsafe { cbrt(self as f64) } as T;
+    }
+
+    function abs(self: T): T {
+        return unsafe { fabs(self as f64) } as T;
+    }
+
+    function pow(self: T, exponent: T): T {
+        return unsafe { pow(self as f64, exponent as f64) } as T;
+    }
+
+    // The angle of the point (x, self).
+    function atan2(self: T, x: T): T {
+        return unsafe { atan2(self as f64, x as f64) } as T;
+    }
+
+    function hypot(self: T, other: T): T {
+        return unsafe { hypot(self as f64, other as f64) } as T;
+    }
+
+    function isFinite(self: T): bool {
+        return self - self == 0.0;
+    }
+
+    function min(self: T, other: T): T {
+        return self < other || other != other ? self : other;
+    }
+
+    function max(self: T, other: T): T {
+        return self > other || other != other ? self : other;
+    }
+
+    function clamp(self: T, low: T, high: T): T {
+        return self.max(low).min(high);
     }
 }
 
