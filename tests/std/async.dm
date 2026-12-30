@@ -166,3 +166,46 @@ test "many timers" {
     for (const i of 0..2000) { items.push(after((i % 7) as i64, i)); }
     assert(run(all(items)).length == 2000);
 }
+
+// Give a stream more than the network takes, and wait until it moves again.
+async function fillAndWait(stream: AsyncStream, writeFirst: bool): bool {
+    let own = stream;
+    const text = "x".repeat(65536);
+    // The system moves some of it on, and then there is place again.
+    for (const _ of 0..10) {
+        while (own.tryWrite(text.bytes()).isOk()) {}
+        await sleep(Duration.fromMilliseconds(10));
+    }
+    let either = Vector<Future<void>>.new();
+    either.push(own.ready(writeFirst));
+    either.push(own.ready(!writeFirst));
+    return (await timeout(race(either), Duration.fromSeconds(2))) != null;
+}
+
+// Only read or only write, and keep the connection open: its end would wake
+// the other side, too.
+async function answerLater(listener: AsyncListener, reads: bool): void {
+    let stream = (await listener.accept()).expect("accept");
+    await sleep(Duration.fromMilliseconds(300));
+    if (reads) {
+        let all = Vector<u8>.new();
+        while ((await timeout(stream.read(65536, &mut all), Duration.fromMilliseconds(100))) != null) {}
+    } else { (await stream.write("x".bytes())).expect("write"); }
+    await sleep(Duration.fromSeconds(5));
+}
+
+// The other side is a task of its own, so that only the socket wakes this one.
+async function alongside(work: Future<void>, main: Future<bool>): bool {
+    await spawn(work);
+    return await main;
+}
+
+test "waiting for both directions of a socket" {
+    for (const reads of [true, false]) {
+        const listener = AsyncListener.bind("127.0.0.1", 0).expect("bind");
+        const stream = AsyncStream.connect("127.0.0.1", listener.port().expect("port")).expect("connect");
+        const start = Instant.now();
+        const moved = run(alongside(answerLater(listener, *reads), fillAndWait(stream, *reads)));
+        assert(moved && start.elapsed() < Duration.fromSeconds(1), "the other side has to wake the task");
+    }
+}
