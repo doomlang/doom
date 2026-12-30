@@ -17,6 +17,9 @@ which 0028 replaced. They are kept as history.
 - [0037 Combine static and dynamic interfaces](0037-iterators-and-dynamic-interfaces.md)
 - [0038 Build vectors into the type system](0038-simd-vectors.md)
 - [0039 Split debug builds and cache objects](0039-parallel-builds-and-debugging.md)
+- [0040 Reuse finished programs and keep C units stable](0040-reuse-of-finished-work.md)
+- [0041 Run pieces of code inside the compiler and serve agents](0041-tools-for-agents.md)
+- [0042 A registry server in DOOM](0042-registry-server.md)
 
 ## History
 
