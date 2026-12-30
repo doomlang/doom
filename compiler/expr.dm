@@ -896,7 +896,8 @@ extend Compiler {
         const raw = self.placeOf(n.a, exclusive, ANY);
         let base = self.follow(raw, n.a);
         if (base.type == ERROR || base.type == NEVER) { return base; }
-        if (self.types.kind(base.type) == TypeKind.Struct) {
+        const outer = self.types.kind(base.type);
+        if (outer == TypeKind.Struct || outer == TypeKind.Enum) {
             const mutable = exclusive ? self.findMethod(base.type, AT_MUT) : null;
             const method = mutable != null ? mutable : self.findMethod(base.type, AT);
             if (method != null) {
