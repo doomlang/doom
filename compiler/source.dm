@@ -106,6 +106,22 @@ export struct Sources {
         self.report(Severity.Error, start, end, message);
     }
 
+    // Order the diagnostics after an index by position. Notes stay behind
+    // the message that they belong to.
+    function sortFrom(self: &mut Sources, first: usize): void {
+        let groups = Vector<Vector<Diagnostic>>.new();
+        let rest = Vector<Diagnostic>.new();
+        while (self.diagnostics.length > first) { rest.push(self.diagnostics.pop()!); }
+        rest.reverse();
+        for (const item of rest.intoIterator()) {
+            if (item.severity != Severity.Note || groups.isEmpty()) { groups.push(Vector.new()); }
+            const last = groups.length - 1;
+            groups[last].push(item);
+        }
+        groups.sortBy((a, b) => a[0].start.compare(&b[0].start));
+        for (const group of groups.intoIterator()) { for (const item of group.intoIterator()) { self.diagnostics.push(item); } }
+    }
+
     // Render a diagnostic with its source line.
     function render(self: &Sources, item: &Diagnostic): String {
         const at = self.locate(item.start);

@@ -12,6 +12,7 @@ import { Body, Instruction, Op, OperandKind, Projection } from "./mir.dm";
 import { Severity } from "./source.dm";
 import { EMPTY, SELF } from "./symbols.dm";
 import { OWNED, SHAREABLE, TypeKind } from "./types.dm";
+import { replace } from "std/memory";
 
 enum Part {
     Field,
@@ -42,6 +43,8 @@ struct Loan {
     path: Path;
     exclusive: bool;
     node: u32;
+    // Previous loan of the same local, or NONE.
+    next: u32;
 }
 
 // Loans held by a value.
@@ -116,8 +119,71 @@ struct Checker {
     escaped: Vector<u32>;
     result: Summary;
     tracked: Vector<bool>;
+    // Newest loan of each local, or NONE.
+    borrowed: Vector<u32>;
+    // Operands that each instruction reads, as ranges of one list.
+    operandStarts: Vector<u32>;
+    operandList: Vector<u32>;
+    // Locals that are used for the last time by an instruction, in reverse
+    // order and with one range for each block.
+    deaths: Vector<(usize, u32)>;
+    deathStarts: Vector<usize>;
     // Moves that were already part of an error.
     reported: Vector<u32>;
+}
+
+// Rows of bits, one row for each block and one bit for each local.
+struct BitTable {
+    words: Vector<u64>;
+    width: usize;
+
+    function new(rows: usize, bits: usize): BitTable {
+        const width = (bits + 63) / 64;
+        let words = Vector<u64>.new();
+        words.resize(rows * width, 0);
+        return BitTable { words: words, width: width };
+    }
+
+    function reset(self: &mut BitTable): void {
+        for (const word of self.words.asMutSlice()) { *word = 0; }
+    }
+
+    function has(self: &BitTable, row: usize, bit: u32): bool {
+        return (self.words[row * self.width + (bit / 64) as usize] >> (bit % 64) & 1) == 1;
+    }
+
+    // Returns whether the bit was clear.
+    function set(self: &mut BitTable, row: usize, bit: u32): bool {
+        const word = &mut self.words[row * self.width + (bit / 64) as usize];
+        const mask = 1 as u64 << (bit % 64);
+        const isNew = (*word & mask) == 0;
+        *word |= mask;
+        return isNew;
+    }
+
+    function clear(self: &mut BitTable, row: usize, bit: u32): void {
+        self.words[row * self.width + (bit / 64) as usize] &= ~(1 as u64 << (bit % 64));
+    }
+
+    // Add the bits of one row to another, except those in a second table.
+    // Returns whether the row grew.
+    function flow(self: &mut BitTable, from: usize, to: usize, except: &BitTable): bool {
+        let changed = false;
+        for (const i of 0..self.width) {
+            const added = self.words[from * self.width + i] & ~except.words[to * self.width + i];
+            const word = &mut self.words[to * self.width + i];
+            if ((added & ~*word) != 0) {
+                *word |= added;
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    // Add a row of another table to the first row.
+    function join(self: &mut BitTable, other: &BitTable, row: usize): void {
+        for (const i of 0..self.width) { self.words[i] |= other.words[row * self.width + i]; }
+    }
 }
 
 // Add the items of a sorted set to another. Returns whether it grew.
@@ -206,6 +272,20 @@ extend Checker {
         }
     }
 
+    private function buildOperands(self: &mut Checker, body: &Body): void {
+        self.operandStarts.clear();
+        self.operandList.clear();
+        for (const i of &body.code) {
+            self.operandStarts.push(self.operandList.length as u32);
+            listOperands(body, *i, &mut self.operandList);
+        }
+        self.operandStarts.push(self.operandList.length as u32);
+    }
+
+    private function operandsOf(self: &Checker, at: usize): []u32 {
+        return self.operandList[self.operandStarts[at]..self.operandStarts[at + 1]];
+    }
+
     private function element(self: &Checker, path: Path, index: u32): Element {
         return self.elements[(path.first + index) as usize];
     }
@@ -249,7 +329,7 @@ extend Checker {
                 queued[b] = false;
                 let state = entry[b].clone();
                 const block = self.blocks[b];
-                for (const i of block.first..block.end) { self.moveStep(body, body.code[i], &mut state, &mut origins, false); }
+                for (const i of block.first..block.end) { self.moveStep(body, i, &mut state, &mut origins, false); }
                 for (const next of block.next) {
                     if (*next == NONE) { continue; }
                     if (merge(&mut entry[*next as usize], &state)) {
@@ -262,23 +342,23 @@ extend Checker {
         for (const b of 0..self.blocks.length) {
             let state = entry[b].clone();
             const block = self.blocks[b];
-            for (const i of block.first..block.end) { self.moveStep(body, body.code[i], &mut state, &mut origins, true); }
+            for (const i of block.first..block.end) { self.moveStep(body, i, &mut state, &mut origins, true); }
         }
     }
 
     // Apply one instruction to the set of moved places.
     private function moveStep(
-        self: &mut Checker, body: &Body, i: Instruction, state: &mut Vector<u32>, origins: &mut Map<u32, u32>, report: bool,
+        self: &mut Checker, body: &Body, at: usize, state: &mut Vector<u32>, origins: &mut Map<u32, u32>, report: bool,
     ): void {
+        const i = body.code[at];
         if (i.op == Op.Empty) {
             merge(state, [i.dest]);
             origins.set(i.dest, i.node);
             return;
         }
-        let operands = Vector<u32>.new();
-        listOperands(body, i, &mut operands);
-        for (const id of &operands) {
-            const operand = body.operand(*id);
+        if (state.isEmpty() && !report && i.dest == 0 && self.operandsOf(at).isEmpty()) { return; }
+        for (const n of self.operandStarts[at]..self.operandStarts[at + 1]) {
+            const operand = body.operand(self.operandList[n]);
             if (operand.kind != OperandKind.Copy && operand.kind != OperandKind.Move) { continue; }
             const place = operand.value as u32;
             if (report) { self.checkUse(body, place, i.node, state, origins); }
@@ -391,8 +471,11 @@ extend Checker {
     private function loan(self: &mut Checker, key: u64, path: Path, exclusive: bool, node: u32): u32 {
         const known = self.loanIds.get(key);
         if (known != null) { return *known!; }
-        self.loans.push(Loan { path: path, exclusive: exclusive, node: node });
-        const id = self.firstLoan() + self.loans.length as u32 - 1;
+        const isLocal = !path.isGlobal && path.root != CAPTURED;
+        const index = self.loans.length as u32;
+        const next = isLocal ? replace(&mut self.borrowed[path.root], index) : NONE;
+        self.loans.push(Loan { path: path, exclusive: exclusive, node: node, next: next });
+        const id = self.firstLoan() + index;
         self.loanIds.set(key, id);
         return id;
     }
@@ -573,13 +656,16 @@ extend Checker {
     // target, so they end when the local gets a new value.
     private function loansThrough(self: &Checker, local: u32): Vector<u32> {
         let out = Vector<u32>.new();
-        for (const n of 0..self.loans.length) {
+        let next = self.borrowed[local];
+        while (next != NONE) {
+            const n = next;
+            next = self.loans[n].next;
             const path = self.loans[n].path;
-            if (path.root != local || path.isGlobal || path.isRaw) { continue; }
+            if (path.isRaw) { continue; }
             for (const i of 0..path.count) {
                 const kind = self.element(path, i).kind;
                 if (kind != Part.Shared && kind != Part.Exclusive) { continue; }
-                out.push(self.firstLoan() + n as u32);
+                out.push(self.firstLoan() + n);
                 break;
             }
         }
@@ -600,7 +686,7 @@ extend Checker {
     // Check a read or write against live loans. A shallow write replaces a
     // place without touching what references in it point to.
     private function access(self: &mut Checker, body: &Body, path: Path, write: bool, shallow: bool, node: u32): void {
-        if (path.isGlobal || path.root == CAPTURED) { return; }
+        if (path.isGlobal || path.root == CAPTURED || !self.canConflict(path, write, shallow)) { return; }
         const first = self.firstLoan();
         for (const n of 0..self.active.length + 1) {
             const isEscape = n == self.active.length;
@@ -621,6 +707,18 @@ extend Checker {
                 }
             }
         }
+    }
+
+    // Whether any loan of this function would conflict if it were live. Most
+    // accesses end here.
+    private function canConflict(self: &Checker, path: Path, write: bool, shallow: bool): bool {
+        let next = self.borrowed[path.root];
+        while (next != NONE) {
+            const loan = self.loans[next];
+            if ((write || loan.exclusive) && self.conflicts(path, loan, shallow)) { return true; }
+            next = loan.next;
+        }
+        return false;
     }
 
     private function conflicts(self: &Checker, path: Path, loan: Loan, shallow: bool): bool {
@@ -658,7 +756,7 @@ extend Checker {
     private function endLocal(self: &mut Checker, body: &Body, local: u32, node: u32): void {
         const path = Path { root: local, first: 0, count: 0, isGlobal: false, isRaw: false };
         self.assignLocal(local, Held.empty());
-        if (!self.report) { return; }
+        if (!self.report || !self.canConflict(path, true, true)) { return; }
         const first = self.firstLoan();
         const total = self.active.length;
         for (const n of 0..total + 1) {
@@ -675,7 +773,8 @@ extend Checker {
 
     // Instructions
 
-    private function step(self: &mut Checker, body: &Body, i: Instruction, dying: []u32): void {
+    private function step(self: &mut Checker, body: &Body, at: usize, dying: []u32): void {
+        const i = body.code[at];
         match (i.op) {
             Label | Jump | Trap | Unreachable | Live | Empty => { return; },
             Borrow => {
@@ -713,10 +812,12 @@ extend Checker {
             },
             _ => {},
         }
-        let operands = Vector<u32>.new();
-        listOperands(body, i, &mut operands);
-        let values = Vector<Held>.new();
-        for (const id of &operands) { values.push(self.read(body, *id, i.node)); }
+        const (first, end) = (self.operandStarts[at], self.operandStarts[at + 1]);
+        let values = Vector<Held>.withCapacity((end - first) as usize);
+        for (const n of first..end) {
+            const id = self.operandList[n];
+            values.push(self.read(body, id, i.node));
+        }
         let held = Held.empty();
         match (i.op) {
             Call => { held = self.applySummary(body, i.a, &values); },
@@ -726,8 +827,8 @@ extend Checker {
                 // the others. Closures never keep their arguments.
                 let all = Vector<u32>.new();
                 for (const value of &values) { merge(&mut all, &value.all()); }
-                for (const n of 0..operands.length) {
-                    const type = body.operand(operands[n]).type;
+                for (const n of 0..values.length) {
+                    const type = body.operand(self.operandList[first as usize + n]).type;
                     if (self.compiler.types.kind(type) != TypeKind.Reference || !self.compiler.types.isMutable(type)) { continue; }
                     if (!self.compiler.holdsBorrow(self.compiler.types.argument(type, 0))) { continue; }
                     let given = Vector<u32>.new();
@@ -807,6 +908,7 @@ extend Checker {
     }
 
     private function dropLocal(self: &mut Checker, body: &Body, path: Path, node: u32): void {
+        if (path.isGlobal || path.root == CAPTURED || !self.canConflict(path, true, true)) { return; }
         const first = self.firstLoan();
         for (const n of 0..self.active.length) {
             const local = self.active[n];
@@ -906,11 +1008,10 @@ extend Checker {
     }
 
     // Collect the locals an instruction uses and the one it replaces.
-    private function usesOf(self: &mut Checker, body: &Body, i: Instruction, uses: &mut Vector<u32>): u32 {
+    private function usesOf(self: &mut Checker, body: &Body, at: usize, uses: &mut Vector<u32>): u32 {
+        const i = body.code[at];
         let defined = NONE;
-        let operands = Vector<u32>.new();
-        listOperands(body, i, &mut operands);
-        for (const id of &operands) {
+        for (const id of self.operandsOf(at)) {
             const operand = body.operand(*id);
             if (operand.kind == OperandKind.Copy || operand.kind == OperandKind.Move) { self.addUse(self.paths[operand.value as usize], uses); }
         }
@@ -940,45 +1041,55 @@ extend Checker {
         if (!path.isGlobal && path.root != CAPTURED && self.tracked[path.root as usize]) { uses.push(path.root); }
     }
 
-    // Compute the live tracked locals at the start of every block.
-    private function liveness(self: &mut Checker, body: &Body): Vector<Vector<u32>> {
-        let entry = Vector<Vector<u32>>.new();
-        for (const _ of 0..self.blocks.length) { entry.push(Vector.new()); }
+    // Compute the live tracked locals at the start of every block, and the
+    // last uses within each one.
+    private function liveness(self: &mut Checker, body: &Body): BitTable {
+        const count = self.blocks.length;
+        const locals = body.locals.length;
+        let uses = Vector<u32>.new();
+        // What each instruction uses and defines.
+        let starts = Vector<u32>.withCapacity(body.code.length + 1);
+        let defines = Vector<u32>.withCapacity(body.code.length);
+        for (const at of 0..body.code.length) {
+            starts.push(uses.length as u32);
+            defines.push(self.usesOf(body, at, &mut uses));
+        }
+        starts.push(uses.length as u32);
+        // Uses before any definition, and definitions, of each block.
+        let entry = BitTable.new(count, locals);
+        let killed = BitTable.new(count, locals);
+        for (const b of 0..count) {
+            for (const i of (self.blocks[b].first..self.blocks[b].end).reverse()) {
+                if (defines[i] != NONE) {
+                    entry.clear(b, defines[i]);
+                    killed.set(b, defines[i]);
+                }
+                for (const n of starts[i]..starts[i + 1]) { entry.set(b, uses[n]); }
+            }
+        }
         let changed = true;
         while (changed) {
             changed = false;
-            let b = self.blocks.length;
-            while (b > 0) {
-                b -= 1;
-                let live = self.liveAtEnd(b, &entry);
-                const block = self.blocks[b];
-                let i = block.end;
-                while (i > block.first) {
-                    i -= 1;
-                    self.liveStep(body, body.code[i], &mut live);
+            for (const b of (0..count).reverse()) {
+                for (const next of self.blocks[b].next) {
+                    if (*next != NONE && entry.flow(*next as usize, b, &killed)) { changed = true; }
                 }
-                if (merge(&mut entry[b], &live)) { changed = true; }
             }
         }
+        self.deaths.clear();
+        self.deathStarts.clear();
+        let state = BitTable.new(1, locals);
+        for (const b of 0..count) {
+            self.deathStarts.push(self.deaths.length);
+            state.reset();
+            for (const next of self.blocks[b].next) { if (*next != NONE) { state.join(&entry, *next as usize); } }
+            for (const i of (self.blocks[b].first..self.blocks[b].end).reverse()) {
+                if (defines[i] != NONE) { state.clear(0, defines[i]); }
+                for (const n of starts[i]..starts[i + 1]) { if (state.set(0, uses[n])) { self.deaths.push((i, uses[n])); } }
+            }
+        }
+        self.deathStarts.push(self.deaths.length);
         return entry;
-    }
-
-    private function liveAtEnd(self: &Checker, block: usize, entry: &Vector<Vector<u32>>): Vector<u32> {
-        let live = Vector<u32>.new();
-        for (const next of self.blocks[block].next) {
-            if (*next != NONE) { merge(&mut live, &entry[*next as usize]); }
-        }
-        return live;
-    }
-
-    private function liveStep(self: &mut Checker, body: &Body, i: Instruction, live: &mut Vector<u32>): void {
-        let uses = Vector<u32>.new();
-        const defined = self.usesOf(body, i, &mut uses);
-        if (defined != NONE) {
-            const at = live.asSlice().indexOf(&defined);
-            if (at != null) { live.removeAt(at!); }
-        }
-        merge(live, &uses);
     }
 
     // Functions
@@ -988,6 +1099,7 @@ extend Checker {
         self.report = report;
         self.split(body);
         self.buildPaths(body);
+        self.buildOperands(body);
         if (report) { self.checkMoves(body); }
         self.parameters = body.parameters;
         self.loans.clear();
@@ -995,6 +1107,11 @@ extend Checker {
         self.escaped.clear();
         self.result = emptySummary(body.parameters as usize);
         self.tracked.clear();
+        self.borrowed.clear();
+        self.borrowed.resize(body.locals.length, NONE);
+        self.active.clear();
+        self.held.clear();
+        for (const _ of 0..body.locals.length) { self.held.push(Held.empty()); }
         let any = false;
         for (const local of &body.locals) {
             const holds = self.compiler.holdsBorrow(local.type);
@@ -1022,12 +1139,12 @@ extend Checker {
             for (const b of 0..self.blocks.length) {
                 if (!queued[b]) { continue; }
                 queued[b] = false;
-                self.runBlock(body, b, &entry, &live);
+                self.runBlock(body, b, &entry);
                 for (const next of self.blocks[b].next) {
                     if (*next == NONE) { continue; }
                     const target = *next as usize;
                     // Forward edges always need one visit.
-                    if (self.join(&mut entry[target], &live[target]) || target > b) {
+                    if (self.join(&mut entry[target], &live, target) || target > b) {
                         queued[target] = true;
                         changed = true;
                     }
@@ -1036,49 +1153,36 @@ extend Checker {
         }
         if (report) {
             self.report = true;
-            for (const b of 0..self.blocks.length) { self.runBlock(body, b, &entry, &live); }
+            for (const b of 0..self.blocks.length) { self.runBlock(body, b, &entry); }
         }
         return self.publish(id);
     }
 
-    private function runBlock(self: &mut Checker, body: &Body, b: usize, entry: &Vector<Vector<(u32, Held)>>, live: &Vector<Vector<u32>>): void {
-        self.held.clear();
-        self.active.clear();
-        for (const _ of 0..body.locals.length) { self.held.push(Held.empty()); }
-        for (const item of &entry[b]) {
-            self.assignLocal(item.0, Held { outer: item.1.outer.clone(), inner: item.1.inner.clone() });
+    private function runBlock(self: &mut Checker, body: &Body, b: usize, entry: &Vector<Vector<(u32, Held)>>): void {
+        while (self.active.length > 0) {
+            const local = self.active.pop()!;
+            self.held[local].outer.clear();
+            self.held[local].inner.clear();
         }
-        const block = self.blocks[b];
-        // Find the last use of every local in this block.
-        let dying = Vector<(usize, u32)>.new();
-        let state = self.liveAtEnd(b, live);
-        let i = block.end;
-        while (i > block.first) {
-            i -= 1;
-            let uses = Vector<u32>.new();
-            const defined = self.usesOf(body, body.code[i], &mut uses);
-            if (defined != NONE) {
-                const at = state.asSlice().indexOf(&defined);
-                if (at != null) { state.removeAt(at!); }
-            }
-            for (const local of &uses) {
-                if (merge(&mut state, [*local])) { dying.push((i, *local)); }
-            }
-        }
+        for (const item of &entry[b]) { self.assignLocal(item.0, item.1.clone()); }
+        let death = self.deathStarts[b + 1];
         let ending = Vector<u32>.new();
-        for (const at of block.first..block.end) {
+        for (const at of self.blocks[b].first..self.blocks[b].end) {
             ending.clear();
-            while (dying.length > 0 && dying[dying.length - 1].0 == at) { ending.push(dying.pop()!.1); }
-            self.step(body, body.code[at], &ending);
+            while (death > self.deathStarts[b] && self.deaths[death - 1].0 == at) {
+                death -= 1;
+                ending.push(self.deaths[death].1);
+            }
+            self.step(body, at, &ending);
         }
     }
 
     // Add the current loans to the entry state of a block.
-    private function join(self: &Checker, entry: &mut Vector<(u32, Held)>, live: &Vector<u32>): bool {
+    private function join(self: &Checker, entry: &mut Vector<(u32, Held)>, live: &BitTable, block: usize): bool {
         let changed = false;
-        for (const local of live) {
+        for (const local of &self.active) {
+            if (!live.has(block, *local)) { continue; }
             const held = &self.held[*local as usize];
-            if (held.isEmpty()) { continue; }
             let known = false;
             for (const item of entry.asMutSlice()) {
                 if (item.0 != *local) { continue; }
@@ -1142,6 +1246,9 @@ function listOperands(body: &Body, i: Instruction, out: &mut Vector<u32>): void 
 }
 
 // Check every function of a program.
+//
+// A function is checked after those it calls, so that their summaries are
+// complete. Functions that call each other repeat until nothing changes.
 export function checkOwnership(compiler: &mut Compiler): void {
     const count = compiler.instances.length;
     let checker = Checker {
@@ -1160,20 +1267,108 @@ export function checkOwnership(compiler: &mut Compiler): void {
         result: emptySummary(0),
         tracked: Vector.new(),
         reported: Vector.new(),
+        borrowed: Vector.new(),
+        operandStarts: Vector.new(),
+        operandList: Vector.new(),
+        deaths: Vector.new(),
+        deathStarts: Vector.new(),
     };
+    const before = checker.compiler.sources.diagnostics.length;
     for (const id of 0..count) {
         const parameters = checker.compiler.instances[id].parameters.length;
         checker.summaries.push(emptySummary(parameters));
     }
-    // Summaries only grow, so this ends when loans stop flowing further.
-    let pending = true;
-    while (pending) {
-        pending = false;
-        for (const n of 0..count) {
-            if (checkInstance(&mut checker, count - 1 - n, false)) { pending = true; }
+    for (const group of callGroups(checker.compiler).intoIterator()) {
+        const isRecursive = group.length > 1 || checker.compiler.calls(group[0], group[0]);
+        // Summaries only grow, so this ends when loans stop flowing further.
+        let pending = isRecursive;
+        while (pending) {
+            pending = false;
+            for (const id of &group) { if (checkInstance(&mut checker, *id as usize, false)) { pending = true; } }
+        }
+        for (const id of &group) { checkInstance(&mut checker, *id as usize, true); }
+    }
+    checker.compiler.sources.sortFrom(before);
+}
+
+extend Compiler {
+    private function calls(self: &Compiler, from: u32, to: u32): bool {
+        const body = &self.instances[from].body;
+        return match (body) {
+            Some(body) => body.code.iterate().some((i) => i.op == Op.Call && i.a == to),
+            None => false,
+        };
+    }
+}
+
+// Position of the search in one function.
+struct Visit {
+    id: u32;
+    next: usize;
+}
+
+// Functions that call each other in groups, each one after the groups it
+// calls. This is Tarjan's algorithm with a stack of its own, because chains
+// of calls can be long.
+function callGroups(compiler: &Compiler): Vector<Vector<u32>> {
+    const count = compiler.instances.length;
+    let groups = Vector<Vector<u32>>.new();
+    let order = Vector<u32>.new();
+    order.resize(count, NONE);
+    let lowest = order.clone();
+    let isOpen = Vector<bool>.new();
+    isOpen.resize(count, false);
+    let open = Vector<u32>.new();
+    let path = Vector<Visit>.new();
+    let reached: u32 = 0;
+    for (const root of 0..count) {
+        if (order[root] != NONE) { continue; }
+        path.push(Visit { id: root as u32, next: 0 });
+        while (path.length > 0) {
+            const last = path.length - 1;
+            const id = path[last].id;
+            if (path[last].next == 0) {
+                order[id] = reached;
+                lowest[id] = reached;
+                reached += 1;
+                open.push(id);
+                isOpen[id] = true;
+            }
+            let callee = NONE;
+            match (&compiler.instances[id].body) {
+                Some(body) => {
+                    let at = path[last].next;
+                    while (at < body.code.length && callee == NONE) {
+                        const i = body.code[at];
+                        at += 1;
+                        if (i.op != Op.Call) { continue; }
+                        if (order[i.a] == NONE) { callee = i.a; } else if (isOpen[i.a]) { lowest[id] = lowest[id].min(order[i.a]); }
+                    }
+                    path[last].next = at.max(1);
+                },
+                None => {},
+            }
+            if (callee != NONE) {
+                path.push(Visit { id: callee, next: 0 });
+                continue;
+            }
+            path.pop();
+            if (path.length > 0) {
+                const caller = path[path.length - 1].id;
+                lowest[caller] = lowest[caller].min(lowest[id]);
+            }
+            if (lowest[id] != order[id]) { continue; }
+            let group = Vector<u32>.new();
+            while (true) {
+                const member = open.pop()!;
+                isOpen[member] = false;
+                group.push(member);
+                if (member == id) { break; }
+            }
+            groups.push(group);
         }
     }
-    for (const id of 0..count) { checkInstance(&mut checker, id, true); }
+    return groups;
 }
 
 function checkInstance(checker: &mut Checker, id: usize, report: bool): bool {
