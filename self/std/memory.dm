@@ -1,0 +1,62 @@
+// Typed allocation and moves through raw pointers.
+import { alignOf, needsDrop, panic, pointerAdd, pointerRead, pointerWrite, sizeOf } from "./core/intrinsics.dm";
+
+extern "C" {
+    function doom_rt_allocate(size: usize, align: usize): *mut u8;
+    function doom_rt_reallocate(place: *mut u8, oldSize: usize, size: usize, align: usize): *mut u8;
+    function doom_rt_release(place: *mut u8, size: usize, align: usize): void;
+    function memmove(to: *mut u8, from: *const u8, count: usize): *mut u8;
+}
+
+// Allocate uninitialized storage or return null when memory runs out.
+// Zero-sized requests return a well-aligned pointer that must not be read.
+export function tryAllocate<T>(count: usize): (*mut T) | null {
+    const size = sizeOf<T>();
+    if (size != 0 && count > 9223372036854775807 / size) { return null; }
+    const place = unsafe { doom_rt_allocate(count * size, alignOf<T>()) };
+    if (place as usize == 0) { return null; }
+    return place as *mut T;
+}
+
+export function allocate<T>(count: usize): *mut T {
+    return tryAllocate<T>(count) ?? panic("out of memory");
+}
+
+// Resize storage from `allocate` and move its elements.
+export unsafe function reallocate<T>(place: *mut T, oldCount: usize, count: usize): *mut T {
+    const size = sizeOf<T>();
+    if (size != 0 && count > 9223372036854775807 / size) { panic("allocation size overflow"); }
+    const grown = doom_rt_reallocate(place as *mut u8, oldCount * size, count * size, alignOf<T>());
+    if (grown as usize == 0) { panic("out of memory"); }
+    return grown as *mut T;
+}
+
+// The count must match the allocation. Elements are not destroyed.
+export unsafe function release<T>(place: *mut T, count: usize): void {
+    doom_rt_release(place as *mut u8, count * sizeOf<T>(), alignOf<T>());
+}
+
+// Move possibly overlapping elements without destroying the destination.
+export unsafe function moveElements<T>(to: *mut T, from: *const T, count: usize): void {
+    if (count != 0) { memmove(to as *mut u8, from as *const u8, count * sizeOf<T>()); }
+}
+
+// Store a new value and return the old one.
+export function replace<T>(place: &mut T, value: T): T {
+    unsafe {
+        const target = place as *mut T;
+        const old = pointerRead(target);
+        pointerWrite(target, value);
+        return old;
+    }
+}
+
+export function swap<T>(left: &mut T, right: &mut T): void {
+    unsafe {
+        const first = left as *mut T;
+        const second = right as *mut T;
+        const value = pointerRead(first);
+        pointerWrite(first, pointerRead(second));
+        pointerWrite(second, value);
+    }
+}

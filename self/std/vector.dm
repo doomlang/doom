@@ -1,0 +1,208 @@
+import { alignOf, dropInPlace, mutSliceFrom, needsDrop, panic, pointerAdd, pointerRead, pointerWrite, sliceFrom } from "./core/intrinsics.dm";
+import { moveElements, reallocate, release } from "./memory.dm";
+import { Display, Equal, Hashable, Iterator, Ordered } from "./core/interfaces.dm";
+import { String } from "./string.dm";
+import { mixHash } from "./core/numbers.dm";
+
+// A growable array that owns its elements.
+export struct Vector<T> {
+    private data: *mut T;
+    readonly length: usize;
+    readonly capacity: usize;
+
+    function new(): Vector<T> {
+        return Vector<T> { data: alignOf<T>() as *mut T, length: 0, capacity: 0 };
+    }
+
+    function withCapacity(capacity: usize): Vector<T> {
+        let vector = Vector<T>.new();
+        vector.reserve(capacity);
+        return vector;
+    }
+
+    // Copy the elements of a slice.
+    function from(items: []T): Vector<T> {
+        let vector = Vector<T>.withCapacity(items.length);
+        vector.append(items);
+        return vector;
+    }
+
+    function isEmpty(self: &Vector<T>): bool {
+        return self.length == 0;
+    }
+
+    // Make room for more elements.
+    function reserve(self: &mut Vector<T>, additional: usize): void {
+        const needed = self.length + additional;
+        if (needed <= self.capacity) { return; }
+        let capacity = self.capacity * 2;
+        if (capacity < needed) { capacity = needed; }
+        if (capacity < 4) { capacity = 4; }
+        unsafe { self.data = reallocate(self.data, self.capacity, capacity); }
+        self.capacity = capacity;
+    }
+
+    function push(self: &mut Vector<T>, value: T): void {
+        if (self.length == self.capacity) { self.reserve(1); }
+        unsafe { pointerWrite(pointerAdd(self.data, self.length), value); }
+        self.length += 1;
+    }
+
+    function pop(self: &mut Vector<T>): T | null {
+        if (self.length == 0) { return null; }
+        self.length -= 1;
+        return unsafe { pointerRead(pointerAdd(self.data, self.length)) };
+    }
+
+    function at(self: &Vector<T>, index: usize): &T {
+        if (index >= self.length) { panic("vector index out of bounds"); }
+        return unsafe { &*pointerAdd(self.data, index) };
+    }
+
+    function atMut(self: &mut Vector<T>, index: usize): &mut T {
+        if (index >= self.length) { panic("vector index out of bounds"); }
+        return unsafe { &mut *pointerAdd(self.data, index) };
+    }
+
+    function get(self: &Vector<T>, index: usize): (&T) | null {
+        if (index >= self.length) { return null; }
+        return unsafe { &*pointerAdd(self.data, index) };
+    }
+
+    function last(self: &Vector<T>): (&T) | null {
+        if (self.length == 0) { return null; }
+        return self.get(self.length - 1);
+    }
+
+    function asSlice(self: &Vector<T>): []T {
+        return unsafe { sliceFrom(self.data, self.length) };
+    }
+
+    function asMutSlice(self: &mut Vector<T>): []mut T {
+        return unsafe { mutSliceFrom(self.data, self.length) };
+    }
+
+    function insert(self: &mut Vector<T>, index: usize, value: T): void {
+        if (index > self.length) { panic("vector insert out of bounds"); }
+        if (self.length == self.capacity) { self.reserve(1); }
+        unsafe {
+            const place = pointerAdd(self.data, index);
+            moveElements(pointerAdd(place, 1), place, self.length - index);
+            pointerWrite(place, value);
+        }
+        self.length += 1;
+    }
+
+    // Remove an element and close the gap.
+    function removeAt(self: &mut Vector<T>, index: usize): T {
+        if (index >= self.length) { panic("vector remove out of bounds"); }
+        self.length -= 1;
+        unsafe {
+            const place = pointerAdd(self.data, index);
+            const value = pointerRead(place);
+            moveElements(place, pointerAdd(place, 1), self.length - index);
+            return value;
+        }
+    }
+
+    // Remove an element by moving the last one into its place.
+    function swapRemove(self: &mut Vector<T>, index: usize): T {
+        if (index >= self.length) { panic("vector remove out of bounds"); }
+        self.length -= 1;
+        unsafe {
+            const place = pointerAdd(self.data, index);
+            const value = pointerRead(place);
+            if (index != self.length) { pointerWrite(place, pointerRead(pointerAdd(self.data, self.length))); }
+            return value;
+        }
+    }
+
+    function truncate(self: &mut Vector<T>, length: usize): void {
+        while (self.length > length) {
+            self.length -= 1;
+            unsafe { dropInPlace(pointerAdd(self.data, self.length)); }
+        }
+    }
+
+    function clear(self: &mut Vector<T>): void {
+        if (needsDrop<T>()) {
+            self.truncate(0);
+        } else {
+            self.length = 0;
+        }
+    }
+
+    // Append copies of the elements of a slice.
+    function append(self: &mut Vector<T>, items: []T): void {
+        self.reserve(items.length);
+        for (const i of 0..items.length) {
+            unsafe { pointerWrite(pointerAdd(self.data, self.length), items[i]); }
+            self.length += 1;
+        }
+    }
+
+    function resize(self: &mut Vector<T>, length: usize, value: T): void {
+        if (length < self.length) { self.truncate(length); }
+        self.reserve(length - self.length);
+        while (self.length < length) { self.push(value); }
+    }
+
+    function swap(self: &mut Vector<T>, left: usize, right: usize): void {
+        if (left >= self.length || right >= self.length) { panic("vector swap out of bounds"); }
+        unsafe {
+            const first = pointerAdd(self.data, left);
+            const second = pointerAdd(self.data, right);
+            const value = pointerRead(first);
+            pointerWrite(first, pointerRead(second));
+            pointerWrite(second, value);
+        }
+    }
+
+    // Consume the vector and yield its elements in order.
+    function intoIterator(self: Vector<T>): VectorIterator<T> {
+        return VectorIterator<T> { items: self, next: 0 };
+    }
+
+    function drop(self: &mut Vector<T>): void {
+        self.clear();
+        unsafe { release(self.data, self.capacity); }
+        self.capacity = 0;
+    }
+}
+
+export struct VectorIterator<T> implements Iterator<T> {
+    private items: Vector<T>;
+    private next: usize;
+
+    function next(self: &mut VectorIterator<T>): T | null {
+        if (self.next == self.items.length) { return null; }
+        self.next += 1;
+        return unsafe { pointerRead(pointerAdd(self.items.data, self.next - 1)) };
+    }
+
+    // Destroy the elements that were not taken.
+    function drop(self: &mut VectorIterator<T>): void {
+        unsafe {
+            for (const i of self.next..self.items.length) { dropInPlace(pointerAdd(self.items.data, i)); }
+        }
+        self.items.length = 0;
+    }
+}
+
+extend<T extends Display> Vector<T> implements Display {
+    function format(self: &Vector<T>, out: &mut String): void {
+        self.asSlice().format(out);
+    }
+}
+
+extend<T extends Equal> Vector<T> implements Equal {
+    function equals(self: &Vector<T>, other: &Vector<T>): bool {
+        return self.asSlice().equals(&other.asSlice());
+    }
+}
+
+extend<T extends Hashable> Vector<T> implements Hashable {
+    function hash(self: &Vector<T>): u64 {
+        return self.asSlice().hash();
+    }
+}

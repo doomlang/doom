@@ -1,0 +1,190 @@
+import { replace } from "./memory.dm";
+import { Vector } from "./vector.dm";
+import { Iterator } from "./core/interfaces.dm";
+
+const EMPTY: u32 = 0xFFFFFFFF;
+
+struct Entry<K, V> {
+    hash: u64;
+    key: K;
+    value: V;
+}
+
+// A hash map that iterates in insertion order.
+//
+// Lookups accept any type that can be compared with the key and hashes the
+// same way, so a `Map<String, T>` can be searched with a `str`.
+export struct Map<K, V> {
+    private entries: Vector<Entry<K, V> | null>;
+    private slots: Vector<u32>;
+    readonly length: usize;
+
+    function new(): Map<K, V> {
+        return Map<K, V> { entries: Vector.new(), slots: Vector.new(), length: 0 };
+    }
+
+    function isEmpty(self: &Map<K, V>): bool {
+        return self.length == 0;
+    }
+
+    // Slot holding a key, or the empty slot where its probe sequence ends.
+    private function locate<Q>(self: &Map<K, V>, hash: u64, key: &Q): usize {
+        const mask = self.slots.length - 1;
+        let slot = (hash & (mask as u64)) as usize;
+        while (true) {
+            const index = self.slots[slot];
+            if (index == EMPTY) { return slot; }
+            const entry = &self.entries[index as usize];
+            match (entry) {
+                Some(found) => {
+                    if (found.hash == hash && found.key == *key) { return slot; }
+                },
+                None => {},
+            }
+            slot = (slot + 1) & mask;
+        }
+        return 0;
+    }
+
+    private function find<Q>(self: &Map<K, V>, key: &Q): u32 {
+        if (self.length == 0) { return EMPTY; }
+        return self.slots[self.locate(key.hash(), key)];
+    }
+
+    private function rebuild(self: &mut Map<K, V>, count: usize): void {
+        if (self.length != self.entries.length) {
+            const old = replace(&mut self.entries, Vector.withCapacity(self.length));
+            for (const entry of old.intoIterator()) {
+                match (entry) {
+                    Some(live) => { self.entries.push(Some(live)); },
+                    None => {},
+                }
+            }
+        }
+        self.slots.clear();
+        self.slots.resize(count, EMPTY);
+        const mask = count - 1;
+        for (const i of 0..self.entries.length) {
+            match (&self.entries[i]) {
+                Some(entry) => {
+                    let slot = (entry.hash & (mask as u64)) as usize;
+                    while (self.slots[slot] != EMPTY) { slot = (slot + 1) & mask; }
+                    self.slots[slot] = i as u32;
+                },
+                None => {},
+            }
+        }
+    }
+
+    // Insert or overwrite a value and return the one it replaced.
+    function set(self: &mut Map<K, V>, key: K, value: V): V | null {
+        // Removed entries keep their slots, so they count toward the load.
+        if ((self.entries.length + 1) * 4 > self.slots.length * 3) {
+            let count: usize = 8;
+            while ((self.length + 1) * 2 > count) { count *= 2; }
+            self.rebuild(count);
+        }
+        const hash = key.hash();
+        const slot = self.locate(hash, &key);
+        const index = self.slots[slot];
+        if (index != EMPTY) {
+            match (&mut self.entries[index as usize]) {
+                Some(entry) => { return replace(&mut entry.value, value); },
+                None => {},
+            }
+        }
+        self.slots[slot] = self.entries.length as u32;
+        self.entries.push(Some(Entry<K, V> { hash, key, value }));
+        self.length += 1;
+        return null;
+    }
+
+    function get<Q>(self: &Map<K, V>, key: Q): (&V) | null {
+        const index = self.find(&key);
+        if (index == EMPTY) { return null; }
+        return match (&self.entries[index as usize]) {
+            Some(entry) => Some(&entry.value),
+            None => null,
+        };
+    }
+
+    function getMut<Q>(self: &mut Map<K, V>, key: Q): (&mut V) | null {
+        const index = self.find(&key);
+        if (index == EMPTY) { return null; }
+        return match (&mut self.entries[index as usize]) {
+            Some(entry) => Some(&mut entry.value),
+            None => null,
+        };
+    }
+
+    function has<Q>(self: &Map<K, V>, key: Q): bool {
+        return self.find(&key) != EMPTY;
+    }
+
+    function remove<Q>(self: &mut Map<K, V>, key: Q): V | null {
+        const index = self.find(&key);
+        if (index == EMPTY) { return null; }
+        self.length -= 1;
+        const entry = replace(&mut self.entries[index as usize], null);
+        return match (entry) {
+            Some(removed) => Some(removed.value),
+            None => null,
+        };
+    }
+
+    function clear(self: &mut Map<K, V>): void {
+        self.entries.clear();
+        self.slots.clear();
+        self.length = 0;
+    }
+
+    // Iterate over (key, value) reference pairs in insertion order.
+    function iterate(self: &Map<K, V>): MapIterator<K, V> {
+        return MapIterator<K, V> { entries: &self.entries, next: 0 };
+    }
+
+    function keys(self: &Map<K, V>): MapKeys<K, V> {
+        return MapKeys<K, V> { entries: self.iterate() };
+    }
+
+    function values(self: &Map<K, V>): MapValues<K, V> {
+        return MapValues<K, V> { entries: self.iterate() };
+    }
+}
+
+export struct MapIterator<K, V> implements Iterator<(&K, &V)> {
+    private entries: [](Entry<K, V> | null);
+    private next: usize;
+
+    function next(self: &mut MapIterator<K, V>): (&K, &V) | null {
+        while (self.next < self.entries.length) {
+            const index = self.next;
+            self.next += 1;
+            match (&self.entries[index]) {
+                Some(entry) => { return (&entry.key, &entry.value); },
+                None => {},
+            }
+        }
+        return null;
+    }
+}
+
+export struct MapKeys<K, V> implements Iterator<&K> {
+    private entries: MapIterator<K, V>;
+
+    function next(self: &mut MapKeys<K, V>): (&K) | null {
+        const pair = self.entries.next();
+        if (pair == null) { return null; }
+        return pair!.0;
+    }
+}
+
+export struct MapValues<K, V> implements Iterator<&V> {
+    private entries: MapIterator<K, V>;
+
+    function next(self: &mut MapValues<K, V>): (&V) | null {
+        const pair = self.entries.next();
+        if (pair == null) { return null; }
+        return pair!.1;
+    }
+}

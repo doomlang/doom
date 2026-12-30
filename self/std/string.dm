@@ -1,0 +1,130 @@
+import { alignOf, mutSliceFrom, panic, pointerAdd, pointerWrite, strFrom } from "./core/intrinsics.dm";
+import { moveElements, reallocate, release } from "./memory.dm";
+import { Display, Equal, Hashable, Ordered } from "./core/interfaces.dm";
+import { isUtf8 } from "./core/text.dm";
+import { Vector } from "./vector.dm";
+
+// Owned, growable UTF-8 text. Every `str` method is available on a String.
+export struct String {
+    private data: *mut u8;
+    readonly length: usize;
+    readonly capacity: usize;
+
+    function new(): String {
+        return String { data: 1 as *mut u8, length: 0, capacity: 0 };
+    }
+
+    function withCapacity(capacity: usize): String {
+        let text = String.new();
+        text.reserve(capacity);
+        return text;
+    }
+
+    function from(text: str): String {
+        let copy = String.withCapacity(text.length);
+        copy.push(text);
+        return copy;
+    }
+
+    // Copy bytes that contain valid UTF-8.
+    function fromUtf8(bytes: []u8): String | null {
+        if (!isUtf8(bytes)) { return null; }
+        return String.from(unsafe { strFrom(bytes.pointer, bytes.length) });
+    }
+
+    function asStr(self: &String): str {
+        return unsafe { strFrom(self.data, self.length) };
+    }
+
+    function reserve(self: &mut String, additional: usize): void {
+        const needed = self.length + additional;
+        if (needed <= self.capacity) { return; }
+        let capacity = self.capacity * 2;
+        if (capacity < needed) { capacity = needed; }
+        if (capacity < 16) { capacity = 16; }
+        unsafe { self.data = reallocate(self.data, self.capacity, capacity); }
+        self.capacity = capacity;
+    }
+
+    function push(self: &mut String, text: str): void {
+        self.reserve(text.length);
+        unsafe { moveElements(pointerAdd(self.data, self.length), text.pointer, text.length); }
+        self.length += text.length;
+    }
+
+    // Append one ASCII character.
+    function pushAscii(self: &mut String, byte: u8): void {
+        if (byte > 127) { panic("byte is not an ASCII character"); }
+        if (self.length == self.capacity) { self.reserve(1); }
+        unsafe { pointerWrite(pointerAdd(self.data, self.length), byte); }
+        self.length += 1;
+    }
+
+    // Append a Unicode scalar value.
+    function pushChar(self: &mut String, scalar: u32): void {
+        if (scalar < 0x80) {
+            self.pushAscii(scalar as u8);
+            return;
+        }
+        if (scalar > 0x10FFFF || scalar >= 0xD800 && scalar < 0xE000) { panic("invalid Unicode scalar value"); }
+        self.reserve(4);
+        let bytes: [u8; 4] = [0; 4];
+        let count: usize = 2;
+        if (scalar < 0x800) {
+            bytes[0] = (0xC0 | (scalar >> 6)) as u8;
+        } else if (scalar < 0x10000) {
+            bytes[0] = (0xE0 | (scalar >> 12)) as u8;
+            bytes[1] = (0x80 | ((scalar >> 6) & 63)) as u8;
+            count = 3;
+        } else {
+            bytes[0] = (0xF0 | (scalar >> 18)) as u8;
+            bytes[1] = (0x80 | ((scalar >> 12) & 63)) as u8;
+            bytes[2] = (0x80 | ((scalar >> 6) & 63)) as u8;
+            count = 4;
+        }
+        bytes[count - 1] = (0x80 | (scalar & 63)) as u8;
+        for (const i of 0..count) {
+            unsafe { pointerWrite(pointerAdd(self.data, self.length), bytes[i]); }
+            self.length += 1;
+        }
+    }
+
+    // Keep the first `length` bytes, which must end on a character boundary.
+    function truncate(self: &mut String, length: usize): void {
+        if (length < self.length) {
+            const kept = self.asStr()[0..length].length;
+            self.length = kept;
+        }
+    }
+
+    function clear(self: &mut String): void {
+        self.length = 0;
+    }
+
+    function clone(self: &String): String {
+        return String.from(self.asStr());
+    }
+
+    function drop(self: &mut String): void {
+        unsafe { release(self.data, self.capacity); }
+        self.capacity = 0;
+    }
+}
+
+extend String implements Display, Equal, Ordered, Hashable {
+    function format(self: &String, out: &mut String): void {
+        out.push(self.asStr());
+    }
+
+    function equals(self: &String, other: &String): bool {
+        return self.asStr() == other.asStr();
+    }
+
+    function compare(self: &String, other: &String): i32 {
+        return self.asStr().compare(&other.asStr());
+    }
+
+    function hash(self: &String): u64 {
+        return self.asStr().hash();
+    }
+}

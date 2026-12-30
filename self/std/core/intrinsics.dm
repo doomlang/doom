@@ -1,0 +1,53 @@
+// Operations the compiler implements directly. Safe wrappers live elsewhere.
+export extern "intrinsic" {
+    function sizeOf<T>(): usize;
+    function alignOf<T>(): usize;
+    function needsDrop<T>(): bool;
+    function typeName<T>(): str;
+    function minValue<T>(): T;
+    function maxValue<T>(): T;
+    function panic(message: str): never;
+
+    // Destruction
+    function forget<T>(value: T): void;
+    unsafe function dropInPlace<T>(place: *mut T): void;
+
+    // Raw memory
+    unsafe function pointerRead<T>(place: *const T): T;
+    unsafe function pointerWrite<T>(place: *mut T, value: T): void;
+    unsafe function pointerAdd<T>(place: *mut T, count: usize): *mut T;
+    unsafe function volatileRead<T>(place: *const T): T;
+    unsafe function volatileWrite<T>(place: *mut T, value: T): void;
+    unsafe function sliceFrom<T>(place: *const T, length: usize): []T;
+    unsafe function mutSliceFrom<T>(place: *mut T, length: usize): []mut T;
+    unsafe function strFrom(place: *const u8, length: usize): str;
+    unsafe function bitCast<T, U>(value: T): U;
+
+    // Integer operations that do not trap
+    function truncate<U, T>(value: T): U;
+    function wrappingAdd<T>(left: T, right: T): T;
+    function wrappingSub<T>(left: T, right: T): T;
+    function wrappingMul<T>(left: T, right: T): T;
+    function addOverflow<T>(left: T, right: T, out: *mut T): bool;
+    function subOverflow<T>(left: T, right: T, out: *mut T): bool;
+    function mulOverflow<T>(left: T, right: T, out: *mut T): bool;
+    function countOnes<T>(value: T): u32;
+    function leadingZeros<T>(value: T): u32;
+    function trailingZeros<T>(value: T): u32;
+
+    // Sequentially consistent atomics
+    unsafe function atomicLoad<T>(place: *const T): T;
+    unsafe function atomicStore<T>(place: *mut T, value: T): void;
+    unsafe function atomicSwap<T>(place: *mut T, value: T): T;
+    unsafe function atomicAdd<T>(place: *mut T, value: T): T;
+    unsafe function atomicSub<T>(place: *mut T, value: T): T;
+    unsafe function atomicAnd<T>(place: *mut T, value: T): T;
+    unsafe function atomicOr<T>(place: *mut T, value: T): T;
+    unsafe function atomicCompareSwap<T>(place: *mut T, expected: T, value: T): T;
+    function atomicFence(): void;
+}
+
+// Stop the program unless a condition holds.
+export function assert(condition: bool, message: str): void {
+    if (!condition) { panic(message); }
+}

@@ -1,0 +1,298 @@
+import { IoError, checkStatus } from "./os.dm";
+import { readSome, writeAll } from "./io.dm";
+
+extern "C" {
+    function doom_rt_open(path: *const u8, length: usize, mode: u32): i64;
+    function doom_rt_close(file: i64): i64;
+    function doom_rt_seek(file: i64, offset: i64, from: i32): i64;
+    function doom_rt_sync(file: i64): i64;
+    function doom_rt_stat(path: *const u8, length: usize, follow: bool, out: *mut i64): i64;
+    function doom_rt_set_mode(path: *const u8, length: usize, mode: u32): i64;
+    function doom_rt_make_directory(path: *const u8, length: usize): i64;
+    function doom_rt_remove(path: *const u8, length: usize, directory: bool): i64;
+    function doom_rt_rename(path: *const u8, length: usize, target: *const u8, targetLength: usize): i64;
+    function doom_rt_canonical(path: *const u8, length: usize, to: *mut u8, limit: usize): i64;
+    function doom_rt_current_directory(to: *mut u8, limit: usize): i64;
+    function doom_rt_change_directory(path: *const u8, length: usize): i64;
+    function doom_rt_directory_open(path: *const u8, length: usize, out: *mut *mut void): i64;
+    function doom_rt_directory_next(state: *mut void, to: *mut u8, limit: usize): i64;
+    function doom_rt_directory_close(state: *mut void): void;
+    function doom_rt_process_id(): i64;
+}
+
+const READ: u32 = 1;
+const WRITE: u32 = 2;
+const CREATE: u32 = 4;
+const TRUNCATE: u32 = 8;
+const EXCLUSIVE: u32 = 16;
+const APPEND: u32 = 32;
+
+export enum SeekFrom { Start, Current, End }
+
+// An open file that closes on destruction.
+export struct File {
+    readonly handle: i64;
+
+    private function openWith(path: str, mode: u32): Result<File, IoError> {
+        const handle = checkStatus(unsafe { doom_rt_open(path.pointer, path.length, mode) })?;
+        return Ok(File { handle: handle });
+    }
+
+    function open(path: str): Result<File, IoError> {
+        return File.openWith(path, READ);
+    }
+
+    // Open for writing and discard existing contents.
+    function create(path: str): Result<File, IoError> {
+        return File.openWith(path, WRITE | CREATE | TRUNCATE);
+    }
+
+    // Fail when the path already exists.
+    function createNew(path: str): Result<File, IoError> {
+        return File.openWith(path, WRITE | CREATE | EXCLUSIVE);
+    }
+
+    function append(path: str): Result<File, IoError> {
+        return File.openWith(path, WRITE | CREATE | APPEND);
+    }
+
+    function openReadWrite(path: str): Result<File, IoError> {
+        return File.openWith(path, READ | WRITE | CREATE);
+    }
+
+    // Append up to `limit` bytes. Zero means end of file.
+    function read(self: &mut File, limit: usize, out: &mut Vector<u8>): Result<usize, IoError> {
+        return readSome(self.handle, limit, out);
+    }
+
+    function readToEnd(self: &mut File, out: &mut Vector<u8>): Result<void, IoError> {
+        while (self.read(16384, out)? > 0) {}
+        return Ok();
+    }
+
+    function write(self: &mut File, bytes: []u8): Result<void, IoError> {
+        return writeAll(self.handle, bytes);
+    }
+
+    function writeText(self: &mut File, text: str): Result<void, IoError> {
+        return writeAll(self.handle, text.bytes());
+    }
+
+    // Move the position and return its offset from the start.
+    function seek(self: &mut File, offset: i64, from: SeekFrom): Result<i64, IoError> {
+        return checkStatus(unsafe { doom_rt_seek(self.handle, offset, from as i32) });
+    }
+
+    // Flush operating system buffers to storage.
+    function sync(self: &mut File): Result<void, IoError> {
+        checkStatus(unsafe { doom_rt_sync(self.handle) })?;
+        return Ok();
+    }
+
+    // Close and report errors that destruction would ignore.
+    function close(self: File): Result<void, IoError> {
+        const handle = self.handle;
+        forget(self);
+        checkStatus(unsafe { doom_rt_close(handle) })?;
+        return Ok();
+    }
+
+    function drop(self: &mut File): void {
+        unsafe { doom_rt_close(self.handle); }
+    }
+}
+
+import { forget, pointerWrite } from "./core/intrinsics.dm";
+
+export function readBytes(path: str): Result<Vector<u8>, IoError> {
+    let file = File.open(path)?;
+    let out = Vector<u8>.new();
+    file.readToEnd(&mut out)?;
+    file.close()?;
+    return Ok(out);
+}
+
+// Read a UTF-8 file. Malformed text reports InvalidData.
+export function readText(path: str): Result<String, IoError> {
+    const bytes = readBytes(path)?;
+    const text = String.fromUtf8(&bytes);
+    if (text == null) { return Err(IoError.InvalidData); }
+    return Ok(text!);
+}
+
+export function writeBytes(path: str, bytes: []u8): Result<void, IoError> {
+    let file = File.create(path)?;
+    file.write(bytes)?;
+    return file.close();
+}
+
+export function writeText(path: str, text: str): Result<void, IoError> {
+    return writeBytes(path, text.bytes());
+}
+
+// Replace a file in one step so readers never see partial contents.
+export function writeAtomic(path: str, bytes: []u8): Result<void, IoError> {
+    const temporary = `${path}.${unsafe { doom_rt_process_id() }}.tmp`;
+    let file = File.create(&temporary)?;
+    const written = file.write(bytes);
+    const synced = file.sync();
+    const closed = file.close();
+    if (written.isErr() || synced.isErr() || closed.isErr()) {
+        const _ = removeFile(&temporary);
+        written?;
+        synced?;
+        return closed;
+    }
+    return rename(&temporary, path);
+}
+
+export enum FileKind { File, Directory, SymbolicLink, Other }
+
+export struct Metadata {
+    kind: FileKind;
+    size: u64;
+    // Nanoseconds since the Unix epoch.
+    modified: i64;
+    mode: u32;
+}
+
+function inspect(path: str, follow: bool): Result<Metadata, IoError> {
+    let info: [i64; 4] = [0; 4];
+    checkStatus(unsafe { doom_rt_stat(path.pointer, path.length, follow, &mut info[0]) })?;
+    const kind: FileKind = match (info[0]) {
+        1 => FileKind.File,
+        2 => FileKind.Directory,
+        3 => FileKind.SymbolicLink,
+        _ => FileKind.Other,
+    };
+    return Ok(Metadata { kind: kind, size: info[1] as u64, modified: info[2], mode: info[3] as u32 });
+}
+
+export function metadata(path: str): Result<Metadata, IoError> {
+    return inspect(path, true);
+}
+
+// Describe a symbolic link instead of its target.
+export function linkMetadata(path: str): Result<Metadata, IoError> {
+    return inspect(path, false);
+}
+
+export function exists(path: str): bool {
+    return inspect(path, true).isOk();
+}
+
+export function isDirectory(path: str): bool {
+    return match (inspect(path, true)) {
+        Ok(info) => info.kind == FileKind.Directory,
+        Err(_) => false,
+    };
+}
+
+export function setMode(path: str, mode: u32): Result<void, IoError> {
+    checkStatus(unsafe { doom_rt_set_mode(path.pointer, path.length, mode) })?;
+    return Ok();
+}
+
+export function createDirectory(path: str): Result<void, IoError> {
+    checkStatus(unsafe { doom_rt_make_directory(path.pointer, path.length) })?;
+    return Ok();
+}
+
+// Create a directory and any missing parents.
+export function createDirectories(path: str): Result<void, IoError> {
+    let end: usize = 0;
+    while (end < path.length) {
+        end += 1;
+        while (end < path.length && path[end] != '/') { end += 1; }
+        const part = path[..end];
+        if (isDirectory(part)) { continue; }
+        const made = createDirectory(part);
+        // Another process may have created it first.
+        if (made.isErr() && !isDirectory(part)) { return made; }
+    }
+    return Ok();
+}
+
+export function removeFile(path: str): Result<void, IoError> {
+    checkStatus(unsafe { doom_rt_remove(path.pointer, path.length, false) })?;
+    return Ok();
+}
+
+export function removeDirectory(path: str): Result<void, IoError> {
+    checkStatus(unsafe { doom_rt_remove(path.pointer, path.length, true) })?;
+    return Ok();
+}
+
+// Remove a directory tree without following symbolic links.
+export function removeTree(path: str): Result<void, IoError> {
+    const info = linkMetadata(path)?;
+    if (info.kind != FileKind.Directory) { return removeFile(path); }
+    const names = readDirectory(path)?;
+    for (const name of &names) { removeTree(&`${path}/${name}`)?; }
+    return removeDirectory(path);
+}
+
+// Replaces an existing file at the target.
+export function rename(from: str, to: str): Result<void, IoError> {
+    checkStatus(unsafe { doom_rt_rename(from.pointer, from.length, to.pointer, to.length) })?;
+    return Ok();
+}
+
+// Copy file contents and return the number of bytes.
+export function copyFile(from: str, to: str): Result<u64, IoError> {
+    let source = File.open(from)?;
+    let target = File.create(to)?;
+    let chunk = Vector<u8>.new();
+    let total: u64 = 0;
+    while (true) {
+        chunk.clear();
+        const count = source.read(16384, &mut chunk)?;
+        if (count == 0) { break; }
+        target.write(&chunk)?;
+        total += count as u64;
+    }
+    target.close()?;
+    return Ok(total);
+}
+
+// Entry names in operating system order, without `.` and `..`.
+export function readDirectory(path: str): Result<Vector<String>, IoError> {
+    let state = 0 as *mut void;
+    checkStatus(unsafe { doom_rt_directory_open(path.pointer, path.length, &mut state) })?;
+    let names = Vector<String>.new();
+    let buffer: [u8; 1024] = [0; 1024];
+    while (true) {
+        const next = checkStatus(unsafe { doom_rt_directory_next(state, &mut buffer[0], 1024) });
+        match (next) {
+            Ok(length) => {
+                if (length == 0) { break; }
+                const name = String.fromUtf8(buffer[0..length as usize]);
+                if (name != null) { names.push(name!); }
+            },
+            Err(error) => {
+                unsafe { doom_rt_directory_close(state); }
+                return Err(error);
+            },
+        }
+    }
+    unsafe { doom_rt_directory_close(state); }
+    return Ok(names);
+}
+
+// Resolve symbolic links and relative parts of an existing path.
+export function canonicalPath(path: str): Result<String, IoError> {
+    let buffer: [u8; 4096] = [0; 4096];
+    const length = checkStatus(unsafe { doom_rt_canonical(path.pointer, path.length, &mut buffer[0], 4096) })?;
+    return String.fromUtf8(buffer[0..length as usize]).okOr(IoError.InvalidData);
+}
+
+export function currentDirectory(): Result<String, IoError> {
+    let buffer: [u8; 4096] = [0; 4096];
+    const length = checkStatus(unsafe { doom_rt_current_directory(&mut buffer[0], 4096) })?;
+    return String.fromUtf8(buffer[0..length as usize]).okOr(IoError.InvalidData);
+}
+
+export function changeDirectory(path: str): Result<void, IoError> {
+    checkStatus(unsafe { doom_rt_change_directory(path.pointer, path.length) })?;
+    return Ok();
+}

@@ -1,0 +1,36 @@
+import { String } from "../string.dm";
+
+// Append readable text. Template literals and `println` use this.
+export interface Display {
+    function format(self: &Self, out: &mut String): void;
+}
+
+// Enables `==` and `!=` on structs and enums with payloads.
+export interface Equal {
+    function equals(self: &Self, other: &Self): bool;
+}
+
+// A negative result orders `self` first. Enables `<`, `<=`, `>`, and `>=`.
+export interface Ordered {
+    function compare(self: &Self, other: &Self): i32;
+}
+
+// Equal values must return equal hashes.
+export interface Hashable {
+    function hash(self: &Self): u64;
+}
+
+// Runs before the fields of a value are destroyed.
+export interface Drop {
+    function drop(self: &mut Self): void;
+}
+
+// `for (const item of iterator)` calls `next` until it returns null.
+export interface Iterator<T> {
+    function next(self: &mut Self): T | null;
+}
+
+// Satisfied by built-in types only.
+export interface Integer {}
+export interface Float {}
+export interface Copy {}

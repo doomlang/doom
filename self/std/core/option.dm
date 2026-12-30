@@ -1,0 +1,85 @@
+import { panic } from "./intrinsics.dm";
+
+// `T | null` is another spelling of `Option<T>`, and `null` of `None`.
+export enum Option<T> {
+    None,
+    Some(value: T),
+
+    function isSome(self: &Option<T>): bool {
+        return *self != null;
+    }
+
+    function isNone(self: &Option<T>): bool {
+        return *self == null;
+    }
+
+    // Return the value or stop the program with a message.
+    function expect(self: Option<T>, message: str): T {
+        return match (self) {
+            Some(value) => value,
+            None => panic(message),
+        };
+    }
+
+    function okOr<E>(self: Option<T>, error: E): Result<T, E> {
+        return match (self) {
+            Some(value) => Ok(value),
+            None => Err(error),
+        };
+    }
+
+    function map<U>(self: Option<T>, change: (T) => U): U | null {
+        return match (self) {
+            Some(value) => Some(change(value)),
+            None => null,
+        };
+    }
+
+    // Move the value out and leave null behind.
+    function take(self: &mut Option<T>): T | null {
+        return replace(self, null);
+    }
+}
+
+export enum Result<T, E> {
+    Ok(value: T),
+    Err(error: E),
+
+    function isOk(self: &Result<T, E>): bool {
+        return match (self) { Ok(_) => true, Err(_) => false };
+    }
+
+    function isErr(self: &Result<T, E>): bool {
+        return !self.isOk();
+    }
+
+    function ok(self: Result<T, E>): T | null {
+        return match (self) {
+            Ok(value) => Some(value),
+            Err(_) => null,
+        };
+    }
+
+    function expect(self: Result<T, E>, message: str): T {
+        return match (self) {
+            Ok(value) => value,
+            Err(_) => panic(message),
+        };
+    }
+
+    function map<U>(self: Result<T, E>, change: (T) => U): Result<U, E> {
+        return match (self) {
+            Ok(value) => Ok(change(value)),
+            Err(error) => Err(error),
+        };
+    }
+
+    function mapErr<F>(self: Result<T, E>, change: (E) => F): Result<T, F> {
+        return match (self) {
+            Ok(value) => Ok(value),
+            Err(error) => Err(change(error)),
+        };
+    }
+}
+
+import { replace } from "../memory.dm";
