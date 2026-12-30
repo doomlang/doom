@@ -185,3 +185,14 @@ test "owned dynamic values" {
     }
     assert(dropped.get().get() == 2);
 }
+
+test "arrays print, compare, and hash like slices" {
+    const items = [1, 2, 3];
+    assert(`${items}` == "[1, 2, 3]" && [[1, 2], [3, 4]].toString() == "[[1, 2], [3, 4]]");
+    assert(items == [1, 2, 3]);
+    let map = Map<[u8; 2], i32>.new();
+    map.set([1, 2], 5);
+    assert(*map.get(&([1, 2] as [u8; 2]))! == 5);
+    const values = Vector<[i32; 2]>.from([[1, 2], [3, 4]]);
+    assert(values.contains(&[3, 4]) && !values.contains(&[4, 3]));
+}

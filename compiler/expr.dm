@@ -757,7 +757,9 @@ extend Compiler {
         const target = self.types.kind(to);
         const numeric = self.types.isInteger(to) || self.types.isFloat(to);
         const adopts = numeric && self.isLiteral(n.a) && (self.types.isFloat(to) || self.ast.get(n.a).kind != Kind.Float);
-        const raw = self.raw(n.a, adopts ? to : ANY);
+        const isCompound = target == TypeKind.Array || target == TypeKind.Tuple || target == TypeKind.Struct
+            || target == TypeKind.Enum;
+        const raw = self.raw(n.a, adopts || isCompound ? to : ANY);
         if (raw.type == to || raw.type == ERROR || raw.type == NEVER) { return raw; }
         if (target == TypeKind.Pointer) {
             const kind = self.types.kind(raw.type);
@@ -781,11 +783,13 @@ extend Compiler {
         const allowed = numeric && isNumber
             || self.types.isInteger(to) && value.type == BOOL
             || self.types.isInteger(to) && isAddress
-            || target == TypeKind.Pointer && self.types.isInteger(value.type);
+            || target == TypeKind.Pointer && self.types.isInteger(value.type)
+            || target == TypeKind.ForeignFunction && self.types.isInteger(value.type);
         if (!allowed) {
             self.errorAt(node, `cannot cast ${self.describe(value.type)} to ${self.describe(to)}`);
             return nothing(ERROR);
         }
+        if (target == TypeKind.ForeignFunction) { self.requireUnsafe(node, "making a function from an address"); }
         return self.convert(node, value, to);
     }
 

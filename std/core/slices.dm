@@ -143,6 +143,25 @@ extend<T extends Hashable> []T implements Hashable {
     }
 }
 
+// Arrays of any length do what slices do.
+extend<T extends Display> [T; _] implements Display {
+    function format(self: &Self, out: &mut String): void {
+        self[..].format(out);
+    }
+}
+
+extend<T extends Hashable> [T; _] implements Hashable {
+    function hash(self: &Self): u64 {
+        return self[..].hash();
+    }
+}
+
+extend<T extends Equal> [T; _] implements Equal {
+    function equals(self: &Self, other: &Self): bool {
+        return self[..].equals(&other[..]);
+    }
+}
+
 extend<T> []mut T {
     function swap(self: []mut T, left: usize, right: usize): void {
         if (left >= self.length || right >= self.length) { panic("slice swap out of bounds"); }

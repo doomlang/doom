@@ -41,6 +41,16 @@ test "variable arguments" {
     assert(doom_test_scale(Pixel { red: 7, depth: 0.0 }, 6) == 42);
 }
 
+test "functions can be null for C" {
+    unsafe {
+        const missing = 0 as extern "C" (i32) => i32;
+        assert(missing as usize == 0);
+        const known: extern "C" (i32) => i32 = abs;
+        const again = (known as usize) as extern "C" (i32) => i32;
+        assert(again(-4) == 4);
+    }
+}
+
 test "128-bit integers" {
     const big: u128 = 1 << 100;
     assert(`${big}` == "1267650600228229401496703205376");
