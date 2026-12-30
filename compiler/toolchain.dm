@@ -1,4 +1,5 @@
 // Runs the C compiler, archiver, and linker.
+import { clear, hasProgress, printProblem, show, showCount, styleOf } from "./terminal.dm";
 import { Timings } from "./timings.dm";
 import { HeaderReader } from "./cimport.dm";
 import { linkCacheFlag } from "./crossfile.dm";
@@ -8,9 +9,9 @@ import {
     copyFile, createDirectories, exists, metadata, readBytes, readDirectory, readText, removeFile, rename, writeText,
 } from "std/fs";
 import { Fingerprint } from "std/hash";
-import { printError } from "std/io";
-import { System, system } from "std/os";
-import { Child, Command, environment, id } from "std/process";
+import { writeAll } from "std/io";
+import { IoError, System, system } from "std/os";
+import { Child, Command, environment, id, Stream } from "std/process";
 import { processorCount } from "std/thread";
 import { unixNanoseconds } from "std/time";
 
@@ -38,14 +39,38 @@ export function hasShortPointers(target: str): bool {
         .some((name) => processor == *name) || processor.startsWith("armv") || processor.startsWith("thumbv");
 }
 
-function runCommand(command: &Command, what: str): bool {
-    return match (command.run()) {
-        Ok(status) => status == 0,
+function runCommand(command: &mut Command, what: str): bool {
+    return match (spawnTool(command)) {
+        Ok(child) => {
+            let own = child;
+            finishTool(&mut own)
+        },
         Err(error) => {
-            printError(`error: cannot run ${what}: ${error}`);
+            printProblem(`cannot run ${what}: ${error}`);
             false
         },
     };
+}
+
+// Messages of the C compiler must not end up in the progress line.
+function spawnTool(command: &mut Command): Result<Child, IoError> {
+    if (hasProgress()) {
+        command.stderr(Stream.Pipe);
+        if (styleOf(2).enabled) { command.arg("-fdiagnostics-color=always"); }
+    }
+    return command.spawn();
+}
+
+function finishTool(child: &mut Child): bool {
+    if (hasProgress()) {
+        let text = Vector<u8>.new();
+        while ((child.readError(65536, &mut text).ok() ?? 0) > 0) {}
+        if (!text.isEmpty()) {
+            clear();
+            const _ = writeAll(2, &text);
+        }
+    }
+    return (child.wait().ok() ?? 1) == 0;
 }
 
 // Start a command line from space-separated words.
@@ -167,6 +192,7 @@ struct Objects {
         let running = Vector<Child>.new();
         let next: usize = 0;
         let ok = true;
+        if (self.pending.length > 0) { showCount("compiling", 0, self.pending.length); }
         while (running.length > 0 || ok && next < self.pending.length) {
             if (ok && next < self.pending.length && running.length < limit) {
                 const unit = &self.pending[next];
@@ -174,12 +200,13 @@ struct Objects {
                 for (const flag of &self.flags) { command.arg(flag); }
                 if (unit.optimize) { command.arg("-O2"); }
                 for (const argument of ["-c", "-o", unit.object.asStr(), unit.source.asStr()]) { command.arg(*argument); }
-                running.push(command.spawn().mapErr((error) => `cannot run ${self.options.cc}: ${error}`)?);
+                running.push(spawnTool(&mut command).mapErr((error) => `cannot run ${self.options.cc}: ${error}`)?);
                 next += 1;
                 continue;
             }
             let child = running.removeAt(0);
-            if ((child.wait().ok() ?? 1) != 0) { ok = false; }
+            if (!finishTool(&mut child)) { ok = false; }
+            showCount("compiling", next - running.length, self.pending.length);
         }
         for (const unit of &self.pending) {
             if (unit.target.isEmpty()) { continue; }
@@ -256,7 +283,7 @@ export function compileC(options: &Options, home: str, units: []String, director
         archive.arg("rcs");
         archive.arg(output);
         for (const file of &objects.files) { archive.arg(file); }
-        return runCommand(&archive, "ar") ? Ok() : Err(String.from("cannot create the library"));
+        return runCommand(&mut archive, "ar") ? Ok() : Err(String.from("cannot create the library"));
     }
     let link = compilerCommand(options);
     if (options.emit == "shared") { link.arg("-shared"); }
@@ -279,7 +306,8 @@ export function compileC(options: &Options, home: str, units: []String, director
         _ => ["-lm", "-pthread"],
     };
     for (const flag of flags) { link.arg(*flag); }
-    const linked = runCommand(&link, &options.cc);
+    show(options.release ? "optimizing" : "linking");
+    const linked = runCommand(&mut link, &options.cc);
     timings.mark("link");
     return linked ? Ok() : Err(String.from("cannot link the program"));
 }

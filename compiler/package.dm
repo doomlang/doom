@@ -1,4 +1,5 @@
 // Packages: `doom.toml` manifests, dependency resolution, and `doom.lock`.
+import { show } from "./terminal.dm";
 import * as registry from "./registry.dm";
 import { encode } from "std/hex";
 import { Sha256 } from "std/hash";
@@ -290,6 +291,7 @@ function isCommit(text: str): bool {
 // Find the commit a branch or tag points to.
 function findCommit(url: str, reference: str): Step<String> {
     if (isCommit(reference)) { return Ok(reference.toString()); }
+    show(`asking ${url}`);
     const listing = git(["ls-remote", "--", url, reference, `${reference}^{}`], "")?;
     let commit = String.new();
     for (const line of listing.lines()) {
@@ -307,6 +309,7 @@ function fetchCommit(url: str, commit: str): Step<String> {
     const digest = Sha256.digest(url.bytes());
     const target = `${cache}/git/${encode(digest[0..8])}-${commit}`;
     if (isDirectory(&target)) { return Ok(target); }
+    show(`downloading ${url}`);
     const work = `${cache}/git/tmp-${id()}`;
     createDirectories(&work).mapErr((error) => `cannot create '${work}': ${error}`)?;
     let result = git(["init", "--quiet"], &work);

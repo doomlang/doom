@@ -1,5 +1,6 @@
 // Source text and diagnostics. All files share one position space, so a
 // position identifies both a file and an offset.
+import { Style } from "./terminal.dm";
 
 export struct SourceFile {
     path: String;
@@ -173,18 +174,27 @@ export struct Sources {
 
     // Render a diagnostic with its source line.
     function render(self: &Sources, item: &Diagnostic): String {
+        return self.renderFor(item, Style.plain(), "");
+    }
+
+    // The same with colors, and with short paths below a directory.
+    function renderFor(self: &Sources, item: &Diagnostic, style: Style, below: str): String {
         const at = self.locate(item.start);
         const file = &self.files[at.file];
-        const label = match (item.severity) { Error => "error", Warning => "warning", Note => "note" };
-        let out = `${file.path}:${at.line}:${at.column}: ${label}: ${item.message}\n`;
+        const label = match (item.severity) { Error => style.red("error:"), Warning => style.yellow("warning:"), Note => style.cyan("note:") };
+        const isBelow = !below.isEmpty() && file.path.startsWith(below) && file.path[below.length..].startsWith("/");
+        const path = isBelow ? file.path[below.length + 1..] : file.path.asStr();
+        let out = `${style.bold(`${path}:${at.line}:${at.column}:`)} ${label} ${style.bold(&item.message)}\n`;
         const line = file.text[at.lineStart..at.lineEnd];
         const gutter = `${at.line}`;
-        out.push(`  ${gutter} | ${line}\n`);
-        out.push(`  ${" ".repeat(gutter.length)} | `);
+        out.push(`  ${style.dim(`${gutter} |`)} ${line}\n`);
+        out.push(`  ${style.dim(`${" ".repeat(gutter.length)} |`)} `);
         const column = (at.column - 1) as usize;
         for (const byte of line.bytes()[0..column]) { out.push(byte == '\t' ? "\t" : " "); }
         const width = ((item.end.max(item.start + 1) - item.start) as usize).min((line.length - column).max(1));
-        out.push("^".repeat(width));
+        const marks = "^".repeat(width);
+        const colored = match (item.severity) { Error => style.red(&marks), Warning => style.yellow(&marks), Note => style.cyan(&marks) };
+        out.push(&colored);
         out.push("\n");
         return out;
     }

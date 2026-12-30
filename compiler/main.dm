@@ -13,6 +13,8 @@ import { Graph } from "./package.dm";
 import * as server from "./server.dm";
 import { collectSources, Session } from "./session.dm";
 import { Sources } from "./source.dm";
+import { clear, counted, enableProgress, isInteractive, printProblem, printSuccess, show, styleOf, Style } from "./terminal.dm";
+import { commandUsage, unknownCommand, usage } from "./usage.dm";
 import { isTerminal, printError, readInput, readLine } from "std/io";
 import { Requirement } from "std/semver";
 import { args, environment, executablePath } from "std/process";
@@ -20,67 +22,6 @@ import { writeJsonText } from "std/json";
 import { IoError } from "std/os";
 import { fileName, relative } from "std/path";
 import { canonicalPath, createDirectories, exists, isDirectory, readText, writeText } from "std/fs";
-
-function usage(): String {
-    return `usage: doom <command> [options]
-
-programs:
-  run [FILE] [ARGS]     build and run a program
-  build [FILE]          build a program or library
-  check [FILE]          report errors without building
-  test [FILE | DIR]...  run the tests in files or directories
-  bench [FILE | DIR]... run optimized programs, those in bench/ by default
-  eval [CODE] [ARGS]    run a piece of code, or standard input
-  watch COMMAND [ARGS]  repeat a command whenever a source file changes
-
-source files:
-  fmt [FILE | DIR]      format source files, or report them with --check
-  fix [FILE]            apply the fixes that the compiler suggests
-  doc [FILE | DIR]...   describe exported declarations in Markdown
-
-packages:
-  new DIR               create a package, or a library with --lib
-  init [DIR]            the same in an existing directory
-  add NAME[@RANGE]      add a package of the registry, or from --path DIR or --git URL
-  remove NAME           remove a dependency
-  update                move locked dependencies to their newest versions
-  tree                  show the packages of a program
-  search WORDS          find packages in the registry
-  publish               put the package into the registry, or test it with --check
-  yank NAME@VERSION     keep others from choosing a version, --undo restores it
-  login [URL]           remember a registry and a token from standard input
-  install [FILE]        build an optimized program and copy it to ~/.local/bin
-
-help and tools:
-  docs [QUERY]          read the guide, the library reference, and this help
-  mcp                   serve AI agents over the Model Context Protocol
-  lsp                   serve editors over standard input and output
-  doctor                check the installation
-  clean                 delete what builds of the package left, and --all the cache
-  completions SHELL     print completions for bash, zsh, or fish
-  version               print the version
-  help                  print this help
-
-Without FILE, commands use the package around the current directory, which is
-described by its doom.toml. The file "-" stands for standard input.
-
-options:
-  -o PATH               output path
-  --release             optimize
-  --json                print results and diagnostics as JSON
-  --timeout SECONDS     stop programs after this time when --json is given
-  --emit KIND           exe, obj, lib, shared, c, or header
-  --target TRIPLE       build for another system, such as x86_64-linux-gnu
-  --cc COMMAND          C compiler, clang by default. Try "zig cc" for other systems
-  --runner COMMAND      start built programs with a command, such as an emulator
-  --cflag FLAG          pass a flag to the C compiler
-  --link FILE           add an object file, library, or linker flag
-  --freestanding        build without an operating system or C library
-  --jobs COUNT          run at most COUNT C compilers at the same time
-  --timings             report how long each step takes
-  --locked              fail instead of changing doom.lock
-`;
-}
 
 // Directory that holds `std` and `runtime`.
 function findHome(): Result<String, String> {
@@ -118,12 +59,13 @@ function formatFiles(options: &Options): i32 {
     for (const path of &options.paths) { collectSources(path, false, &mut files); }
     if (options.paths.length == 0) { collectSources(".", false, &mut files); }
     let status: i32 = 0;
+    let changed: usize = 0;
     for (const path of &files) {
         const input = path == "-" ? readStandardInput() : readText(path);
         const text = match (input) {
             Ok(text) => text,
             Err(error) => {
-                printError(`error: cannot read '${path}': ${error}`);
+                printProblem(`cannot read '${path}': ${error}`);
                 status = 1;
                 continue;
             },
@@ -131,7 +73,7 @@ function formatFiles(options: &Options): i32 {
         let sources = Sources.new();
         const result = format(&mut sources, path, &text);
         if (result == null) {
-            for (const item of &sources.diagnostics) { printError(sources.render(item).trimEnd()); }
+            for (const item of &sources.diagnostics) { printError(sources.renderFor(item, styleOf(2), "").trimEnd()); }
             status = 1;
             continue;
         }
@@ -139,13 +81,20 @@ function formatFiles(options: &Options): i32 {
             print(result!);
         } else if (result! != text) {
             println(path);
+            changed += 1;
             if (options.checkOnly) {
                 status = 1;
             } else if (writeText(path, &result!).isErr()) {
-                printError(`error: cannot write '${path}'`);
+                printProblem(`cannot write '${path}'`);
                 status = 1;
             }
         }
+    }
+    if (options.checkOnly && changed > 0) {
+        if (isInteractive(2)) { printProblem(`${counted(changed, "file")} would change, run 'doom fmt'`); }
+    } else if (status == 0) {
+        const total = counted(files.length, "file");
+        printSuccess(changed == 0 ? `${total} already formatted` : `formatted ${changed} of ${total}`);
     }
     return status;
 }
@@ -162,7 +111,7 @@ function describeFiles(options: &Options): i32 {
             const text = match (readText(path)) {
                 Ok(text) => text,
                 Err(error) => {
-                    printError(`error: cannot read '${path}': ${error}`);
+                    printProblem(`cannot read '${path}': ${error}`);
                     return 1;
                 },
             };
@@ -171,7 +120,7 @@ function describeFiles(options: &Options): i32 {
             const short = parent == null || !isDirectory(root) ? path.asStr() : path[parent! + 1..];
             const page = document(short.stripSuffix(".dm") ?? short, path, &text);
             if (page == null) {
-                printError(`error: '${path}' has syntax errors, see 'doom check'`);
+                printProblem(`'${path}' has syntax errors, see 'doom check'`);
                 return 1;
             }
             out.push(&page!);
@@ -180,7 +129,7 @@ function describeFiles(options: &Options): i32 {
     if (options.output.isEmpty()) {
         print(&out);
     } else if (writeText(&options.output, &out).isErr()) {
-        printError(`error: cannot write '${options.output}'`);
+        printProblem(`cannot write '${options.output}'`);
         return 1;
     }
     return 0;
@@ -190,7 +139,7 @@ function finish(result: Result<void, String>): i32 {
     return match (result) {
         Ok(_) => 0,
         Err(message) => {
-            printError(`error: ${message}`);
+            printProblem(`${message}`);
             1
         },
     };
@@ -208,6 +157,7 @@ function divided(text: str): (str, str) {
 
 function managePackage(options: &Options): Result<void, String> {
     const command = options.command.asStr();
+    const mark = isInteractive(1) ? `${styleOf(1).good()} ` : String.new();
     if (command == "init" || command == "new") {
         if (command == "new" && options.input.isEmpty()) { return Err(String.from("'doom new' needs the name of a directory")); }
         const directory = options.input.length == 0 ? "." : options.input.asStr();
@@ -215,11 +165,19 @@ function managePackage(options: &Options): Result<void, String> {
         const full = canonicalPath(directory).mapErr((error) => `cannot open '${directory}': ${error}`)?;
         const name = fileName(&full).toLowerAscii();
         packages.create(directory, &name, options.library)?;
-        println(`created package '${name}'`);
+        println(`${mark}created package '${name}'`);
+        if (isInteractive(1)) {
+            const style = styleOf(1);
+            println(style.dim("\nNext:"));
+            if (directory != ".") { println(`  cd ${directory}`); }
+            println(options.library ? "  doom test" : "  doom run");
+        }
         return Ok();
     }
     if (command == "search") {
+        show("searching the registry");
         const found = registry.search(options.paths.join(" "))?;
+        clear();
         if (found.isEmpty()) { println("no packages found"); }
         print(&found);
         return Ok();
@@ -267,23 +225,35 @@ function managePackage(options: &Options): Result<void, String> {
             }
         }
         packages.editDependency(&root, name, &entry)?;
-        println(entry.isEmpty() ? `removed '${name}'` : `added ${entry}`);
+        clear();
+        println(entry.isEmpty() ? `${mark}removed '${name}'` : `${mark}added ${entry}`);
         return Ok();
     }
     if (command == "publish") {
-        println(registry.publish(&packages.resolve(&root, false, options.locked)?, options.checkOnly)?);
+        show(options.checkOnly ? "checking the package" : "publishing");
+        const answer = registry.publish(&packages.resolve(&root, false, options.locked)?, options.checkOnly)?;
+        clear();
+        println(`${mark}${answer}`);
         return Ok();
     }
     const graph = packages.resolve(&root, command == "update", options.locked)?;
-    if (command == "tree") { printTree(&graph, 0, 0); }
+    clear();
+    if (command == "tree") { printTree(&graph, 0, "", ""); }
+    if (command == "update") { printSuccess(`doom.lock is up to date, ${counted(graph.packages.length - 1, "dependency").replace("ys", "ies")}`); }
     return Ok();
 }
 
-function printTree(graph: &Graph, index: u32, depth: usize): void {
+// `first` leads the line of a package, and `rest` those of its dependencies.
+function printTree(graph: &Graph, index: u32, first: str, rest: str): void {
+    const style = styleOf(1);
     const package = &graph.packages[index];
-    const version = package.version == null ? String.new() : ` ${package.version!}`;
-    println(`${"  ".repeat(depth)}${package.name}${version}`);
-    for (const item of &package.aliases) { printTree(graph, item.package, depth + 1); }
+    const version = package.version == null ? String.new() : ` ${style.dim(package.version!.toString())}`;
+    println(`${style.dim(first)}${package.name}${version}`);
+    for (const i of 0..package.aliases.length) {
+        const isLast = i + 1 == package.aliases.length;
+        const next = isInteractive(1) ? (isLast ? ("└── ", "    ") : ("├── ", "│   ")) : ("  ", "  ");
+        printTree(graph, package.aliases[i].package, `${rest}${next.0}`, `${rest}${next.1}`);
+    }
 }
 
 // Find the package around the input and use its settings.
@@ -367,48 +337,59 @@ function main(): i32 {
     let options = match (parseOptions(&args())) {
         Ok(options) => options,
         Err(message) => {
-            printError(`error: ${message}`);
+            printProblem(`${message}`);
             return 2;
         },
     };
     const command = options.command.clone();
+    const isServer = command == "lsp" || command == "mcp" || command == "watch";
+    if (!options.json && !options.timings && !isServer) { enableProgress(); }
     match (command.asStr()) {
         "version" | "--version" => {
-            println(`doom ${VERSION}`);
+            println(`${styleOf(1).bold("doom")} ${VERSION}`);
             return 0;
         },
         "help" | "--help" | "-h" => {
-            print(usage());
+            if (options.input.isEmpty()) {
+                print(usage(styleOf(1)));
+                return 0;
+            }
+            const text = commandUsage(&options.input, styleOf(1));
+            if (text == null) {
+                printProblem(&unknownCommand(&options.input));
+                return 2;
+            }
+            print(&text!);
             return 0;
         },
         "fmt" => { return formatFiles(&options); },
         "doc" => { return describeFiles(&options); },
         "init" | "new" | "add" | "remove" | "update" | "tree" | "publish" | "search" | "login" | "yank" => { return finish(managePackage(&options)); },
-        "completions" => { return finish(commands.completions(&options.input, &usage())); },
+        "completions" => { return finish(commands.completions(&options.input, &usage(Style.plain()))); },
         "clean" => { return finish(commands.clean(&options)); },
         "watch" => { return commands.watch(&args()); },
         "check" | "build" | "run" | "test" | "bench" | "eval" | "install" | "fix" | "docs" | "doctor" | "lsp" | "mcp" => {},
         _ => {
-            printError(`error: unknown command '${command}', see 'doom help'`);
+            printProblem(&unknownCommand(&command));
             return 2;
         },
     }
     const home = match (findHome()) {
         Ok(home) => home,
         Err(message) => {
-            printError(`error: ${message}`);
+            printProblem(`${message}`);
             return 1;
         },
     };
     match (command.asStr()) {
         "lsp" => { return server.serve(&home); },
-        "mcp" => { return mcp.serve(&options, &home, &usage()); },
+        "mcp" => { return mcp.serve(&options, &home, &usage(Style.plain())); },
         "doctor" => { return commands.doctor(&options, &home); },
         "docs" => {
             const query = options.paths.join(" ");
-            const found = Library.open(&home, &usage()).find(&query);
+            const found = Library.open(&home, &usage(Style.plain())).find(&query);
             if (found == null) {
-                printError(`error: nothing in the documentation mentions '${query}'`);
+                printProblem(`nothing in the documentation mentions '${query}'`);
                 return 1;
             }
             print(&found!);
@@ -428,7 +409,7 @@ function main(): i32 {
     if (command == "install") { return finish(commands.install(options, &home)); }
     const kinds = ["exe", "obj", "lib", "shared", "c", "header"];
     if (!kinds.contains(&options.emit.asStr())) {
-        printError(`error: unknown output kind '${options.emit}'`);
+        printProblem(`unknown output kind '${options.emit}'`);
         return 2;
     }
     return work(options, &home);

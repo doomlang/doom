@@ -3,11 +3,11 @@ import { Options, VERSION } from "./options.dm";
 import * as packages from "./package.dm";
 import * as registry from "./registry.dm";
 import { collectSources, Session } from "./session.dm";
+import { clear, isInteractive, printProblem, shortTime, show, styleOf } from "./terminal.dm";
 import { headerReader, stem } from "./toolchain.dm";
 import {
     createDirectories, exists, isDirectory, metadata, readText, removeTree, rename, writeAtomic,
 } from "std/fs";
-import { printError } from "std/io";
 import { Json } from "std/json";
 import { System, system } from "std/os";
 import { Command, environment, executablePath } from "std/process";
@@ -37,7 +37,7 @@ export function clean(options: &Options): Step<void> {
     for (const path of &paths) {
         if (!exists(path)) { continue; }
         removeTree(path).mapErr((error) => `cannot delete '${path}': ${error}`)?;
-        println(`deleted ${path}`);
+        println(`${isInteractive(1) ? `${styleOf(1).good()} ` : String.new()}deleted ${path}`);
     }
     return Ok();
 }
@@ -54,7 +54,7 @@ function stamps(files: []String): Vector<(u64, i64)> {
 // Repeat a command whenever a source file below the current directory changes.
 export function watch(arguments: []String): i32 {
     if (arguments.length < 2) {
-        printError("error: 'doom watch' needs a command, such as 'doom watch test'");
+        printProblem("'doom watch' needs a command, such as 'doom watch test'");
         return 2;
     }
     const program = executablePath().ok() ?? String.from("doom");
@@ -73,7 +73,9 @@ export function watch(arguments: []String): i32 {
             let command = Command.new(&program);
             for (const argument of &arguments[1..]) { command.arg(argument); }
             const status = command.run().ok() ?? 1;
-            println(`--- ${status == 0 ? "ok" : `failed with status ${status}`} after ${start.elapsed()}, waiting for changes`);
+            const style = styleOf(1);
+            const result = status == 0 ? style.green("ok") : style.red(`failed with status ${status}`);
+            println(`${style.dim("---")} ${result} ${style.dim(`after ${shortTime(start.elapsed())}, waiting for changes`)}`);
             last = Some(next);
         }
         sleep(Duration.fromMilliseconds(150));
@@ -111,7 +113,7 @@ export function fix(options: Options, home: str): Step<void> {
         }
         if (!isChanged) { break; }
     }
-    println(`applied ${count} ${count == 1 ? "fix" : "fixes"}`);
+    println(`${isInteractive(1) ? `${styleOf(1).good()} ` : String.new()}applied ${count} ${count == 1 ? "fix" : "fixes"}`);
     return Ok();
 }
 
@@ -157,7 +159,7 @@ export function install(options: Options, home: str): Step<void> {
     let session = Session.new(given, home);
     if (!session.build()) { return Err(String.from("the program was not installed")); }
     rename(`${target}.new`, &target).mapErr((error) => `cannot write '${target}': ${error}`)?;
-    println(`installed ${target}`);
+    println(`${isInteractive(1) ? `${styleOf(1).good()} ` : String.new()}installed ${target}`);
     return Ok();
 }
 
@@ -167,7 +169,7 @@ export function bench(options: Options, home: str): i32 {
     for (const path of &options.paths) { collectSources(path, false, &mut files); }
     if (options.paths.isEmpty() && isDirectory("bench")) { collectSources("bench", false, &mut files); }
     if (files.isEmpty()) {
-        printError("error: there are no programs in 'bench'");
+        printProblem("there are no programs in 'bench'");
         return 1;
     }
     let failed: i32 = 0;
@@ -175,7 +177,7 @@ export function bench(options: Options, home: str): i32 {
         let given = options.clone();
         given.release = true;
         given.input = path.clone();
-        if (files.length > 1) { println(path); }
+        if (files.length > 1) { println(styleOf(1).bold(path)); }
         let session = Session.new(given, home);
         if (session.run() != 0) { failed = 1; }
     }
@@ -185,7 +187,13 @@ export function bench(options: Options, home: str): i32 {
 // Report the parts of an installation and whether they work.
 export function doctor(options: &Options, home: str): i32 {
     let ok = true;
-    const line = (name: str, value: str) => { println(`${name.padEnd(12)} ${value}`); };
+    const style = styleOf(1);
+    const line = (name: str, value: str) => { println(`${style.bold(name.padEnd(12))} ${value}`); };
+    // Whether a part works, for people.
+    const marked = (works: bool, text: str): String => {
+        if (!isInteractive(1)) { return String.from(text); }
+        return `${works ? style.good() : style.bad()} ${text}`;
+    };
     line("version", VERSION);
     line("compiler", &(executablePath().ok() ?? String.new()));
     line("library", home);
@@ -198,15 +206,17 @@ export function doctor(options: &Options, home: str): i32 {
     const about = command.output().ok();
     if (about == null || about!.status != 0) {
         ok = false;
-        line("C compiler", `'${options.cc}' does not work, install clang or choose another with --cc or DOOM_CC`);
+        line("C compiler", marked(false, `'${options.cc}' does not work, install clang or choose another with --cc or DOOM_CC`));
     } else {
         const text = String.fromUtf8Lossy(&about!.stdout);
-        line("C compiler", text.lines().next() ?? "");
+        line("C compiler", marked(true, text.lines().next() ?? ""));
     }
     let git = Command.new("git");
     git.arg("--version");
     const version = git.output().ok();
-    line("git", version == null ? "missing, needed for dependencies from git" : String.fromUtf8Lossy(&version!.stdout).trim());
+    const found = version == null ? String.from("missing, needed for dependencies from git") : String.fromUtf8Lossy(&version!.stdout).trim().toString();
+    line("git", marked(version != null, &found));
+    show("building a program");
     let session = Session.new(options.clone(), home);
     session.options.input = String.from("doctor.dm");
     // A program that no cache has, built and started for real.
@@ -215,7 +225,8 @@ export function doctor(options: &Options, home: str): i32 {
     session.quiet = true;
     const result = session.runQuietly([], Duration.fromSeconds(60));
     const works = (result.get("stdout") ?? &Json.Null).asText() == "works\n";
-    line("programs", works ? "can be built and started" : "cannot be built or started");
+    clear();
+    line("programs", marked(works, works ? "can be built and started" : "cannot be built or started"));
     const delay = (result.get("milliseconds") ?? &Json.Null).asInt() ?? 0;
     if (system() == System.MacOs && delay > 60) {
         line("", `macOS examined the new program for ${delay} ms before its first start.`);

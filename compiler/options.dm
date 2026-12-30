@@ -1,5 +1,6 @@
 // Command-line options.
 import { Graph } from "./package.dm";
+import { unknownOption } from "./usage.dm";
 import { environment } from "std/process";
 import { Duration } from "std/time";
 
@@ -34,6 +35,9 @@ export struct Options implements Clone {
     // Describe results as JSON.
     json: bool;
     all: bool;
+    // Between the processes of `doom test`: also give diagnostics as text,
+    // "plain" or with "color".
+    rendered: String;
     undo: bool;
     // How long programs can run when their output is collected.
     limit: Duration;
@@ -44,9 +48,9 @@ export struct Options implements Clone {
     graph: Graph;
 }
 
-const WITH_VALUE: [str; 15] = [
+const WITH_VALUE: [str; 16] = [
     "-o", "--emit", "--jobs", "--timeout", "--target", "--cc", "--runner", "--cflag", "--link", "--path", "--git", "--tag",
-    "--branch", "--commit", "--version",
+    "--branch", "--commit", "--version", "--rendered",
 ];
 
 export function parseOptions(all: []String): Result<Options, String> {
@@ -72,6 +76,7 @@ export function parseOptions(all: []String): Result<Options, String> {
         timings: false,
         json: false,
         all: false,
+        rendered: String.new(),
         undo: false,
         limit: Duration.fromSeconds(10),
         origin: Map.new(),
@@ -139,10 +144,12 @@ export function parseOptions(all: []String): Result<Options, String> {
             continue;
         }
         if (item == "--help" || item == "-h") {
+            // `doom build --help` is `doom help build`.
+            options.input = options.command.clone();
             options.command = String.from("help");
             break;
         }
-        if (!WITH_VALUE.contains(&item)) { return Err(`unknown option '${item}', see 'doom help'`); }
+        if (!WITH_VALUE.contains(&item)) { return Err(unknownOption(item)); }
         if (i == all.length) { return Err(`option '${item}' needs a value`); }
         const value = all[i].clone();
         i += 1;
@@ -161,6 +168,7 @@ export function parseOptions(all: []String): Result<Options, String> {
                 }
                 options.limit = Duration.fromMilliseconds((seconds! * 1000.0) as i64);
             },
+            "--rendered" => { options.rendered = value; },
             "--target" => { options.target = value; },
             "--cc" => { options.cc = value; },
             "--runner" => { options.runner = value; },

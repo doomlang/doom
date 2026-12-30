@@ -1,6 +1,7 @@
 // Registries that packages are published to and downloaded from. A registry
 // is a directory or the URL of a server, see
 // https://github.com/doomlang/registry-server.
+import { show } from "./terminal.dm";
 import { ARCHIVE_LIMIT, pack, unpack } from "./archive.dm";
 import { cacheDirectory, describe, Graph, isPackageName } from "./package.dm";
 import { VERSION } from "./options.dm";
@@ -92,6 +93,7 @@ export function obtain(name: str, version: &Version): Step<String> {
     if (isDirectory(&target)) { return Ok(target); }
     const known = releases(&place, name)?.intoIterator().filter((item) => item.version == *version).next();
     if (known == null) { return Err(`the registry has no version ${version} of '${name}'`); }
+    show(`downloading ${name} ${version}`);
     const reply = ask("GET", `${place}/api/v1/packages/${name}/${version}/archive`, "", [])?;
     if (reply.status != 200) { return Err(`cannot download '${name}' ${version}: ${reply.problem()}`); }
     const work = `${cache}/tmp-${id()}`;

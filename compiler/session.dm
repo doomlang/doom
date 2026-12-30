@@ -8,17 +8,22 @@ import * as lint from "./lint.dm";
 import { Options } from "./options.dm";
 import { Reuse } from "./reuse.dm";
 import { describe } from "./report.dm";
+import { describeFile } from "./results.dm";
 import { Severity } from "./source.dm";
+import { clear, counted, isInteractive, printAbove, printProblem, printSuccess, shortTime, show, showCount, Style, styleOf } from "./terminal.dm";
 import { compileC, hasShortPointers, headerReader, programCommand, stem, targetSystem, temporaryDirectory } from "./toolchain.dm";
 import { Timings } from "./timings.dm";
 import { Deque } from "std/deque";
-import { createDirectories, isDirectory, readBytes, readDirectory, readText, removeTree, rename, writeText } from "std/fs";
+import { canonicalPath, createDirectories, currentDirectory, isDirectory, metadata, readBytes, readDirectory, readText, removeTree, rename, writeText } from "std/fs";
 import { printError, writeAll } from "std/io";
 import { Json } from "std/json";
 import { System } from "std/os";
 import { args, Child, Command, executablePath, Stream } from "std/process";
 import { processorCount } from "std/thread";
 import { Duration, Instant } from "std/time";
+
+// Longer than any test runs.
+const UNLIMITED = Duration.fromSeconds(864000);
 
 export struct Session {
     options: Options;
@@ -44,7 +49,7 @@ export struct Session {
             item.set("message", Json.from(message));
             self.diagnostics.push(item);
         } else {
-            printError(`error: ${message}`);
+            printProblem(message);
         }
     }
 
@@ -56,17 +61,79 @@ export struct Session {
         }
         const errors = compiler.sources.errors;
         if (self.quiet) {
+            const first = self.diagnostics.count();
             describe(&compiler.sources, &mut self.diagnostics);
+            if (!self.options.rendered.isEmpty()) {
+                self.addRendered(compiler, first, Style { enabled: self.options.rendered == "color" });
+            }
             return errors == 0;
         }
-        let warnings: u32 = 0;
+        if (compiler.sources.diagnostics.isEmpty()) { return errors == 0; }
+        clear();
+        const style = styleOf(2);
+        const forPeople = isInteractive(2);
+        const below = forPeople ? currentDirectory().ok() ?? String.new() : String.new();
+        let warnings: usize = 0;
+        let fixes: usize = 0;
         for (const item of &compiler.sources.diagnostics) {
             if (item.severity == Severity.Warning) { warnings += 1; }
-            printError(compiler.sources.render(item).trimEnd());
+            if (item.fix != null) { fixes += 1; }
+            if (forPeople && item.severity != Severity.Note && (warnings > 1 || item.start != compiler.sources.diagnostics[0].start)) { printError(""); }
+            printError(compiler.sources.renderFor(item, style, &below).trimEnd());
         }
-        if (warnings > 0) { printError(`${warnings} ${warnings == 1 ? "warning" : "warnings"}`); }
-        if (errors > 0) { printError(`${errors} ${errors == 1 ? "error" : "errors"}`); }
+        if (errors > 0) {
+            const old = self.staleLibrary(compiler);
+            if (old != null) { printError(`${style.cyan("note:")} ${old!}`); }
+        }
+        if (!forPeople) {
+            if (warnings > 0) { printError(counted(warnings, "warning")); }
+            if (errors > 0) { printError(counted(errors as usize, "error")); }
+            return errors == 0;
+        }
+        const problems = errors == 0 ? style.yellow(counted(warnings, "warning")) : style.red(counted(errors as usize, "error"));
+        const others = errors > 0 && warnings > 0 ? `, ${style.yellow(counted(warnings, "warning"))}` : String.new();
+        printError(`\n${errors > 0 ? style.bad() : style.yellow("!")} ${problems}${others}`);
+        if (fixes > 0) { printError(style.dim(`  'doom fix' can solve ${fixes == 1 && errors as usize + warnings == 1 ? "it" : `${fixes} of them`}`)); }
         return errors == 0;
+    }
+
+    // Add the text a person sees to the diagnostics from `first` on.
+    private function addRendered(self: &mut Session, compiler: &Compiler, first: usize, style: Style): void {
+        const below = currentDirectory().ok() ?? String.new();
+        let texts = Vector<String>.new();
+        for (const item of &compiler.sources.diagnostics) {
+            const text = compiler.sources.renderFor(item, style, &below);
+            if (item.severity == Severity.Note && !texts.isEmpty()) {
+                texts[texts.length - 1].push(&text);
+            } else {
+                texts.push(text);
+            }
+        }
+        let out = Json.array();
+        for (const i of 0..self.diagnostics.count()) {
+            let item = self.diagnostics.asArray()[i].clone();
+            if (i >= first && i - first < texts.length) { item.set("rendered", Json.from(&texts[i - first])); }
+            out.push(item);
+        }
+        self.diagnostics = out;
+    }
+
+    // A compiler cannot always read a library that is newer than itself,
+    // which happens to people who work on both.
+    private function staleLibrary(self: &Session, compiler: &Compiler): String | null {
+        const program = executablePath().ok()?;
+        const built = metadata(&program).ok()?.modified;
+        const library = canonicalPath(`${self.home}/std`).ok()?;
+        const minute = 60000000000 as i64;
+        for (const module of &compiler.modules) {
+            const path = canonicalPath(&module.path).ok();
+            if (path == null || !path!.startsWith(&`${library}/`)) { continue; }
+            const changed = metadata(&module.path).ok();
+            if (changed != null && changed!.modified > built + minute) {
+                return `the standard library in '${library}' changed after '${program}' was built, build the compiler again with 'sh tools/bootstrap.sh' if these errors are unexpected`;
+            }
+        }
+        return null;
     }
 
     private function prepare(self: &Session): Compiler {
@@ -81,12 +148,21 @@ export struct Session {
     }
 
     function check(self: &mut Session): bool {
+        show("checking");
+        const start = Instant.now();
         let compiler = self.prepare();
         const ok = compiler.load(&self.options.input) && compiler.translate(Entry.Library, false, false) != null;
-        return self.report(&mut compiler) && ok;
+        const passed = self.report(&mut compiler) && ok;
+        const isClean = compiler.sources.diagnostics.isEmpty();
+        clear();
+        if (passed && isClean && !self.quiet && self.options.command == "check") {
+            printSuccess(`no problems ${styleOf(2).dim(`in ${shortTime(start.elapsed())}`)}`);
+        }
+        return passed;
     }
 
     private function translate(self: &mut Session, entry: Entry, reuse: &mut Reuse): Vector<String> | null {
+        show("checking");
         let compiler = self.prepare();
         const debug = !self.options.release && self.options.emit != "c";
         self.options.crossFile = crossFileFlags(&self.options);
@@ -130,14 +206,26 @@ export struct Session {
 
     // Build what the options ask for.
     function build(self: &mut Session): bool {
+        const start = Instant.now();
         const output = self.outputPath();
         if (self.options.emit == "header") { return self.writeHeader(&output); }
         const kind = self.options.emit.asStr();
         const isLibrary = self.options.freestanding || kind == "obj" || kind == "lib" || kind == "shared";
         const entry = isLibrary ? Entry.Library : Entry.Main;
         let reuse = self.reuse(entry, &output);
-        if (reuse.isCurrent(&output)) { return true; }
-        return self.buildAnew(entry, &output, &mut reuse);
+        const isCurrent = reuse.isCurrent(&output);
+        if (!isCurrent && !self.buildAnew(entry, &output, &mut reuse)) { return false; }
+        // Other commands build for a purpose of their own.
+        if (self.quiet || self.options.command != "build") { return true; }
+        const here = `${currentDirectory().ok() ?? String.new()}/`;
+        const path = output.stripPrefix(&here) ?? output;
+        if (isCurrent) {
+            printSuccess(`${path} is up to date`);
+        } else {
+            const profile = self.options.release ? "release" : "debug";
+            printSuccess(`built ${styleOf(2).bold(path)} ${styleOf(2).dim(`(${profile}) in ${shortTime(start.elapsed())}`)}`);
+        }
+        return true;
     }
 
     private function reuse(self: &Session, entry: Entry, output: str): Reuse {
@@ -162,7 +250,10 @@ export struct Session {
 
     private function buildAnew(self: &mut Session, entry: Entry, output: str, reuse: &mut Reuse): bool {
         const units = self.translate(entry, reuse);
-        if (units == null) { return false; }
+        if (units == null) {
+            clear();
+            return false;
+        }
         if (self.options.emit == "c") {
             const written = writeText(output, &units![0]);
             if (written.isErr()) { self.fail(`cannot write '${output}'`); }
@@ -172,6 +263,7 @@ export struct Session {
         const _ = createDirectories(&directory);
         const result = compileC(&self.options, &self.home, &units!, &directory, output);
         const _ = removeTree(&directory);
+        clear();
         match (result) {
             Ok(_) => {},
             Err(message) => {
@@ -240,6 +332,7 @@ export struct Session {
     // Build and run a program in the terminal. Returns its exit status.
     function run(self: &mut Session): i32 {
         const finished = self.runInside();
+        clear();
         if (finished != null) {
             const _ = writeAll(1, &finished!.output);
             const _ = writeAll(2, &finished!.errors);
@@ -358,6 +451,16 @@ export struct Session {
     }
 
     function test(self: &mut Session): i32 {
+        const begin = Instant.now();
+        const style = styleOf(1);
+        // A person sees what failed instead of everything as it happens.
+        const pretty = !self.quiet && isInteractive(1);
+        if (pretty) {
+            self.quiet = true;
+            self.diagnostics = Json.array();
+            self.options.rendered = String.from(style.enabled ? "color" : "plain");
+            if (!args().contains(&String.from("--timeout"))) { self.options.limit = UNLIMITED; }
+        }
         let files = Vector<String>.new();
         for (const path of &self.options.paths) { collectSources(path, true, &mut files); }
         if (self.options.paths.length == 0) {
@@ -367,29 +470,55 @@ export struct Session {
         let total = Tested { passed: 0, failed: 0, tests: Json.array() };
         const jobs = self.options.jobs == 0 ? processorCount() : self.options.jobs;
         if (files.length > 1 && jobs > 1) {
-            self.testTogether(&files, jobs, &mut total);
+            self.testTogether(&files, jobs, pretty, &mut total);
             files.clear();
         }
         for (const path of &files) {
             if (self.text == null) { self.options.input = path.clone(); }
+            if (pretty) { show("testing"); }
+            const first = self.diagnostics.count();
             const tested = self.testFile(self.options.limit);
             total.add(&tested);
+            if (pretty) {
+                clear();
+                print(describeFile(path, tested.tests.asArray(), self.diagnostics.asArray()[first..], style, files.length == 1));
+            }
         }
-        if (self.quiet) { println(total.describe(&self.diagnostics)); } else { println(`${total.passed} passed, ${total.failed} failed`); }
+        if (pretty) {
+            clear();
+            const time = style.dim(`in ${shortTime(begin.elapsed())}`);
+            if (total.failed > 0) {
+                println(`\n${style.bad()} ${style.red(`${total.failed} failed`)}, ${total.passed} passed ${time}`);
+            } else if (total.passed == 0) {
+                println(`no tests found, write one as ${style.cyan("test \"name\" { assert(1 + 1 == 2); }")}`);
+            } else {
+                println(`\n${style.good()} ${style.green(`${total.passed} passed`)} ${time}`);
+            }
+        } else if (self.quiet) { println(total.describe(&self.diagnostics)); } else { println(`${total.passed} passed, ${total.failed} failed`); }
         return total.failed == 0 ? 0 : 1;
     }
 
     // Test each file in a process of its own and show the output in order.
-    private function testTogether(self: &mut Session, files: []String, jobs: usize, total: &mut Tested): void {
+    private function testTogether(self: &mut Session, files: []String, jobs: usize, pretty: bool, total: &mut Tested): void {
         const program = executablePath().ok() ?? String.from("doom");
         const arguments = args();
         let running = Deque<Child>.new();
         let next: usize = 0;
+        let done: usize = 0;
+        if (pretty) { showCount("testing", 0, files.length); }
         while (next < files.length || running.length > 0) {
             if (next < files.length && running.length < jobs) {
                 let command = Command.new(&program);
                 command.arg("test");
                 command.arg(&files[next]);
+                if (pretty) {
+                    // Options of the user follow and win.
+                    command.arg("--timeout");
+                    command.arg(`${UNLIMITED.seconds()}`);
+                    command.arg("--json");
+                    command.arg("--rendered");
+                    command.arg(&self.options.rendered);
+                }
                 // Pass every option on, but not the paths.
                 for (const argument of &arguments[1..]) {
                     if (!self.options.paths.contains(argument)) { command.arg(argument); }
@@ -418,8 +547,17 @@ export struct Session {
                 const failed = (result.get("failed") ?? &Json.Int(1)).asInt() ?? 1;
                 total.passed += ((result.get("passed") ?? &Json.Int(0)).asInt() ?? 0) as u32;
                 total.failed += (failed == 0 && status != 0 ? 1 : failed) as u32;
-                for (const item of (result.get("tests") ?? &Json.array()).asArray()) { total.tests.push(item.clone()); }
-                for (const item of (result.get("diagnostics") ?? &Json.array()).asArray()) { self.diagnostics.push(item.clone()); }
+                const none = Json.array();
+                const tests = (result.get("tests") ?? &none).asArray();
+                const diagnostics = (result.get("diagnostics") ?? &none).asArray();
+                if (pretty) {
+                    // Results arrive in the order of the files.
+                    printAbove(&describeFile(&files[done], tests, diagnostics, styleOf(1), false));
+                    done += 1;
+                    showCount("testing", done, files.length);
+                }
+                for (const item of tests) { total.tests.push(item.clone()); }
+                for (const item of diagnostics) { self.diagnostics.push(item.clone()); }
                 continue;
             }
             // The last line is "N passed, M failed".
