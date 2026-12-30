@@ -63,6 +63,7 @@ export enum Kind {
     Member,     // base, name
     Index,      // base, index
     Range,      // start, end, 1 for inclusive
+    Position,   // operand of an index, which can have any integer type
     StructLiteral, // type, FieldInit list
     FieldInit,  // name, value
     Array,      // elements

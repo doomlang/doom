@@ -975,10 +975,24 @@ struct Parser {
 
     function indexOperand(self: &mut Parser): Parsed {
         const start = self.start();
-        if (self.kind() != Tok.DotDot && self.kind() != Tok.DotDotEqual) { return self.expression(); }
+        if (self.kind() != Tok.DotDot && self.kind() != Tok.DotDotEqual) {
+            const operand = self.expression()?;
+            const range = self.ast.get(operand);
+            if (range.kind != Kind.Range) { return Ok(self.position(operand)); }
+            const (first, last) = (self.position(range.a), self.position(range.b));
+            return Ok(self.add(Kind.Range, start, first, last, range.c, 0));
+        }
         const inclusive: u32 = self.bump().kind == Tok.DotDotEqual ? 1 : 0;
         const end = self.kind() == Tok.RightBracket ? 0 : self.binary(1)?;
-        return Ok(self.add(Kind.Range, start, 0, end, inclusive, 0));
+        const last = self.position(end);
+        return Ok(self.add(Kind.Range, start, 0, last, inclusive, 0));
+    }
+
+    // Mark an operand that selects an element.
+    private function position(self: &mut Parser, node: u32): u32 {
+        const n = self.ast.get(node);
+        if (node == 0 || n.kind == Kind.Int) { return node; }
+        return self.ast.add(Node { kind: Kind.Position, start: n.start, end: n.end, a: node, b: 0, c: 0, d: 0 });
     }
 
     function startsOperand(self: &Parser, ahead: usize): bool {

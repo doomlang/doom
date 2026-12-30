@@ -106,6 +106,12 @@ extend Compiler {
                 self.frame.unsafeDepth -= 1;
                 return value;
             },
+            Position => {
+                const value = self.raw(n.a, want);
+                if (want != USIZE) { return value; }
+                const number = self.follow(value, node);
+                return self.types.isInteger(number.type) ? self.convert(node, number, USIZE) : value;
+            },
             Range => {
                 self.errorAt(node, "a range is only allowed in 'for' loops, patterns, and indexes");
                 return nothing(ERROR);
@@ -176,7 +182,7 @@ extend Compiler {
         const n = self.ast.get(node);
         return match (n.kind) {
             Int | Float | Null => true,
-            Unary => self.isLiteral(n.a),
+            Unary | Position => self.isLiteral(n.a),
             Binary => self.isLiteral(n.a) && self.isLiteral(n.b) && !isComparison(n.c),
             _ => false,
         };
@@ -716,6 +722,12 @@ extend Compiler {
             self.errorAt(node, `cannot cast ${self.describe(value.type)} to ${self.describe(to)}`);
             return nothing(ERROR);
         }
+        return self.convert(node, value, to);
+    }
+
+    // Convert between numeric types with a check.
+    private function convert(self: &mut Compiler, node: u32, value: Value, to: u32): Value {
+        if (value.type == to) { return value; }
         const operand = self.use(value, node);
         const known = self.frame.body.operand(operand);
         if (known.kind == OperandKind.Integer && self.types.isInteger(to)) {

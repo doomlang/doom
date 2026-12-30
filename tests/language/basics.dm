@@ -83,6 +83,14 @@ test "tuples and arrays" {
     assert(numbers[..=1].length == 2 && numbers[2..].length == 2, "open ranges");
 }
 
+test "any integer type can index" {
+    const numbers = Vector.from([10, 20, 30]);
+    let sum = 0;
+    for (const i of 0..3) { sum += numbers[i] + [1, 2, 3][i]; }
+    const at: u8 = 1;
+    assert(sum == 66 && numbers[at..][0] == 20 && "abc"[at] == 'b', "indexing");
+}
+
 test "value blocks" {
     const x = 3;
     const kind = match (x) {
