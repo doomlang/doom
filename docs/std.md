@@ -332,6 +332,65 @@ export unsafe function fromC(text: *const u8): String | null
 A copy of text that ends with a zero byte. Returns null for a null pointer
 and for bytes that are not UTF-8.
 
+## std/compress
+
+Compression with DEFLATE from RFC 1951, and the gzip and zlib formats
+around it.
+
+### CompressError
+
+```doom
+export enum CompressError implements Display, Equal {
+    Truncated,
+    Invalid,
+    Corrupt,
+    TooLarge,
+}
+```
+
+- `function format(self: &CompressError, out: &mut String): void`
+
+```doom
+export function inflate(bytes: []u8, limit: usize): Result<Vector<u8>, CompressError>
+```
+
+Restore what `deflate` compressed, up to `limit` bytes.
+
+```doom
+export function deflate(bytes: []u8): Vector<u8>
+```
+
+Compress bytes.
+
+```doom
+export function adler32(bytes: []u8): u32
+```
+
+```doom
+export function gzip(bytes: []u8): Vector<u8>
+```
+
+Compress into the format of `.gz` files.
+
+```doom
+export function gunzip(bytes: []u8, limit: usize): Result<Vector<u8>, CompressError>
+```
+
+Restore a `.gz` file, up to `limit` bytes. Files that were joined are
+restored one after the other.
+
+```doom
+export function zlib(bytes: []u8): Vector<u8>
+```
+
+Compress into the zlib format, which PNG files and HTTP use.
+
+```doom
+export function unzlib(bytes: []u8, limit: usize): Result<Vector<u8>, CompressError>
+```
+
+Restore data in the zlib format, up to `limit` bytes.
+
 ## std/core/future
 
 The contract between async functions and the code that runs them.
@@ -922,6 +981,12 @@ Append digits in a base from 2 to 36.
 - `function rotateLeft(self: T, count: u32): T`  
   Move bits past one end back in at the other.
 - `function rotateRight(self: T, count: u32): T`
+- `function countOnes(self: T): u32`  
+  Number of bits that are one.
+- `function leadingZeros(self: T): u32`  
+  Number of zeros before the highest bit that is one.
+- `function trailingZeros(self: T): u32`  
+  Number of zeros after the lowest bit that is one.
 - `function toBase(self: T, base: u32): String`  
   Text in a base from 2 to 36.
 - `function checkedAdd(self: T, other: T): T | null`  
@@ -2639,6 +2704,8 @@ Owned, growable UTF-8 text. Every `str` method is available on a String.
 - `function asStr(self: &String): str`
 - `function reserve(self: &mut String, additional: usize): void`
 - `function push(self: &mut String, text: str): void`
+- `function pushOwn(self: &mut String, count: usize): void`  
+  Append a copy of the first bytes, which must be whole characters.
 - `function pushAscii(self: &mut String, byte: u8): void`  
   Append one ASCII character.
 - `function pushChar(self: &mut String, scalar: u32): void`  
@@ -2779,6 +2846,52 @@ export struct Receiver<T> implements Iterator<T> {}
   Return null at once when no value is ready.
 - `function next(self: &mut Receiver<T>): T | null`
 - `function drop(self: &mut Receiver<T>): void`
+
+## std/tar
+
+Archives of files in the tar format, as in `.tar.gz` files together with
+`std/compress`.
+
+### EntryKind
+
+```doom
+export enum EntryKind implements Clone, Equal {
+    File,
+    Directory,
+    Link(target: String),
+}
+```
+
+### Entry
+
+```doom
+export struct Entry implements Clone {
+    name: String;
+    kind: EntryKind;
+    mode: u32;
+    modified: u64;
+    bytes: Vector<u8>;
+}
+```
+
+- `function file(name: str, bytes: []u8): Entry`
+- `function isInside(self: &Entry): bool`  
+  Whether the name stays inside of the directory that an archive is
+  unpacked into. Check this before writing files from others.
+
+```doom
+export function packTar(entries: []Entry): Vector<u8> | null
+```
+
+Join entries into an archive. The result is null when a value does not fit
+into the format, such as a file of 8 GiB.
+
+```doom
+export function unpackTar(bytes: []u8): Vector<Entry> | null
+```
+
+Take an archive apart. The result is null when it is invalid. Entries that
+are neither files, directories, nor symbolic links are left out.
 
 ## std/thread
 
@@ -3018,6 +3131,9 @@ A growable array that owns its elements.
 - `function clear(self: &mut Vector<T>): void`
 - `function append(self: &mut Vector<T>, items: []T): void`  
   Append copies of the elements of a slice.
+- `function repeatEnd(self: &mut Vector<T>, distance: usize, count: usize): void`  
+  Append copies of the elements that start `distance` before the end, and
+  repeat them until `count` were added.
 - `function resize(self: &mut Vector<T>, length: usize, value: T): void`
 - `function swap(self: &mut Vector<T>, left: usize, right: usize): void`
 - `function intoIterator(self: Vector<T>): VectorIterator<T>`  

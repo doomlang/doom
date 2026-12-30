@@ -213,6 +213,7 @@ export function channel<T>(): (Sender<T>, Receiver<T>) {
 }
 
 // Sending waits while the queue holds `limit` values.
+@caller
 export function boundedChannel<T>(limit: usize): (Sender<T>, Receiver<T>) {
     assert(limit > 0, "the limit must be positive");
     const pipe = Arc.new(Pipe<T> {

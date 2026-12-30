@@ -177,6 +177,7 @@ extend str implements Clone, Display, Equal, Ordered, Hashable {
     }
 
     // Iterate over the pieces between separators. Empty pieces are kept.
+    @caller
     function split(self: str, separator: str): Split {
         assert(separator.length > 0, "separator must not be empty");
         return Split { text: self, separator: separator, done: false };

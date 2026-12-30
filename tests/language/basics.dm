@@ -198,3 +198,22 @@ test "two borrows at once" {
     const list: Vector<(&&i32) | null> = Vector.from([Some(&&x), null]);
     assert(deep(&&x) == 4 && x > 3 && deep(&&x) < 5 && list.length == 2);
 }
+
+struct Shelf {
+    items: Vector<i32>;
+
+    @caller
+    function item(self: &Shelf, index: usize): i32 { return self.items[index]; }
+}
+
+@caller
+function required<T>(value: T | null): T {
+    return value.expect("a value is required");
+}
+
+test "functions that report failures at their call" {
+    const shelf = Shelf { items: Vector.from([4, 5]) };
+    const read: (usize) => i32 = (index) => shelf.item(index);
+    const unwrap: (i32 | null) => i32 = required;
+    assert(shelf.item(1) == 5 && read(0) == 4 && required(Some(3)) == 3 && unwrap(6) == 6);
+}

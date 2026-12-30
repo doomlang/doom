@@ -52,6 +52,7 @@ export struct Mask<V> implements Clone {
 
 extend<V extends Simd<T>, T> Mask<V> {
     // Whether a lane is chosen.
+    @caller
     function lane(self: &Mask<V>, index: usize): bool {
         assert(index < sizeOf<V>() / sizeOf<T>(), "lane is out of range");
         return unsafe { *pointerAdd(&self.lanes as *const V as *mut u8, index * sizeOf<T>()) } != 0;
@@ -87,29 +88,34 @@ extend<V extends Simd<T>, T> V implements Display, Equal {
     }
 
     // One number for each lane.
+    @caller
     function from(items: []T): V {
         assert(items.length == sizeOf<V>() / sizeOf<T>(), "expected one number for each lane");
         return V.load(items);
     }
 
     // Read the first numbers of a slice, which must fill all lanes.
+    @caller
     function load(items: []T): V {
         assert(items.length >= sizeOf<V>() / sizeOf<T>(), "too few numbers for the lanes");
         return unsafe { pointerRead(items.pointer as *const V) };
     }
 
     // Write all lanes to the start of a slice.
+    @caller
     function store(self: V, out: []mut T): void {
         assert(out.length >= sizeOf<V>() / sizeOf<T>(), "too little room for the lanes");
         unsafe { pointerWrite(out.pointer as *mut V, self); }
     }
 
+    @caller
     function lane(self: &V, index: usize): T {
         assert(index < sizeOf<V>() / sizeOf<T>(), "lane is out of range");
         return unsafe { pointerRead(pointerAdd(self as *const V as *mut T, index)) };
     }
 
     // A copy with one lane replaced.
+    @caller
     function withLane(self: V, index: usize, value: T): V {
         assert(index < sizeOf<V>() / sizeOf<T>(), "lane is out of range");
         let out = self;
@@ -204,6 +210,7 @@ extend<V extends Simd<T>, T> V implements Display, Equal {
     }
 
     // Convert each lane like `as` does.
+    @caller
     function convert<W extends Simd<U>, U>(self: V): W {
         assert(W.laneCount() == V.laneCount(), "both vectors need the same number of lanes");
         let out = simdSplat<W, U>(self.lane(0) as U);
@@ -214,12 +221,14 @@ extend<V extends Simd<T>, T> V implements Display, Equal {
 
 extend<V extends Simd<T>, T extends Integer> V {
     // Shift each lane. The count must be smaller than the width of a lane.
+    @caller
     function shiftLeft(self: V, count: u32): V {
         assert(count < sizeOf<T>() as u32 * 8, "shift count is out of range");
         return simdShiftLeft(self, count);
     }
 
     // Signed lanes keep their sign.
+    @caller
     function shiftRight(self: V, count: u32): V {
         assert(count < sizeOf<T>() as u32 * 8, "shift count is out of range");
         return simdShiftRight(self, count);

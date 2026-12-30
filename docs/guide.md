@@ -347,6 +347,21 @@ function main(): void {
 }
 ```
 
+A failure inside a function marked with `@caller` is reported where the
+function was called, which helps with functions that check their arguments.
+
+```typescript
+@caller
+function tenth(items: []i32): i32 {
+    assert(items.length > 9, "ten items are needed");
+    return items[9];
+}
+
+function main(): void {
+    println(tenth(&([1; 10] as [i32; 10])));
+}
+```
+
 ## Interfaces and generics
 
 An interface lists methods and can provide some of them. Types name the

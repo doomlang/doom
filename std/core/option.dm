@@ -15,6 +15,7 @@ export enum Option<T> implements Clone {
     }
 
     // Return the value or stop the program with a message.
+    @caller
     function expect(self: Option<T>, message: str): T {
         return match (self) {
             Some(value) => value,
@@ -71,6 +72,7 @@ export enum Result<T, E> implements Clone, Equal {
         };
     }
 
+    @caller
     function expect(self: Result<T, E>, message: str): T {
         return match (self) {
             Ok(value) => value,

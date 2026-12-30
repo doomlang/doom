@@ -70,11 +70,13 @@ export struct Deque<T> implements Clone {
     }
 
     // Count from the front.
+    @caller
     function at(self: &Deque<T>, index: usize): &T {
         if (index >= self.length) { panic("deque index out of bounds"); }
         return unsafe { &*self.slot(index) };
     }
 
+    @caller
     function atMut(self: &mut Deque<T>, index: usize): &mut T {
         if (index >= self.length) { panic("deque index out of bounds"); }
         return unsafe { &mut *self.slot(index) };

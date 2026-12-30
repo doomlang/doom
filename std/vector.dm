@@ -66,11 +66,13 @@ export struct Vector<T> implements Clone {
         return unsafe { pointerRead(pointerAdd(self.data, self.length)) };
     }
 
+    @caller
     function at(self: &Vector<T>, index: usize): &T {
         if (index >= self.length) { panic("vector index out of bounds"); }
         return unsafe { &*pointerAdd(self.data, index) };
     }
 
+    @caller
     function atMut(self: &mut Vector<T>, index: usize): &mut T {
         if (index >= self.length) { panic("vector index out of bounds"); }
         return unsafe { &mut *pointerAdd(self.data, index) };
@@ -94,6 +96,7 @@ export struct Vector<T> implements Clone {
         return unsafe { mutSliceFrom(self.data, self.length) };
     }
 
+    @caller
     function insert(self: &mut Vector<T>, index: usize, value: T): void {
         if (index > self.length) { panic("vector insert out of bounds"); }
         if (self.length == self.capacity) { self.reserve(1); }
@@ -106,6 +109,7 @@ export struct Vector<T> implements Clone {
     }
 
     // Remove an element and close the gap.
+    @caller
     function removeAt(self: &mut Vector<T>, index: usize): T {
         if (index >= self.length) { panic("vector remove out of bounds"); }
         self.length -= 1;
@@ -118,6 +122,7 @@ export struct Vector<T> implements Clone {
     }
 
     // Remove the elements from `start` up to but not including `end`.
+    @caller
     function removeRange(self: &mut Vector<T>, start: usize, end: usize): void {
         if (start > end || end > self.length) { panic("vector range out of bounds"); }
         unsafe {
@@ -128,6 +133,7 @@ export struct Vector<T> implements Clone {
     }
 
     // Remove an element by moving the last one into its place.
+    @caller
     function swapRemove(self: &mut Vector<T>, index: usize): T {
         if (index >= self.length) { panic("vector remove out of bounds"); }
         self.length -= 1;
@@ -170,6 +176,7 @@ export struct Vector<T> implements Clone {
 
     // Append copies of the elements that start `distance` before the end, and
     // repeat them until `count` were added.
+    @caller
     function repeatEnd(self: &mut Vector<T>, distance: usize, count: usize): void {
         if (distance == 0 && count > 0 || distance > self.length) { panic("vector repeat out of bounds"); }
         self.reserve(count);
@@ -194,6 +201,7 @@ export struct Vector<T> implements Clone {
         }
     }
 
+    @caller
     function swap(self: &mut Vector<T>, left: usize, right: usize): void {
         if (left >= self.length || right >= self.length) { panic("vector swap out of bounds"); }
         unsafe {

@@ -69,6 +69,7 @@ export struct String implements Clone {
     }
 
     // Append a copy of the first bytes, which must be whole characters.
+    @caller
     function pushOwn(self: &mut String, count: usize): void {
         if (count > self.length || self.asStr()[..count].length != count) { panic("text ends too early"); }
         self.reserve(count);

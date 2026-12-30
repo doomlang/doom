@@ -43,6 +43,7 @@ export enum Json implements Clone, Display, Equal {
         };
     }
 
+    @caller
     function at(self: &Json, index: usize): &Json {
         return match (self) {
             Array(items) => items.at(index),
@@ -51,6 +52,7 @@ export enum Json implements Clone, Display, Equal {
     }
 
     // Set a field of an object.
+    @caller
     function set(self: &mut Json, key: str, value: Json): void {
         match (self) {
             Object(fields) => { fields.set(String.from(key), value); },
@@ -59,6 +61,7 @@ export enum Json implements Clone, Display, Equal {
     }
 
     // Append to an array.
+    @caller
     function push(self: &mut Json, value: Json): void {
         match (self) {
             Array(items) => { items.push(value); },

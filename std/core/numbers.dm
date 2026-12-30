@@ -144,6 +144,7 @@ extend<T extends Integer> T implements Clone, Display, Ordered, Hashable, Equal 
     }
 
     // Text in a base from 2 to 36.
+    @caller
     function toBase(self: T, base: u32): String {
         assert(base >= 2 && base <= 36, "base must be from 2 to 36");
         let out = String.new();

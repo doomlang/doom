@@ -113,6 +113,7 @@ export struct ArgumentParser {
     }
 
     // Every value given for a name.
+    @caller
     function all(self: &ArgumentParser, name: str): []String {
         for (const entry of &self.entries) { if (entry.name == name) { return &entry.values; } }
         return panic(`no argument is named '${name}'`);

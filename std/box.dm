@@ -149,6 +149,7 @@ export struct Cell<T> {
     }
 
     // Store a value and return the old one.
+    @caller
     function replace(self: &Cell<T>, value: T): T {
         unsafe {
             if ((*self.state).busy) { panic("the cell is in use"); }
@@ -159,6 +160,7 @@ export struct Cell<T> {
     }
 
     // Visit the value with exclusive access.
+    @caller
     function update<R>(self: &Cell<T>, change: (&mut T) => R): R {
         unsafe {
             if ((*self.state).busy) { panic("the cell is in use"); }

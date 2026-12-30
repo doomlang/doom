@@ -163,6 +163,7 @@ extend<T extends Equal> [T; _] implements Equal {
 }
 
 extend<T> []mut T {
+    @caller
     function swap(self: []mut T, left: usize, right: usize): void {
         if (left >= self.length || right >= self.length) { panic("slice swap out of bounds"); }
         unsafe {
@@ -184,6 +185,7 @@ extend<T> []mut T {
     }
 
     // Copy elements from a slice of the same length.
+    @caller
     function copyFrom(self: []mut T, source: []T): void {
         assert(self.length == source.length, "slice lengths differ");
         for (const i of 0..self.length) { self[i] = source[i]; }

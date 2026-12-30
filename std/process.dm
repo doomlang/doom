@@ -106,6 +106,7 @@ export struct Command {
     }
 
     // Set an environment variable for the program.
+    @caller
     function variable(self: &mut Command, name: str, value: str): void {
         assert(name.length > 0 && !name.contains("="), "invalid name of an environment variable");
         self.variables.push(`${name}=${value}\0`);

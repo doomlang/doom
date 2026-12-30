@@ -40,6 +40,23 @@ test "pieces of code" {
     assert(failed.status == 101 && failed.errors.contains("snippet.dm:3"), failed.errors.asStr());
 }
 
+test "failures point to the caller" {
+    if (!supported()) { return; }
+    const space = Workspace.new("caller");
+    const own = "function first(items: []i32): i32 {\n    return items.first().map((x) => *x).expect(\"empty\");\n}\nfirst([]);\n";
+    const marked = `@caller ${own}`;
+    // Inside the compiler, and as a program.
+    for (const flags of [[] as []str, ["--release"]]) {
+        let command = Vector<str>.from(["eval"]);
+        command.append(*flags);
+        command.push(&own);
+        const plain = ask(&space, &command, "");
+        assert(plain.status == 101 && plain.errors.contains("panic: empty\n  at snippet.dm:2:12"), &plain.errors);
+        command[command.length - 1] = &marked;
+        assert(ask(&space, &command, "").errors.contains("snippet.dm:4:1"));
+    }
+}
+
 test "results as JSON" {
     if (!supported()) { return; }
     const space = Workspace.new("json");

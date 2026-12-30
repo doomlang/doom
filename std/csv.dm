@@ -11,6 +11,7 @@ export struct CsvReader implements Iterator<Vector<String>> {
         return CsvReader.withSeparator(text, ',');
     }
 
+    @caller
     function withSeparator(text: str, separator: u8): CsvReader {
         assert(separator < 128, "the separator must be ASCII");
         return CsvReader { text: text, separator: separator, at: 0 };

@@ -69,6 +69,7 @@ export interface Iterator<T> {
     }
 
     // The first item and every item `step` places after another.
+    @caller
     function stepBy(self: Self, step: usize): Stepped<Self> {
         assert(step > 0, "the step must be positive");
         return Stepped<Self> { source: self, step: step, first: true };

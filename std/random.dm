@@ -51,6 +51,7 @@ export struct Random {
     }
 
     // An unbiased number below a limit.
+    @caller
     function below(self: &mut Random, limit: u64): u64 {
         assert(limit > 0, "the limit must be positive");
         const excess = (wrappingAdd(~limit, 1)) % limit;
@@ -62,6 +63,7 @@ export struct Random {
     }
 
     // From `low` up to, but not including, `high`.
+    @caller
     function range(self: &mut Random, low: i64, high: i64): i64 {
         assert(low < high, "the range is empty");
         return low + self.below((high - low) as u64) as i64;
