@@ -4,6 +4,7 @@
   "description": "Syntax, diagnostics, navigation, completion, and formatting for the DOOM language",
   "version": "0.3.0",
   "publisher": "doomlang",
+  "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/doomlang/doom.git" },
   "engines": { "vscode": "^1.85.0" },
   "categories": ["Programming Languages", "Formatters"],
