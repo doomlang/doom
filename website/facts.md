@@ -32,8 +32,8 @@ version. The compiler is written in DOOM and open source under the MIT license.
 | Size of the download | about 1 MB |
 | Size of a program that prints one line | 54 KB |
 | Start to end of that program | 2.1 ms |
-| Check of a small program | 5 ms |
-| Check of 252,000 lines | 183 ms |
+| Check of a small program | 6 ms |
+| Check of 252,000 lines | 198 ms |
 
 The numbers of size and speed are from an Apple M5 with macOS 27, in December
 2026. [Performance](performance.md) explains how they were measured.

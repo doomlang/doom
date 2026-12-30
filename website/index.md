@@ -19,10 +19,7 @@ import { IoError } from "std/os";
 function main(): Result<void, IoError> {
     const text = readText("README.md")?;
     let counts = Map<str, i32>.new();
-    for (const word of text.words()) {
-        const count = counts.get(word).map((n) => *n) ?? 0;
-        counts.set(word, count + 1);
-    }
+    for (const word of text.words()) { *counts.getOrSet(word, 0) += 1; }
     for (const (word, count) of &counts) {
         if (*count > 5) { println(`${word}: ${count}`); }
     }

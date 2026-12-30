@@ -16,10 +16,10 @@ Processor time in seconds, the median of 7 runs. Less is better.
 
 | Program | | DOOM | C | Rust | Go |
 |---|---|---:|---:|---:|---:|
-| `fib` | recursive calls | 0.63 | 0.37 | 0.38 | 0.56 |
+| `fib` | recursive calls | 0.62 | 0.38 | 0.38 | 0.56 |
 | `nbody` | floating point numbers | 0.09 | 0.13 | 0.09 | 0.14 |
-| `sieve` | array accesses | 0.15 | 0.15 | 0.15 | 0.14 |
-| `trees` | many small allocations | 0.26 | 0.55 | 0.55 | 1.01 |
+| `sieve` | array accesses | 0.15 | 0.16 | 0.15 | 0.14 |
+| `trees` | many small allocations | 0.26 | 0.55 | 0.55 | 1.02 |
 | `words` | text and hash maps | 0.15 | | 0.13 | 0.16 |
 
 **Where DOOM is slower.** DOOM stops a program when an integer overflows, also
@@ -48,16 +48,18 @@ only contains the parts of the library it uses.
 
 | | |
 |---|---:|
-| Check a small program | 5 ms |
-| Check the compiler, 20,000 lines and the library | 66 ms |
-| Check a generated project of 252,000 lines | 183 ms |
-| Run a program that did not change | 5 ms |
-| Build and run a small new program | 53 ms |
+| Check a small program | 6 ms |
+| Check the compiler, 20,000 lines and the library | 73 ms |
+| Check a generated project of 252,000 lines | 198 ms |
+| Run a program that did not change | 4 ms |
+| Build a small new program | 65 ms |
 | Build the compiler for debugging, nothing cached | 1.1 s |
-| Build the compiler for release, nothing cached | 3.6 s |
+| Build the compiler for release, nothing cached | 3.4 s |
 
 The very first build on a machine also compiles the runtime, which adds a
-tenth of a second.
+tenth of a second. macOS also inspects every new program before its first
+start, which takes about 0.17 seconds for programs of any language. `doom eval`
+avoids that when a piece of code needs nothing from the system.
 
 Reading and splitting files, writing C, and the C compiler use all processor
 cores. Checking types uses one. We also tried a GPU: opening it takes longer
