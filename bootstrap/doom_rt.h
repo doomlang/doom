@@ -10,6 +10,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+// For names that several files of one program share.
+#define DOOM_HIDDEN __attribute__((visibility("hidden")))
+
 #if !defined(__GNUC__) && !defined(__clang__)
 #error "DOOM needs GCC or Clang"
 #endif
