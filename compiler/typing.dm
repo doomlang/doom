@@ -663,7 +663,16 @@ extend Compiler {
                 if (entity == null) { return; }
                 const declaration = self.ast.get(entity!);
                 if (declaration.kind == Kind.Alias) {
-                    if (declaration.b == 0) { return; }
+                    // Bind the parameters of the alias first.
+                    let own = Env.new();
+                    const saved = self.enter(self.owner(entity!), Env.new());
+                    self.unify(declaration.c, actual, declaration.b, &mut own);
+                    self.leave(saved);
+                    for (const i of 0..self.ast.count(n.c).min(self.ast.count(declaration.b))) {
+                        const found = own.get(self.ast.get(self.ast.item(declaration.b, i)).a);
+                        if (found != null) { self.unify(self.ast.item(n.c, i), found!, params, env); }
+                    }
+                    return;
                 }
                 if (ty.kind == TypeKind.Struct || ty.kind == TypeKind.Enum) {
                     if (ty.data != entity!) { return; }

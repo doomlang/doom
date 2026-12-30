@@ -132,3 +132,20 @@ function escapingElement(): &str {
     for (const word of ["a", "b"]) { return word; } //! does not live long enough
     panic("none");
 }
+
+struct Chain { value: i32; next: Vector<Chain>; }
+function lastValue(start: &mut Chain): &mut i32 {
+    let at = start;
+    while (at.next.length > 0) { at = at.next.atMut(0); }
+    return &mut at.value;
+}
+function staleCursor(start: &mut Chain): void {
+    let at = start;
+    const first = &mut at.value;
+    at = at.next.atMut(0);
+    at.value = 1;
+    *first = 2;
+    const second = &mut at.value;
+    at.value = 3; //! while it is mutably borrowed
+    *second = 4;
+}

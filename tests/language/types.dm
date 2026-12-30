@@ -207,3 +207,17 @@ test "patterns" {
     const word = match ("b") { "a" | "b" => 1, _ => 2 };
     assert(word == 1, "string alternatives");
 }
+
+type Checked<T> = Result<T, String>;
+
+function failed<T>(message: str): Checked<T> {
+    return Err(String.from(message));
+}
+
+test "inference through aliases" {
+    const parse = (text: str): Checked<i32> => {
+        if (text.isEmpty()) { return failed("empty"); }
+        return Ok(1);
+    };
+    assert(parse("").isErr() && parse("x").isOk(), "result");
+}

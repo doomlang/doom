@@ -56,6 +56,15 @@ struct Held {
         return Held { outer: self.outer.clone(), inner: self.inner.clone() };
     }
 
+    function remove(self: &mut Held, loans: []u32): void {
+        for (const list of [&mut self.outer, &mut self.inner]) {
+            let i: usize = 0;
+            while (i < list.length) {
+                if (loans.contains(&list[i])) { list.removeAt(i); } else { i += 1; }
+            }
+        }
+    }
+
     function all(self: &Held): Vector<u32> {
         let out = self.outer.clone();
         merge(&mut out, &self.inner);
@@ -106,6 +115,8 @@ struct Checker {
     escaped: Vector<u32>;
     result: Summary;
     tracked: Vector<bool>;
+    // Moves that were already part of an error.
+    reported: Vector<u32>;
 }
 
 // Add the items of a sorted set to another. Returns whether it grew.
@@ -219,6 +230,7 @@ extend Checker {
             if (operand.kind == OperandKind.Move && !self.paths[operand.value as usize].isRaw) { moves.push(operand.value as u32); }
         }
         if (moves.length == 0) { return; }
+        self.reported.clear();
         let entry = Vector<Vector<u32>>.new();
         let queued = Vector<bool>.new();
         for (const _ of 0..self.blocks.length) {
@@ -301,11 +313,16 @@ extend Checker {
     }
 
     private function reportMoved(self: &mut Checker, body: &Body, moved: u32, node: u32, origins: &Map<u32, u32>): void {
+        // Report one use for each move.
+        const origin = origins.get(moved);
+        if (origin != null) {
+            if (self.reported.contains(origin!)) { return; }
+            self.reported.push(*origin!);
+        }
         const name = self.describe(body, self.paths[moved as usize]);
         const before = self.compiler.sources.errors;
         self.compiler.errorAt(node, `${name} was moved and can no longer be used`);
         if (self.compiler.sources.errors == before) { return; }
-        const origin = origins.get(moved);
         if (origin != null) { self.note(*origin!, *origin! == node ? "it was moved here in an earlier loop iteration" : "it was moved here"); }
     }
 
@@ -501,7 +518,18 @@ extend Checker {
             return;
         }
         if (path.count == 0) {
-            self.assignLocal(path.root, kept);
+            const old = self.loansThrough(path.root);
+            if (old.length == 0) {
+                self.assignLocal(path.root, kept);
+                return;
+            }
+            for (const local of self.active.clone().intoIterator()) {
+                self.held[local as usize].remove(&old);
+                if (self.held[local as usize].isEmpty()) { self.deactivate(local); }
+            }
+            let fresh = kept;
+            fresh.remove(&old);
+            self.assignLocal(path.root, fresh);
             return;
         }
         const loans = kept.all();
@@ -519,6 +547,23 @@ extend Checker {
             self.storeBehind(body, &targets, &loans);
             return;
         }
+    }
+
+    // Loans of places behind a reference in a local. They refer to the old
+    // target, so they end when the local gets a new value.
+    private function loansThrough(self: &Checker, local: u32): Vector<u32> {
+        let out = Vector<u32>.new();
+        for (const n of 0..self.loans.length) {
+            const path = self.loans[n].path;
+            if (path.root != local || path.isGlobal || path.isRaw) { continue; }
+            for (const i of 0..path.count) {
+                const kind = self.element(path, i).kind;
+                if (kind != Part.Shared && kind != Part.Exclusive) { continue; }
+                out.push(self.firstLoan() + n as u32);
+                break;
+            }
+        }
+        return out;
     }
 
     // Unsafe code stored a value through a pointer. Assume that it belongs to
@@ -1080,6 +1125,7 @@ export function checkOwnership(compiler: &mut Compiler): void {
         escaped: Vector.new(),
         result: emptySummary(0),
         tracked: Vector.new(),
+        reported: Vector.new(),
     };
     for (const id of 0..count) {
         const parameters = checker.compiler.instances[id].parameters.length;
