@@ -28,6 +28,12 @@ struct Emitter {
     releases: Vector<String>;
     // Places moved out of a local of the current function.
     moved: Vector<u32>;
+    // Prefix of the flags that track ownership in the current function.
+    flags: str;
+    // Resume points of the current async function.
+    resumes: u32;
+    // Frames of async functions.
+    frames: Vector<String>;
     // Names of the locals of the current function.
     names: Vector<String>;
     // Whether to describe source lines for debuggers.
@@ -303,7 +309,7 @@ struct Emitter {
             if (other.count == count) { exact = i; } else { inside = true; }
         }
         const guarded = exact < self.moved.length;
-        if (guarded) { self.line(`if (!m${exact}) {`); }
+        if (guarded) { self.line(`if (!${self.flags}m${exact}) {`); }
         if (!inside) {
             const name = self.destructor(type);
             self.line(`${name}(&${text});`);
@@ -384,16 +390,16 @@ struct Emitter {
         const place = body.place(operand.value as u32);
         if (!self.compiler.needsDrop(place.type) || !body.isOwned(place)) { return; }
         if (place.count == 0) {
-            self.line(`v${place.local} = 0;`);
+            self.line(`${self.flags}v${place.local} = 0;`);
         } else {
-            self.line(`m${self.movedIndex(body, place)} = 1;`);
+            self.line(`${self.flags}m${self.movedIndex(body, place)} = 1;`);
         }
     }
 
     // A place received a new value, so nothing below it is moved.
     private function restored(self: &mut Emitter, body: &Body, place: Place): void {
         for (const i of 0..self.moved.length) {
-            if (body.isPrefix(place, place.count, body.place(self.moved[i]))) { self.line(`m${i} = 0;`); }
+            if (body.isPrefix(place, place.count, body.place(self.moved[i]))) { self.line(`${self.flags}m${i} = 0;`); }
         }
     }
 
@@ -405,6 +411,10 @@ struct Emitter {
         const names = replace(&mut self.names, Vector.new());
         const text = self.prototype(id, &names);
         self.names = names;
+        if (body.resumable) {
+            self.resumableFunction(id, body, &text);
+            return;
+        }
         self.lastLine = 0;
         self.mark(self.compiler.instances[id as usize].node);
         self.out.push(`${text} {\n`);
@@ -421,6 +431,54 @@ struct Emitter {
             self.mark(instruction.node);
             self.instruction(body, *instruction);
         }
+        self.out.push("}\n");
+    }
+
+    // The locals of an async function live in the heap block of its closure.
+    // Each call continues at the point where the last one left.
+    private function resumableFunction(self: &mut Emitter, id: u32, body: &Body, prototype: str): void {
+        let fields = String.new();
+        for (const i of 0..body.locals.length) {
+            const local = body.locals[i];
+            if (local.needsDrop) { fields.push(`bool v${i}; `); }
+            if (i == 1 || local.type == VOID || local.type == NEVER || local.type == ERROR) { continue; }
+            fields.push(`${self.typeName(local.type)} ${self.names[i]}; `);
+            self.names[i] = `F->${self.names[i]}`;
+        }
+        for (const i of 0..self.moved.length) { fields.push(`bool m${i}; `); }
+        self.frames.push(`typedef struct { ${fields}uint32_t state; } R${id};\nstatic void y${id}(R${id} *F);\n`);
+
+        self.flags = "F->";
+        self.resumes = 0;
+        self.lastLine = 0;
+        const before = self.take();
+        for (const instruction of &body.code) {
+            self.mark(instruction.node);
+            self.instruction(body, *instruction);
+        }
+        const code = self.take();
+        // Dropping an unfinished future destroys what is live at that point.
+        for (const n of 0..body.locals.length) {
+            const local = body.locals.length - 1 - n;
+            if (!body.locals[local].needsDrop) { continue; }
+            const type = body.locals[local].type;
+            self.line(`if (F->v${local}) {`);
+            self.destroy(body, Place { local: local as u32, isGlobal: false, type: type, first: 0, count: 0 }, 0, &self.names[local].clone(), type);
+            self.line("}");
+        }
+        const drops = self.take();
+        self.releases.push(`static void y${id}(R${id} *F) {\n${drops}}\n`);
+        self.flags = "";
+
+        self.out = before;
+        self.mark(self.compiler.instances[id as usize].node);
+        self.out.push(`${prototype} {\n`);
+        self.line(`R${id} *F = &((E${id} *)((doom_block *)env - 1))->frame;`);
+        self.line("switch (F->state) {");
+        for (const i of 1..self.resumes + 1) { self.line(`case ${i}: goto S${i};`); }
+        self.line("default: F->state = UINT32_MAX;");
+        self.line("}");
+        self.out.push(&code);
         self.out.push("}\n");
     }
 
@@ -569,13 +627,13 @@ struct Emitter {
             },
             Live => {
                 const place = body.place(i.dest);
-                self.line(`v${place.local} = 1;`);
+                self.line(`${self.flags}v${place.local} = 1;`);
                 self.restored(body, place);
             },
             Drop => {
                 const place = body.place(i.dest);
-                self.line(`if (v${place.local}) {`);
-                self.line(`v${place.local} = 0;`);
+                self.line(`if (${self.flags}v${place.local}) {`);
+                self.line(`${self.flags}v${place.local} = 0;`);
                 self.destroy(body, place, 0, &dest, type);
                 self.line("}");
             },
@@ -592,16 +650,31 @@ struct Emitter {
             Label => { if (body.labels[i.a as usize]) { self.out.push(`L${i.a}:;\n`); } },
             Jump => { self.line(`goto L${i.a};`); },
             Branch => { self.line(`if (!${self.operand(body, i.a)}) goto L${i.b};`); },
+            Suspend => {
+                self.resumes += 1;
+                self.line(`F->state = ${self.resumes}; return (${self.typeName(body.result)}){0};`);
+                self.out.push(`S${self.resumes}:;\n`);
+            },
+            Return if (body.resumable) => { self.line("return F->l0;"); },
             Return => { self.line(body.result == VOID || body.result == NEVER ? "return;" : "return l0;"); },
             Unreachable => { self.line("__builtin_unreachable();"); },
         }
+    }
+
+    // Async bodies are lowered before the functions that create them are emitted.
+    private function isResumable(self: &Emitter, id: u32): bool {
+        return match (&self.compiler.instances[id as usize].body) {
+            Some(body) => body.resumable,
+            None => false,
+        };
     }
 
     // Move captures into a block on the heap. Its slots point to the values,
     // so the body does not depend on how they were captured.
     private function ownedClosure(self: &mut Emitter, body: &Body, i: Instruction, dest: str, name: str): void {
         const count = body.count(i.c);
-        if (count == 0) {
+        const resumable = self.isResumable(i.a);
+        if (count == 0 && !resumable) {
             self.line(`${dest} = (doom_closure){(void*)${name}, 0};`);
             return;
         }
@@ -613,11 +686,14 @@ struct Emitter {
             if (self.compiler.needsDrop(type)) { drops.push(` ${self.destructor(type)}(&p->f${n});`); }
         }
         const block = `E${i.a}`;
-        self.blocks.push(`typedef struct { doom_block head; void *slots[${count}]; ${fields}} ${block};\n`);
-        self.releases.push(`static void x${i.a}(void *env) { ${block} *p = env;${drops} doom_rt_release(p, sizeof *p, _Alignof(${block})); }\n`);
+        self.blocks.push(`typedef struct { doom_block head; void *slots[${count.max(1)}]; ${fields}${resumable ? `R${i.a} frame; ` : String.new()}} ${block};\n`);
+        // The first call moves the captures into the frame.
+        const release = resumable ? ` if (p->frame.state) y${i.a}(&p->frame); else {${drops} }` : drops;
+        self.releases.push(`static void x${i.a}(void *env) { ${block} *p = env;${release} doom_rt_release(p, sizeof *p, _Alignof(${block})); }\n`);
         self.line(`{ ${block} *block = doom_rt_allocate(sizeof(${block}), _Alignof(${block}));`);
         self.line(`if (!block) doom_rt_trap("out of memory", ${self.location(i.node)});`);
         self.line(`block->head.destroy = x${i.a};`);
+        if (resumable) { self.line("__builtin_memset(&block->frame, 0, sizeof block->frame);"); }
         for (const n of 0..count) {
             self.line(`block->f${n} = ${self.operand(body, body.item(i.c, n))}; block->slots[${n}] = &block->f${n};`);
         }
@@ -785,7 +861,7 @@ struct Emitter {
                 self.line(`doom_rt_panic(${args[0]}, ${place});`);
                 return;
             },
-            "forget" => { return; },
+            "forget" | "requireStatic" => { return; },
             "sizeOf" => `sizeof(${element})`,
             "alignOf" => `_Alignof(${element})`,
             "minValue" => {
@@ -888,6 +964,7 @@ struct Emitter {
         self.out.push(&text);
         for (const id of &self.destroyed) { self.out.push(`static void d${id}(${self.typeName(*id)} *p);\n`); }
         self.out.push("\n");
+        for (const part of &self.frames) { self.out.push(part); }
         for (const part of &self.blocks) { self.out.push(part); }
         for (const part of &self.releases) { self.out.push(part); }
         for (const id of 0..self.compiler.tables.length) { self.methodTable(id); }
@@ -1261,6 +1338,9 @@ export function emitC(compiler: &mut Compiler, main: u32 | null, tests: bool, de
         releases: Vector.new(),
         moved: Vector.new(),
         names: Vector.new(),
+        flags: "",
+        resumes: 0,
+        frames: Vector.new(),
         debug: debug,
         lastLine: 0,
     };

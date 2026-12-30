@@ -127,8 +127,7 @@ extend Compiler {
                 return constant == null ? nothing(ERROR) : self.constantValue(constant!, 0, node);
             },
             Await => {
-                self.errorAt(node, "'await' is not supported yet");
-                return nothing(ERROR);
+                return self.awaitFuture(node, n.a);
             },
             _ => {
                 self.errorAt(node, "expected an expression");
@@ -1224,7 +1223,7 @@ extend Compiler {
             self.errorAt(node, "'?' cannot leave a deferred statement");
             return nothing(ERROR);
         }
-        const result = self.frame.body.result;
+        const result = self.returnType();
         const matches = optional ? self.isOption(result) : self.isDeclared(result, RESULT);
         if (!matches) {
             const kind = optional ? "an optional value" : "a Result";
@@ -1240,7 +1239,7 @@ extend Compiler {
             self.jump(good, node);
             self.place(bad, node);
             const empty = self.constant(OperandKind.Zero, result, 0);
-            self.leaveFunction(empty, node);
+            self.returnValue(empty, node);
         } else {
             // Err follows Ok, so its tag is not zero.
             self.branch(present, good, node);
@@ -1252,7 +1251,7 @@ extend Compiler {
             const operand = self.use(converted, node);
             const list = self.frame.body.addList([operand]);
             const failure = self.compute(Op.Aggregate, 2, result, list, 0, 0, node);
-            self.leaveFunction(failure, node);
+            self.returnValue(failure, node);
         }
         self.place(good, node);
         const inner = self.types.argument(value.type, 0);

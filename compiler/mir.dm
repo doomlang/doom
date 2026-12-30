@@ -29,6 +29,7 @@ export enum Op {
     Label,        // a
     Jump,         // label a
     Branch,       // fall through when a holds, otherwise go to label b
+    Suspend,      // leave an async function with null and continue here when it is polled again
     Return,
     Unreachable,
 }
@@ -107,6 +108,8 @@ export struct Body implements Clone {
     labels: Vector<bool>;
     parameters: u32;
     result: u32;
+    // The body of an async function, whose locals outlive a call.
+    resumable: bool;
 
     function new(result: u32): Body {
         let body = Body {
@@ -119,6 +122,7 @@ export struct Body implements Clone {
             labels: Vector.new(),
             parameters: 0,
             result: result,
+            resumable: false,
         };
         body.places.push(Place { local: 0, first: 0, count: 0, type: 0, isGlobal: false });
         body.operands.push(Operand { kind: OperandKind.None, type: 0, value: 0 });

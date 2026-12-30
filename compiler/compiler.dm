@@ -178,6 +178,12 @@ export struct Compiler {
         self.facts.push(Fact { start: start, end: at.end, type: type, target: target });
     }
 
+    function sourceText(self: &Compiler, node: u32): str {
+        const n = self.ast.get(node);
+        const file = &self.sources.files[self.sources.locate(n.start).file];
+        return file.text[(n.start - file.base) as usize..(n.end - file.base) as usize];
+    }
+
     function errorAt(self: &mut Compiler, node: u32, message: str): void {
         const at = self.ast.get(node);
         self.sources.error(at.start, at.end, String.from(message));
@@ -478,6 +484,8 @@ export struct Frame {
     live: bool;
     unsafeDepth: u32;
     isClosure: bool;
+    // Place of the context that async functions pass to the futures they await.
+    context: u32;
     // The result type is still being inferred from a closure body.
     inferResult: bool;
     deferDepth: u32;
@@ -494,6 +502,7 @@ export struct Frame {
             live: true,
             unsafeDepth: 0,
             isClosure: false,
+            context: 0,
             inferResult: false,
             deferDepth: 0,
         };

@@ -439,6 +439,7 @@ extend Compiler {
                 Branch => { if (self.scalar(&call, i.a)? == 0) { next = code.get().labels[i.b]; } },
                 Label | End => {},
                 Return => { break; },
+                Suspend => { return Err(self.machine.fail("async functions cannot wait at compile time")); },
                 _ => {
                     const done = self.instruction(&mut call, i);
                     if (done.isErr()) {
@@ -988,7 +989,7 @@ extend Compiler {
             const message = self.textValue(call, body.item(i.b, 0))?;
             return Err(self.machine.fail(&message));
         }
-        if (name == "forget" || name == "atomicFence") { return Ok(); }
+        if (name == "forget" || name == "requireStatic" || name == "atomicFence") { return Ok(); }
         const size = i.dest == 0 ? 0 as usize : self.layout(type).size;
         const inner = body.count(i.c) > 0 ? body.item(i.c, 0) : VOID;
         const width = self.layout(inner).size;

@@ -1,6 +1,6 @@
 import { Failure, Tok, Token, isContextual, lex } from "./lexer.dm";
 import { Sources } from "./source.dm";
-import { MOVE, Symbols, THREAD_SAFE, UNDERSCORE } from "./symbols.dm";
+import { FUTURE, MOVE, Symbols, THREAD_SAFE, UNDERSCORE, VOID_NAME } from "./symbols.dm";
 import { OWNED, SHAREABLE } from "./types.dm";
 import {
     ASYNC, Ast, COMPTIME, EXPORTED, EXTERN_C, INTRINSIC, KERNEL, Kind, MUTABLE, Node, PRIVATE, READONLY, UNSAFE,
@@ -456,7 +456,13 @@ struct Parser {
         const params = self.typeParams()?;
         self.expect(Tok.LeftParen)?;
         const list = self.parameters()?;
-        const result = self.take(Tok.Colon) ? self.type()? : 0;
+        let result = self.take(Tok.Colon) ? self.type()? : 0;
+        if ((flags & ASYNC) != 0) {
+            // Callers of `async function f(): T` receive a `Future<T>`.
+            if (result == 0) { result = self.add(Kind.TypeName, start, 0, VOID_NAME, 0, 0); }
+            const inner = self.ast.addList([result]);
+            result = self.add(Kind.TypeName, start, 0, FUTURE, inner, 0);
+        }
         let end = self.at;
         let body: u32 = 0;
         if (hasBody && self.kind() == Tok.LeftBrace) {

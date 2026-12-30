@@ -60,3 +60,8 @@ export function swap<T>(left: &mut T, right: &mut T): void {
         pointerWrite(second, value);
     }
 }
+
+// Destroy a value before the end of its scope.
+export function drop<T>(value: T): void {
+    const _ = value;
+}

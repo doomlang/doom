@@ -3,6 +3,7 @@ import { EXTERN_C, INTRINSIC, Kind } from "./ast.dm";
 import { emitC } from "./cgen.dm";
 import { Compiler, Env, Frame, Instance, InstanceKind } from "./compiler.dm";
 import * as interpreter from "./comptime.dm";
+import * as async_ from "./async.dm";
 import { checkOwnership } from "./ownership.dm";
 import * as typing from "./typing.dm";
 import * as lower from "./lower.dm";

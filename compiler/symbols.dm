@@ -28,7 +28,7 @@ const KNOWN = [
     "", "self", "Self", "main", "new", "drop", "format", "equals", "compare", "asStr", "asSlice",
     "asMutSlice", "at", "atMut", "next", "length", "pointer", "Some", "None", "Ok", "Err", "Option",
     "Result", "String", "Drop", "Integer", "Float", "Copy", "hash", "std", "_", "Equal", "Ordered",
-    "Display", "Iterator", "C", "ThreadSafe", "move", "iterate", "clone", "field",
+    "Display", "Iterator", "C", "ThreadSafe", "move", "iterate", "clone", "field", "Future", "FutureContext", "fromStep", "poll", "void",
 ];
 
 export const EMPTY = 0 as u32;
@@ -72,3 +72,8 @@ export const MOVE = 37 as u32;
 export const ITERATE = 38 as u32;
 export const CLONE = 39 as u32;
 export const FIELD = 40 as u32;
+export const FUTURE = 41 as u32;
+export const FUTURE_CONTEXT = 42 as u32;
+export const FROM_STEP = 43 as u32;
+export const POLL = 44 as u32;
+export const VOID_NAME = 45 as u32;

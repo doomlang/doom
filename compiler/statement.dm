@@ -4,7 +4,7 @@ import { Binding, Cleanup, CleanupKind, Compiler, Loop } from "./compiler.dm";
 import { Tok } from "./lexer.dm";
 import { Value, nothing } from "./lower.dm";
 import { Op, OperandKind, Projection } from "./mir.dm";
-import { EMPTY, ITERATE, NEXT, RESULT } from "./symbols.dm";
+import { EMPTY, FUTURE, ITERATE, NEXT, RESULT } from "./symbols.dm";
 import { ANY, BOOL, ERROR, NEVER, TypeKind, USIZE, VOID } from "./types.dm";
 
 extend Compiler {
@@ -54,6 +54,9 @@ extend Compiler {
         }
         if (value.type != ERROR && value.type != VOID && self.isDeclared(value.type, RESULT)) {
             self.errorAt(node, "this Result is not used, handle it or assign it to '_'");
+        }
+        if (self.types.kind(value.type) == TypeKind.Struct && self.types.get(value.type).data == self.preludeType(FUTURE)) {
+            self.errorAt(node, "this Future never runs, use 'await' or assign it to '_'");
         }
         self.closeScope(mark, node);
         return nothing(value.type);
@@ -144,13 +147,13 @@ extend Compiler {
             return;
         }
         const infer = self.frame.inferResult;
-        const result = self.frame.body.result;
+        const result = self.returnType();
         if (n.a == 0) {
             if (infer) { self.setResult(VOID); }
             if (!infer && result != VOID && result != ERROR) {
                 self.errorAt(node, `expected a value of type ${self.describe(result)}`);
             }
-            self.leaveFunction(nothing(VOID), node);
+            self.returnValue(nothing(VOID), node);
             return;
         }
         if (result == VOID) {
@@ -158,12 +161,12 @@ extend Compiler {
             if (value.type != VOID && value.type != NEVER && value.type != ERROR) {
                 self.errorAt(n.a, "this function does not return a value");
             }
-            self.leaveFunction(nothing(VOID), node);
+            self.returnValue(nothing(VOID), node);
             return;
         }
         const value = self.expr(n.a, infer ? ANY : result);
         if (infer && value.type != NEVER && value.type != ERROR) { self.setResult(value.type); }
-        self.leaveFunction(value, node);
+        self.returnValue(value, node);
     }
 
     private function declaration(self: &mut Compiler, node: u32, n: Node): void {

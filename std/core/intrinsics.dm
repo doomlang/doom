@@ -13,6 +13,9 @@ export extern "intrinsic" {
     // A copy of a copyable value, or the result of its `clone` method.
     function copyOf<T>(value: &T): T;
 
+    // Reject values that borrow from something the program could destroy.
+    function requireStatic<T>(value: &T): void;
+
     // Destruction
     function forget<T>(value: T): void;
     unsafe function dropInPlace<T>(place: *mut T): void;

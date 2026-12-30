@@ -5,9 +5,11 @@ export {
 } from "./core/interfaces.dm";
 export { panic, assert, copyOf, sizeOf, alignOf, truncate } from "./core/intrinsics.dm";
 export { String } from "./string.dm";
+export { drop } from "./memory.dm";
 export { Vector } from "./vector.dm";
 export { Map } from "./map.dm";
 export { print, println } from "./io.dm";
+export { Future, FutureContext } from "./core/future.dm";
 import { hashBytes } from "./core/text.dm";
 import { formatUnsigned } from "./core/numbers.dm";
 import { sliceMarker } from "./core/slices.dm";

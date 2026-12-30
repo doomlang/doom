@@ -348,7 +348,9 @@ extend Compiler {
             self.errorAt(node, `'${self.text(n.a)}' is not a method, call it on its type`);
             return nothing(ERROR);
         }
-        if ((total - skip) as usize != items.length) {
+        // The message of an assertion defaults to its source.
+        const isShort = (info.flags & INTRINSIC) != 0 && self.text(n.a) == "assert" && items.length == 1;
+        if ((total - skip) as usize != items.length && !isShort) {
             self.errorAt(node, `'${self.text(n.a)}' expects ${plural(total - skip, "argument")}, found ${items.length}`);
             return nothing(ERROR);
         }
@@ -390,6 +392,10 @@ extend Compiler {
         const result = self.resolve(info.result);
         const selfType = skip == 1 ? self.resolveValue(self.ast.get(self.ast.item(n.c, 0)).b) : ERROR;
         self.leave(saved);
+        if (isShort) {
+            const symbol = self.symbols.add(`assertion failed: ${self.sourceText(items[0])}`);
+            operands[1] = self.use(self.constant(OperandKind.Text, STR, symbol as u64), node);
+        }
         if (receiver != null) {
             const value = self.adapt(node, receiver!, selfType);
             if (value.type == ERROR) { return value; }
@@ -587,7 +593,6 @@ extend Compiler {
         }
         const info = self.ast.functionInfo(n);
         const result = self.instances[index as usize].result;
-        if ((info.flags & ASYNC) != 0) { self.errorAt(node, "'async' functions are not supported yet"); }
         if ((info.flags & KERNEL) != 0) { self.errorAt(node, "'kernel' functions are not supported yet"); }
         if (info.body == 0) {
             self.errorAt(node, `'${self.text(n.a)}' has no body`);
@@ -600,12 +605,12 @@ extend Compiler {
             const type = self.instances[index as usize].parameters[i as usize];
             self.parameter(param, type);
         }
-        self.functionBody(info.body, node);
+        if ((info.flags & ASYNC) != 0) { self.asyncBody(info.body, node); } else { self.functionBody(info.body, node); }
         const frame = self.finish();
         self.instances[index as usize].body = frame.body;
     }
 
-    private function parameter(self: &mut Compiler, node: u32, type: u32): void {
+    function parameter(self: &mut Compiler, node: u32, type: u32): void {
         const name = self.ast.get(node).a;
         const place = self.local(name, type, false, node);
         self.frame.body.parameters += 1;

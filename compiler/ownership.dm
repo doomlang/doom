@@ -500,6 +500,14 @@ extend Checker {
         for (const loan of loans) { if (*loan >= first) { merge(&mut self.escaped, [*loan]); } }
     }
 
+    // Also demand it from the values that callers pass.
+    private function outliveAll(self: &mut Checker, loans: []u32): void {
+        self.outlive(loans);
+        let symbols = Vector<u32>.new();
+        for (const loan of loans) { if (*loan < self.symbols()) { symbols.push(*loan); } }
+        merge(&mut self.result.escapes, &symbols);
+    }
+
     // Store a value in a place.
     private function store(self: &mut Checker, body: &Body, place: u32, held: Held, node: u32): void {
         const path = self.paths[place as usize];
@@ -709,6 +717,7 @@ extend Checker {
                 held = Held { outer: all.clone(), inner: all };
             },
             Intrinsic => {
+                if (self.compiler.text(i.a) == "requireStatic") { self.outliveAll(&values[0].inner); }
                 const reference = self.unknownReference();
                 const value = self.unknownValue();
                 if (i.dest != 0) { held = Held { outer: Vector.from([reference]), inner: Vector.from([value]) }; }
@@ -732,11 +741,7 @@ extend Checker {
         }
         if (i.op == Op.MakeClosure && self.compiler.types.get(body.place(i.dest).type).data == (OWNED | SHAREABLE)) {
             // Another thread can run the function after this one returns.
-            const loans = held.all();
-            self.outlive(&loans);
-            let symbols = Vector<u32>.new();
-            for (const loan of &loans) { if (*loan < self.symbols()) { symbols.push(*loan); } }
-            merge(&mut self.result.escapes, &symbols);
+            self.outliveAll(&held.all());
         }
         self.kill(dying, i.dest);
         if (i.dest != 0) { self.store(body, i.dest, held, i.node); }
