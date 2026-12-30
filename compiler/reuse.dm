@@ -20,7 +20,7 @@ export struct Reuse {
     // Files that the program depends on.
     private files: Vector<String>;
 
-    function new(options: &Options, home: str, entry: Entry, output: str): Reuse {
+    function new(options: &Options, home: str, entry: Entry, output: str, text: str): Reuse {
         let reuse = Reuse { base: String.new(), started: unixNanoseconds(), files: Vector.new() };
         // C files can include others that nobody tells about.
         if (!options.native.isEmpty() || options.emit == "c") { return reuse; }
@@ -32,7 +32,7 @@ export struct Reuse {
         if (createDirectories(&programs).isErr()) { return reuse; }
         let key = Fingerprint.new();
         for (const text of [
-            directory!.asStr(), home, output, options.input.asStr(), options.emit.asStr(), options.target.asStr(), options.cc.asStr(),
+            directory!.asStr(), home, output, text, options.input.asStr(), options.emit.asStr(), options.target.asStr(), options.cc.asStr(),
         ]) { key.update(text.bytes()); }
         key.update(&[entry as u8, options.release as u8, options.freestanding as u8]);
         for (const list of [&options.flags, &options.links]) {

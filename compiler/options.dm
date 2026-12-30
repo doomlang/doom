@@ -1,8 +1,12 @@
 // Command-line options.
 import { Graph } from "./package.dm";
+import { isTerminal, readInput } from "std/io";
 import { environment } from "std/process";
+import { Duration } from "std/time";
 
-export struct Options {
+export const VERSION = "0.3.0";
+
+export struct Options implements Clone {
     command: String;
     input: String;
     output: String;
@@ -26,11 +30,23 @@ export struct Options {
     library: bool;
     // Report how long each step takes.
     timings: bool;
+    // Describe results as JSON.
+    json: bool;
+    all: bool;
+    // How long programs can run when their output is collected.
+    limit: Duration;
     // Where a new dependency comes from.
     origin: Map<String, String>;
     // C sources of packages.
     native: Vector<String>;
     graph: Graph;
+}
+
+extend Options {
+    // Standard input for a program whose output is collected.
+    function runInput(self: &Options): Vector<u8> {
+        return isTerminal(0) ? Vector.new() : readInput().ok() ?? Vector.new();
+    }
 }
 
 export function parseOptions(all: []String): Result<Options, String> {
@@ -53,6 +69,9 @@ export function parseOptions(all: []String): Result<Options, String> {
         freestanding: false,
         library: false,
         timings: false,
+        json: false,
+        all: false,
+        limit: Duration.fromSeconds(10),
         origin: Map.new(),
         native: Vector.new(),
         graph: Graph.new(),
@@ -71,6 +90,14 @@ export function parseOptions(all: []String): Result<Options, String> {
         }
         if (item == "--freestanding") {
             options.freestanding = true;
+            continue;
+        }
+        if (item == "--json") {
+            options.json = true;
+            continue;
+        }
+        if (item == "--all") {
+            options.all = true;
             continue;
         }
         if (item == "--timings") {
@@ -97,7 +124,7 @@ export function parseOptions(all: []String): Result<Options, String> {
         if (!item.startsWith("-") || item == "-") {
             options.input = String.from(item);
             options.paths.push(String.from(item));
-            if (options.command == "run") {
+            if (options.command == "run" || options.command == "eval") {
                 while (i < all.length) {
                     options.rest.push(all[i].clone());
                     i += 1;
@@ -115,6 +142,13 @@ export function parseOptions(all: []String): Result<Options, String> {
                 const count = value.parseU64();
                 if (count == null || count! == 0) { return Err(String.from("'--jobs' needs a positive number")); }
                 options.jobs = count! as usize;
+            },
+            "--timeout" => {
+                const seconds = value.parseF64();
+                if (seconds == null || !(seconds! > 0.0 && seconds! < 1000000.0)) {
+                    return Err(String.from("'--timeout' needs a number of seconds"));
+                }
+                options.limit = Duration.fromMilliseconds((seconds! * 1000.0) as i64);
             },
             "--target" => { options.target = value; },
             "--cc" => { options.cc = value; },

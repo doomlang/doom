@@ -454,6 +454,19 @@ export function resolve(root: str, update: bool, frozen: bool): Step<Graph> {
 const MAIN_TEMPLATE = "function main(): void {\n    println(\"Hello from DOOM!\");\n}\n";
 const LIBRARY_TEMPLATE = "export function add(left: i32, right: i32): i32 {\n    return left + right;\n}\n\ntest \"add\" {\n    assert(add(1, 2) == 3, \"wrong sum\");\n}\n";
 
+const AGENTS_TEMPLATE = `# Notes for AI agents
+
+This package is written in DOOM. The compiler explains itself:
+
+- \`doom docs agents\` is a short summary of the language. Read it first.
+- \`doom docs QUERY\` finds a page, a declaration such as \`Vector.push\`, or words.
+- \`doom eval 'CODE'\` runs a piece of code and prints the value of its last expression.
+- \`doom check --json\` reports errors with positions and fixes, \`doom fix\` applies them.
+- \`doom run\`, \`doom test\`, and \`doom fmt\` run, test, and format the package.
+
+\`doom mcp\` offers the same as tools over the Model Context Protocol.
+`;
+
 // Create a new package. Existing files are never replaced.
 export function create(directory: str, name: str, library: bool): Step<void> {
     if (!isPackageName(name)) {
@@ -465,7 +478,7 @@ export function create(directory: str, name: str, library: bool): Step<void> {
     const entry = library ? "src/lib.dm" : "src/main.dm";
     const text = library ? LIBRARY_TEMPLATE : MAIN_TEMPLATE;
     const manifest = `[package]\nname = "${name}"\nversion = "0.1.0"\n\n[dependencies]\n`;
-    for (const item of [("doom.toml", manifest.asStr()), (entry, text), (".gitignore", "target/\n")]) {
+    for (const item of [("doom.toml", manifest.asStr()), (entry, text), (".gitignore", "target/\n"), ("AGENTS.md", AGENTS_TEMPLATE)]) {
         const file = `${directory}/${item.0}`;
         if (exists(&file)) { continue; }
         writeAtomic(&file, item.1.bytes()).mapErr((error) => `cannot write '${file}': ${error}`)?;

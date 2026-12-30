@@ -1,0 +1,115 @@
+// Evaluating pieces of code, JSON results, fixes, docs, and the MCP server.
+import { exists } from "std/fs";
+import { Json } from "std/json";
+import { Command } from "std/process";
+import { Duration } from "std/time";
+import { supported, Workspace } from "./workspace.dm";
+
+// What a command prints and its status.
+struct Reply { text: String; errors: String; status: i32; }
+
+function ask(space: &Workspace, arguments: []str, input: str): Reply {
+    let command = Command.new(&space.tool);
+    command.variable("DOOM_CACHE", `${space.root}/cache`);
+    for (const argument of arguments) { command.arg(*argument); }
+    command.workingDirectory(&space.root);
+    const result = command.capture(input.bytes(), Duration.fromSeconds(120)).expect("start");
+    return Reply {
+        text: String.fromUtf8Lossy(&result.stdout), errors: String.fromUtf8Lossy(&result.stderr), status: result.status ?? -1,
+    };
+}
+
+function field(value: &Json, name: str): Json {
+    return (value.get(name) ?? &Json.Null).clone();
+}
+
+test "pieces of code" {
+    if (!supported()) { return; }
+    const space = Workspace.new("eval");
+    assert(ask(&space, ["eval", "1 + 2"], "").text == "3\n");
+    assert(ask(&space, ["eval", "let x = 4; x *= 2; println(x);"], "").text == "8\n");
+    assert(ask(&space, ["eval", "-"], "twice(3)\nfunction twice(x: i32): i32 { return x * 2; }\n").text == "6\n");
+    assert(ask(&space, ["eval", "function main(): void { println(\"whole\"); }"], "").text == "whole\n");
+    // Names of the library do not need an import.
+    assert(ask(&space, ["eval", "let d = Deque<i32>.new(); d.pushBack(5); d.length"], "").text == "1\n");
+    // Values without a text form show their structure.
+    assert(ask(&space, ["eval", "struct P { x: i32; }\nP { x: 1 }"], "").text == "P { x: 1 }\n");
+    const wrong = ask(&space, ["eval", "const a = 1;\nconst b = a + \"x\";"], "");
+    assert(wrong.status == 1 && wrong.errors.startsWith("snippet.dm:2:"), wrong.errors.asStr());
+    const failed = ask(&space, ["eval", "const v = [1, 2].toVector();\nlet i: usize = 2;\nv[i]"], "");
+    assert(failed.status == 101 && failed.errors.contains("snippet.dm:3"), failed.errors.asStr());
+}
+
+test "results as JSON" {
+    if (!supported()) { return; }
+    const space = Workspace.new("json");
+    const run = Json.parse(&ask(&space, ["eval", "--json", "print(\"a\"); 7"], "").text).expect("JSON");
+    assert(field(&run, "ok") == Json.Bool(true) && field(&run, "stdout").asText() == "a7\n");
+    const slow = Json.parse(&ask(&space, ["eval", "--json", "--timeout", "1", "while (true) {}"], "").text).expect("JSON");
+    assert(field(&slow, "ok") == Json.Bool(false) && field(&slow, "timedOut") == Json.Bool(true));
+    const code = "test \"good\" { assert(1 == 1); }\ntest \"bad\" { print(\"seen\"); assert(1 == 2, \"numbers\"); }\ntest \"next\" {}\n";
+    const tested = Json.parse(&ask(&space, ["test", "--json", "-"], code).text).expect("JSON");
+    assert(field(&tested, "passed") == Json.Int(2) && field(&tested, "failed") == Json.Int(1));
+    const bad = &field(&tested, "tests").asArray()[1];
+    assert(field(bad, "name").asText() == "bad" && field(bad, "ok") == Json.Bool(false));
+    const output = field(bad, "output");
+    assert(output.asText()!.startsWith("seen") && output.asText()!.contains("numbers"));
+    space.write("a.dm", "function main(): void {\n    const x = 1;\n    x = 2;\n}\n");
+    const checked = Json.parse(&ask(&space, ["check", "--json", "a.dm"], "").text).expect("JSON");
+    const item = &field(&checked, "diagnostics").asArray()[0];
+    assert(field(item, "line") == Json.Int(3) && field(item, "severity").asText() == "error");
+}
+
+test "fixes" {
+    if (!supported()) { return; }
+    const space = Workspace.new("fix");
+    space.write("a.dm", "function main(): void {\n    const items = Deque<i32>.new();\n    items.pushBak(1);\n    println(items.size());\n}\n");
+    assert(space.doom(".", ["fix", "a.dm"]) != null);
+    const fixed = space.read("a.dm");
+    assert(fixed.contains("import { Deque } from \"std/deque\";") && fixed.contains("let items"), fixed.asStr());
+    assert(fixed.contains("items.pushBack(1);") && fixed.contains("println(items.length);"), fixed.asStr());
+    assert(space.doom(".", ["run", "a.dm"]) == "1\n");
+}
+
+test "documentation" {
+    const space = Workspace.new("docs");
+    assert(space.doom(".", ["docs"])!.contains("std/vector"));
+    assert(space.doom(".", ["docs", "std/json"])!.contains("Json"));
+    assert(space.doom(".", ["docs", "Deque.pushBack"])!.contains("pushBack"));
+    assert(space.doom(".", ["docs", "xylophone quaternion"]) == null);
+}
+
+test "requests of agents" {
+    if (!supported()) { return; }
+    const space = Workspace.new("mcp");
+    const requests = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"doom_run","arguments":{"code":"6 * 7"}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"doom_check","arguments":{"code":"const x: i32 = \\"a\\";"}}}
+{"jsonrpc":"2.0","id":5,"method":"nothing"}
+not json
+`;
+    const lines = ask(&space, ["mcp"], &requests).text.trimEnd().toString();
+    let replies = Vector<Json>.new();
+    for (const line of lines.lines()) { replies.push(Json.parse(line).expect("JSON")); }
+    assert(replies.length == 6);
+    assert(field(&field(&field(&replies[0], "result"), "serverInfo"), "name").asText() == "doom");
+    assert(field(&field(&replies[1], "result"), "tools").asArray().length == 5);
+    assert(lines.contains("42") && lines.contains("expected i32, found str"));
+    assert(field(&replies[4], "error") != Json.Null && field(&replies[5], "error") != Json.Null);
+}
+
+test "commands around packages" {
+    if (!supported()) { return; }
+    const space = Workspace.new("commands");
+    assert(space.doom(".", ["new", "demo"]) != null);
+    assert(space.read("demo/AGENTS.md").contains("doom"));
+    assert(space.doom("demo", ["build"]) != null && space.doom("demo", ["test"]) != null);
+    assert(exists(`${space.root}/demo/target`));
+    assert(space.doom("demo", ["clean"]) != null && !exists(`${space.root}/demo/target`));
+    space.write("demo/bench/sum.dm", "function main(): void { println(\"measured\"); }\n");
+    assert(space.doom("demo", ["bench"])!.contains("measured"));
+    assert(space.doom(".", ["completions", "bash"])!.contains("complete"));
+    assert(space.doom(".", ["frobnicate"]) == null);
+}

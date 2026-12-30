@@ -1,0 +1,237 @@
+// Commands around the compiler: maintenance, watching files, and setup.
+import { Options, VERSION } from "./options.dm";
+import * as packages from "./package.dm";
+import { collectSources, Session } from "./session.dm";
+import { headerReader, stem } from "./toolchain.dm";
+import {
+    createDirectories, exists, isDirectory, metadata, readText, removeTree, rename, writeAtomic,
+} from "std/fs";
+import { printError } from "std/io";
+import { Json } from "std/json";
+import { Command, environment, executablePath } from "std/process";
+import { sleep, Duration, Instant } from "std/time";
+
+type Step<T> = Result<T, String>;
+
+export function outcome(ok: bool, diagnostics: &Json): Json {
+    let out = Json.object();
+    out.set("ok", Json.Bool(ok));
+    out.set("diagnostics", diagnostics.clone());
+    return out;
+}
+
+// Delete the build directory of the package, or everything in the cache that
+// can be made again.
+export function clean(options: &Options): Step<void> {
+    let paths = Vector<String>.new();
+    const root = packages.findRoot(".");
+    if (root != null) { paths.push(`${root!}/target`); }
+    if (options.all) {
+        const cache = packages.cacheDirectory()?;
+        paths.push(`${cache}/objects`);
+        paths.push(`${cache}/programs`);
+    }
+    if (paths.isEmpty()) { return Err(String.from("there is no doom.toml here, 'doom clean --all' empties the cache")); }
+    for (const path of &paths) {
+        if (!exists(path)) { continue; }
+        removeTree(path).mapErr((error) => `cannot delete '${path}': ${error}`)?;
+        println(`deleted ${path}`);
+    }
+    return Ok();
+}
+
+// Everything that decides whether a file changed.
+function stamps(files: []String): Vector<(u64, i64)> {
+    let out = Vector<(u64, i64)>.new();
+    for (const path of files) {
+        out.push(match (metadata(path)) { Ok(info) => (info.size, info.modified), Err(_) => (0, 0) });
+    }
+    return out;
+}
+
+// Repeat a command whenever a source file below the current directory changes.
+export function watch(arguments: []String): i32 {
+    if (arguments.length < 2) {
+        printError("error: 'doom watch' needs a command, such as 'doom watch test'");
+        return 2;
+    }
+    const program = executablePath().ok() ?? String.from("doom");
+    let last: Vector<(u64, i64)> | null = null;
+    while (true) {
+        let files = Vector<String>.new();
+        collectSources(".", false, &mut files);
+        if (exists("doom.toml")) { files.push(String.from("doom.toml")); }
+        const next = stamps(&files);
+        const isSame = match (&last) {
+            Some(before) => before.length == next.length && (0..next.length).every((i) => before[i].0 == next[i].0 && before[i].1 == next[i].1),
+            None => false,
+        };
+        if (!isSame) {
+            const start = Instant.now();
+            let command = Command.new(&program);
+            for (const argument of &arguments[1..]) { command.arg(argument); }
+            const status = command.run().ok() ?? 1;
+            println(`--- ${status == 0 ? "ok" : `failed with status ${status}`} after ${start.elapsed()}, waiting for changes`);
+            last = Some(next);
+        }
+        sleep(Duration.fromMilliseconds(150));
+    }
+    return 0;
+}
+
+// Apply every fix that comes with an error, until none is left.
+export function fix(options: Options, home: str): Step<void> {
+    let count: usize = 0;
+    for (const _ of 0..20) {
+        let session = Session.new(options.clone(), home);
+        session.quiet = true;
+        const _ = session.check();
+        let edits = Map<String, Vector<Json>>.new();
+        for (const item of session.diagnostics.asArray()) {
+            const change = item.get("fix");
+            const file = (item.get("file") ?? &Json.Null).asText();
+            if (change == null || file == null) { continue; }
+            if (!edits.has(file!)) { edits.set(file!.toString(), Vector.new()); }
+            const list = edits.getMut(file!)!;
+            if (!list.iterate().some((known) => known == change!)) { list.push(change!.clone()); }
+        }
+        // Files of the library and of dependencies stay as they are.
+        const root = packages.findRoot(&options.input);
+        let isChanged = false;
+        for (const (file, list) of &edits) {
+            if (file.startsWith(home) || root != null && packages.findRoot(file) != root) { continue; }
+            const text = readText(file).mapErr((error) => `cannot read '${file}': ${error}`)?;
+            const next = applyAll(&text, list);
+            if (next == text) { continue; }
+            writeAtomic(file, next.bytes()).mapErr((error) => `cannot write '${file}': ${error}`)?;
+            count += list.length;
+            isChanged = true;
+        }
+        if (!isChanged) { break; }
+    }
+    println(`applied ${count} ${count == 1 ? "fix" : "fixes"}`);
+    return Ok();
+}
+
+function offsetOf(text: str, change: &Json, line: str, column: str): usize {
+    const row = (change.get(line) ?? &Json.Int(1)).asInt() ?? 1;
+    const within = (change.get(column) ?? &Json.Int(1)).asInt() ?? 1;
+    let at: usize = 0;
+    for (const _ of 1..row) { at = (text.indexOfFrom("\n", at) ?? text.length - 1) + 1; }
+    return (at + (within - 1) as usize).min(text.length);
+}
+
+function applyAll(text: str, changes: &Vector<Json>): String {
+    let edits = Vector<(usize, usize, String)>.new();
+    for (const change of changes) {
+        const start = offsetOf(text, change, "line", "column");
+        const end = offsetOf(text, change, "endLine", "endColumn").max(start);
+        edits.push((start, end, ((change.get("text") ?? &Json.Null).asText() ?? "").toString()));
+    }
+    edits.sortBy((a, b) => a.0.compare(&b.0));
+    let out = String.new();
+    let at: usize = 0;
+    for (const edit of &edits) {
+        if (edit.0 < at) { continue; }
+        out.push(text[at..edit.0]);
+        out.push(&edit.2);
+        at = edit.1;
+    }
+    out.push(text[at..]);
+    return out;
+}
+
+// Build an optimized program and copy it to a directory of programs.
+export function install(options: Options, home: str): Step<void> {
+    let given = options;
+    given.release = true;
+    const bin = environment("DOOM_BIN") ?? `${environment("HOME") ?? String.from(".")}/.local/bin`;
+    const name = given.graph.packages.isEmpty() || !given.paths.isEmpty() ? stem(&given.input) : given.graph.packages[0].name.clone();
+    const target = `${bin}/${name}`;
+    createDirectories(&bin).mapErr((error) => `cannot create '${bin}': ${error}`)?;
+    // Replacing the file at once keeps running programs intact.
+    given.output = `${target}.new`;
+    given.emit = String.from("exe");
+    let session = Session.new(given, home);
+    if (!session.build()) { return Err(String.from("the program was not installed")); }
+    rename(`${target}.new`, &target).mapErr((error) => `cannot write '${target}': ${error}`)?;
+    println(`installed ${target}`);
+    return Ok();
+}
+
+// Run optimized programs, those in `bench` unless others are given.
+export function bench(options: Options, home: str): i32 {
+    let files = Vector<String>.new();
+    for (const path of &options.paths) { collectSources(path, false, &mut files); }
+    if (options.paths.isEmpty() && isDirectory("bench")) { collectSources("bench", false, &mut files); }
+    if (files.isEmpty()) {
+        printError("error: there are no programs in 'bench'");
+        return 1;
+    }
+    let failed: i32 = 0;
+    for (const path of &files) {
+        let given = options.clone();
+        given.release = true;
+        given.input = path.clone();
+        if (files.length > 1) { println(path); }
+        let session = Session.new(given, home);
+        if (session.run() != 0) { failed = 1; }
+    }
+    return failed;
+}
+
+// Report the parts of an installation and whether they work.
+export function doctor(options: &Options, home: str): i32 {
+    let ok = true;
+    const line = (name: str, value: str) => { println(`${name.padEnd(12)} ${value}`); };
+    line("version", VERSION);
+    line("compiler", &(executablePath().ok() ?? String.new()));
+    line("library", home);
+    line("cache", &(packages.cacheDirectory().ok() ?? String.from("none, set DOOM_CACHE")));
+    line("registry", &(environment("DOOM_REGISTRY") ?? String.from("not set, see DOOM_REGISTRY")));
+    let reader = headerReader(options);
+    let command = Command.new(&reader.command[0]);
+    for (const part of &reader.command[1..]) { command.arg(part); }
+    command.arg("--version");
+    const about = command.output().ok();
+    if (about == null || about!.status != 0) {
+        ok = false;
+        line("C compiler", `'${options.cc}' does not work, install clang or choose another with --cc or DOOM_CC`);
+    } else {
+        const text = String.fromUtf8Lossy(&about!.stdout);
+        line("C compiler", text.lines().next() ?? "");
+    }
+    let git = Command.new("git");
+    git.arg("--version");
+    const version = git.output().ok();
+    line("git", version == null ? "missing, needed for dependencies from git" : String.fromUtf8Lossy(&version!.stdout).trim());
+    let session = Session.new(options.clone(), home);
+    session.options.input = String.from("doctor.dm");
+    session.text = Some(String.from("function main(): void { println(\"works\"); }"));
+    session.quiet = true;
+    const result = session.runQuietly([], Duration.fromSeconds(60));
+    const works = (result.get("stdout") ?? &Json.Null).asText() == "works\n";
+    line("programs", works ? "can be built and started" : "cannot be built or started");
+    return ok && works ? 0 : 1;
+}
+
+// Words that can follow `doom` in the help text.
+function commandNames(usage: str): Vector<str> {
+    let out = Vector<str>.new();
+    for (const line of usage.lines()) {
+        if (!line.startsWith("  ") || line.startsWith("  -") || line.startsWith("   ")) { continue; }
+        out.push(line.trim().split(" ").next() ?? "");
+    }
+    return out;
+}
+
+export function completions(shell: str, usage: str): Step<void> {
+    const words = commandNames(usage).join(" ");
+    match (shell) {
+        "bash" => { println(`complete -o default -W "${words}" doom`); },
+        "zsh" => { println(`#compdef doom\n_arguments '1:command:(${words})' '*:file:_files'`); },
+        "fish" => { println(`complete -c doom -n __fish_use_subcommand -f -a "${words}"`); },
+        _ => { return Err(String.from("'doom completions' needs bash, zsh, or fish")); },
+    }
+    return Ok();
+}
