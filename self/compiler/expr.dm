@@ -1,0 +1,1271 @@
+// Lowering of expressions.
+import { Kind, MUTABLE, Node, PRIVATE } from "./ast.dm";
+import { Binding, Compiler, Constant, EntityKind, Env, Frame, Method } from "./compiler.dm";
+import { Tok } from "./lexer.dm";
+import { Value, nothing } from "./lower.dm";
+import { Op, OperandKind, Place, Projection } from "./mir.dm";
+import {
+    AT, AT_MUT, COMPARE, EMPTY, EQUALS, ERR, FORMAT, LENGTH, NEW, NONE, OK, OPTION, POINTER, RESULT, SOME, STRING,
+} from "./symbols.dm";
+import { ANY, BOOL, ERROR, F64, I32, I64, NEVER, NULL, STR, TypeKind, U8, USIZE, VOID } from "./types.dm";
+import { wrappingSub } from "std/core/intrinsics";
+
+extend Compiler {
+    // Lower an expression and convert it to a type.
+    function expr(self: &mut Compiler, node: u32, want: u32): Value {
+        const value = self.raw(node, want);
+        return self.coerce(node, value, want);
+    }
+
+    // The type inside an optional type, which literals adopt.
+    private function hint(self: &Compiler, want: u32): u32 {
+        return want != ANY && self.isOption(want) ? self.types.argument(want, 0) : want;
+    }
+
+    private function hintOf(self: &Compiler, want: u32, kind: TypeKind): u32 {
+        const inner = self.hint(want);
+        return self.types.kind(inner) == kind ? inner : ANY;
+    }
+
+    // Lower an expression without converting its result. The wanted type
+    // only guides inference.
+    function raw(self: &mut Compiler, node: u32, want: u32): Value {
+        const n = self.ast.get(node);
+        match (n.kind) {
+            Int => { return self.integerLiteral(node, n.a as u64 | (n.b as u64 << 32), false, want); },
+            Float => {
+                const inner = self.hint(want);
+                return self.constant(OperandKind.Float, self.types.isFloat(inner) ? inner : F64, n.a as u64);
+            },
+            Str => { return self.constant(OperandKind.Text, STR, n.a as u64); },
+            CStr => {
+                const type = self.types.pointer(U8, false);
+                return self.constant(OperandKind.CText, type, n.a as u64);
+            },
+            Bool => { return self.integer(BOOL, n.a as u64); },
+            Null => { return self.constant(OperandKind.Zero, NULL, 0); },
+            Name => { return self.name(node, n, want); },
+            Unary => { return self.unary(node, n, want); },
+            Borrow => { return self.borrowing(node, n, want); },
+            Deref | Member | Index | Unwrap => { return self.placeOf(node, false, want); },
+            Binary => { return self.binary(node, n, want); },
+            Cast => { return self.cast(node, n); },
+            Call => { return self.call(node, n, want); },
+            StructLiteral => { return self.structLiteral(node, n, want); },
+            Array => { return self.array(node, n, want); },
+            Repeat => {
+                const type = self.hintOf(want, TypeKind.Array);
+                const value = self.expr(n.a, type == ANY ? ANY : self.types.argument(type, 0));
+                const count = self.constantInteger(n.b);
+                if (count == null || count! > 0xFFFFFFFF) {
+                    self.errorAt(n.b, "an array length must be a constant integer");
+                    return nothing(ERROR);
+                }
+                if (value.type == ERROR) { return value; }
+                if (!self.isCopyable(value.type)) {
+                    self.errorAt(n.a, `cannot repeat ${self.describe(value.type)} because it is not copyable`);
+                }
+                const result = self.types.add(TypeKind.Array, count! as u32, [value.type]);
+                const operand = self.use(value, n.a);
+                return self.compute(Op.Aggregate, 0, result, self.frame.body.addList([operand]), 0, 1, node);
+            },
+            Tuple => {
+                const type = self.hintOf(want, TypeKind.Tuple);
+                let types = Vector<u32>.new();
+                let operands = Vector<u32>.new();
+                const count = self.ast.count(n.a);
+                const known = type != ANY && self.types.get(type).count == count;
+                for (const i of 0..count) {
+                    const item = self.ast.item(n.a, i);
+                    const value = self.expr(item, known ? self.types.argument(type, i) : ANY);
+                    if (!self.requireValue(item, value.type)) { return nothing(ERROR); }
+                    types.push(value.type);
+                    operands.push(self.hold(value, i + 1 < count, item));
+                }
+                const result = self.types.add(TypeKind.Tuple, 0, &types);
+                return self.compute(Op.Aggregate, 0, result, self.frame.body.addList(&operands), 0, 0, node);
+            },
+            Ternary | If => { return self.ternary(node, n, want); },
+            Match => { return self.matching(node, n, want, false); },
+            Try => { return self.propagate(node, n); },
+            Template => { return self.template(node, n); },
+            Closure => {
+                const type = self.hintOf(want, TypeKind.Function);
+                let params = Vector<u32>.new();
+                let result = ANY;
+                if (type != ANY) {
+                    params = self.types.argumentList(type);
+                    result = params.pop()!;
+                }
+                return self.closure(node, n, &params, result);
+            },
+            Block => { return self.block(node, want); },
+            Unsafe => {
+                self.frame.unsafeDepth += 1;
+                const value = self.block(n.a, want);
+                self.frame.unsafeDepth -= 1;
+                return value;
+            },
+            Range => {
+                self.errorAt(node, "a range is only allowed in 'for' loops, patterns, and indexes");
+                return nothing(ERROR);
+            },
+            Comptime => {
+                self.errorAt(node, "'comptime' expressions are not supported yet");
+                return nothing(ERROR);
+            },
+            Await => {
+                self.errorAt(node, "'await' is not supported yet");
+                return nothing(ERROR);
+            },
+            _ => {
+                self.errorAt(node, "expected an expression");
+                return nothing(ERROR);
+            },
+        }
+    }
+
+    // Reject expressions without a value where one is stored.
+    function requireValue(self: &mut Compiler, node: u32, type: u32): bool {
+        if (type == VOID) { self.errorAt(node, "this expression has no value"); }
+        if (type == NULL) { self.errorAt(node, "the type of 'null' cannot be inferred here"); }
+        return type != VOID && type != NULL && type != ERROR;
+    }
+
+    // An operand that keeps its value while later operands are lowered.
+    function hold(self: &mut Compiler, value: Value, later: bool, node: u32): u32 {
+        if (!later || value.place == 0 || !self.isCopyable(value.type)) { return self.use(value, node); }
+        const place = self.frame.body.place(value.place);
+        const isLocal = !place.isGlobal && place.count == 0;
+        if (isLocal && self.frame.body.locals[place.local as usize].temporary) { return self.use(value, node); }
+        const operand = self.use(value, node);
+        const copy = self.compute(Op.Assign, 0, value.type, operand, 0, 0, node);
+        return self.use(copy, node);
+    }
+
+    // Literals
+
+    private function integerLiteral(self: &mut Compiler, node: u32, bits: u64, negative: bool, want: u32): Value {
+        const inner = self.hint(want);
+        if (self.types.isFloat(inner)) {
+            const text = `${negative ? "-" : ""}${bits}.0`;
+            const symbol = self.symbols.add(&text);
+            return self.constant(OperandKind.Float, inner, symbol as u64);
+        }
+        const isCharacter = self.ast.get(node).c == 1;
+        const type = self.types.isInteger(inner) ? inner : isCharacter ? U8 : I32;
+        if (!self.fits(bits, negative, type)) {
+            const sign = negative ? "-" : "";
+            self.errorAt(node, `${sign}${bits} does not fit into ${self.describe(type)}`);
+        }
+        return self.integer(type, negative ? wrappingSub<u64>(0, bits) : bits);
+    }
+
+    private function fits(self: &Compiler, bits: u64, negative: bool, type: u32): bool {
+        const width = self.types.bits(type);
+        if (self.types.isSigned(type)) {
+            const limit = 1 as u64 << (width - 1);
+            return negative ? bits <= limit : bits < limit;
+        }
+        if (negative && bits != 0) { return false; }
+        return width == 64 || bits >> width == 0;
+    }
+
+    // Whether an expression consists of literals that adopt a type.
+    function isLiteral(self: &Compiler, node: u32): bool {
+        const n = self.ast.get(node);
+        return match (n.kind) {
+            Int | Float | Null => true,
+            Unary => self.isLiteral(n.a),
+            Binary => self.isLiteral(n.a) && self.isLiteral(n.b) && !isComparison(n.c),
+            _ => false,
+        };
+    }
+
+    // Names
+
+    private function name(self: &mut Compiler, node: u32, n: Node, want: u32): Value {
+        const bound = self.findBinding(n.a);
+        if (bound != null) { return bound! == 0 ? nothing(VOID) : self.placeValue(bound!); }
+        const entity = self.lookup(n.a);
+        if (entity == null) {
+            const variant = self.bareVariant(node, n.a, 0, want);
+            if (variant != null) { return variant!; }
+            self.unknownName(node, n.a);
+            return nothing(ERROR);
+        }
+        match (entity!.kind) {
+            Global => { return self.global(entity!.id, node); },
+            Function => { return self.functionValue(node, entity!.id, want); },
+            Type => { self.errorAt(node, `'${self.text(n.a)}' is a type, not a value`); },
+            Module => { self.errorAt(node, `'${self.text(n.a)}' is a module, not a value`); },
+        }
+        return nothing(ERROR);
+    }
+
+    private function unknownName(self: &mut Compiler, node: u32, name: u32): void {
+        const text = self.text(name);
+        let best: u32 = 0;
+        let distance: usize = text.length / 3 + 1;
+        for (const binding of &self.frame.bindings) {
+            const found = editDistance(text, self.text(binding.name));
+            if (found < distance) {
+                distance = found;
+                best = binding.name;
+            }
+        }
+        for (const known of self.modules[self.frame.module as usize].scope.keys()) {
+            const found = editDistance(text, self.text(*known));
+            if (found < distance) {
+                distance = found;
+                best = *known;
+            }
+        }
+        const hint = best == 0 ? String.new() : `, did you mean '${self.text(best)}'?`;
+        const message = `unknown name '${text}'${hint}`;
+        self.errorAt(node, &message);
+    }
+
+    // Place of a local name, capturing it from enclosing functions if needed.
+    function findBinding(self: &mut Compiler, name: u32): u32 | null {
+        return self.bindingAt(self.outer.length, name);
+    }
+
+    private function bindingAt(self: &mut Compiler, depth: usize, name: u32): u32 | null {
+        const frame = depth == self.outer.length ? &self.frame : &self.outer[depth];
+        const known = search(&frame.bindings, name);
+        if (known != null) { return known; }
+        if (!frame.isClosure || depth == 0) { return null; }
+        const place = self.bindingAt(depth - 1, name);
+        if (place == null) { return null; }
+        const type = self.outer[depth - 1].body.place(place!).type;
+        if (depth == self.outer.length) { return self.frame.capture(place!, type, name); }
+        return self.outer[depth].capture(place!, type, name);
+    }
+
+    // `Some`, `Ok`, and `Err` work without naming their enum.
+    function bareVariant(self: &mut Compiler, node: u32, name: u32, arguments: u32, want: u32): Value | null {
+        const isOption = name == SOME || name == NONE;
+        if (!isOption && name != OK && name != ERR) { return null; }
+        const declaration = self.preludeType(isOption ? OPTION : RESULT);
+        if (want != ANY && self.types.get(want).data == declaration && self.types.kind(want) == TypeKind.Enum) {
+            return self.construct(node, want, name, arguments);
+        }
+        if (name == SOME && self.ast.count(arguments) == 1) {
+            const item = self.ast.item(arguments, 0);
+            const value = self.expr(item, ANY);
+            if (!self.requireValue(item, value.type)) { return nothing(ERROR); }
+            const operand = self.use(value, item);
+            const type = self.optionOf(value.type);
+            return self.compute(Op.Aggregate, 2, type, self.frame.body.addList([operand]), 0, 0, node);
+        }
+        self.errorAt(node, `the type of '${self.text(name)}' cannot be inferred here`);
+        return nothing(ERROR);
+    }
+
+    // Build an enum value.
+    function construct(self: &mut Compiler, node: u32, type: u32, name: u32, arguments: u32): Value {
+        const variant = self.findVariant(type, name);
+        if (variant == null) {
+            self.errorAt(node, `${self.describe(type)} has no variant '${self.text(name)}'`);
+            return nothing(ERROR);
+        }
+        const payload = self.payload(type, variant!);
+        const slots = self.ast.count(self.variantNode(type, variant!).b);
+        if (payload.length < slots as usize && self.ast.count(arguments) == slots) {
+            // A void payload is evaluated but not stored.
+            for (const i of 0..slots) { self.expr(self.ast.item(arguments, i), ANY); }
+            return self.compute(Op.Aggregate, variant! + 1, type, 0, 0, 0, node);
+        }
+        if (payload.length != self.ast.count(arguments) as usize) {
+            const count = self.ast.count(arguments);
+            self.errorAt(node, `'${self.text(name)}' expects ${payload.length} values, found ${count}`);
+            return nothing(ERROR);
+        }
+        let operands = Vector<u32>.new();
+        for (const i of 0..payload.length) {
+            const item = self.ast.item(arguments, i as u32);
+            const value = self.expr(item, payload[i]);
+            operands.push(self.hold(value, i + 1 < payload.length, item));
+        }
+        return self.compute(Op.Aggregate, variant! + 1, type, self.frame.body.addList(&operands), 0, 0, node);
+    }
+
+    // Complete an enum name used as a value from the wanted type.
+    function enumType(self: &mut Compiler, node: u32, declaration: u32, want: u32): u32 {
+        if (self.ast.get(declaration).b == 0) { return self.types.add(TypeKind.Enum, declaration, []); }
+        if (want != ANY && self.types.kind(want) == TypeKind.Enum && self.types.get(want).data == declaration) {
+            return want;
+        }
+        self.errorAt(node, `the type arguments of '${self.text(self.ast.get(declaration).a)}' cannot be inferred here`);
+        return ERROR;
+    }
+
+    // The value of a constant or the storage of a global variable.
+    function global(self: &mut Compiler, id: u32, node: u32): Value {
+        const known = self.constants.get(id);
+        if (known != null) { return self.constantValue(*known!, id, node); }
+        const n = self.ast.get(id);
+        self.constants.set(id, Constant { type: ERROR, instance: null, inlined: self.frame.body.operand(0) });
+        const module = self.owner(id);
+        self.begin(Frame.new(module, Env.new(), VOID));
+        const want = n.b == 0 ? ANY : self.resolveValue(n.b);
+        const value = self.expr(n.c, want);
+        self.requireValue(n.c, value.type);
+        let constant = Constant { type: value.type, instance: null, inlined: self.frame.body.operand(0) };
+        if (value.place == 0 && self.frame.body.code.length == 0 && (n.d & MUTABLE) == 0) {
+            constant.inlined = self.frame.body.operand(value.operand);
+            self.finish();
+            self.constants.set(id, constant);
+            return self.constantValue(constant, id, node);
+        }
+        const instance = self.addGlobal(id, module, value.type);
+        self.frame.body.places.push(globalPlace(instance, value.type));
+        const place = self.frame.body.places.length as u32 - 1;
+        const operand = self.use(value, n.c);
+        self.emit(Op.Assign, 0, place, operand, 0, 0, id);
+        self.closeScope(0, id);
+        self.emit(Op.Return, 0, 0, 0, 0, 0, id);
+        const frame = self.finish();
+        self.instances[instance as usize].body = frame.body;
+        constant.instance = instance;
+        self.constants.set(id, constant);
+        self.initializers.push(instance);
+        return self.constantValue(constant, id, node);
+    }
+
+    private function constantValue(self: &mut Compiler, constant: Constant, id: u32, node: u32): Value {
+        if (constant.type == ERROR) {
+            if (self.sources.errors == 0) { self.errorAt(id, "the value of this constant depends on itself"); }
+            return nothing(ERROR);
+        }
+        if (constant.instance == null) {
+            return self.constant(constant.inlined.kind, constant.type, constant.inlined.value);
+        }
+        if ((self.ast.get(id).d & MUTABLE) != 0) { self.requireUnsafe(node, "using a mutable global"); }
+        self.frame.body.places.push(globalPlace(constant.instance!, constant.type));
+        return self.placeValue(self.frame.body.places.length as u32 - 1);
+    }
+
+    function requireUnsafe(self: &mut Compiler, node: u32, action: str): void {
+        if (self.frame.unsafeDepth == 0) { self.errorAt(node, `${action} requires an 'unsafe' block`); }
+    }
+
+    // Operators
+
+    private function unary(self: &mut Compiler, node: u32, n: Node, want: u32): Value {
+        if (n.b == Tok.Bang as u32) {
+            const value = self.expr(n.a, BOOL);
+            const operand = self.use(value, node);
+            const known = self.frame.body.operand(operand);
+            if (known.kind == OperandKind.Integer) { return self.integer(BOOL, known.value ^ 1); }
+            return self.compute(Op.Unary, n.b, BOOL, operand, 0, 0, node);
+        }
+        const inner = self.ast.get(n.a);
+        const minus = n.b == Tok.Minus as u32;
+        if (minus && inner.kind == Kind.Int) {
+            return self.integerLiteral(n.a, inner.a as u64 | (inner.b as u64 << 32), true, want);
+        }
+        const raw = self.raw(n.a, self.hint(want));
+        const value = self.follow(raw, node);
+        if (value.type == ERROR || value.type == NEVER) { return value; }
+        const allowed = minus
+            ? self.types.isFloat(value.type) || self.types.isSigned(value.type)
+            : self.types.isInteger(value.type);
+        if (!allowed) {
+            self.errorAt(node, `operator '${minus ? "-" : "~"}' does not accept ${self.describe(value.type)}`);
+            return nothing(ERROR);
+        }
+        const operand = self.use(value, node);
+        const known = self.frame.body.operand(operand);
+        if (known.kind == OperandKind.Float) {
+            const text = `-${self.text(known.value as u32)}`;
+            const symbol = self.symbols.add(&text);
+            return self.constant(OperandKind.Float, value.type, symbol as u64);
+        }
+        return self.compute(Op.Unary, n.b, value.type, operand, 0, 0, node);
+    }
+
+    private function borrowing(self: &mut Compiler, node: u32, n: Node, want: u32): Value {
+        const exclusive = n.b == 1;
+        const target = self.ast.get(n.a);
+        if (target.kind == Kind.Index && self.ast.get(target.b).kind == Kind.Range) {
+            return self.sliceRange(n.a, target, exclusive);
+        }
+        const kind = self.types.kind(want);
+        const inner = want == ANY ? ANY
+            : kind == TypeKind.Reference || kind == TypeKind.Pointer ? self.types.argument(want, 0)
+            : kind == TypeKind.Slice ? want : ANY;
+        const value = self.placeOf(n.a, exclusive, inner);
+        if (value.type == ERROR || value.type == NEVER) { return value; }
+        if (!self.requireValue(n.a, value.type)) { return nothing(ERROR); }
+        // `&value` of a reference passes the reference on when that fits.
+        const nested = inner != ANY && self.types.kind(inner) == TypeKind.Reference;
+        if (self.types.kind(value.type) == TypeKind.Reference && inner != ANY && !nested) { return value; }
+        const place = self.materialize(value, node);
+        if (exclusive && !self.requireMutable(place, node)) { return nothing(ERROR); }
+        return self.borrow(place, exclusive, node);
+    }
+
+    // Lower both operands of an operator and look through references. A
+    // literal adopts the type of the other side.
+    function pair(self: &mut Compiler, left: u32, right: u32, want: u32): (Value, Value) {
+        if (self.isLiteral(left) && !self.isLiteral(right)) {
+            const raw = self.raw(right, want);
+            const second = self.follow(raw, right);
+            const first = self.expr(left, second.type);
+            return (first, second);
+        }
+        const raw = self.raw(left, want);
+        let first = self.follow(raw, left);
+        first = self.stabilize(first, right, left);
+        const guide = first.type == NULL || first.type == NEVER ? ANY : first.type;
+        if (self.isLiteral(right)) {
+            const second = self.expr(right, guide);
+            return (first, second);
+        }
+        const other = self.raw(right, guide);
+        const second = self.follow(other, right);
+        return (first, second);
+    }
+
+    private function binary(self: &mut Compiler, node: u32, n: Node, want: u32): Value {
+        if (n.c == Tok.AmpAmp as u32 || n.c == Tok.PipePipe as u32) { return self.logical(node, n); }
+        if (n.c == Tok.QuestionQuestion as u32) { return self.fallback(node, n, want); }
+        if (n.c == Tok.EqualEqual as u32 || n.c == Tok.BangEqual as u32) { return self.equality(node, n); }
+        if (isComparison(n.c)) { return self.ordering(node, n); }
+        const shift = n.c == Tok.LessLess as u32 || n.c == Tok.GreaterGreater as u32;
+        let left = nothing(ERROR);
+        let right = nothing(ERROR);
+        if (shift) {
+            const first = self.raw(n.a, self.hint(want));
+            left = self.follow(first, n.a);
+            left = self.stabilize(left, n.b, n.a);
+            const second = self.raw(n.b, ANY);
+            right = self.follow(second, n.b);
+        } else {
+            const both = self.pair(n.a, n.b, self.hint(want));
+            left = both.0;
+            right = both.1;
+        }
+        return self.arithmetic(node, n.c, left, right);
+    }
+
+    function arithmetic(self: &mut Compiler, node: u32, operator: u32, left: Value, right: Value): Value {
+        if (left.type == ERROR || right.type == ERROR) { return nothing(ERROR); }
+        if (left.type == NEVER) { return left; }
+        if (right.type == NEVER) { return right; }
+        const shift = operator == Tok.LessLess as u32 || operator == Tok.GreaterGreater as u32;
+        const bitwise = shift || operator == Tok.Amp as u32 || operator == Tok.Pipe as u32 || operator == Tok.Caret as u32;
+        const symbol = operatorText(operator);
+        if (shift) {
+            if (!self.types.isInteger(left.type) || !self.types.isInteger(right.type)) {
+                const wrong = self.types.isInteger(left.type) ? right.type : left.type;
+                self.errorAt(node, `operator '${symbol}' does not accept ${self.describe(wrong)}`);
+                return nothing(ERROR);
+            }
+        } else {
+            const accepted = self.types.isInteger(left.type) || !bitwise && self.types.isFloat(left.type)
+                || bitwise && left.type == BOOL;
+            if (!accepted) {
+                self.errorAt(node, `operator '${symbol}' does not accept ${self.describe(left.type)}`);
+                return nothing(ERROR);
+            }
+            if (left.type != right.type) {
+                const types = `${self.describe(left.type)} and ${self.describe(right.type)}`;
+                self.errorAt(node, `operator '${symbol}' needs operands of one type, found ${types}`);
+                return nothing(ERROR);
+            }
+        }
+        const first = self.use(left, node);
+        const second = self.use(right, node);
+        return self.compute(Op.Binary, operator, left.type, first, second, 0, node);
+    }
+
+    private function logical(self: &mut Compiler, node: u32, n: Node): Value {
+        const isAnd = n.c == Tok.AmpAmp as u32;
+        const left = self.expr(n.a, BOOL);
+        const dest = self.temporary(BOOL, node);
+        const end = self.label();
+        const first = self.use(left, n.a);
+        self.emit(Op.Assign, 0, dest, first, 0, 0, node);
+        const test = self.frame.body.addOperand(OperandKind.Copy, BOOL, dest as u64);
+        if (isAnd) {
+            self.branch(test, end, node);
+        } else {
+            const more = self.label();
+            self.branch(test, more, node);
+            self.jump(end, node);
+            self.place(more, node);
+        }
+        const names = self.frame.bindings.length;
+        self.narrow(n.a, isAnd);
+        const right = self.expr(n.b, BOOL);
+        const second = self.use(right, n.b);
+        self.emit(Op.Assign, 0, dest, second, 0, 0, node);
+        self.frame.bindings.truncate(names);
+        self.jump(end, node);
+        self.place(end, node);
+        return self.placeValue(dest);
+    }
+
+    // `left ?? right`
+    private function fallback(self: &mut Compiler, node: u32, n: Node, want: u32): Value {
+        const left = self.raw(n.a, ANY);
+        const value = self.follow(left, n.a);
+        if (value.type == ERROR) { return value; }
+        if (!self.isOption(value.type)) {
+            self.errorAt(n.a, `operator '??' needs an optional value, found ${self.describe(value.type)}`);
+            return nothing(ERROR);
+        }
+        const inner = self.types.argument(value.type, 0);
+        const source = self.materialize(value, n.a);
+        const dest = self.local(EMPTY, inner, true, node);
+        const missing = self.label();
+        const end = self.label();
+        const present = self.isPresent(source, node);
+        self.branch(present, missing, node);
+        const payload = self.placeValue(self.project(source, Projection.Payload, 0, 1, inner));
+        const operand = self.use(payload, n.a);
+        self.initialize(dest, operand, node);
+        self.jump(end, node);
+        self.place(missing, node);
+        const other = self.expr(n.b, inner);
+        const second = self.use(other, n.b);
+        self.initialize(dest, second, node);
+        self.jump(end, node);
+        self.place(end, node);
+        self.schedule(dest);
+        return self.placeValue(dest);
+    }
+
+    // A condition that holds when an optional place has a value.
+    function isPresent(self: &mut Compiler, place: u32, node: u32): u32 {
+        const tag = self.compute(Op.Tag, 0, I64, place, 0, 0, node);
+        const zero = self.integer(I64, 0).operand;
+        const operand = self.use(tag, node);
+        const test = self.compute(Op.Binary, Tok.BangEqual as u32, BOOL, operand, zero, 0, node);
+        return self.use(test, node);
+    }
+
+    private function equality(self: &mut Compiler, node: u32, n: Node): Value {
+        const negated = n.c == Tok.BangEqual as u32;
+        const leftNull = self.ast.get(n.a).kind == Kind.Null;
+        if (leftNull || self.ast.get(n.b).kind == Kind.Null) {
+            const item = leftNull ? n.b : n.a;
+            const raw = self.raw(item, ANY);
+            const value = self.follow(raw, item);
+            if (value.type == ERROR) { return value; }
+            if (self.types.kind(value.type) == TypeKind.Pointer) {
+                const pointer = self.use(value, item);
+                const null_ = self.frame.body.addOperand(OperandKind.Zero, value.type, 0);
+                return self.compute(Op.Binary, n.c, BOOL, pointer, null_, 0, node);
+            }
+            if (!self.isOption(value.type)) {
+                self.errorAt(node, `${self.describe(value.type)} is never null`);
+                return nothing(ERROR);
+            }
+            const present = self.isPresent(self.materialize(value, item), node);
+            if (negated) { return Value { place: 0, operand: present, type: BOOL }; }
+            return self.compute(Op.Unary, Tok.Bang as u32, BOOL, present, 0, 0, node);
+        }
+        const (left, right) = self.pair(n.a, n.b, ANY);
+        const equal = self.equal(node, left, right);
+        if (!negated || equal.type == ERROR) { return equal; }
+        const operand = self.use(equal, node);
+        return self.compute(Op.Unary, Tok.Bang as u32, BOOL, operand, 0, 0, node);
+    }
+
+    // View both sides as `str` when one of them is.
+    private function sameText(self: &mut Compiler, node: u32, left: Value, right: Value): (Value, Value) {
+        if (left.type == STR && right.type != STR) {
+            const text = self.textOf(right, node);
+            if (text != null) { return (left, text!); }
+        }
+        if (right.type == STR && left.type != STR) {
+            const text = self.textOf(left, node);
+            if (text != null) { return (text!, right); }
+        }
+        return (left, right);
+    }
+
+    // Compare two values for equality.
+    function equal(self: &mut Compiler, node: u32, first: Value, second: Value): Value {
+        const (left, right) = self.sameText(node, first, second);
+        if (left.type == ERROR || right.type == ERROR) { return nothing(ERROR); }
+        if (left.type == NEVER || right.type == NEVER) { return nothing(NEVER); }
+        if (left.type != right.type) {
+            self.errorAt(node, `cannot compare ${self.describe(left.type)} with ${self.describe(right.type)}`);
+            return nothing(ERROR);
+        }
+        const kind = self.types.kind(left.type);
+        const method = self.findMethod(left.type, EQUALS);
+        if (kind == TypeKind.Tuple) {
+            const (a, b) = (self.materialize(left, node), self.materialize(right, node));
+            const dest = self.temporary(BOOL, node);
+            self.emit(Op.Assign, 0, dest, self.integer(BOOL, 1).operand, 0, 0, node);
+            for (const i of 0..self.types.get(left.type).count) {
+                const type = self.types.argument(left.type, i);
+                const x = self.placeValue(self.project(a, Projection.Field, i, 0, type));
+                const y = self.placeValue(self.project(b, Projection.Field, i, 0, type));
+                const (p, q) = (self.follow(x, node), self.follow(y, node));
+                const same = self.equal(node, p, q);
+                if (same.type == ERROR) { return same; }
+                const operand = self.use(same, node);
+                const old = self.frame.body.addOperand(OperandKind.Copy, BOOL, dest as u64);
+                self.emit(Op.Binary, Tok.Amp as u32, dest, old, operand, 0, node);
+            }
+            return self.placeValue(dest);
+        }
+        const direct = kind < TypeKind.Reference || kind == TypeKind.Pointer || kind == TypeKind.ForeignFunction;
+        if (!direct && method != null) {
+            const other = self.materialize(right, node);
+            const reference = self.borrow(other, false, node);
+            return self.callWith(node, method!, left, [reference]);
+        }
+        if (self.isPlainEnum(left.type)) {
+            const (a, b) = self.tags(node, left, right);
+            return self.compute(Op.Binary, Tok.EqualEqual as u32, BOOL, a, b, 0, node);
+        }
+        if (!direct) {
+            self.errorAt(node, `${self.describe(left.type)} does not implement Equal`);
+            return nothing(ERROR);
+        }
+        const a = self.use(left, node);
+        const b = self.use(right, node);
+        return self.compute(Op.Binary, Tok.EqualEqual as u32, BOOL, a, b, 0, node);
+    }
+
+    private function tags(self: &mut Compiler, node: u32, left: Value, right: Value): (u32, u32) {
+        const a = self.compute(Op.Tag, 0, I64, self.materialize(left, node), 0, 0, node);
+        const b = self.compute(Op.Tag, 0, I64, self.materialize(right, node), 0, 0, node);
+        return (self.use(a, node), self.use(b, node));
+    }
+
+    private function ordering(self: &mut Compiler, node: u32, n: Node): Value {
+        const (first, second) = self.pair(n.a, n.b, ANY);
+        const (left, right) = self.sameText(node, first, second);
+        if (left.type == ERROR || right.type == ERROR) { return nothing(ERROR); }
+        if (left.type == NEVER || right.type == NEVER) { return nothing(NEVER); }
+        if (left.type != right.type) {
+            self.errorAt(node, `cannot compare ${self.describe(left.type)} with ${self.describe(right.type)}`);
+            return nothing(ERROR);
+        }
+        const kind = self.types.kind(left.type);
+        if (kind >= TypeKind.I8 && kind <= TypeKind.Str || kind == TypeKind.Pointer) {
+            const a = self.use(left, node);
+            const b = self.use(right, node);
+            return self.compute(Op.Binary, n.c, BOOL, a, b, 0, node);
+        }
+        const method = self.findMethod(left.type, COMPARE);
+        if (method != null) {
+            const other = self.materialize(right, node);
+            const reference = self.borrow(other, false, node);
+            const order = self.callWith(node, method!, left, [reference]);
+            const operand = self.use(order, node);
+            const zero = self.integer(I32, 0).operand;
+            return self.compute(Op.Binary, n.c, BOOL, operand, zero, 0, node);
+        }
+        if (self.isPlainEnum(left.type)) {
+            const (a, b) = self.tags(node, left, right);
+            return self.compute(Op.Binary, n.c, BOOL, a, b, 0, node);
+        }
+        self.errorAt(node, `${self.describe(left.type)} does not implement Ordered`);
+        return nothing(ERROR);
+    }
+
+    private function cast(self: &mut Compiler, node: u32, n: Node): Value {
+        const to = self.resolveValue(n.b);
+        if (to == ERROR) { return nothing(ERROR); }
+        const target = self.types.kind(to);
+        const numeric = self.types.isInteger(to) || self.types.isFloat(to);
+        const adopts = numeric && self.isLiteral(n.a) && (self.types.isFloat(to) || self.ast.get(n.a).kind != Kind.Float);
+        const raw = self.raw(n.a, adopts ? to : ANY);
+        if (raw.type == to || raw.type == ERROR || raw.type == NEVER) { return raw; }
+        if (target == TypeKind.Pointer) {
+            const kind = self.types.kind(raw.type);
+            if (kind == TypeKind.Reference || kind == TypeKind.Pointer) {
+                if (kind == TypeKind.Reference && self.types.isMutable(to) && !self.types.isMutable(raw.type)) {
+                    self.errorAt(node, "a shared reference cannot become a mutable pointer");
+                }
+                return self.retype(raw, to, node);
+            }
+        }
+        const value = self.follow(raw, n.a);
+        const from = self.types.kind(value.type);
+        if (from == TypeKind.Enum && self.isPlainEnum(value.type) && self.types.isInteger(to)) {
+            const place = self.materialize(value, n.a);
+            const tag = self.compute(Op.Tag, 0, I64, place, 0, 0, node);
+            const operand = self.use(tag, node);
+            return self.compute(Op.Cast, 0, to, operand, 0, 0, node);
+        }
+        const isNumber = self.types.isInteger(value.type) || self.types.isFloat(value.type);
+        const isAddress = from == TypeKind.Pointer || from == TypeKind.ForeignFunction;
+        const allowed = numeric && isNumber
+            || self.types.isInteger(to) && value.type == BOOL
+            || self.types.isInteger(to) && isAddress
+            || target == TypeKind.Pointer && self.types.isInteger(value.type);
+        if (!allowed) {
+            self.errorAt(node, `cannot cast ${self.describe(value.type)} to ${self.describe(to)}`);
+            return nothing(ERROR);
+        }
+        const operand = self.use(value, node);
+        const known = self.frame.body.operand(operand);
+        if (known.kind == OperandKind.Integer && self.types.isInteger(to)) {
+            const negative = self.types.isSigned(value.type) && known.value >> 63 == 1;
+            const size = negative ? wrappingSub<u64>(0, known.value) : known.value;
+            if (self.fits(size, negative, to)) { return self.integer(to, known.value); }
+            self.errorAt(node, `the value does not fit into ${self.describe(to)}`);
+            return nothing(ERROR);
+        }
+        return self.compute(Op.Cast, 0, to, operand, 0, 0, node);
+    }
+
+    // Places
+
+    // Lower an expression that names a place. An exclusive place is about to
+    // be changed, which selects `atMut` for indexing.
+    function placeOf(self: &mut Compiler, node: u32, exclusive: bool, want: u32): Value {
+        const n = self.ast.get(node);
+        match (n.kind) {
+            Deref => {
+                const raw = self.placeOf(n.a, exclusive, ANY);
+                const kind = self.types.kind(raw.type);
+                if (raw.type == ERROR || raw.type == NEVER) { return raw; }
+                if (kind != TypeKind.Reference && kind != TypeKind.Pointer) {
+                    self.errorAt(node, `cannot dereference ${self.describe(raw.type)}`);
+                    return nothing(ERROR);
+                }
+                if (kind == TypeKind.Pointer) { self.requireUnsafe(node, "dereferencing a pointer"); }
+                return self.dereference(raw, node);
+            },
+            Member => { return self.member(node, n, exclusive, want); },
+            Index => { return self.index(node, n, exclusive); },
+            Unwrap => {
+                const raw = self.placeOf(n.a, exclusive, ANY);
+                const value = self.follow(raw, n.a);
+                if (value.type == ERROR || value.type == NEVER) { return value; }
+                if (!self.isOption(value.type)) {
+                    // A null check may already have narrowed the name.
+                    if (self.ast.get(n.a).kind == Kind.Name) { return raw; }
+                    self.errorAt(node, `operator '!' needs an optional value, found ${self.describe(value.type)}`);
+                    return nothing(ERROR);
+                }
+                const place = self.materialize(value, node);
+                const present = self.isPresent(place, node);
+                const message = self.symbols.add("value is null");
+                self.emit(Op.TrapUnless, 0, 0, present, message, 0, node);
+                const inner = self.types.argument(value.type, 0);
+                return self.placeValue(self.project(place, Projection.Payload, 0, 1, inner));
+            },
+            _ => { return self.raw(node, want); },
+        }
+    }
+
+    // Whether a place expression goes through an index that has a mutable form.
+    function hasIndex(self: &Compiler, node: u32): bool {
+        const n = self.ast.get(node);
+        return match (n.kind) {
+            Index => true,
+            Member | Unwrap | Deref => self.hasIndex(n.a),
+            _ => false,
+        };
+    }
+
+    // The type or module a name refers to when it is not a value.
+    function staticType(self: &mut Compiler, node: u32, want: u32): u32 | null {
+        const n = self.ast.get(node);
+        if (n.kind == Kind.TypeValue) { return self.resolve(n.a); }
+        let entity = n.kind == Kind.Name ? self.lookup(n.a) : null;
+        if (n.kind == Kind.Name) {
+            if (self.findBinding(n.a) != null) { return null; }
+            const bound = self.frame.env.get(n.a);
+            if (bound != null) { return bound; }
+            if (entity == null) { return self.primitiveNamed(n.a); }
+        } else if (n.kind == Kind.Member) {
+            const space = self.moduleNamed(n.a);
+            if (space == null) { return null; }
+            entity = self.exported(space!, n.b);
+        }
+        if (entity == null || entity!.kind != EntityKind.Type) { return null; }
+        const declaration = self.ast.get(entity!.id);
+        if (declaration.b == 0) { return self.apply(node, entity!.id, []); }
+        if (want != ANY) {
+            const ty = self.types.get(want);
+            const nominal = ty.kind == TypeKind.Struct || ty.kind == TypeKind.Enum;
+            if (nominal && ty.data == entity!.id) { return want; }
+            if (self.isOption(want)) { return self.staticType(node, self.types.argument(want, 0)); }
+        }
+        // Leave the arguments open for inference from the call.
+        return ERROR;
+    }
+
+    function moduleNamed(self: &mut Compiler, node: u32): u32 | null {
+        const n = self.ast.get(node);
+        if (n.kind != Kind.Name || self.findBinding(n.a) != null) { return null; }
+        const entity = self.lookup(n.a);
+        return entity != null && entity!.kind == EntityKind.Module ? Some(entity!.id) : null;
+    }
+
+    private function member(self: &mut Compiler, node: u32, n: Node, exclusive: bool, want: u32): Value {
+        const space = self.moduleNamed(n.a);
+        if (space != null) {
+            const entity = self.exported(space!, n.b);
+            if (entity != null && entity!.kind == EntityKind.Global) { return self.global(entity!.id, node); }
+            if (entity != null && entity!.kind == EntityKind.Function) {
+                return self.functionValue(node, entity!.id, want);
+            }
+            const module = self.text(self.ast.get(n.a).a);
+            self.errorAt(node, `module '${module}' does not export a value named '${self.text(n.b)}'`);
+            return nothing(ERROR);
+        }
+        const owner = self.staticType(n.a, want);
+        if (owner != null) {
+            if (owner! == ERROR) {
+                self.errorAt(node, "the type arguments cannot be inferred here");
+                return nothing(ERROR);
+            }
+            return self.construct(node, owner!, n.b, 0);
+        }
+        const base = self.placeOf(n.a, exclusive, ANY);
+        return self.field(node, base, n.b);
+    }
+
+    // A field of a struct, tuple, slice, string, or array.
+    function field(self: &mut Compiler, node: u32, base: Value, name: u32): Value {
+        let value = self.follow(base, node);
+        while (self.types.kind(value.type) == TypeKind.Pointer) {
+            self.requireUnsafe(node, "dereferencing a pointer");
+            value = self.dereference(value, node);
+        }
+        if (value.type == ERROR || value.type == NEVER) { return value; }
+        const ty = self.types.get(value.type);
+        const view = ty.kind == TypeKind.Slice || ty.kind == TypeKind.Str;
+        if (name == LENGTH && ty.kind == TypeKind.Array) { return self.integer(USIZE, ty.data as u64); }
+        if (view && (name == LENGTH || name == POINTER)) {
+            const place = self.materialize(value, node);
+            if (name == LENGTH) { return self.placeValue(self.project(place, Projection.Field, 1, 0, USIZE)); }
+            const element = ty.kind == TypeKind.Str ? U8 : self.types.argument(value.type, 0);
+            const type = self.types.pointer(element, ty.data == 1);
+            return self.placeValue(self.project(place, Projection.Field, 0, 0, type));
+        }
+        if (ty.kind == TypeKind.Tuple) {
+            const index = self.text(name).parseU64();
+            if (index != null && index! < ty.count as u64) {
+                const at = index! as u32;
+                const place = self.materialize(value, node);
+                return self.placeValue(self.project(place, Projection.Field, at, 0, self.types.argument(value.type, at)));
+            }
+        }
+        if (ty.kind == TypeKind.Struct) {
+            const info = self.findField(value.type, name);
+            if (info != null) {
+                if ((info!.flags & PRIVATE) != 0 && self.owner(ty.data) != self.frame.module) {
+                    self.errorAt(node, `field '${self.text(name)}' is private`);
+                }
+                const place = self.materialize(value, node);
+                return self.placeValue(self.project(place, Projection.Field, info!.index, 0, info!.type));
+            }
+        }
+        const hint = self.findMethod(value.type, name) != null ? ", call the method with '()'" : "";
+        self.errorAt(node, `${self.describe(value.type)} has no field '${self.text(name)}'${hint}`);
+        return nothing(ERROR);
+    }
+
+    private function index(self: &mut Compiler, node: u32, n: Node, exclusive: bool): Value {
+        if (self.ast.get(n.b).kind == Kind.Range) { return self.sliceRange(node, n, exclusive); }
+        const raw = self.placeOf(n.a, exclusive, ANY);
+        let base = self.follow(raw, n.a);
+        if (base.type == ERROR || base.type == NEVER) { return base; }
+        if (self.types.kind(base.type) == TypeKind.Struct) {
+            const mutable = exclusive ? self.findMethod(base.type, AT_MUT) : null;
+            const method = mutable != null ? mutable : self.findMethod(base.type, AT);
+            if (method != null) {
+                const found = self.invoke(node, method!, Some(base), [n.b], [], ANY);
+                return self.follow(found, node);
+            }
+            const text = self.textOf(base, n.a);
+            if (text != null) { base = text!; }
+        }
+        const kind = self.types.kind(base.type);
+        const isView = kind == TypeKind.Slice || base.type == STR;
+        if (!isView && kind != TypeKind.Array && kind != TypeKind.Pointer) {
+            self.errorAt(node, `${self.describe(base.type)} cannot be indexed`);
+            return nothing(ERROR);
+        }
+        const place = self.materialize(base, n.a);
+        const element = base.type == STR ? U8 : self.types.argument(base.type, 0);
+        const position = self.expr(n.b, USIZE);
+        if (position.type == ERROR) { return position; }
+        const at = self.hold(position, true, n.b);
+        if (kind == TypeKind.Pointer) {
+            self.requireUnsafe(node, "indexing a pointer");
+        } else {
+            const length = isView
+                ? self.use(self.placeValue(self.project(place, Projection.Field, 1, 0, USIZE)), node)
+                : self.integer(USIZE, self.types.get(base.type).data as u64).operand;
+            self.emit(Op.CheckIndex, 0, 0, at, length, 0, node);
+        }
+        return self.placeValue(self.project(place, Projection.Index, at, 0, element));
+    }
+
+    // `base[start..end]` on arrays, slices, containers, and strings.
+    private function sliceRange(self: &mut Compiler, node: u32, n: Node, exclusive: bool): Value {
+        const range = self.ast.get(n.b);
+        const raw = self.placeOf(n.a, exclusive, ANY);
+        if (raw.type == ERROR || raw.type == NEVER) { return raw; }
+        let whole = raw;
+        const kind = self.types.kind(raw.type);
+        if (exclusive && kind != TypeKind.Reference && kind != TypeKind.Slice) {
+            const place = self.materialize(raw, n.a);
+            if (!self.requireMutable(place, node)) { return nothing(ERROR); }
+            whole = self.borrow(place, true, node);
+        }
+        let base = self.sliceOf(whole, exclusive, n.a);
+        if (base == null) { base = self.textOf(whole, n.a); }
+        if (base == null) {
+            self.errorAt(node, `${self.describe(raw.type)} cannot be sliced`);
+            return nothing(ERROR);
+        }
+        const place = self.materialize(base!, n.a);
+        const start = range.a == 0 ? self.integer(USIZE, 0) : self.expr(range.a, USIZE);
+        const from = self.hold(start, range.b != 0, node);
+        let end = range.b == 0
+            ? self.placeValue(self.project(place, Projection.Field, 1, 0, USIZE))
+            : self.expr(range.b, USIZE);
+        if (range.c == 1) { end = self.arithmetic(node, Tok.Plus as u32, end, self.integer(USIZE, 1)); }
+        const to = self.use(end, node);
+        const source = self.use(self.placeValue(place), node);
+        return self.compute(Op.Slice, 0, base!.type, source, from, to, node);
+    }
+
+    // Compound values
+
+    private function structLiteral(self: &mut Compiler, node: u32, n: Node, want: u32): Value {
+        const type = self.literalType(node, n, want);
+        if (type == ERROR) { return nothing(ERROR); }
+        if (self.types.kind(type) != TypeKind.Struct) {
+            self.errorAt(node, `${self.describe(type)} is not a struct`);
+            return nothing(ERROR);
+        }
+        const count = self.fieldCount(type);
+        const foreign = self.owner(self.types.get(type).data) != self.frame.module;
+        let operands = Vector<u32>.new();
+        operands.resize(count as usize, 0);
+        const given = self.ast.count(n.b);
+        for (const i of 0..given) {
+            const id = self.ast.item(n.b, i);
+            const init = self.ast.get(id);
+            const field = self.findField(type, init.a);
+            if (field == null) {
+                self.errorAt(id, `${self.describe(type)} has no field '${self.text(init.a)}'`);
+                continue;
+            }
+            if (foreign && (field!.flags & PRIVATE) != 0) {
+                self.errorAt(id, `field '${self.text(init.a)}' is private`);
+            }
+            if (operands[field!.index as usize] != 0) {
+                self.errorAt(id, `field '${self.text(init.a)}' is set more than once`);
+            }
+            const value = self.expr(init.b, field!.type);
+            operands[field!.index as usize] = self.hold(value, i + 1 < given, init.b);
+        }
+        let missing = String.new();
+        const fields = self.ast.get(self.types.get(type).data).c;
+        for (const i of 0..count) {
+            if (operands[i as usize] != 0) { continue; }
+            if (missing.length > 0) { missing.push(", "); }
+            missing.push(self.text(self.ast.get(self.ast.item(fields, i)).a));
+        }
+        if (missing.length > 0) {
+            self.errorAt(node, `missing fields: ${missing}`);
+            return nothing(ERROR);
+        }
+        return self.compute(Op.Aggregate, 0, type, self.frame.body.addList(&operands), 0, 0, node);
+    }
+
+    private function literalType(self: &mut Compiler, node: u32, n: Node, want: u32): u32 {
+        const head = self.ast.get(n.a);
+        const declaration = self.namedEntity(head);
+        if (declaration == null || head.c != 0) { return self.resolve(n.a); }
+        const params = self.ast.get(declaration!).b;
+        if (params == 0) { return self.resolve(n.a); }
+        const inner = self.hint(want);
+        const ty = self.types.get(inner);
+        if (ty.kind == TypeKind.Struct && ty.data == declaration!) { return inner; }
+        // Infer the arguments from the field values.
+        let env = Env.new();
+        for (const i of 0..self.ast.count(n.b)) {
+            const init = self.ast.get(self.ast.item(n.b, i));
+            const fields = self.ast.get(declaration!).c;
+            for (const f of 0..self.ast.count(fields)) {
+                const field = self.ast.get(self.ast.item(fields, f));
+                if (field.a != init.a) { continue; }
+                const type = self.typeOf(init.b, ANY);
+                const saved = self.enter(self.owner(declaration!), env.clone());
+                self.unify(field.b, type, params, &mut env);
+                self.leave(saved);
+            }
+        }
+        let items = Vector<u32>.new();
+        for (const i of 0..self.ast.count(params)) {
+            const bound = env.get(self.ast.get(self.ast.item(params, i)).a);
+            if (bound == null) {
+                self.errorAt(node, "the type arguments of this literal cannot be inferred");
+                return ERROR;
+            }
+            items.push(bound!);
+        }
+        return self.apply(node, declaration!, &items);
+    }
+
+    private function array(self: &mut Compiler, node: u32, n: Node, want: u32): Value {
+        const inner = self.hint(want);
+        const kind = self.types.kind(inner);
+        const count = self.ast.count(n.a);
+        let element = kind == TypeKind.Array || kind == TypeKind.Slice ? self.types.argument(inner, 0) : ANY;
+        if (element == ANY) {
+            // Literals adopt the type of the first other element.
+            for (const i of 0..count) {
+                const item = self.ast.item(n.a, i);
+                if (i > 0 && !self.isLiteral(item) && self.isLiteral(self.ast.item(n.a, 0))) {
+                    element = self.typeOf(item, ANY);
+                    break;
+                }
+            }
+        }
+        let operands = Vector<u32>.new();
+        for (const i of 0..count) {
+            const item = self.ast.item(n.a, i);
+            const value = self.expr(item, element);
+            if (!self.requireValue(item, value.type)) { return nothing(ERROR); }
+            if (element == ANY) { element = value.type; }
+            operands.push(self.hold(value, i + 1 < count, item));
+        }
+        if (element == ANY) {
+            self.errorAt(node, "the element type of an empty array cannot be inferred here");
+            return nothing(ERROR);
+        }
+        const type = self.types.add(TypeKind.Array, count, [element]);
+        return self.compute(Op.Aggregate, 0, type, self.frame.body.addList(&operands), 0, 0, node);
+    }
+
+    // Declare a value that several branches assign. Its type may be fixed later.
+    function joined(self: &mut Compiler, type: u32, node: u32): u32 {
+        return self.local(EMPTY, type, true, node);
+    }
+
+    function setType(self: &mut Compiler, place: u32, type: u32): void {
+        const local = self.frame.body.place(place).local as usize;
+        const needsDrop = self.needsDrop(type);
+        if (needsDrop) { self.requireDrop(type); }
+        self.frame.body.places[place as usize].type = type;
+        self.frame.body.locals[local].type = type;
+        self.frame.body.locals[local].needsDrop = needsDrop;
+    }
+
+    // Lower one branch of a conditional value. Returns its type.
+    function branchValue(self: &mut Compiler, node: u32, dest: u32, type: u32): u32 {
+        const mark = self.frame.cleanups.length;
+        const value = self.expr(node, type);
+        let result = type;
+        if (value.type != NEVER && value.type != ERROR) {
+            if (type == ANY) {
+                result = value.type;
+                if (result != VOID) { self.setType(dest, result); }
+            }
+            if (result != VOID) {
+                const operand = self.use(value, node);
+                self.initialize(dest, operand, node);
+            }
+        }
+        // Temporaries live on while the result can borrow from them.
+        if (result == ANY || !self.holdsBorrow(result)) { self.closeScope(mark, node); }
+        return result;
+    }
+
+    function joinedValue(self: &mut Compiler, dest: u32, type: u32): Value {
+        if (type == ANY) { return nothing(NEVER); }
+        if (type == VOID) { return nothing(VOID); }
+        self.schedule(dest);
+        return self.placeValue(dest);
+    }
+
+    private function ternary(self: &mut Compiler, node: u32, n: Node, want: u32): Value {
+        const condition = self.condition(n.a);
+        let known = want == ANY || self.types.kind(want) == TypeKind.Pointer ? ANY : want;
+        // A literal branch adopts the type of the other branch.
+        const swap = known == ANY && self.isLiteral(n.b) && !self.isLiteral(n.c);
+        const dest = self.joined(known, node);
+        const other = self.label();
+        const end = self.label();
+        const names = self.frame.bindings.length;
+        const first = swap ? n.c : n.b;
+        const second = swap ? n.b : n.c;
+        if (swap) {
+            const start = self.label();
+            self.branch(condition, start, node);
+            self.jump(other, node);
+            self.place(start, node);
+        } else {
+            self.branch(condition, other, node);
+        }
+        self.narrow(n.a, !swap);
+        if (known == ANY && self.frame.bindings.length > names) {
+            // The null check may have hidden that the result is optional.
+            const inner = self.typeOf(first, ANY);
+            const all = self.frame.bindings.length;
+            const saved = Vector<Binding>.from(self.frame.bindings[names..]);
+            self.frame.bindings.truncate(names);
+            self.narrow(n.a, swap);
+            const outer = self.typeOf(second, inner);
+            self.frame.bindings.truncate(names);
+            self.frame.bindings.append(&saved);
+            assert(self.frame.bindings.length == all, "bindings changed");
+            if (outer != ANY && self.isOption(outer) && self.types.argument(outer, 0) == inner) {
+                known = outer;
+                self.setType(dest, known);
+            }
+        }
+        let type = self.branchValue(first, dest, known);
+        if (type == NULL) {
+            self.errorAt(first, "the type of 'null' cannot be inferred here");
+            type = ERROR;
+        }
+        self.frame.bindings.truncate(names);
+        self.jump(end, node);
+        self.place(other, node);
+        self.narrow(n.a, swap);
+        type = self.branchValue(second, dest, type);
+        self.frame.bindings.truncate(names);
+        self.jump(end, node);
+        self.place(end, node);
+        return self.joinedValue(dest, type);
+    }
+
+    // `value?` returns early with null or the error.
+    private function propagate(self: &mut Compiler, node: u32, n: Node): Value {
+        const raw = self.raw(n.a, ANY);
+        if (raw.type == ERROR || raw.type == NEVER) { return raw; }
+        const value = self.follow(raw, n.a);
+        const optional = self.isOption(value.type);
+        if (!optional && !self.isDeclared(value.type, RESULT)) {
+            self.errorAt(node, `operator '?' needs an optional value or a Result, found ${self.describe(value.type)}`);
+            return nothing(ERROR);
+        }
+        if (self.frame.deferDepth > 0) {
+            self.errorAt(node, "'?' cannot leave a deferred statement");
+            return nothing(ERROR);
+        }
+        const result = self.frame.body.result;
+        const matches = optional ? self.isOption(result) : self.isDeclared(result, RESULT);
+        if (!matches) {
+            const kind = optional ? "an optional value" : "a Result";
+            self.errorAt(node, `operator '?' requires a function that returns ${kind}`);
+            return nothing(ERROR);
+        }
+        const place = self.materialize(value, n.a);
+        const present = self.isPresent(place, node);
+        const good = self.label();
+        const bad = self.label();
+        if (optional) {
+            self.branch(present, bad, node);
+            self.jump(good, node);
+            self.place(bad, node);
+            const empty = self.constant(OperandKind.Zero, result, 0);
+            self.leaveFunction(empty, node);
+        } else {
+            // Err follows Ok, so its tag is not zero.
+            self.branch(present, good, node);
+            const from = self.types.argument(value.type, 1);
+            const to = self.types.argument(result, 1);
+            const error = self.placeValue(self.project(place, Projection.Payload, 0, 1, from));
+            const converted = self.coerce(node, error, to);
+            if (converted.type == ERROR) { return converted; }
+            const operand = self.use(converted, node);
+            const list = self.frame.body.addList([operand]);
+            const failure = self.compute(Op.Aggregate, 2, result, list, 0, 0, node);
+            self.leaveFunction(failure, node);
+        }
+        self.place(good, node);
+        const inner = self.types.argument(value.type, 0);
+        if (inner == VOID) { return nothing(VOID); }
+        return self.placeValue(self.project(place, Projection.Payload, 0, optional ? 1 : 0, inner));
+    }
+
+    private function template(self: &mut Compiler, node: u32, n: Node): Value {
+        const string = self.types.add(TypeKind.Struct, self.preludeType(STRING), []);
+        const create = self.findMethod(string, NEW).expect("String.new");
+        const push = self.findMethod(string, self.symbols.add("push")).expect("String.push");
+        const out = self.materialize(self.invoke(node, create, null, [], [], ANY), node);
+        for (const i of 0..self.ast.count(n.a)) {
+            const part = self.ast.item(n.a, i);
+            const item = self.ast.get(part);
+            if (item.kind == Kind.Str && item.a == EMPTY) { continue; }
+            const raw = self.raw(part, ANY);
+            const value = self.follow(raw, part);
+            if (value.type == ERROR || value.type == NEVER) { continue; }
+            const target = self.borrow(out, true, part);
+            if (value.type == STR) {
+                self.callWith(part, push.clone(), target, [value]);
+                continue;
+            }
+            const method = self.displayMethod(part, value.type);
+            if (method != null) { self.callWith(part, method!, value, [target]); }
+        }
+        return self.placeValue(out);
+    }
+
+    private function displayMethod(self: &mut Compiler, node: u32, type: u32): Method | null {
+        const method = self.findMethod(type, FORMAT);
+        if (method == null) { self.errorAt(node, `${self.describe(type)} does not implement Display`); }
+        return method;
+    }
+}
+
+function globalPlace(instance: u32, type: u32): Place {
+    return Place { local: instance, first: 0, count: 0, type: type, isGlobal: true };
+}
+
+function search(bindings: &Vector<Binding>, name: u32): u32 | null {
+    let i = bindings.length;
+    while (i > 0) {
+        i -= 1;
+        if (bindings[i].name == name) { return bindings[i].place; }
+    }
+    return null;
+}
+
+export function isComparison(operator: u32): bool {
+    return operator == Tok.EqualEqual as u32 || operator == Tok.BangEqual as u32 || operator == Tok.Less as u32
+        || operator == Tok.LessEqual as u32 || operator == Tok.Greater as u32 || operator == Tok.GreaterEqual as u32;
+}
+
+function operatorText(operator: u32): str {
+    for (const item of OPERATORS) {
+        if (item.0 as u32 == operator) { return item.1; }
+    }
+    return "?";
+}
+
+const OPERATORS = [
+    (Tok.Plus, "+"), (Tok.Minus, "-"), (Tok.Star, "*"), (Tok.Slash, "/"), (Tok.Percent, "%"),
+    (Tok.LessLess, "<<"), (Tok.GreaterGreater, ">>"), (Tok.Amp, "&"), (Tok.Pipe, "|"), (Tok.Caret, "^"),
+];
+
+// Number of single-byte edits between two names.
+export function editDistance(left: str, right: str): usize {
+    let row = Vector<usize>.new();
+    for (const i of 0..=right.length) { row.push(i); }
+    for (const i of 0..left.length) {
+        let corner = row[0];
+        row[0] = i + 1;
+        for (const j of 0..right.length) {
+            const above = row[j + 1];
+            const change = corner + (left[i] == right[j] ? 0 : 1);
+            row[j + 1] = change.min(above + 1).min(row[j] + 1);
+            corner = above;
+        }
+    }
+    return row[right.length];
+}
