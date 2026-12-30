@@ -295,7 +295,6 @@ extend Compiler {
         return main;
     }
 
-    // Produce C, or null when there are errors.
     // Describe the exported functions of a library for C programs.
     function describeLibrary(self: &mut Compiler): String | null {
         const _ = self.analyze(Entry.Library);
@@ -304,10 +303,11 @@ extend Compiler {
         return self.sources.errors > 0 ? null : Some(text);
     }
 
-    function translate(self: &mut Compiler, entry: Entry, debug: bool): String | null {
+    // Produce C files, or null when there are errors.
+    function translate(self: &mut Compiler, entry: Entry, debug: bool, split: bool): Vector<String> | null {
         const main = self.analyze(entry);
         if (self.sources.errors > 0) { return null; }
-        const text = emitC(self, main, entry == Entry.Tests, debug);
+        const text = emitC(self, main, entry == Entry.Tests, debug, split);
         if (self.sources.errors > 0) { return null; }
         return text;
     }

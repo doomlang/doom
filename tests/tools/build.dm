@@ -1,0 +1,52 @@
+// Builds programs in several C files and reuses compiled objects.
+import { readDirectory } from "std/fs";
+import { supported, Workspace } from "./workspace.dm";
+
+// Names of the cached objects.
+function objects(space: &Workspace): Vector<String> {
+    let names = readDirectory(`${space.root}/cache/objects`).expect("cache");
+    names.sort();
+    return names.intoIterator().filter((name) => name.endsWith(".o")).collect();
+}
+
+// A program with enough functions for several units.
+function program(changed: str): String {
+    let text = String.from("interface Shape { function area(self: &Self): i64; }\n");
+    text.push("let total: i64 = 0;\nconst NAMES = [\"a\", \"b\"];\n");
+    for (const i of 0..400) {
+        text.push(`struct S${i} implements Shape {
+            side: i64;
+            label: String;
+            function area(self: &Self): i64 { return self.side * self.side + ${i}; }
+        }
+        function use${i}(count: i64): i64 {
+            const shape = S${i} { side: count, label: String.from(NAMES[${i % 2}]) };
+            const view: &dyn Shape = &shape;
+            const add: (i64) => i64 = (x) => x + view.area();
+            const text = \`\${shape.label}\${add(1)}\`;
+            assert(text.length > 1);
+            return add(${i == 7 ? changed : "1"});
+        }
+        `);
+    }
+    text.push("function main(): void {\n");
+    for (const i of 0..400) { text.push(`unsafe { total += use${i}(${i}); }\n`); }
+    text.push("println(unsafe { total });\n}\n");
+    return text;
+}
+
+test "changes only compile the parts they affect" {
+    if (!supported()) { return; }
+    const space = Workspace.new("build");
+    space.write("main.dm", &program("1"));
+    assert(space.doom(".", ["run", "main.dm"]) == "21333600\n");
+    const first = objects(&space);
+    assert(first.length > 3);
+    assert(space.doom(".", ["run", "main.dm", "--jobs", "1"]) == "21333600\n");
+    assert(objects(&space) == first);
+    space.write("main.dm", &program("5"));
+    assert(space.doom(".", ["run", "main.dm"]) == "21333604\n");
+    assert(objects(&space).length == first.length + 1);
+    assert(space.doom(".", ["build", "main.dm", "--release", "-o", "fast"]) != null);
+    assert(space.run(".", "./fast", []) == "21333604\n");
+}

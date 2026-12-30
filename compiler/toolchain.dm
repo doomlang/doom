@@ -1,0 +1,261 @@
+// Runs the C compiler, archiver, and linker.
+import { Options } from "./options.dm";
+import * as packages from "./package.dm";
+import {
+    copyFile, createDirectories, exists, metadata, readBytes, readDirectory, readText, removeFile, rename, writeText,
+} from "std/fs";
+import { Sha256 } from "std/hash";
+import { encode } from "std/hex";
+import { printError } from "std/io";
+import { System, system } from "std/os";
+import { Child, Command, environment, id } from "std/process";
+import { processorCount } from "std/thread";
+import { unixNanoseconds } from "std/time";
+
+// "src/app.dm" to "app".
+export function stem(path: str): String {
+    const slash = path.lastIndexOf("/");
+    const name = slash == null ? path : path[slash! + 1..];
+    return String.from(name.stripSuffix(".dm") ?? name);
+}
+
+// The system a program is built for.
+export function targetSystem(options: &Options): System {
+    const target = options.target.asStr();
+    if (target.length == 0) { return system(); }
+    if (target.contains("windows") || target.contains("mingw")) { return System.Windows; }
+    if (target.contains("darwin") || target.contains("macos")) { return System.MacOs; }
+    if (target.contains("wasi")) { return System.Wasi; }
+    return target.contains("linux") ? System.Linux : System.Other;
+}
+
+function runCommand(command: &Command, what: str): bool {
+    return match (command.run()) {
+        Ok(status) => status == 0,
+        Err(error) => {
+            printError(`error: cannot run ${what}: ${error}`);
+            false
+        },
+    };
+}
+
+// Start a command line from space-separated words.
+function splitCommand(text: str): Command {
+    const words = text.split(" ").collect();
+    let command = Command.new(words[0]);
+    for (const word of words[1..]) { if (word.length > 0) { command.arg(*word); } }
+    return command;
+}
+
+function compilerCommand(options: &Options): Command {
+    let command = splitCommand(&options.cc);
+    if (options.target.length > 0) { command.arg(`--target=${options.target}`); }
+    if (options.freestanding) {
+        // Loops must not become calls to the functions they implement.
+        for (const flag of ["-ffreestanding", "-fno-builtin", "-DDOOM_FREESTANDING"]) { command.arg(*flag); }
+    }
+    return command;
+}
+
+export function programCommand(options: &Options, program: str): Command {
+    if (options.runner.length == 0) { return Command.new(program); }
+    let command = splitCommand(&options.runner);
+    command.arg(program);
+    return command;
+}
+
+// Flags for generated C and the runtime.
+function compileFlags(options: &Options, home: str): Vector<String> {
+    let flags = Vector<String>.new();
+    for (const flag of ["-std=gnu11", "-w", "-fno-strict-aliasing", "-fwrapv"]) { flags.push(String.from(*flag)); }
+    flags.push(`-I${home}/runtime`);
+    // Columns would refer to the generated C.
+    const mode: []str = options.release ? ["-O2"] : ["-O0", "-g", "-gno-column-info"];
+    for (const flag of mode) { flags.push(String.from(*flag)); }
+    if (options.emit == "shared" && targetSystem(options) != System.Windows) { flags.push(String.from("-fPIC")); }
+    for (const flag of &options.flags) { flags.push(flag.clone()); }
+    return flags;
+}
+
+// One C file on its way to an object file.
+struct Unit {
+    source: String;
+    object: String;
+    // Where a finished object belongs in the cache.
+    target: String;
+    optimize: bool;
+}
+
+// Turns C files into objects. Objects with the same source, flags, and C
+// compiler as before come from a cache.
+struct Objects {
+    options: &Options;
+    directory: String;
+    cache: String;
+    flags: Vector<String>;
+    // Everything that affects an object apart from its source.
+    context: Sha256;
+    pending: Vector<Unit>;
+    // Object files in the order they were added.
+    files: Vector<String>;
+
+    function new(options: &Options, home: str, directory: str): Objects {
+        const flags = compileFlags(options, home);
+        let context = Sha256.new();
+        const command = options.cc.split(" ").next() ?? "";
+        context.update(`${options.cc}\0${options.target}\0${options.freestanding}\0${describeFile(command)}\0`.bytes());
+        for (const flag of &flags) { context.update(`${flag}\0`.bytes()); }
+        const header = readBytes(`${home}/runtime/doom_rt.h`).ok() ?? Vector<u8>.new();
+        context.update(&header);
+        const cache = packages.cacheDirectory().ok() ?? String.new();
+        let objects = `${cache}/objects`;
+        if (cache.isEmpty() || createDirectories(&objects).isErr()) { objects = String.new(); }
+        return Objects {
+            options: options, directory: String.from(directory), cache: objects, flags: flags, context: context,
+            pending: Vector.new(), files: Vector.new(),
+        };
+    }
+
+    // Add generated text that only includes the header of the runtime.
+    function addText(self: &mut Objects, name: str, text: str, optimize: bool): Result<void, String> {
+        let state = self.context.clone();
+        state.update((optimize ? "+" : "-").bytes());
+        state.update(text.bytes());
+        const digest = state.finish();
+        const target = self.cache.isEmpty() ? String.new() : `${self.cache}/${encode(digest[0..16])}.o`;
+        if (!target.isEmpty() && exists(&target)) {
+            self.files.push(target);
+            return Ok();
+        }
+        const source = `${self.directory}/${name}.c`;
+        writeText(&source, text).mapErr((_) => `cannot write '${source}'`)?;
+        const object = target.isEmpty() ? `${self.directory}/${name}.o` : `${target}.${id()}`;
+        self.files.push(target.isEmpty() ? object.clone() : target.clone());
+        self.pending.push(Unit { source: source, object: object, target: target, optimize: optimize });
+        return Ok();
+    }
+
+    // Add a file that can include others. It is compiled every time.
+    function addFile(self: &mut Objects, path: str): void {
+        const object = `${self.directory}/native-${self.files.length}.o`;
+        self.files.push(object.clone());
+        self.pending.push(Unit { source: String.from(path), object: object, target: String.new(), optimize: false });
+    }
+
+    // Compile what is missing, several files at a time.
+    function compile(self: &mut Objects): Result<void, String> {
+        const limit = self.options.jobs == 0 ? processorCount() : self.options.jobs;
+        let running = Vector<Child>.new();
+        let next: usize = 0;
+        let ok = true;
+        while (running.length > 0 || ok && next < self.pending.length) {
+            if (ok && next < self.pending.length && running.length < limit) {
+                const unit = &self.pending[next];
+                let command = compilerCommand(self.options);
+                for (const flag of &self.flags) { command.arg(flag); }
+                if (unit.optimize) { command.arg("-O2"); }
+                for (const argument of ["-c", "-o", unit.object.asStr(), unit.source.asStr()]) { command.arg(*argument); }
+                running.push(command.spawn().mapErr((error) => `cannot run ${self.options.cc}: ${error}`)?);
+                next += 1;
+                continue;
+            }
+            let child = running.removeAt(0);
+            if ((child.wait().ok() ?? 1) != 0) { ok = false; }
+        }
+        for (const unit of &self.pending) {
+            if (unit.target.isEmpty()) { continue; }
+            // Other processes may have stored the same object.
+            const moved = ok && rename(&unit.object, &unit.target).isOk() || exists(&unit.target);
+            const _ = removeFile(&unit.object);
+            ok = ok && moved;
+        }
+        if (ok && self.pending.length > 0 && !self.cache.isEmpty()) { prune(&self.cache); }
+        return ok ? Ok() : Err(String.from("the C compiler failed"));
+    }
+}
+
+// Size and age of a program, which change when it is updated.
+function describeFile(command: str): String {
+    if (command.contains("/")) { return describePath(command); }
+    const list = environment("PATH") ?? String.new();
+    for (const directory of list.split(system() == System.Windows ? ";" : ":")) {
+        for (const suffix of ["", ".exe"]) {
+            const text = describePath(`${directory}/${command}${suffix}`);
+            if (!text.isEmpty()) { return text; }
+        }
+    }
+    return String.new();
+}
+
+function describePath(path: str): String {
+    return match (metadata(path)) {
+        Ok(info) => `${path} ${info.size} ${info.modified}`,
+        Err(_) => String.new(),
+    };
+}
+
+const DAY: i64 = 86400000000000;
+
+// Once a day, delete objects that are older than a month.
+function prune(cache: str): void {
+    const marker = `${cache}/pruned`;
+    const now = unixNanoseconds();
+    const last = metadata(&marker);
+    if (last.isOk() && now - last!.modified < DAY) { return; }
+    const _ = writeText(&marker, "");
+    for (const name of (readDirectory(cache).ok() ?? Vector<String>.new()).iterate()) {
+        const path = `${cache}/${name}`;
+        const info = metadata(&path);
+        if (info.isOk() && now - info!.modified > 30 * DAY) { const _ = removeFile(&path); }
+    }
+}
+
+// Compile generated C into the requested artifact.
+export function compileC(options: &Options, home: str, units: []String, directory: str, output: str): Result<void, String> {
+    let objects = Objects.new(options, home, directory);
+    const name = stem(&options.input);
+    for (const i of 0..units.length) {
+        objects.addText(units.length == 1 ? name.clone() : `${name}-${i}`, &units[i], options.release)?;
+    }
+    if (options.emit == "obj") {
+        objects.compile()?;
+        copyFile(&objects.files[0], output).mapErr((_) => `cannot write '${output}'`)?;
+        return Ok();
+    }
+    const runtime = `${home}/runtime/${options.freestanding ? "doom_rt_bare.c" : "doom_rt.c"}`;
+    // Programs rarely step through the runtime, so it is always fast.
+    objects.addText("runtime", &readText(&runtime).mapErr((_) => `cannot read '${runtime}'`)?, true)?;
+    for (const item of &options.native) { objects.addFile(item); }
+    objects.compile()?;
+
+    if (options.emit == "lib") {
+        // A static library also carries the runtime and the C parts of packages.
+        const _ = removeFile(output);
+        let archive = Command.new(environment("DOOM_AR") ?? String.from("ar"));
+        archive.arg("rcs");
+        archive.arg(output);
+        for (const file of &objects.files) { archive.arg(file); }
+        return runCommand(&archive, "ar") ? Ok() : Err(String.from("cannot create the library"));
+    }
+    let link = compilerCommand(options);
+    if (options.emit == "shared") { link.arg("-shared"); }
+    if (!options.release) { link.arg("-g"); }
+    for (const flag of &options.flags) { link.arg(flag); }
+    link.arg("-o");
+    link.arg(output);
+    for (const file of &objects.files) { link.arg(file); }
+    for (const item of &options.links) { link.arg(item); }
+    // Windows and WebAssembly reserve small stacks unless told otherwise.
+    const flags: []str = options.freestanding ? ["-nostdlib"] : match (targetSystem(options)) {
+        Windows => ["-lws2_32", "-lbcrypt", "-ladvapi32", "-Wl,--stack,8388608"],
+        Wasi => ["-Wl,-z,stack-size=8388608"],
+        _ => ["-lm", "-pthread"],
+    };
+    for (const flag of flags) { link.arg(*flag); }
+    return runCommand(&link, &options.cc) ? Ok() : Err(String.from("cannot link the program"));
+}
+
+export function temporaryDirectory(): String {
+    const base = environment("TMPDIR") ?? environment("TEMP") ?? String.from("/tmp");
+    return `${base.stripSuffix("/") ?? base.asStr()}/doom-${id()}`;
+}

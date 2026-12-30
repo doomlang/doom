@@ -3,17 +3,19 @@ import { Compiler } from "./compiler.dm";
 import * as driver from "./driver.dm";
 import { Entry } from "./driver.dm";
 import { format } from "./format.dm";
+import { Options, parseOptions } from "./options.dm";
 import * as lint from "./lint.dm";
 import * as packages from "./package.dm";
 import { Graph } from "./package.dm";
 import * as server from "./server.dm";
 import { Severity, Sources } from "./source.dm";
+import { compileC, programCommand, stem, targetSystem, temporaryDirectory } from "./toolchain.dm";
 import { printError, readInput } from "std/io";
-import { args, Command, environment, executablePath, id } from "std/process";
+import { args, environment, executablePath } from "std/process";
 import { writeJsonText } from "std/json";
-import { IoError, System, system } from "std/os";
+import { IoError, System } from "std/os";
 import { fileName, relative } from "std/path";
-import { canonicalPath, createDirectories, exists, isDirectory, readBytes, readDirectory, readText, removeFile, removeTree, writeText } from "std/fs";
+import { canonicalPath, createDirectories, exists, isDirectory, readBytes, readDirectory, readText, removeTree, writeText } from "std/fs";
 
 export const VERSION = "0.3.0";
 
@@ -49,121 +51,9 @@ build options:
   --cflag FLAG          pass a flag to the C compiler
   --link FILE           add an object file, library, or linker flag
   --freestanding        build without an operating system or C library
+  --jobs COUNT          run at most COUNT C compilers at the same time
   --locked              fail instead of changing doom.lock
 `;
-}
-
-struct Options {
-    command: String;
-    input: String;
-    output: String;
-    emit: String;
-    target: String;
-    cc: String;
-    runner: String;
-    flags: Vector<String>;
-    links: Vector<String>;
-    rest: Vector<String>;
-    // Every path that was given. `input` is the last one.
-    paths: Vector<String>;
-    release: bool;
-    // Report instead of writing.
-    checkOnly: bool;
-    locked: bool;
-    // Build without an operating system.
-    freestanding: bool;
-    library: bool;
-    // Where a new dependency comes from.
-    origin: Map<String, String>;
-    // C sources of packages.
-    native: Vector<String>;
-    graph: Graph;
-}
-
-function parseOptions(all: []String): Result<Options, String> {
-    let options = Options {
-        command: all.length > 0 ? all[0].clone() : String.from("help"),
-        input: String.new(),
-        output: String.new(),
-        emit: String.from("exe"),
-        target: String.new(),
-        cc: environment("DOOM_CC") ?? String.from("clang"),
-        runner: String.new(),
-        flags: Vector.new(),
-        links: Vector.new(),
-        rest: Vector.new(),
-        paths: Vector.new(),
-        release: false,
-        checkOnly: false,
-        locked: false,
-        freestanding: false,
-        library: false,
-        origin: Map.new(),
-        native: Vector.new(),
-        graph: Graph.new(),
-    };
-    let i: usize = 1;
-    while (i < all.length) {
-        const item = all[i].asStr();
-        i += 1;
-        if (item == "--release") {
-            options.release = true;
-            continue;
-        }
-        if (item == "--check") {
-            options.checkOnly = true;
-            continue;
-        }
-        if (item == "--freestanding") {
-            options.freestanding = true;
-            continue;
-        }
-        if (item == "--locked") {
-            options.locked = true;
-            continue;
-        }
-        if (item == "--lib") {
-            options.library = true;
-            continue;
-        }
-        // `doom run` passes everything after the program on to it.
-        if (options.command == "run" && (item == "--" || !item.startsWith("-") && !item.endsWith(".dm"))) {
-            if (item != "--") { options.rest.push(String.from(item)); }
-            while (i < all.length) {
-                options.rest.push(all[i].clone());
-                i += 1;
-            }
-            continue;
-        }
-        if (!item.startsWith("-") || item == "-") {
-            options.input = String.from(item);
-            options.paths.push(String.from(item));
-            if (options.command == "run") {
-                while (i < all.length) {
-                    options.rest.push(all[i].clone());
-                    i += 1;
-                }
-            }
-            continue;
-        }
-        if (i == all.length) { return Err(`option '${item}' needs a value`); }
-        const value = all[i].clone();
-        i += 1;
-        match (item) {
-            "-o" => { options.output = value; },
-            "--emit" => { options.emit = value; },
-            "--target" => { options.target = value; },
-            "--cc" => { options.cc = value; },
-            "--runner" => { options.runner = value; },
-            "--cflag" => { options.flags.push(value); },
-            "--link" => { options.links.push(value); },
-            "--path" | "--git" | "--tag" | "--branch" | "--commit" | "--version" => {
-                options.origin.set(String.from(item[2..]), value);
-            },
-            _ => { return Err(`unknown option '${item}'`); },
-        }
-    }
-    return Ok(options);
 }
 
 // Directory that holds `std` and `runtime`.
@@ -190,13 +80,6 @@ function parent(path: str): String {
     return String.from(path[..slash]);
 }
 
-// "src/app.dm" to "app".
-function stem(path: str): String {
-    const slash = path.lastIndexOf("/");
-    const name = slash == null ? path : path[slash! + 1..];
-    return String.from(name.stripSuffix(".dm") ?? name);
-}
-
 // Print diagnostics and return whether there were no errors.
 function report(compiler: &mut Compiler): bool {
     if (compiler.sources.errors == 0) { compiler.lint(); }
@@ -212,22 +95,15 @@ function report(compiler: &mut Compiler): bool {
 }
 
 // Translate a program, reporting diagnostics. Returns null on errors.
-function translate(home: str, input: str, graph: &Graph, entry: Entry, debug: bool): String | null {
+function translate(options: &Options, home: str, entry: Entry): Vector<String> | null {
     let compiler = Compiler.new(`${home}/std`);
-    compiler.packages = graph.clone();
-    const text = compiler.load(input) ? compiler.translate(entry, debug) : null;
+    compiler.packages = options.graph.clone();
+    const debug = !options.release && options.emit != "c";
+    // Optimization works best on a whole program.
+    const split = debug && (options.emit == "exe" || options.emit == "shared");
+    const units = compiler.load(&options.input) ? compiler.translate(entry, debug, split) : null;
     const _ = report(&mut compiler);
-    return text;
-}
-
-// The system a program is built for.
-function targetSystem(options: &Options): System {
-    const target = options.target.asStr();
-    if (target.length == 0) { return system(); }
-    if (target.contains("windows") || target.contains("mingw")) { return System.Windows; }
-    if (target.contains("darwin") || target.contains("macos")) { return System.MacOs; }
-    if (target.contains("wasi")) { return System.Wasi; }
-    return target.contains("linux") ? System.Linux : System.Other;
+    return units;
 }
 
 function outputPath(options: &Options): String {
@@ -253,126 +129,20 @@ function outputPath(options: &Options): String {
     return `${path}/${file}`;
 }
 
-function runCommand(command: &Command, what: str): bool {
-    return match (command.run()) {
-        Ok(status) => status == 0,
-        Err(error) => {
-            printError(`error: cannot run ${what}: ${error}`);
-            false
-        },
-    };
-}
-
-// Start a command line from space-separated words.
-function splitCommand(text: str): Command {
-    const words = text.split(" ").collect();
-    let command = Command.new(words[0]);
-    for (const word of words[1..]) { if (word.length > 0) { command.arg(*word); } }
-    return command;
-}
-
-function compilerCommand(options: &Options): Command {
-    let command = splitCommand(&options.cc);
-    if (options.target.length > 0) { command.arg(`--target=${options.target}`); }
-    if (options.freestanding) {
-        // Loops must not become calls to the functions they implement.
-        for (const flag of ["-ffreestanding", "-fno-builtin", "-DDOOM_FREESTANDING"]) { command.arg(*flag); }
-    }
-    return command;
-}
-
-function programCommand(options: &Options, program: str): Command {
-    if (options.runner.length == 0) { return Command.new(program); }
-    let command = splitCommand(&options.runner);
-    command.arg(program);
-    return command;
-}
-
-// Compile generated C into the requested artifact.
-function compileC(options: &Options, home: str, source: str, output: str): bool {
-    let command = compilerCommand(options);
-    for (const flag of ["-std=gnu11", "-w", "-fno-strict-aliasing", "-fwrapv"]) { command.arg(*flag); }
-    command.arg(`-I${home}/runtime`);
-    if (options.release) {
-        command.arg("-O2");
-    } else {
-        command.arg("-O0");
-        command.arg("-g");
-        command.arg("-gno-column-info");
-    }
-    for (const flag of &options.flags) { command.arg(flag); }
-    const object = options.emit == "obj" || options.emit == "lib";
-    if (object) { command.arg("-c"); }
-    if (options.emit == "shared") {
-        command.arg("-shared");
-        command.arg("-fPIC");
-    }
-    command.arg("-o");
-    const target = options.emit == "lib" ? `${output}.o` : String.from(output);
-    command.arg(&target);
-    command.arg(source);
-    if (!object) {
-        command.arg(options.freestanding ? `${home}/runtime/doom_rt_bare.c` : `${home}/runtime/doom_rt.c`);
-        for (const item of &options.native) { command.arg(item); }
-        for (const item of &options.links) { command.arg(item); }
-        // Windows and WebAssembly reserve small stacks unless told otherwise.
-        const flags: []str = options.freestanding ? ["-nostdlib"] : match (targetSystem(options)) {
-            Windows => ["-lws2_32", "-lbcrypt", "-ladvapi32", "-Wl,--stack,8388608"],
-            Wasi => ["-Wl,-z,stack-size=8388608"],
-            _ => ["-lm", "-pthread"],
-        };
-        for (const flag of flags) { command.arg(*flag); }
-    }
-    if (!runCommand(&command, &options.cc)) {
-        printError("error: the C compiler failed");
-        return false;
-    }
-    if (options.emit != "lib") { return true; }
-    // A static library also carries the runtime and the C parts of packages.
-    let archive = Command.new(environment("DOOM_AR") ?? String.from("ar"));
-    archive.arg("rcs");
-    archive.arg(output);
-    archive.arg(&target);
-    const runtime = `${home}/runtime/${options.freestanding ? "doom_rt_bare.c" : "doom_rt.c"}`;
-    let objects = Vector<String>.new();
-    let ok = true;
-    for (const i of 0..options.native.length + 1) {
-        let compile = compilerCommand(options);
-        for (const flag of ["-std=gnu11", "-O2", "-c", "-o"]) { compile.arg(*flag); }
-        const object = `${output}.${i}.o`;
-        compile.arg(&object);
-        compile.arg(i == 0 ? runtime.clone() : options.native[i - 1].clone());
-        ok = ok && runCommand(&compile, &options.cc);
-        archive.arg(&object);
-        objects.push(object);
-    }
-    ok = ok && runCommand(&archive, "ar");
-    objects.push(target.clone());
-    for (const item of &objects) { const _ = removeFile(item); }
-    return ok;
-}
-
-function temporaryDirectory(): String {
-    const base = environment("TMPDIR") ?? environment("TEMP") ?? String.from("/tmp");
-    return `${base.stripSuffix("/") ?? base.asStr()}/doom-${id()}`;
-}
-
 function build(options: &Options, home: str, entry: Entry, output: str): bool {
-    const debug = !options.release && options.emit != "c";
-    const text = translate(home, &options.input, &options.graph, entry, debug);
-    if (text == null) { return false; }
-    const directory = temporaryDirectory();
-    const source = options.emit == "c" ? String.from(output) : `${directory}/${stem(&options.input)}.c`;
-    if (options.emit != "c") { const _ = createDirectories(&directory); }
-    const written = writeText(&source, &text!);
-    if (written.isErr()) {
-        printError(`error: cannot write '${source}'`);
-        return false;
+    const units = translate(options, home, entry);
+    if (units == null) { return false; }
+    if (options.emit == "c") {
+        const written = writeText(output, &units![0]);
+        if (written.isErr()) { printError(`error: cannot write '${output}'`); }
+        return written.isOk();
     }
-    if (options.emit == "c") { return true; }
-    const ok = compileC(options, home, &source, output);
+    const directory = temporaryDirectory();
+    const _ = createDirectories(&directory);
+    const result = compileC(options, home, &units!, &directory, output);
     const _ = removeTree(&directory);
-    return ok;
+    if (result.isErr()) { return finish(result) == 0; }
+    return true;
 }
 
 function writeHeader(options: &Options, home: str): bool {
@@ -448,6 +218,7 @@ function testFile(options: &Options, home: str, path: str): (u32, u32) {
         release: options.release,
         checkOnly: false,
         locked: false,
+        jobs: options.jobs,
         freestanding: false,
         library: false,
         origin: Map.new(),
@@ -692,7 +463,7 @@ function main(): i32 {
     if (command == "check") {
         let compiler = Compiler.new(`${home}/std`);
         compiler.packages = options.graph.clone();
-        const ok = compiler.load(&options.input) && compiler.translate(Entry.Library, false) != null;
+        const ok = compiler.load(&options.input) && compiler.translate(Entry.Library, false, false) != null;
         return report(&mut compiler) && ok ? 0 : 1;
     }
     if (command == "run") { return run(&options, &home); }

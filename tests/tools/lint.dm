@@ -12,7 +12,7 @@ function warnings(text: str): String {
     const path = `${directory}/main.dm`;
     writeText(&path, text).expect("write");
     let compiler = Compiler.new(`${environment("DOOM_HOME") ?? String.from(".")}/std`);
-    assert(compiler.load(&path) && compiler.translate(Entry.Library, false) != null, "the program is invalid");
+    assert(compiler.load(&path) && compiler.translate(Entry.Library, false, false) != null, "the program is invalid");
     compiler.lint();
     removeTree(&directory).expect("remove");
     let out = String.new();

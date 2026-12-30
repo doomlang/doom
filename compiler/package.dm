@@ -231,12 +231,12 @@ export function checksum(root: str): Step<String> {
     return Ok(encode(&digest));
 }
 
-// Where downloaded packages are kept.
-function cacheDirectory(): Step<String> {
+// Where downloaded packages and compiled objects are kept.
+export function cacheDirectory(): Step<String> {
     const own = environment("DOOM_CACHE");
     if (own != null) { return Ok(own!); }
     const home = environment("HOME") ?? environment("LOCALAPPDATA");
-    if (home == null) { return Err(String.from("set DOOM_CACHE to a directory for downloaded packages")); }
+    if (home == null) { return Err(String.from("set DOOM_CACHE to a directory for downloads and objects")); }
     return Ok(`${home!}/.cache/doom`);
 }
 
