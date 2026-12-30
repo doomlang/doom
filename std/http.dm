@@ -1,11 +1,16 @@
-// HTTP/1.1 messages, a client, and a server. Connections are not encrypted,
-// so use a proxy for HTTPS.
+// HTTP/1.1 messages, a client, and a server.
+//
+// The client also speaks HTTPS, see std/tls for the systems that support it.
+// The server does not, so put a proxy in front of it.
 import { AsyncListener, AsyncStream, spawn } from "./async.dm";
 import { Rc } from "./box.dm";
+import { gunzip } from "./compress.dm";
 import { TcpStream } from "./net.dm";
 import { IoError } from "./os.dm";
 import { SliceIterator } from "./core/iterators.dm";
-import { Uri } from "./uri.dm";
+import { Duration } from "./time.dm";
+import { TlsStream } from "./tls.dm";
+import { resolveUri, Uri } from "./uri.dm";
 
 // Larger heads are rejected.
 const HEAD_LIMIT: usize = 65536;
@@ -31,12 +36,17 @@ export struct Headers implements Clone {
         self.items.push((String.from(name), String.from(value)));
     }
 
+    // Replace all headers with a name by one.
     function set(self: &mut Headers, name: str, value: str): void {
+        self.remove(name);
+        self.add(name, value);
+    }
+
+    function remove(self: &mut Headers, name: str): void {
         let at: usize = 0;
         while (at < self.items.length) {
             if (sameName(&self.items[at].0, name)) { self.items.removeAt(at); } else { at += 1; }
         }
-        self.add(name, value);
     }
 
     function iterate(self: &Headers): SliceIterator<(String, String)> {
@@ -70,7 +80,7 @@ function isValue(text: str): bool {
     return text.bytes().every((byte) => *byte >= 32 && *byte != 127 || *byte == '\t');
 }
 
-export struct Request {
+export struct Request implements Clone {
     method: String;
     // Path and query, such as "/search?q=doom".
     target: String;
@@ -88,7 +98,7 @@ export struct Request {
     }
 }
 
-export struct Response {
+export struct Response implements Clone {
     status: u16;
     headers: Headers;
     body: Vector<u8>;
@@ -175,9 +185,13 @@ struct Reader {
     message: Message | null;
     framing: Framing;
     limit: usize;
+    // For clients: whether bytes arrived, and whether the connection can be
+    // used for another request.
+    started: bool;
+    reusable: bool;
 
     function new(limit: usize): Reader {
-        return Reader { buffer: Vector.new(), used: 0, message: null, framing: Framing.Chunked, limit: limit };
+        return Reader { buffer: Vector.new(), used: 0, message: null, framing: Framing.Chunked, limit: limit, started: false, reusable: false };
     }
 
     // The next complete message, or null when more bytes are needed. Without
@@ -324,51 +338,208 @@ function parseStatus(start: str): u16 | null {
     return status == null ? null : Some(status as u16);
 }
 
-// Send a request to the server of a URL and wait for the response.
-export function send(url: str, request: Request): Result<Response, IoError> {
-    const uri = Uri.parse(url);
-    if (uri == null || uri.scheme != "http") { return Err(IoError.InvalidInput); }
-    const (host, port) = (uri.host ?? "", uri.port ?? 80);
-    if (host.isEmpty()) { return Err(IoError.InvalidInput); }
-    let own = request;
-    if (own.headers.get("Host") == null) { own.headers.set("Host", port == 80 ? host.toString() : `${host}:${port}`); }
-    own.headers.set("Connection", "close");
-    let stream = TcpStream.connect(host.stripPrefix("[").map((inner) => inner.trimEnd().stripSuffix("]") ?? inner) ?? host, port)?;
-    stream.write(&own.encode()?)?;
-    let reader = Reader.new(BODY_LIMIT);
-    let closed = false;
-    while (true) {
-        const isHead = own.method == "HEAD";
-        const message = reader.next(true, isHead, closed)?;
-        if (message != null) {
-            const status = parseStatus(&message.start);
-            if (status == null) { return Err(IoError.InvalidData); }
-            // Interim responses come before the real one.
-            if (status >= 200) { return Ok(Response { status: status, headers: message.headers.clone(), body: message.body.clone() }); }
-            continue;
-        }
-        if (closed) { return Err(IoError.ConnectionReset); }
-        closed = stream.read(16384, &mut reader.buffer)? == 0;
+enum Connection {
+    Plain(stream: TcpStream),
+    Secure(stream: TlsStream),
+
+    function read(self: &mut Connection, out: &mut Vector<u8>): Result<usize, IoError> {
+        const count = match (self) { Plain(stream) => stream.read(16384, out), Secure(stream) => stream.read(16384, out) };
+        // Systems disagree about the error when time runs out.
+        return count.mapErr((error) => error == IoError.WouldBlock ? IoError.TimedOut : error);
+    }
+
+    function write(self: &mut Connection, bytes: []u8): Result<void, IoError> {
+        const done = match (self) { Plain(stream) => stream.write(bytes), Secure(stream) => stream.write(bytes) };
+        return done.mapErr((error) => error == IoError.WouldBlock ? IoError.TimedOut : error);
     }
 }
 
+// Sends requests and keeps connections open for the next ones.
+export struct Client {
+    // How long connecting, and each wait for the server, may take.
+    timeout: Duration;
+    // How many redirects to follow before their response is the result.
+    redirects: u32;
+    // Larger bodies are errors.
+    bodyLimit: usize;
+    // Headers for every request that does not set them.
+    headers: Headers;
+    // Open connections by scheme, host, and port.
+    private idle: Map<String, Connection>;
+
+    function new(): Client {
+        let headers = Headers.new();
+        headers.set("User-Agent", "doom");
+        headers.set("Accept", "*/*");
+        return Client {
+            timeout: Duration.fromSeconds(30), redirects: 10, bodyLimit: BODY_LIMIT, headers: headers, idle: Map.new(),
+        };
+    }
+
+    function get(self: &mut Client, url: str): Result<Response, IoError> {
+        return self.send(url, Request.new("GET", &target(url)));
+    }
+
+    function post(self: &mut Client, url: str, contentType: str, body: []u8): Result<Response, IoError> {
+        let request = Request.new("POST", &target(url));
+        request.headers.set("Content-Type", contentType);
+        request.body.append(body);
+        return self.send(url, request);
+    }
+
+    // Send a request and wait for the response. Bodies that the server
+    // compressed with gzip are restored.
+    function send(self: &mut Client, url: str, request: Request): Result<Response, IoError> {
+        let next = request;
+        let address = url.toString();
+        for (const count of 0..self.redirects + 1) {
+            const response = self.exchange(&address, &next)?;
+            const place = response.headers.get("Location");
+            const isRedirect = response.status >= 301 && response.status <= 303 || response.status == 307 || response.status == 308;
+            if (!isRedirect || place == null || count == self.redirects) { return Ok(response); }
+            const following = resolveUri(&address, place!);
+            // Nobody should be led from an encrypted page to an open one.
+            if (following == null || address.startsWith("https:") && !following!.startsWith("https:")) { return Ok(response); }
+            if (response.status == 303 && next.method != "HEAD" || response.status < 303 && next.method == "POST") {
+                next.method = String.from("GET");
+                next.body.clear();
+                for (const name of ["Content-Type", "Content-Length", "Transfer-Encoding"]) { next.headers.remove(*name); }
+            }
+            if (origin(&address) != origin(&following!)) {
+                // These belong to the first server only.
+                for (const name of ["Authorization", "Cookie", "Host"]) { next.headers.remove(*name); }
+            }
+            next.target = target(&following!);
+            address = following!;
+        }
+        return Err(IoError.InvalidData);
+    }
+
+    private function exchange(self: &mut Client, url: str, request: &Request): Result<Response, IoError> {
+        const place = origin(url);
+        if (place == null) { return Err(IoError.InvalidInput); }
+        const place = place!;
+        let own = request.clone();
+        if (request.headers.get("Host") == null) { own.headers.set("Host", &hostHeader(&place)); }
+        for (const (name, value) of self.headers.iterate()) { if (own.headers.get(name) == null) { own.headers.add(name, value); } }
+        const unpacks = own.headers.get("Accept-Encoding") == null;
+        if (unpacks) { own.headers.set("Accept-Encoding", "gzip"); }
+        const bytes = own.encode()?;
+        const isHead = own.method == "HEAD";
+        const known = self.idle.remove(&place.key);
+        if (known != null) {
+            let connection = known!;
+            let reader = Reader.new(self.bodyLimit);
+            match (self.attempt(&mut connection, &mut reader, &bytes, isHead)) {
+                Ok(response) => { return self.finish(&place, connection, &reader, response, unpacks); },
+                // The server may have closed the connection in the meantime. A
+                // request that could change something is not sent twice after
+                // an answer began.
+                Err(error) => { if (reader.started || error == IoError.TimedOut || !isRepeatable(&own.method)) { return Err(error); } },
+            }
+        }
+        let connection = self.connect(&place)?;
+        let reader = Reader.new(self.bodyLimit);
+        const response = self.attempt(&mut connection, &mut reader, &bytes, isHead)?;
+        return self.finish(&place, connection, &reader, response, unpacks);
+    }
+
+    private function connect(self: &Client, place: &Origin): Result<Connection, IoError> {
+        let stream = TcpStream.connectWithin(&place.host, place.port, self.timeout)?;
+        stream.setTimeout(self.timeout)?;
+        return Ok(place.isSecure ? Connection.Secure(TlsStream.over(stream, &place.host)?) : Connection.Plain(stream));
+    }
+
+    private function attempt(self: &Client, connection: &mut Connection, reader: &mut Reader, bytes: []u8, isHead: bool): Result<Response, IoError> {
+        connection.write(bytes)?;
+        let closed = false;
+        while (true) {
+            const message = reader.next(true, isHead, closed)?;
+            if (message == null) {
+                if (closed) { return Err(IoError.ConnectionReset); }
+                closed = connection.read(&mut reader.buffer)? == 0;
+                reader.started = reader.started || !closed;
+                continue;
+            }
+            const status = parseStatus(&message!.start);
+            if (status == null) { return Err(IoError.InvalidData); }
+            // Interim responses come before the real one.
+            if (status! < 200) { continue; }
+            const whole = message!;
+            reader.reusable = !closed && whole.start.startsWith("HTTP/1.1") && !sameName(whole.headers.get("Connection") ?? "", "close");
+            return Ok(Response { status: status!, headers: whole.headers, body: whole.body });
+        }
+    }
+
+    private function finish(
+        self: &mut Client, place: &Origin, connection: Connection, reader: &Reader, response: Response, unpacks: bool,
+    ): Result<Response, IoError> {
+        // Bytes after the response would be taken for the next one.
+        if (reader.reusable && reader.buffer.isEmpty()) { self.idle.set(place.key.clone(), connection); }
+        let own = response;
+        if (unpacks && !own.body.isEmpty() && sameName(own.headers.get("Content-Encoding") ?? "", "gzip")) {
+            own.body = gunzip(&own.body, self.bodyLimit).mapErr((_) => IoError.InvalidData)?;
+            own.headers.remove("Content-Encoding");
+            own.headers.remove("Content-Length");
+        }
+        return Ok(own);
+    }
+}
+
+function isRepeatable(method: str): bool {
+    return method == "GET" || method == "HEAD" || method == "OPTIONS" || method == "PUT" || method == "DELETE";
+}
+
+struct Origin implements Equal {
+    isSecure: bool;
+    host: String;
+    port: u16;
+    key: String;
+}
+
+function origin(url: str): Origin | null {
+    const uri = Uri.parse(url);
+    if (uri == null || uri.host == null || uri.host!.isEmpty()) { return null; }
+    const scheme = (uri.scheme ?? "").toLowerAscii();
+    const isSecure = scheme == "https";
+    if (!isSecure && scheme != "http") { return null; }
+    const port = uri.port ?? (isSecure ? 443 : 80);
+    // Brackets surround IPv6 addresses.
+    const written = uri.host!;
+    const host = written.startsWith("[") && written.endsWith("]") ? written[1..written.length - 1] : written;
+    return Origin { isSecure: isSecure, host: host.toLowerAscii(), port: port, key: `${scheme}://${host.toLowerAscii()}:${port}` };
+}
+
+function hostHeader(place: &Origin): String {
+    const host = place.host.contains(":") ? `[${place.host}]` : place.host.clone();
+    return place.port == (place.isSecure ? 443 : 80) ? host : `${host}:${place.port}`;
+}
+
+// Send one request to the server of a URL. A `Client` is faster for several.
+export function send(url: str, request: Request): Result<Response, IoError> {
+    let own = request;
+    own.headers.set("Connection", "close");
+    let client = Client.new();
+    return client.send(url, own);
+}
+
 export function get(url: str): Result<Response, IoError> {
-    return send(url, Request.new("GET", target(url)));
+    return send(url, Request.new("GET", &target(url)));
 }
 
 export function post(url: str, contentType: str, body: []u8): Result<Response, IoError> {
-    let request = Request.new("POST", target(url));
+    let request = Request.new("POST", &target(url));
     request.headers.set("Content-Type", contentType);
     request.body.append(body);
     return send(url, request);
 }
 
 // The path and query of a URL.
-function target(url: str): str {
-    const rest = url.stripPrefix("http://") ?? url;
-    const end = rest.indexOf("#") ?? rest.length;
-    const slash = rest[..end].indexOf("/");
-    return slash == null ? "/" : rest[slash..end];
+function target(url: str): String {
+    const uri = Uri.parse(url);
+    if (uri == null) { return String.from("/"); }
+    const path = uri.path.isEmpty() ? "/" : uri.path;
+    return uri.query == null ? path.toString() : `${path}?${uri.query!}`;
 }
 
 type Handler = move (Request) => Response;

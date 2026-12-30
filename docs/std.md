@@ -521,6 +521,8 @@ methods that return iterators do nothing until those are used.
   Pairs with the items of another iterator, up to the shorter end.
 - `function chain<J>(self: Self, other: J): Chained<Self, J>`  
   Continue with another iterator after this one.
+- `function flatMap<J>(self: Self, change: (T) => J): Flattened<Self, T, J>`  
+  The items of the iterators that a function returns for each item.
 - `function collect(self: Self): Vector<T>`
 - `function count(self: Self): usize`
 - `function forEach(self: Self, visit: (T) => void): void`
@@ -528,6 +530,13 @@ methods that return iterators do nothing until those are used.
   Combine all items into one value.
 - `function find(self: &mut Self, test: (&T) => bool): T | null`  
   The first item that passes a test.
+- `function findIndex(self: Self, test: (T) => bool): usize | null`  
+  Position of the first item that passes a test.
+- `function sum(self: Self): T`  
+  Add numbers. The sum of nothing is zero.
+- `function min(self: Self): T | null`  
+  The smallest and largest item. The first one wins a tie.
+- `function max(self: Self): T | null`
 - `function last(self: Self): T | null`  
   The last item.
 - `function some(self: Self, test: (T) => bool): bool`
@@ -942,6 +951,44 @@ References to the items of a slice.
 
 - `function next(self: &mut SliceIterator<T>): (&T) | null`
 
+### Chunks
+
+```doom
+export struct Chunks<T> implements Iterator<[]T> {
+    items: []T;
+    size: usize;
+}
+```
+
+- `function next(self: &mut Chunks<T>): []T | null`
+
+### Windows
+
+```doom
+export struct Windows<T> implements Iterator<[]T> {
+    items: []T;
+    size: usize;
+}
+```
+
+- `function next(self: &mut Windows<T>): []T | null`
+
+### Flattened
+
+```doom
+export struct Flattened<I, T, J> {
+    source: I;
+    change: (T) => J;
+    current: J | null;
+}
+```
+
+The items of the iterators that a function returns, one after the other.
+
+### `extend<I extends Iterator<T>, T, J extends Iterator<U>, U> Flattened<I, T, J> implements Iterator<U>`
+
+- `function next(self: &mut Flattened<I, T, J>): U | null`
+
 ## std/core/numbers
 
 ```doom
@@ -1080,6 +1127,10 @@ export enum Option<T> implements Clone {
   Return the value or stop the program with a message.
 - `function okOr<E>(self: Option<T>, error: E): Result<T, E>`
 - `function map<U>(self: Option<T>, change: (T) => U): U | null`
+- `function andThen<U>(self: Option<T>, change: (T) => U | null): U | null`  
+  Continue with another operation that can have no result.
+- `function filter(self: Option<T>, test: (&T) => bool): T | null`  
+  The value when it passes a test.
 - `function take(self: &mut Option<T>): T | null`  
   Move the value out and leave null behind.
 
@@ -1099,6 +1150,9 @@ export enum Result<T, E> implements Clone, Equal {
 - `function isOk(self: &Result<T, E>): bool`
 - `function isErr(self: &Result<T, E>): bool`
 - `function ok(self: Result<T, E>): T | null`
+- `function err(self: Result<T, E>): E | null`
+- `function andThen<U>(self: Result<T, E>, change: (T) => Result<U, E>): Result<U, E>`  
+  Continue with another operation that can fail.
 - `function expect(self: Result<T, E>, message: str): T`
 - `function map<U>(self: Result<T, E>, change: (T) => U): Result<U, E>`
 - `function mapErr<F>(self: Result<T, E>, change: (E) => F): Result<T, F>`
@@ -1139,6 +1193,23 @@ export const sliceMarker = 0
 - `function reduce<U>(self: []T, start: U, combine: (U, &T) => U): U`
 - `function some(self: []T, test: (&T) => bool): bool`
 - `function every(self: []T, test: (&T) => bool): bool`
+- `function find(self: []T, test: (&T) => bool): (&T) | null`  
+  The first element that passes a test.
+- `function findIndex(self: []T, test: (&T) => bool): usize | null`  
+  Offset of the first element that passes a test.
+- `function startsWith(self: []T, prefix: []T): bool`
+- `function endsWith(self: []T, suffix: []T): bool`
+- `function min(self: []T): (&T) | null`  
+  The smallest and largest element. The first one wins a tie.
+- `function max(self: []T): (&T) | null`
+- `function minBy(self: []T, compare: (&T, &T) => i32): (&T) | null`  
+  The element that comes first in the order of a comparison.
+- `function sum(self: []T): T`  
+  Add numbers. The sum of nothing is zero.
+- `function chunks(self: []T, size: usize): Chunks<T>`  
+  Consecutive pieces of a length. The last one can be shorter.
+- `function windows(self: []T, size: usize): Windows<T>`  
+  Every piece of a length, each one element after the last.
 - `function binarySearch(self: []T, compare: (&T) => i32): usize | null`  
   Index of a match in a slice ordered by the same comparison.
 - `function join(self: []T, separator: str): String`  
@@ -1178,6 +1249,8 @@ export const sliceMarker = 0
 - `function sortBy(self: []mut T, compare: (&T, &T) => i32): void`  
   Stable sort by a comparison that returns a negative, zero, or positive
   result. Allocates scratch space for half of the elements.
+- `function sortByKey<K>(self: []mut T, key: (&T) => K): void`  
+  Stable sort by what a function returns for each element.
 - `function sort(self: []mut T): void`  
   Sort elements that implement Ordered.
 
@@ -1236,6 +1309,12 @@ export function isUtf8(bytes: []u8): bool
 - `function stripSuffix(self: str, suffix: str): str | null`
 - `function split(self: str, separator: str): Split`  
   Iterate over the pieces between separators. Empty pieces are kept.
+- `function splitOnce(self: str, separator: str): (str, str) | null`  
+  The parts before and after the first separator, or null without one.
+- `function words(self: str): Words`  
+  Iterate over the pieces between runs of spaces and line breaks.
+- `function equalsIgnoreCase(self: str, other: str): bool`  
+  Whether texts are equal apart from the case of ASCII letters.
 - `function lines(self: str): Lines`  
   Iterate over lines without their LF or CRLF endings.
 - `function chars(self: str): Chars`  
@@ -1257,6 +1336,14 @@ export function isUtf8(bytes: []u8): bool
 - `function parseI32(self: str): i32 | null`
 - `function parseF64(self: str): f64 | null`  
   Parse decimal notation with an optional fraction and exponent.
+
+### Words
+
+```doom
+export struct Words implements Iterator<str> {}
+```
+
+- `function next(self: &mut Words): str | null`
 
 ### Split
 
@@ -1285,6 +1372,62 @@ export struct Chars implements Iterator<u32> {
 - `function next(self: &mut Chars): u32 | null`
 - `function count(self: Chars): usize`  
   Number of remaining scalar values.
+
+## std/core/tuples
+
+Tuples compare, hash, and print like their items in order.
+
+```doom
+export const tupleMarker = 0
+```
+
+### `extend<A extends Equal, B extends Equal> (A, B) implements Equal`
+
+- `function equals(self: &(A, B), other: &(A, B)): bool`
+
+### `extend<A extends Ordered, B extends Ordered> (A, B) implements Ordered`
+
+- `function compare(self: &(A, B), other: &(A, B)): i32`
+
+### `extend<A extends Hashable, B extends Hashable> (A, B) implements Hashable`
+
+- `function hash(self: &(A, B)): u64`
+
+### `extend<A extends Display, B extends Display> (A, B) implements Display`
+
+- `function format(self: &(A, B), out: &mut String): void`
+
+### `extend<A extends Equal, B extends Equal, C extends Equal> (A, B, C) implements Equal`
+
+- `function equals(self: &(A, B, C), other: &(A, B, C)): bool`
+
+### `extend<A extends Ordered, B extends Ordered, C extends Ordered> (A, B, C) implements Ordered`
+
+- `function compare(self: &(A, B, C), other: &(A, B, C)): i32`
+
+### `extend<A extends Hashable, B extends Hashable, C extends Hashable> (A, B, C) implements Hashable`
+
+- `function hash(self: &(A, B, C)): u64`
+
+### `extend<A extends Display, B extends Display, C extends Display> (A, B, C) implements Display`
+
+- `function format(self: &(A, B, C), out: &mut String): void`
+
+### `extend<A extends Equal, B extends Equal, C extends Equal, D extends Equal> (A, B, C, D) implements Equal`
+
+- `function equals(self: &(A, B, C, D), other: &(A, B, C, D)): bool`
+
+### `extend<A extends Ordered, B extends Ordered, C extends Ordered, D extends Ordered> (A, B, C, D) implements Ordered`
+
+- `function compare(self: &(A, B, C, D), other: &(A, B, C, D)): i32`
+
+### `extend<A extends Hashable, B extends Hashable, C extends Hashable, D extends Hashable> (A, B, C, D) implements Hashable`
+
+- `function hash(self: &(A, B, C, D)): u64`
+
+### `extend<A extends Display, B extends Display, C extends Display, D extends Display> (A, B, C, D) implements Display`
+
+- `function format(self: &(A, B, C, D), out: &mut String): void`
 
 ## std/csv
 
@@ -1666,8 +1809,10 @@ Returns null for an odd length or a character that is not a digit.
 
 ## std/http
 
-HTTP/1.1 messages, a client, and a server. Connections are not encrypted,
-so use a proxy for HTTPS.
+HTTP/1.1 messages, a client, and a server.
+
+The client also speaks HTTPS, see std/tls for the systems that support it.
+The server does not, so put a proxy in front of it.
 
 ```doom
 export const BODY_LIMIT: usize = 67108864
@@ -1684,13 +1829,15 @@ export struct Headers implements Clone {}
   The first value of a header. Upper and lower case are the same.
 - `function add(self: &mut Headers, name: str, value: str): void`  
   Add a header next to those with the same name.
-- `function set(self: &mut Headers, name: str, value: str): void`
+- `function set(self: &mut Headers, name: str, value: str): void`  
+  Replace all headers with a name by one.
+- `function remove(self: &mut Headers, name: str): void`
 - `function iterate(self: &Headers): SliceIterator<(String, String)>`
 
 ### Request
 
 ```doom
-export struct Request {
+export struct Request implements Clone {
     method: String;
     target: String;
     headers: Headers;
@@ -1704,7 +1851,7 @@ export struct Request {
 ### Response
 
 ```doom
-export struct Response {
+export struct Response implements Clone {
     status: u16;
     headers: Headers;
     body: Vector<u8>;
@@ -1723,11 +1870,31 @@ export function reason(status: u16): str
 
 The usual phrase of a status code.
 
+### Client
+
+```doom
+export struct Client {
+    timeout: Duration;
+    redirects: u32;
+    bodyLimit: usize;
+    headers: Headers;
+}
+```
+
+Sends requests and keeps connections open for the next ones.
+
+- `function new(): Client`
+- `function get(self: &mut Client, url: str): Result<Response, IoError>`
+- `function post(self: &mut Client, url: str, contentType: str, body: []u8): Result<Response, IoError>`
+- `function send(self: &mut Client, url: str, request: Request): Result<Response, IoError>`  
+  Send a request and wait for the response. Bodies that the server
+  compressed with gzip are restored.
+
 ```doom
 export function send(url: str, request: Request): Result<Response, IoError>
 ```
 
-Send a request to the server of a URL and wait for the response.
+Send one request to the server of a URL. A `Client` is faster for several.
 
 ```doom
 export function get(url: str): Result<Response, IoError>
@@ -2121,6 +2288,9 @@ export struct TcpStream {
 A connection that closes on destruction.
 
 - `function connect(host: str, port: u16): Result<TcpStream, IoError>`
+- `function connectWithin(host: str, port: u16, limit: Duration): Result<TcpStream, IoError>`  
+  Connect within a time. The limit does not include the time to look up
+  the name, and applies to each address that belongs to it.
 - `function read(self: &mut TcpStream, limit: usize, out: &mut Vector<u8>): Result<usize, IoError>`  
   Append up to `limit` bytes. Zero means that the peer finished sending.
 - `function readToEnd(self: &mut TcpStream, out: &mut Vector<u8>): Result<void, IoError>`
@@ -2240,6 +2410,7 @@ export enum IoError implements Display {
     AddressUnavailable = 16,
     WouldBlock = 17,
     InvalidData = 18,
+    Untrusted = 19,
 }
 ```
 
@@ -3026,6 +3197,37 @@ export function isLeapYear(year: i32): bool
 export function daysInMonth(year: i32, month: u32): u32
 ```
 
+## std/tls
+
+Encrypted connections to servers.
+
+The library of the system encrypts and checks certificates: Secure
+Transport on macOS and OpenSSL on Linux, which must be installed there.
+Other systems report `Unsupported`.
+
+### TlsStream
+
+```doom
+export struct TlsStream {}
+```
+
+A connection that closes on destruction.
+
+- `function connect(host: str, port: u16): Result<TlsStream, IoError>`
+- `function over(stream: TcpStream, host: str): Result<TlsStream, IoError>`  
+  Encrypt an open connection. The certificate of the server must belong to
+  `host` and lead to a root that the system trusts, or the result is
+  `Untrusted`. Limits for the time that operations take come from `stream`.
+- `function read(self: &mut TlsStream, limit: usize, out: &mut Vector<u8>): Result<usize, IoError>`  
+  Append up to `limit` bytes. Zero means that the peer finished sending.
+  A connection that ends without saying so is an error, because somebody
+  else could have cut it.
+- `function write(self: &mut TlsStream, bytes: []u8): Result<void, IoError>`  
+  Write every byte.
+- `function transport(self: &mut TlsStream): &mut TcpStream`  
+  The connection below, to change how long operations wait.
+- `function drop(self: &mut TlsStream): void`
+
 ## std/toml
 
 TOML 1.0 documents, read into Json values. Dates become text.
@@ -3086,6 +3288,13 @@ The parts of a URI, still encoded. Absent parts are null.
 - `function parse(text: str): Uri | null`
 - `function parameters(self: &Uri): Vector<(String, String)>`  
   Decoded pairs of a query such as "a=1&b=2". Plus signs mean spaces.
+
+```doom
+export function resolveUri(base: str, reference: str): String | null
+```
+
+The URI that a reference means inside of a document at `base`, which must
+have a scheme.
 
 ## std/vector
 

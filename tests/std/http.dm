@@ -1,9 +1,12 @@
 import { AsyncListener, run } from "std/async";
-import { get, post, Request, Response, send, serve } from "std/http";
-import { TcpStream } from "std/net";
-import { System, system } from "std/os";
+import { gzip } from "std/compress";
+import { Client, get, post, Request, Response, send, serve } from "std/http";
+import { TcpListener, TcpStream } from "std/net";
+import { IoError, System, system } from "std/os";
+import { Duration, Instant } from "std/time";
+import { resolveUri } from "std/uri";
 import { Thread } from "std/thread";
-import { channel } from "std/sync";
+import { channel, Receiver } from "std/sync";
 
 function handle(request: Request): Response {
     if (request.target == "/hello?x=1") { return Response.text(200, `${request.method} hello`); }
@@ -11,6 +14,24 @@ function handle(request: Request): Response {
         let response = Response.new(201);
         response.headers.set("X-Type", request.headers.get("content-type") ?? "none");
         response.body = request.body.clone();
+        return response;
+    }
+    if (request.target == "/zip") {
+        let response = Response.new(200);
+        const accepts = request.headers.get("Accept-Encoding") == "gzip";
+        response.body = accepts ? gzip("squeezed".repeat(50).bytes()) : Vector.new();
+        if (accepts) { response.headers.set("Content-Encoding", "gzip"); }
+        return response;
+    }
+    if (request.target.startsWith("/go/")) {
+        let response = Response.new(request.target == "/go/keep" ? 307 : 302);
+        response.headers.set("Location", request.target == "/go/around" ? "around" : "../echo");
+        return response;
+    }
+    if (request.target == "/secret") { return Response.text(200, request.headers.get("Authorization") ?? "none"); }
+    if (request.target == "/away") {
+        let response = Response.new(302);
+        response.headers.set("Location", `http://localhost:${(request.headers.get("Host") ?? "").splitOnce(":")!.1}/secret`);
         return response;
     }
     return Response.text(404, "nothing here");
@@ -81,5 +102,82 @@ test "unsafe headers are rejected" {
     request.headers.set("X", "a\r\nInjected: 1");
     assert(request.encode().isErr());
     assert(Request.new("GET", "/a b").encode().isErr());
-    assert(send("https://example.com", Request.new("GET", "/")).isErr());
+    assert(send("ftp://example.com", Request.new("GET", "/")).isErr());
+}
+
+test "a client follows redirects and unpacks bodies" {
+    if (system() == System.Wasi) { return; }
+    const address = start();
+    let client = Client.new();
+    const zipped = client.get(`http://${address}/zip`)!;
+    assert(zipped.asText()!.length == 400 && zipped.headers.get("Content-Encoding") == null);
+    // A POST becomes a GET, unless the status says otherwise.
+    const moved = client.post(`http://${address}/go/1`, "text/plain", "body".bytes())!;
+    assert(moved.status == 201 && moved.body.isEmpty() && moved.headers.get("X-Type") == "none");
+    const kept = client.post(`http://${address}/go/keep`, "text/plain", "body".bytes())!;
+    assert(kept.asText() == "body" && kept.headers.get("X-Type") == "text/plain");
+    client.redirects = 3;
+    assert(client.get(`http://${address}/go/around`)!.status == 302);
+    // Another server must not learn secrets.
+    for (const (path, wanted) of [("secret", "key"), ("away", "none")]) {
+        let request = Request.new("GET", `/${path}`);
+        request.headers.set("Authorization", "key");
+        assert(client.send(`http://${address}/${path}`, request)!.asText() == wanted);
+    }
+}
+
+// Answer a number of requests on every connection, and count connections.
+function countConnections(perConnection: usize): (u16, Receiver<usize>) {
+    const (sender, counts) = channel<usize>();
+    const listener = TcpListener.bind("127.0.0.1", 0)!;
+    const port = listener.port()!;
+    const _thread = Thread.start(move () => {
+        let count: usize = 0;
+        while (true) {
+            let stream = listener.accept()!;
+            count += 1;
+            for (const _ of 0..perConnection) {
+                let request = Vector<u8>.new();
+                while (!request.endsWith("\r\n\r\n".bytes())) { if ((stream.read(1000, &mut request).ok() ?? 0) == 0) { break; } }
+                if (request.isEmpty()) { break; }
+                stream.writeText("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")!;
+                sender.send(count).expect("receiver is open");
+            }
+        }
+    })!;
+    return (port, counts);
+}
+
+test "a client reuses connections" {
+    if (system() == System.Wasi) { return; }
+    const (port, counts) = countConnections(2);
+    let client = Client.new();
+    for (const wanted of [1, 1, 2, 2, 3]) {
+        assert(client.get(`http://127.0.0.1:${port}/`)!.asText() == "ok");
+        assert(counts.receive() == *wanted as usize);
+    }
+}
+
+test "a client gives up" {
+    if (system() == System.Wasi) { return; }
+    // Nobody accepts, so the answer never comes.
+    const listener = TcpListener.bind("127.0.0.1", 0)!;
+    let client = Client.new();
+    client.timeout = Duration.fromMilliseconds(100);
+    const start = Instant.now();
+    assert(client.get(`http://127.0.0.1:${listener.port()!}/`).err() == IoError.TimedOut);
+    assert(start.elapsed() < Duration.fromSeconds(5));
+}
+
+test "references to other documents" {
+    const base = "http://a/b/c/d;p?q";
+    const cases = [
+        ("g", "http://a/b/c/g"), ("./g", "http://a/b/c/g"), ("g/", "http://a/b/c/g/"), ("/g", "http://a/g"), ("//g", "http://g"),
+        ("?y", "http://a/b/c/d;p?y"), ("g?y", "http://a/b/c/g?y"), ("#s", "http://a/b/c/d;p?q#s"), ("g#s", "http://a/b/c/g#s"),
+        ("", "http://a/b/c/d;p?q"), (".", "http://a/b/c/"), ("..", "http://a/b/"), ("../g", "http://a/b/g"), ("../..", "http://a/"),
+        ("../../g", "http://a/g"), ("../../../g", "http://a/g"), ("/./g", "http://a/g"), ("/../g", "http://a/g"), ("g.", "http://a/b/c/g."),
+        ("..g", "http://a/b/c/..g"), ("./../g", "http://a/b/g"), ("g/./h", "http://a/b/c/g/h"), ("g/../h", "http://a/b/c/h"),
+        ("https:g", "https:g"), ("g?y/./x", "http://a/b/c/g?y/./x"),
+    ];
+    for (const (reference, wanted) of cases) { assert(resolveUri(base, *reference) == Some(wanted.toString()), *reference); }
 }

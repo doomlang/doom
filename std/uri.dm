@@ -111,6 +111,54 @@ export struct Uri {
     }
 }
 
+// The URI that a reference means inside of a document at `base`, which must
+// have a scheme.
+export function resolveUri(base: str, reference: str): String | null {
+    const (from, to) = (Uri.parse(base), Uri.parse(reference));
+    if (from == null || to == null || from.scheme == null) { return null; }
+    if (to.scheme != null) { return reference.toString(); }
+    let out = `${from.scheme!}:`;
+    const authority = (uri: str): str => {
+        const start = uri.indexOf("//")! + 2;
+        const rest = uri[start..];
+        return rest[..rest.bytes().findIndex((byte) => *byte == '/' || *byte == '?' || *byte == '#') ?? rest.length];
+    };
+    if (to.host != null) { out.push(`//${authority(reference)}`); } else if (from.host != null) { out.push(`//${authority(base)}`); }
+    let query = to.query;
+    if (to.host != null || to.path.startsWith("/")) {
+        out.push(&withoutDots(to.path));
+    } else if (to.path.isEmpty()) {
+        out.push(from.path);
+        if (query == null) { query = from.query; }
+    } else {
+        const parent = from.path[..from.path.lastIndexOf("/").map((at) => at + 1) ?? 0];
+        const slash = parent.isEmpty() && from.host != null ? "/" : "";
+        out.push(&withoutDots(`${slash}${parent}${to.path}`));
+    }
+    if (query != null) { out.push(`?${query!}`); }
+    if (to.fragment != null) { out.push(`#${to.fragment!}`); }
+    return out;
+}
+
+// Apply the segments "." and ".." of a path.
+function withoutDots(path: str): String {
+    let kept = Vector<str>.new();
+    const parts = path.split("/").collect();
+    for (const i of 0..parts.length) {
+        const part = parts[i];
+        const isLast = i + 1 == parts.length;
+        if (part == "..") {
+            if (kept.length > 1) { kept.pop(); }
+            if (isLast) { kept.push(""); }
+        } else if (part != ".") {
+            kept.push(part);
+        } else if (isLast) {
+            kept.push("");
+        }
+    }
+    return kept.join("/");
+}
+
 function isScheme(text: str): bool {
     for (const i of 0..text.length) {
         const byte = text[i];
