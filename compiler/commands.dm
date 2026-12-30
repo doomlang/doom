@@ -8,8 +8,9 @@ import {
 } from "std/fs";
 import { printError } from "std/io";
 import { Json } from "std/json";
+import { System, system } from "std/os";
 import { Command, environment, executablePath } from "std/process";
-import { sleep, Duration, Instant } from "std/time";
+import { sleep, DateTime, Duration, Instant } from "std/time";
 
 type Step<T> = Result<T, String>;
 
@@ -207,11 +208,18 @@ export function doctor(options: &Options, home: str): i32 {
     line("git", version == null ? "missing, needed for dependencies from git" : String.fromUtf8Lossy(&version!.stdout).trim());
     let session = Session.new(options.clone(), home);
     session.options.input = String.from("doctor.dm");
-    session.text = Some(String.from("function main(): void { println(\"works\"); }"));
+    // A program that no cache has, built and started for real.
+    session.options.release = true;
+    session.text = Some(`function main(): void { println("works"); } // ${DateTime.now()}`);
     session.quiet = true;
     const result = session.runQuietly([], Duration.fromSeconds(60));
     const works = (result.get("stdout") ?? &Json.Null).asText() == "works\n";
     line("programs", works ? "can be built and started" : "cannot be built or started");
+    const delay = (result.get("milliseconds") ?? &Json.Null).asInt() ?? 0;
+    if (system() == System.MacOs && delay > 60) {
+        line("", `macOS examined the new program for ${delay} ms before its first start.`);
+        line("", "Allow your terminal under Privacy & Security > Developer Tools to avoid this.");
+    }
     return ok && works ? 0 : 1;
 }
 
