@@ -5,6 +5,7 @@ import * as driver from "../../compiler/driver.dm";
 import { Entry } from "../../compiler/driver.dm";
 import { readDirectory } from "std/fs";
 import { environment } from "std/process";
+import { parallelMap } from "std/thread";
 
 // Run every test of a file that needs nothing outside, and return their
 // number. All of them pass when they are compiled.
@@ -30,8 +31,8 @@ function agree(path: str): (usize, usize) {
 
 function agreeAll(directory: str, least: usize): void {
     let (done, all) = (0 as usize, 0 as usize);
-    for (const name of readDirectory(directory).expect("tests").iterate()) {
-        const (some, whole) = agree(`${directory}/${name}`);
+    const names = readDirectory(directory).expect("tests");
+    for (const (some, whole) of parallelMap(&names, (name) => agree(`${directory}/${name}`)).intoIterator()) {
         done += some;
         all += whole;
     }
