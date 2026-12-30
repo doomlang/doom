@@ -44,6 +44,11 @@ export struct Options implements Clone {
     graph: Graph;
 }
 
+const WITH_VALUE: [str; 15] = [
+    "-o", "--emit", "--jobs", "--timeout", "--target", "--cc", "--runner", "--cflag", "--link", "--path", "--git", "--tag",
+    "--branch", "--commit", "--version",
+];
+
 export function parseOptions(all: []String): Result<Options, String> {
     let options = Options {
         command: all.length > 0 ? all[0].clone() : String.from("help"),
@@ -133,6 +138,11 @@ export function parseOptions(all: []String): Result<Options, String> {
             }
             continue;
         }
+        if (item == "--help" || item == "-h") {
+            options.command = String.from("help");
+            break;
+        }
+        if (!WITH_VALUE.contains(&item)) { return Err(`unknown option '${item}', see 'doom help'`); }
         if (i == all.length) { return Err(`option '${item}' needs a value`); }
         const value = all[i].clone();
         i += 1;
@@ -159,7 +169,7 @@ export function parseOptions(all: []String): Result<Options, String> {
             "--path" | "--git" | "--tag" | "--branch" | "--commit" | "--version" => {
                 options.origin.set(String.from(item[2..]), value);
             },
-            _ => { return Err(`unknown option '${item}'`); },
+            _ => {},
         }
     }
     return Ok(options);
