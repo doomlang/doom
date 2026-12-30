@@ -725,13 +725,12 @@ async function accept(listener: AsyncListener, options: ServerOptions, handler: 
     const service = Rc.new(Service { handler: handler, options: options, busy: Cell.new(0), date: Cell.new((-1, String.new())) });
     let failures: u32 = 0;
     while (true) {
-        if (service.get().options.stopsOnInterrupt) {
-            const waited = await timeout(listener.ready(), Duration.fromMilliseconds(200));
-            if (interrupted()) { break; }
-            if (waited == null) { continue; }
-        }
-        const accepted = await listener.accept();
-        match (accepted) {
+        // Another thread can be faster, so also the attempt itself has a limit.
+        const isEndless = !service.get().options.stopsOnInterrupt;
+        const attempt = isEndless ? Some(await listener.accept()) : await timeout(listener.accept(), Duration.fromMilliseconds(200));
+        if (!isEndless && interrupted()) { break; }
+        if (attempt == null) { continue; }
+        match (attempt) {
             Ok(stream) => {
                 failures = 0;
                 await spawn(connection(stream, service.share()));

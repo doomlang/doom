@@ -112,5 +112,4 @@ test "installers" {
     passes("install.sh", ["--dir", `${root}/other place`, "--no-path"], "Installed DOOM 2.0.0");
     passes("uninstall.sh", ["--dir", `${root}/other place`, "--all"], "Removed downloads");
     assert(!exists(`${root}/other place`) && !exists(`${root}/home/cache`));
-
 }
