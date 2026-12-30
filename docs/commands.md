@@ -1,6 +1,13 @@
 # The doom command
 
-What the commands do beyond the summary of `doom help`.
+What the commands do beyond the summary of `doom help`. `doom help COMMAND`
+or `doom COMMAND --help` lists the options of one command with examples.
+
+In a terminal, commands use colors, show progress when something takes longer
+than a moment, and describe tests by file with the failures expanded. Scripts
+and agents that read the output through a pipe get plain text that keeps its
+format. `NO_COLOR=1` turns colors off, and `CLICOLOR_FORCE=1` keeps them in a
+pipe.
 
 ## Running and building
 
