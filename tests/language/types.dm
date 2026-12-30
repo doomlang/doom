@@ -313,3 +313,17 @@ test "optional values print, hash, and compare" {
     const list = [first.clone(), second.clone()];
     assert(list.filter((entry) => entry.size == null) == [second]);
 }
+
+test "closures that return null first" {
+    const half = (value: i32) => {
+        if (value % 2 != 0) { return null; }
+        return Some(value / 2);
+    };
+    assert(half(8) == 4 && half(7) == null);
+    const name = (value: i32) => {
+        if (value < 0) { return null; }
+        if (value == 0) { return "zero"; }
+        return "many";
+    };
+    assert(name(-1) == null && name(0) == "zero" && name(5) == "many");
+}

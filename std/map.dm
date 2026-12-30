@@ -151,6 +151,17 @@ export struct Map<K, V> implements Clone {
         };
     }
 
+    // Remove the entries for which the function returns false.
+    function retain(self: &mut Map<K, V>, keep: (&K, &mut V) => bool): void {
+        for (const i of 0..self.entries.length) {
+            const stays = match (&mut self.entries[i]) { Some(entry) => keep(&entry.key, &mut entry.value), None => true };
+            if (!stays) {
+                self.entries[i] = null;
+                self.length -= 1;
+            }
+        }
+    }
+
     function clear(self: &mut Map<K, V>): void {
         self.entries.clear();
         self.slots.clear();

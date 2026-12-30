@@ -2617,6 +2617,8 @@ same way, so a `Map<String, T>` can be searched with a `str`.
 - `function getMut<Q>(self: &mut Map<K, V>, key: Q): (&mut V) | null`
 - `function has<Q>(self: &Map<K, V>, key: Q): bool`
 - `function remove<Q>(self: &mut Map<K, V>, key: Q): V | null`
+- `function retain(self: &mut Map<K, V>, keep: (&K, &mut V) => bool): void`  
+  Remove the entries for which the function returns false.
 - `function clear(self: &mut Map<K, V>): void`
 - `function iterate(self: &Map<K, V>): MapIterator<K, V>`  
   Iterate over (key, value) reference pairs in insertion order.
@@ -4012,6 +4014,8 @@ A growable array that owns its elements.
   Remove an element and close the gap.
 - `function removeRange(self: &mut Vector<T>, start: usize, end: usize): void`  
   Remove the elements from `start` up to but not including `end`.
+- `function retain(self: &mut Vector<T>, keep: (&T) => bool): void`  
+  Remove the elements for which the function returns false.
 - `function swapRemove(self: &mut Vector<T>, index: usize): T`  
   Remove an element by moving the last one into its place.
 - `function truncate(self: &mut Vector<T>, length: usize): void`

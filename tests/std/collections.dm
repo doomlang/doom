@@ -235,3 +235,21 @@ test "loops over queues" {
     for (const item of &queue) { sum += *item; }
     assert(sum == 24 && `${queue}` == "[7, 8, 9]" && queue.iterate().map((item) => *item).collect() == [7, 8, 9]);
 }
+
+test "retain" {
+    let words = Vector<String>.new();
+    for (const word of ["a", "bb", "ccc", "dd"]) { words.push(String.from(*word)); }
+    words.retain((word) => word.length == 2);
+    assert(words == Vector.from([String.from("bb"), String.from("dd")]));
+    words.retain((_) => false);
+    assert(words.isEmpty());
+    let ages = Map<String, i32>.new();
+    for (const i of 0..100) { ages.set(`${i}`, i); }
+    ages.retain((name, age) => {
+        *age += 1;
+        return name.length == 1;
+    });
+    assert(ages.length == 10 && ages.get("7") == &8 && ages.get("70") == null);
+    for (const i of 0..100) { ages.set(`${i}`, i); }
+    assert(ages.length == 100 && ages.get("70") == &70);
+}

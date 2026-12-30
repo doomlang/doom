@@ -142,6 +142,26 @@ export struct Vector<T> implements Clone {
         self.length -= end - start;
     }
 
+    // Remove the elements for which the function returns false.
+    function retain(self: &mut Vector<T>, keep: (&T) => bool): void {
+        const count = self.length;
+        // Elements that are not looked at yet leak when `keep` panics.
+        self.length = 0;
+        let kept: usize = 0;
+        for (const i of 0..count) {
+            unsafe {
+                const place = pointerAdd(self.data, i);
+                if (!keep(&*place)) {
+                    dropInPlace(place);
+                    continue;
+                }
+                if (kept != i) { moveElements(pointerAdd(self.data, kept), place, 1); }
+            }
+            kept += 1;
+        }
+        self.length = kept;
+    }
+
     // Remove an element by moving the last one into its place.
     @caller
     function swapRemove(self: &mut Vector<T>, index: usize): T {
