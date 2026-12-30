@@ -970,31 +970,93 @@ int64_t doom_rt_random(uint8_t *to, uintptr_t count) {
 #endif
 }
 
+static const double tens[] = {1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,  1e8,  1e9,  1e10, 1e11,
+                              1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22};
+
+// Write a whole number without zeros at the end as digits.
+static void decimal_digits(uint64_t number, int places, char *digits, int *count, int *point) {
+    while (number % 10 == 0) {
+        number /= 10;
+        places--;
+    }
+    char reversed[20];
+    int length = 0;
+    for (; number; number /= 10) reversed[length++] = (char)('0' + number % 10);
+    for (int index = 0; index < length; index++) digits[index] = reversed[length - 1 - index];
+    *count = length;
+    *point = length - places;
+}
+
+// Most numbers were short decimals before. A whole number below 2^53 divided
+// by a power of ten up to 10^22 is rounded once, like reading the decimal, so
+// an equal result proves it. No shorter decimal exists, because the fewest
+// places are tried first and so few digits always survive.
+static bool decimal_quick(double size, bool single, char *digits, int *count, int *point) {
+    double limit = single ? 1e6 : 1e15;
+    for (int places = 0; places <= 22; places++) {
+        double whole = rint(size * tens[places]);
+        if (whole >= limit) return false;
+        double back = whole / tens[places];
+        if (whole > 0 && (single ? (float)back == (float)size : back == size)) {
+            decimal_digits((uint64_t)whole, places, digits, count, point);
+            return true;
+        }
+    }
+    return false;
+}
+
+// The shortest digits that lead back to the number. Every decimal with 15
+// digits, or 6 for f32, survives, so there is nothing to find below that,
+// except for tiny numbers with less precision.
+static void decimal_slow(double size, bool single, char *digits, int *count, int *point) {
+    char text[40];
+    int precision = single ? (size < 1.2e-38 ? 1 : 6) : (size < 2.3e-308 ? 1 : 15);
+    for (;; precision++) {
+        snprintf(text, sizeof text, "%.*e", precision - 1, size);
+        double back = strtod(text, NULL);
+        if (precision >= 17 || (single ? (float)back == (float)size : back == size)) break;
+    }
+    int length = 0;
+    const char *at = text;
+    for (; *at && *at != 'e'; at++) {
+        if (*at >= '0' && *at <= '9') digits[length++] = *at;
+    }
+    while (length > 1 && digits[length - 1] == '0') length--;
+    *count = length;
+    *point = atoi(at + 1) + 1;
+}
+
 // Shortest decimal text that reads back as the same value.
 int32_t doom_rt_format_f64(double value, uint8_t *to, bool single) {
     char text[40];
     if (isnan(value)) return (int32_t)copy_text("NaN", to, 40);
     if (isinf(value)) return (int32_t)copy_text(value < 0 ? "-Infinity" : "Infinity", to, 40);
     double size = fabs(value);
-    bool plain = size == 0 || (size >= 1e-5 && size < 1e17);
-    for (int digits = 1; digits <= 17; digits++) {
-        snprintf(text, sizeof text, "%.*g", digits, value);
-        double back = strtod(text, NULL);
-        if (single ? (float)back == (float)value : back == value) {
-            if (plain) {
-                int exponent = size == 0 ? 0 : (int)floor(log10(size));
-                int places = digits - 1 - exponent;
-                if (places < 1) places = 1;
-                for (;;) {
-                    snprintf(text, sizeof text, "%.*f", places, value);
-                    back = strtod(text, NULL);
-                    if ((single ? (float)back == (float)value : back == value) || places >= 25) break;
-                    places++;
-                }
-            }
-            break;
-        }
+    char digits[20];
+    // The number is 0.DIGITS times ten to the power of `point`.
+    int count = 0, point = 0;
+    if (size != 0 && !decimal_quick(size, single, digits, &count, &point)) decimal_slow(size, single, digits, &count, &point);
+    char *out = text;
+    if (signbit(value)) *out++ = '-';
+    if (size == 0) {
+        memcpy(out, "0.0", 3);
+        out += 3;
+    } else if (size >= 1e-5 && size < 1e17) {
+        if (point <= 0) *out++ = '0';
+        // Large numbers show all digits that they have.
+        else if (count < point) out += snprintf(out, 20, "%llu", (unsigned long long)size);
+        else for (int index = 0; index < point; index++) *out++ = digits[index];
+        *out++ = '.';
+        for (int index = point; index < 0; index++) *out++ = '0';
+        if (count <= point) *out++ = '0';
+        for (int index = point > 0 ? point : 0; index < count; index++) *out++ = digits[index];
+    } else {
+        *out++ = digits[0];
+        if (count > 1) *out++ = '.';
+        for (int index = 1; index < count; index++) *out++ = digits[index];
+        out += snprintf(out, 8, "e%+03d", point - 1);
     }
+    *out = 0;
     return (int32_t)copy_text(text, to, 40);
 }
 int32_t doom_rt_format_fixed(double value, int32_t places, uint8_t *to, uintptr_t limit) {
@@ -1003,6 +1065,37 @@ int32_t doom_rt_format_fixed(double value, int32_t places, uint8_t *to, uintptr_
 }
 // The text has already been validated as a decimal float.
 double doom_rt_parse_f64(const uint8_t *text, uintptr_t length) {
+    // Few digits with a small exponent are exact in both parts, so one
+    // operation rounds them correctly.
+    uint64_t whole = 0;
+    int64_t exponent = 0;
+    uintptr_t at = 0;
+    bool negative = length > 0 && text[0] == '-', fraction = false;
+    if (length > 0 && (text[0] == '-' || text[0] == '+')) at++;
+    uintptr_t start = at;
+    for (; at < length && at - start < 19; at++) {
+        if (text[at] == '.' && !fraction) fraction = true;
+        else if (text[at] >= '0' && text[at] <= '9') {
+            whole = whole * 10 + (uint64_t)(text[at] - '0');
+            exponent -= fraction;
+        } else break;
+    }
+    if (at < length && at > start && (text[at] == 'e' || text[at] == 'E')) {
+        uintptr_t place = at + 1;
+        bool down = place < length && text[place] == '-';
+        if (place < length && (text[place] == '-' || text[place] == '+')) place++;
+        int64_t given = 0;
+        uintptr_t first = place;
+        for (; place < length && place - first < 4 && text[place] >= '0' && text[place] <= '9'; place++) given = given * 10 + (text[place] - '0');
+        if (place == length && place > first) {
+            exponent += down ? -given : given;
+            at = length;
+        }
+    }
+    if (at == length && at > start && whole <= (uint64_t)1 << 53 && exponent >= -22 && exponent <= 22) {
+        double value = exponent < 0 ? (double)whole / tens[-exponent] : (double)whole * tens[exponent];
+        return negative ? -value : value;
+    }
     char buffer[512];
     if (length >= sizeof buffer) return NAN;
     memcpy(buffer, text, length);
