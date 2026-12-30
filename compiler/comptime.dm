@@ -657,7 +657,7 @@ extend Compiler {
         const body = &shared.get().body;
         const target = body.place(i.dest);
         const type = target.type;
-        const dest: u64 = i.dest == 0 || i.op == Op.Live ? 0 : self.address(call, i.dest)?;
+        const dest: u64 = i.dest == 0 || i.op == Op.Live || i.op == Op.Empty ? 0 : self.address(call, i.dest)?;
         const size = i.dest == 0 ? 0 as usize : self.layout(type).size;
         match (i.op) {
             Assign => {
@@ -783,6 +783,7 @@ extend Compiler {
                     return Err(self.machine.fail(&message));
                 }
             },
+            Empty => {},
             Live => {
                 call.live[target.local] = true;
                 self.restored(call, target);

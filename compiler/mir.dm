@@ -23,6 +23,7 @@ export enum Op {
     Trap,         // stop with message symbol a
     TrapUnless,   // stop with message symbol b unless a holds
     Live,         // the local place dest now owns a value
+    Empty,        // the local place dest has no value yet
     Drop,         // destroy place dest if it still owns a value
     DropValue,    // destroy the value in place dest
     End,          // local a goes out of scope

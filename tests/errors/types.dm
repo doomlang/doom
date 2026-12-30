@@ -71,3 +71,9 @@ function ranges(): void {
     const _half = (1..); //! a range outside of an index needs a start and an end
     const _floats = (1.0..2.0); //! a range needs two integers of one type
 }
+function untyped(): void {
+    const fixed = 1;
+    let (a, b) = (1, "x");
+    (a, b) = (2, 3); //! expected str, found i32
+    (a, fixed) = (1, 2); //! it is not declared with 'let'
+}

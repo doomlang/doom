@@ -6,6 +6,7 @@
 // stored behind or inside it. A loan is live while a local that holds it is
 // used later. Functions need no lifetime annotations, because each one gets
 // a summary of how loans flow from its parameters to its result.
+import { Kind } from "./ast.dm";
 import { Compiler, InstanceKind } from "./compiler.dm";
 import { Body, Instruction, Op, OperandKind, Projection } from "./mir.dm";
 import { Severity } from "./source.dm";
@@ -229,7 +230,8 @@ extend Checker {
         for (const operand of &body.operands) {
             if (operand.kind == OperandKind.Move && !self.paths[operand.value as usize].isRaw) { moves.push(operand.value as u32); }
         }
-        if (moves.length == 0) { return; }
+        const unset = body.code.iterate().some((i) => i.op == Op.Empty);
+        if (moves.length == 0 && !unset) { return; }
         self.reported.clear();
         let entry = Vector<Vector<u32>>.new();
         let queued = Vector<bool>.new();
@@ -268,6 +270,11 @@ extend Checker {
     private function moveStep(
         self: &mut Checker, body: &Body, i: Instruction, state: &mut Vector<u32>, origins: &mut Map<u32, u32>, report: bool,
     ): void {
+        if (i.op == Op.Empty) {
+            merge(state, [i.dest]);
+            origins.set(i.dest, i.node);
+            return;
+        }
         let operands = Vector<u32>.new();
         listOperands(body, i, &mut operands);
         for (const id of &operands) {
@@ -283,7 +290,7 @@ extend Checker {
         if (i.op == Op.Borrow || i.op == Op.Tag) {
             if (report) { self.checkUse(body, i.a, i.node, state, origins); }
         }
-        if (i.dest != 0 && i.op != Op.Drop && i.op != Op.DropValue && i.op != Op.Live) {
+        if (i.dest != 0 && i.op != Op.Drop && i.op != Op.DropValue && i.op != Op.Live && i.op != Op.Empty) {
             const path = self.paths[i.dest as usize];
             // Storing into a part needs the rest to be present.
             let n: usize = 0;
@@ -320,6 +327,11 @@ extend Checker {
             self.reported.push(*origin!);
         }
         const name = self.describe(body, self.paths[moved as usize]);
+        const source = self.compiler.ast.get(origin == null ? 0 : *origin!);
+        if (source.kind == Kind.Let && source.c == 0) {
+            self.compiler.errorAt(node, `${name} may not have a value yet`);
+            return;
+        }
         const before = self.compiler.sources.errors;
         self.compiler.errorAt(node, `${name} was moved and can no longer be used`);
         if (self.compiler.sources.errors == before) { return; }
@@ -665,7 +677,7 @@ extend Checker {
 
     private function step(self: &mut Checker, body: &Body, i: Instruction, dying: []u32): void {
         match (i.op) {
-            Label | Jump | Trap | Unreachable | Live => { return; },
+            Label | Jump | Trap | Unreachable | Live | Empty => { return; },
             Borrow => {
                 const path = self.paths[i.a as usize];
                 self.access(body, path, i.kind == 1, false, i.node);
@@ -915,9 +927,9 @@ extend Checker {
         }
         if (i.dest != 0) {
             const path = self.paths[i.dest as usize];
-            if (path.count == 0 && !path.isGlobal && i.op != Op.Live) {
+            if (path.count == 0 && !path.isGlobal && i.op != Op.Live && i.op != Op.Empty) {
                 defined = path.root;
-            } else if (i.op != Op.Live) {
+            } else if (i.op != Op.Live && i.op != Op.Empty) {
                 self.addUse(path, uses);
             }
         }

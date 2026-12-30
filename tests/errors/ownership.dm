@@ -167,3 +167,12 @@ function ownedBorrow(): move () => i32 {
 function borrowedType(amount: i32): (i32) => i32 {
     return move (value) => value + amount; //! a temporary value does not live long enough
 }
+function unset(early: bool): i32 {
+    let number: i32;
+    if (early) { number = 1; }
+    let other: String;
+    println(&other); //! 'other' may not have a value yet
+    let table: [i32; 2];
+    table[0] = 1; //! 'table' may not have a value yet
+    return number; //! 'number' may not have a value yet
+}

@@ -185,8 +185,15 @@ extend Compiler {
     private function declaration(self: &mut Compiler, node: u32, n: Node): void {
         const mark = self.frame.cleanups.length;
         const want = n.b == 0 ? ANY : self.resolveValue(n.b);
-        const value = self.expr(n.c, want);
         const pattern = self.ast.get(n.a);
+        if (n.c == 0) {
+            const place = self.local(pattern.a, want, true, n.a);
+            self.emit(Op.Empty, 0, place, 0, 0, 0, node);
+            self.schedule(place);
+            self.frame.bindings.push(Binding { name: pattern.a, place: place, type: want });
+            return;
+        }
+        const value = self.expr(n.c, want);
         if (value.type == NEVER || value.type == ERROR || !self.checkInitializer(n, pattern, value.type)) {
             // Declare the names anyway to avoid follow-up errors.
             self.declareNames(n.a, value.type == NEVER && want != ANY ? want : ERROR);
@@ -273,7 +280,38 @@ extend Compiler {
         self.closeScope(mark, node);
     }
 
+    // `(a, b) = (b, a);` computes the whole value first.
+    private function assignTuple(self: &mut Compiler, node: u32, n: Node): void {
+        const items = self.ast.get(n.a).a;
+        const count = self.ast.count(items);
+        let types = Vector<u32>.new();
+        for (const i of 0..count) {
+            const item = self.ast.item(items, i);
+            const type = self.typeOfTarget(item);
+            if (type == ERROR) { const _ = self.target(item); }
+            if (type == ERROR) { return; }
+            types.push(type);
+        }
+        const whole = self.types.add(TypeKind.Tuple, 0, &types);
+        const value = self.expr(n.b, whole);
+        if (value.type == ERROR || value.type == NEVER) { return; }
+        const operand = self.use(value, n.b);
+        const source = self.temporary(whole, n.b);
+        self.initialize(source, operand, n.b);
+        for (const i of 0..count) {
+            const item = self.ast.item(items, i);
+            const target = self.target(item);
+            if (target.type == ERROR || !self.requireMutable(target.place, item)) { return; }
+            const part = self.placeValue(self.project(source, Projection.Field, i, 0, types[i as usize]));
+            self.store(target.place, self.use(part, node), node);
+        }
+    }
+
     private function assign(self: &mut Compiler, node: u32, n: Node): void {
+        if (n.c == 0 && self.ast.get(n.a).kind == Kind.Tuple) {
+            self.assignTuple(node, n);
+            return;
+        }
         const simple = self.isSimple(n.a);
         let target = nothing(ERROR);
         let type = ERROR;

@@ -115,3 +115,46 @@ test "references" {
     for (const number of &mut numbers) { *number *= 2; }
     assert(numbers == Vector.from([2, 4, 6]), "mutable iteration");
 }
+
+test "variables that get their value later" {
+    let log = String.new();
+    for (const early of [true, false]) {
+        let number: i32;
+        let value: Noisy;
+        if (*early) {
+            number = 1;
+            value = noisy("a", &mut log);
+        } else {
+            number = 2;
+            value = noisy("b", &mut log);
+        }
+        assert(number == (*early ? 1 : 2) && value.name == (*early ? "a" : "b"));
+        let unused: Noisy;
+        if (number == 2) { unused = noisy("c", &mut log); }
+        value = noisy("d", &mut log);
+    }
+    assert(log == "adbcd" || log == "adbdc", log.asStr());
+    let table: [u32; 4];
+    table = [7; 4];
+    table[1] = 3;
+    assert(table == [7, 3, 7, 7]);
+}
+
+test "several variables change together" {
+    let (a, b) = (1, 2);
+    (a, b) = (b, a + b);
+    assert(a == 2 && b == 3);
+    let words = Vector.from([String.from("x"), String.from("y")]);
+    let last = String.from("z");
+    let pair = (0, 0.0);
+    (words[0], last, pair.1) = (last, replace(&mut words[1], String.from("w")), 2.5);
+    assert(words.asSlice().join("") == "zw" && last == "y" && pair.1 == 2.5);
+    const swapped = comptime {
+        let (x, y) = (1, 2);
+        let z: i32;
+        z = 10;
+        (x, y) = (y, x);
+        x * z + y
+    };
+    assert(swapped == 21);
+}

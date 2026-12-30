@@ -646,6 +646,7 @@ struct Emitter {
                 const test = self.operand(body, i.a);
                 self.line(`if (!${test}) doom_rt_trap(${quoted(self.compiler.text(i.b))}, ${self.location(i.node)});`);
             },
+            Empty => {},
             Live => {
                 const place = body.place(i.dest);
                 self.line(`${self.flags}v${place.local} = 1;`);

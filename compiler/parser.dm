@@ -772,6 +772,10 @@ struct Parser {
         const mutable: u32 = token.kind == Tok.Let ? 1 : 0;
         const pattern = self.bindingPattern()?;
         const ty = self.take(Tok.Colon) ? self.type()? : 0;
+        // `let x: T;` gets its value later.
+        if (mutable == 1 && ty != 0 && self.kind() == Tok.Semicolon && self.ast.get(pattern).kind == Kind.BindPattern) {
+            return Ok(self.add(Kind.Let, token.start, pattern, ty, 0, mutable));
+        }
         self.expect(Tok.Equal)?;
         const value = self.expression()?;
         return Ok(self.add(Kind.Let, token.start, pattern, ty, value, mutable));
