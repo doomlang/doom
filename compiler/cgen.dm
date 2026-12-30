@@ -19,6 +19,8 @@ struct Emitter {
     // Functions that need a wrapper with an environment parameter.
     wrapped: Vector<u32>;
     wraps: Map<u32, bool>;
+    // Methods with a wrapper for dynamic calls.
+    receivers: Map<u32, bool>;
     // Definitions and destructors of the heap blocks of closures.
     blocks: Vector<String>;
     // Definitions of values computed at compile time, and the element types
@@ -1132,9 +1134,27 @@ struct Emitter {
 
     private function methodTable(self: &mut Emitter, id: usize): void {
         let text = `static const void *const table${id}[] = {`;
-        for (const method of &self.compiler.tables[id].methods) { text.push(`(void*)${self.functionName(*method)}, `); }
+        for (const method of self.compiler.tables[id].methods.clone().intoIterator()) {
+            // Callers do not know the type of the receiver.
+            if (self.receivers.set(method, true) == null) { self.receiverWrapper(method); }
+            text.push(`(void*)t${method}, `);
+        }
         text.push("0};\n");
         self.out.push(&text);
+    }
+
+    // A method that takes its receiver as an untyped pointer.
+    private function receiverWrapper(self: &mut Emitter, id: u32): void {
+        const params = self.compiler.instances[id as usize].parameters.clone();
+        const result = self.compiler.instances[id as usize].result;
+        let list = String.from("void *l1");
+        let arguments = String.from("l1");
+        for (const i of 1..params.length) {
+            list.push(`, ${self.typeName(params[i])} l${i + 1}`);
+            arguments.push(`, l${i + 1}`);
+        }
+        const keyword = result == VOID || result == NEVER ? "" : "return ";
+        self.out.push(`static ${self.typeName(result)} t${id}(${list}) { ${keyword}${self.functionName(id)}(${arguments}); }\n`);
     }
 
     // A named function used as a closure ignores its environment.
@@ -1332,6 +1352,7 @@ export function emitC(compiler: &mut Compiler, main: u32 | null, tests: bool, de
         destroys: Map.new(),
         wrapped: Vector.new(),
         wraps: Map.new(),
+        receivers: Map.new(),
         blocks: Vector.new(),
         constants: Vector.new(),
         blockTypes: Map.new(),
