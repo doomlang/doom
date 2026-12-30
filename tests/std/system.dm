@@ -56,8 +56,54 @@ test "buffered output" {
     fs.removeTree(&root).expect("remove");
 }
 
+test "names in every script" {
+    const root = scratch("größe-日本");
+    const path = `${root}/naïve 🎉.txt`;
+    fs.writeText(&path, "x").expect("write");
+    assert(fs.readDirectory(&root).expect("list") == [String.from("naïve 🎉.txt")] && fs.readText(&path).expect("read") == "x");
+    fs.rename(&path, &`${root}/Ω`).expect("rename");
+    assert(fs.exists(&`${root}/Ω`) && fs.canonicalPath(&`${root}/Ω`).expect("path").endsWith("größe-日本/Ω"));
+    let long = root.clone();
+    for (const _ of 0..6) { long.push(&`/${"d".repeat(60)}`); }
+    fs.createDirectories(&long).expect("long path");
+    fs.writeText(&`${long}/x`, "deep").expect("write");
+    assert(fs.readText(&`${long}/x`).expect("read") == "deep");
+    fs.removeTree(&root).expect("remove");
+    assert(!fs.exists(&root), "removed");
+}
+
+test "errors of files" {
+    const root = scratch("errors");
+    const path = `${root}/file`;
+    fs.writeText(&path, "x").expect("write");
+    fs.createDirectories(&`${root}/full/inner`).expect("create");
+    const failsWith = (result: Result<void, IoError>, expected: IoError): bool => match (result) {
+        Err(error) => error == expected,
+        Ok(_) => false,
+    };
+    assert(failsWith(fs.removeDirectory(&`${root}/full`), IoError.DirectoryNotEmpty), "full directory");
+    assert(failsWith(fs.removeFile(&`${root}/none`), IoError.NotFound), "missing file");
+    assert(fs.removeFile(&`${root}/full`).isErr() && fs.exists(&`${root}/full/inner`), "directory");
+    assert(fs.readDirectory(&path).isErr() && fs.readDirectory(&`${root}/none`).isErr(), "list");
+    fs.removeTree(&root).expect("remove");
+}
+
+test "Windows processes" {
+    if (system() != System.Windows) { return; }
+    let show = Command.new("cmd");
+    for (const argument of ["/d", "/c", "echo %DOOM_ONE%-%doom_two%"]) { show.arg(*argument); }
+    show.variable("DOOM_ONE", "a");
+    show.variable("DOOM_TWO", "old");
+    show.variable("doom_two", "b");
+    assert(String.fromUtf8(&show.output().expect("cmd").stdout)!.trim() == "a-b", "variables");
+    let sort = Command.new("cmd");
+    for (const argument of ["/d", "/c", "exit 3"]) { sort.arg(*argument); }
+    assert(sort.run().expect("cmd") == 3, "status");
+    assert(match (Command.new("doom-no-such-program").run()) { Err(error) => error == IoError.NotFound, Ok(_) => false }, "missing");
+}
+
 test "processes" {
-    if (system() == System.Wasi) { return; }
+    if (system() == System.Wasi || system() == System.Windows) { return; }
     let show = Command.new("sh");
     show.arg("-c");
     show.arg("printf %s \"$DOOM_ONE,$DOOM_TWO,${HOME:+home}\"");

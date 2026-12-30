@@ -105,10 +105,61 @@ static int64_t status_of(int error) {
     }
 }
 
+#if defined(_WIN32)
+static int64_t windows_status(DWORD error) {
+    switch (error) {
+    case ERROR_FILE_NOT_FOUND:
+    case ERROR_PATH_NOT_FOUND:
+    case ERROR_INVALID_DRIVE:
+    case ERROR_BAD_NETPATH: return -RT_NOT_FOUND;
+    case ERROR_ACCESS_DENIED:
+    case ERROR_SHARING_VIOLATION:
+    case ERROR_LOCK_VIOLATION:
+    case ERROR_PRIVILEGE_NOT_HELD: return -RT_DENIED;
+    case ERROR_FILE_EXISTS:
+    case ERROR_ALREADY_EXISTS: return -RT_EXISTS;
+    case ERROR_INVALID_NAME:
+    case ERROR_INVALID_PARAMETER:
+    case ERROR_FILENAME_EXCED_RANGE:
+    case ERROR_BAD_PATHNAME: return -RT_INVALID;
+    case ERROR_DIRECTORY: return -RT_NOT_DIRECTORY;
+    case ERROR_DIR_NOT_EMPTY: return -RT_NOT_EMPTY;
+    case ERROR_DISK_FULL: return -RT_NO_SPACE;
+    case ERROR_BROKEN_PIPE:
+    case ERROR_NO_DATA: return -RT_BROKEN_PIPE;
+    case ERROR_NOT_SUPPORTED: return -RT_UNSUPPORTED;
+    default: return -RT_OTHER;
+    }
+}
+// DOOM text is UTF-8 and Windows expects UTF-16. The results of these
+// functions belong to the caller.
+static wchar_t *to_wide(const char *text, uintptr_t length) {
+    int count = length ? MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, (int)length, NULL, 0) : 0;
+    if (length && !count) return NULL;
+    wchar_t *wide = malloc(((size_t)count + 1) * sizeof *wide);
+    if (!wide) return NULL;
+    if (count) MultiByteToWideChar(CP_UTF8, 0, text, (int)length, wide, count);
+    wide[count] = 0;
+    return wide;
+}
+static char *to_narrow(const wchar_t *wide) {
+    int count = WideCharToMultiByte(CP_UTF8, 0, wide, -1, NULL, 0, NULL, NULL);
+    char *text = count ? malloc((size_t)count) : NULL;
+    if (text) WideCharToMultiByte(CP_UTF8, 0, wide, -1, text, count, NULL, NULL);
+    return text;
+}
+#endif
+
 // Process state
 
 static int argument_count;
 static char **arguments;
+#if defined(_WIN32)
+static UINT console_encoding;
+static void restore_console(void) {
+    if (console_encoding) SetConsoleOutputCP(console_encoding);
+}
+#endif
 
 void doom_rt_start(int argc, char **argv) {
     argument_count = argc;
@@ -117,6 +168,26 @@ void doom_rt_start(int argc, char **argv) {
     _setmode(0, _O_BINARY);
     _setmode(1, _O_BINARY);
     _setmode(2, _O_BINARY);
+    if (GetConsoleOutputCP() != CP_UTF8) {
+        console_encoding = GetConsoleOutputCP();
+        SetConsoleOutputCP(CP_UTF8);
+        atexit(restore_console);
+    }
+    // The arguments of main use the encoding of the system.
+    typedef wchar_t **(WINAPI * split)(const wchar_t *, int *);
+    split parse = (split)(void *)GetProcAddress(LoadLibraryA("shell32.dll"), "CommandLineToArgvW");
+    int count = 0;
+    wchar_t **wide = parse ? parse(GetCommandLineW(), &count) : NULL;
+    char **converted = wide ? calloc((size_t)count + 1, sizeof *converted) : NULL;
+    for (int index = 0; converted && index < count; index++) {
+        converted[index] = to_narrow(wide[index]);
+        if (!converted[index]) converted[index] = "";
+    }
+    if (converted) {
+        argument_count = count;
+        arguments = converted;
+    }
+    LocalFree(wide);
 #elif !defined(__wasi__)
     signal(SIGPIPE, SIG_IGN);
 #endif
@@ -131,6 +202,9 @@ DOOM_COLD void doom_rt_panic(doom_str message, const char *place) {
     fflush(stdout);
     fprintf(stderr, "panic: %.*s\n  at %s\n", (int)message.len, (const char *)message.ptr, place);
     fflush(stderr);
+#if defined(_WIN32)
+    restore_console();
+#endif
     if (getenv("DOOM_ABORT")) abort();
     _Exit(101);
 }
@@ -162,11 +236,37 @@ int32_t doom_rt_platform(void) {
     return system * 256 + processor;
 }
 
+// Paths larger than the caller's buffer report an invalid argument.
+static int64_t copy_text(const char *text, uint8_t *to, uintptr_t limit) {
+    uintptr_t count = strlen(text);
+    if (count > limit) return -RT_INVALID;
+    memcpy(to, text, count);
+    return (int64_t)count;
+}
+#define PATH_LIMIT 4096
+#if defined(_WIN32)
+// Paths of the system use forward slashes and no `\\?\` prefix.
+static int64_t copy_path(const wchar_t *path, uint8_t *to, uintptr_t limit) {
+    bool network = wcsncmp(path, L"\\\\?\\UNC\\", 8) == 0;
+    if (network) path += 6;
+    else if (wcsncmp(path, L"\\\\?\\", 4) == 0) path += 4;
+    char *text = to_narrow(path);
+    if (!text) return -RT_INVALID;
+    for (char *at = text; *at; at++)
+        if (*at == '\\') *at = '/';
+    if (network) text[0] = '/';
+    int64_t count = copy_text(text, to, limit);
+    free(text);
+    return count;
+}
+#endif
+
 // Path of the running program.
 int64_t doom_rt_executable(uint8_t *to, uintptr_t limit) {
 #if defined(_WIN32)
-    DWORD count = GetModuleFileNameA(NULL, (char *)to, (DWORD)limit);
-    return count == 0 || count >= limit ? -RT_OTHER : (int64_t)count;
+    wchar_t name[PATH_LIMIT];
+    DWORD count = GetModuleFileNameW(NULL, name, PATH_LIMIT);
+    return count == 0 || count >= PATH_LIMIT ? -RT_OTHER : copy_path(name, to, limit);
 #elif defined(__APPLE__)
     uint32_t size = (uint32_t)limit;
     return _NSGetExecutablePath((char *)to, &size) == 0 ? (int64_t)strlen((const char *)to) : -RT_OTHER;
@@ -180,23 +280,25 @@ int64_t doom_rt_executable(uint8_t *to, uintptr_t limit) {
 #endif
 }
 
+int64_t doom_rt_open(const uint8_t *path, uintptr_t length, uint32_t mode);
+int64_t doom_rt_write(int64_t file, const uint8_t *from, uintptr_t count);
+int64_t doom_rt_close(int64_t file);
+
 // Run compiled tests in order, starting at the index in the first argument.
 // The file in the second argument receives one byte per passed test, so the
 // caller can skip a test that stopped the program and continue after it.
 int32_t doom_rt_run_tests(const doom_test *tests, uintptr_t count) {
     uintptr_t start = argument_count > 1 ? strtoul(arguments[1], NULL, 10) : 0;
-    FILE *progress = argument_count > 2 ? fopen(arguments[2], "ab") : NULL;
+    const uint8_t *path = argument_count > 2 ? (const uint8_t *)arguments[2] : NULL;
+    int64_t progress = path ? doom_rt_open(path, strlen((const char *)path), 2 | 4 | 32) : -1;
     for (uintptr_t i = start; i < count; i++) {
         printf("test %s ... ", tests[i].name);
         fflush(stdout);
         tests[i].run();
         puts("ok");
-        if (progress) {
-            fputc('.', progress);
-            fflush(progress);
-        }
+        if (progress >= 0) doom_rt_write(progress, (const uint8_t *)".", 1);
     }
-    if (progress) fclose(progress);
+    if (progress >= 0) doom_rt_close(progress);
     return doom_rt_finish(0);
 }
 
@@ -252,8 +354,25 @@ void *doom_rt_reallocate(void *pointer, uintptr_t old_size, uintptr_t size, uint
 
 // Files
 
-#define PATH_LIMIT 4096
-
+#if defined(_WIN32)
+// Long paths need a prefix that turns off their normalization.
+static int c_path(wchar_t *out, const uint8_t *path, uintptr_t length) {
+    if (length == 0 || length >= PATH_LIMIT - 8 || memchr(path, 0, length)) return 0;
+    int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)path, (int)length, out, PATH_LIMIT - 1);
+    if (count <= 0) return 0;
+    out[count] = 0;
+    if (count < 240 || wcsncmp(out, L"\\\\", 2) == 0) return 1;
+    wchar_t full[PATH_LIMIT];
+    DWORD size = GetFullPathNameW(out, PATH_LIMIT - 4, full, NULL);
+    if (size == 0 || size >= PATH_LIMIT - 4) return 0;
+    wcscpy(out, L"\\\\?\\");
+    wcscpy(out + 4, full);
+    return 1;
+}
+#define WITH_PATH(name)       \
+    wchar_t name[PATH_LIMIT]; \
+    if (!c_path(name, path, length)) return -RT_INVALID
+#else
 static int c_path(char *out, const uint8_t *path, uintptr_t length) {
     if (length == 0 || length >= PATH_LIMIT || memchr(path, 0, length)) return 0;
     memcpy(out, path, length);
@@ -263,10 +382,21 @@ static int c_path(char *out, const uint8_t *path, uintptr_t length) {
 #define WITH_PATH(name)      \
     char name[PATH_LIMIT];   \
     if (!c_path(name, path, length)) return -RT_INVALID
+#endif
 
 // Mode bits: 1 read, 2 write, 4 create, 8 truncate, 16 exclusive, 32 append.
 int64_t doom_rt_open(const uint8_t *path, uintptr_t length, uint32_t mode) {
     WITH_PATH(name);
+#if defined(_WIN32)
+    DWORD access = (mode & 1 ? GENERIC_READ : 0) | (mode & 32 ? FILE_APPEND_DATA | SYNCHRONIZE : mode & 2 ? GENERIC_WRITE : 0);
+    DWORD action = mode & 16 ? CREATE_NEW : mode & 4 ? (mode & 8 ? CREATE_ALWAYS : OPEN_ALWAYS) : mode & 8 ? TRUNCATE_EXISTING : OPEN_EXISTING;
+    DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    HANDLE handle = CreateFileW(name, access, share, NULL, action, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (handle == INVALID_HANDLE_VALUE) return windows_status(GetLastError());
+    int file = _open_osfhandle((intptr_t)handle, _O_BINARY | _O_NOINHERIT | (mode & 32 ? _O_APPEND : 0) | (mode & 2 ? 0 : _O_RDONLY));
+    if (file < 0) CloseHandle(handle);
+    return file < 0 ? status_of(errno) : file;
+#else
     int flags = O_BINARY | O_CLOEXEC;
     flags |= (mode & 3) == 3 ? O_RDWR : (mode & 2) ? O_WRONLY : O_RDONLY;
     if (mode & 4) flags |= O_CREAT;
@@ -275,6 +405,7 @@ int64_t doom_rt_open(const uint8_t *path, uintptr_t length, uint32_t mode) {
     if (mode & 32) flags |= O_APPEND;
     int file = open(name, flags, 0666);
     return file < 0 ? status_of(errno) : file;
+#endif
 }
 int64_t doom_rt_close(int64_t file) { return close((int)file) < 0 ? status_of(errno) : 0; }
 
@@ -291,6 +422,9 @@ int64_t doom_rt_write(int64_t file, const uint8_t *from, uintptr_t count) {
     for (;;) {
         int64_t done = write((int)file, from, count);
         if (done >= 0) return done;
+#if defined(_WIN32)
+        if (_doserrno == ERROR_NO_DATA || _doserrno == ERROR_BROKEN_PIPE) return -RT_BROKEN_PIPE;
+#endif
         if (errno != EINTR) return status_of(errno);
     }
 }
@@ -317,11 +451,24 @@ int64_t doom_rt_is_terminal(int64_t file) { return isatty((int)file) ? 1 : 0; }
 int64_t doom_rt_stat(const uint8_t *path, uintptr_t length, bool follow, int64_t *out) {
     WITH_PATH(name);
 #if defined(_WIN32)
-    struct __stat64 info;
-    (void)follow;
-    if (_stat64(name, &info) < 0) return status_of(errno);
-    out[0] = (info.st_mode & _S_IFDIR) ? 2 : (info.st_mode & _S_IFREG) ? 1 : 4;
-    out[2] = (int64_t)info.st_mtime * 1000000000;
+    DWORD flags = FILE_FLAG_BACKUP_SEMANTICS | (follow ? 0 : FILE_FLAG_OPEN_REPARSE_POINT);
+    DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    HANDLE handle = CreateFileW(name, FILE_READ_ATTRIBUTES, share, NULL, OPEN_EXISTING, flags, NULL);
+    if (handle == INVALID_HANDLE_VALUE) return windows_status(GetLastError());
+    BY_HANDLE_FILE_INFORMATION info;
+    BOOL known = GetFileInformationByHandle(handle, &info);
+    DWORD failure = GetLastError();
+    DWORD type = GetFileType(handle);
+    CloseHandle(handle);
+    if (!known) return windows_status(failure);
+    bool link = !follow && (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT);
+    bool folder = info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY;
+    uint64_t ticks = ((uint64_t)info.ftLastWriteTime.dwHighDateTime << 32) | info.ftLastWriteTime.dwLowDateTime;
+    out[0] = link ? 3 : folder ? 2 : type == FILE_TYPE_DISK ? 1 : 4;
+    out[1] = (int64_t)(((uint64_t)info.nFileSizeHigh << 32) | info.nFileSizeLow);
+    out[2] = ((int64_t)ticks - 116444736000000000) * 100;
+    out[3] = folder ? 0777 : (info.dwFileAttributes & FILE_ATTRIBUTE_READONLY) ? 0444 : 0666;
+    return 0;
 #else
     struct stat info;
     if ((follow ? stat(name, &info) : lstat(name, &info)) < 0) return status_of(errno);
@@ -331,16 +478,18 @@ int64_t doom_rt_stat(const uint8_t *path, uintptr_t length, bool follow, int64_t
 #else
     out[2] = (int64_t)info.st_mtim.tv_sec * 1000000000 + info.st_mtim.tv_nsec;
 #endif
-#endif
     out[1] = (int64_t)info.st_size;
     out[3] = (int64_t)(info.st_mode & 07777);
     return 0;
+#endif
 }
 int64_t doom_rt_set_mode(const uint8_t *path, uintptr_t length, uint32_t mode) {
     WITH_PATH(name);
 #if defined(__wasi__)
     (void)mode;
     return -RT_UNSUPPORTED;
+#elif defined(_WIN32)
+    return _wchmod(name, mode & 0200 ? _S_IREAD | _S_IWRITE : _S_IREAD) < 0 ? status_of(errno) : 0;
 #else
     return chmod(name, (int)mode) < 0 ? status_of(errno) : 0;
 #endif
@@ -348,43 +497,63 @@ int64_t doom_rt_set_mode(const uint8_t *path, uintptr_t length, uint32_t mode) {
 int64_t doom_rt_make_directory(const uint8_t *path, uintptr_t length) {
     WITH_PATH(name);
 #if defined(_WIN32)
-    return _mkdir(name) < 0 ? status_of(errno) : 0;
+    return CreateDirectoryW(name, NULL) ? 0 : windows_status(GetLastError());
 #else
     return mkdir(name, 0777) < 0 ? status_of(errno) : 0;
 #endif
 }
 int64_t doom_rt_remove(const uint8_t *path, uintptr_t length, bool directory) {
     WITH_PATH(name);
+#if defined(_WIN32)
+    // Like on other systems, the name of an open file is free at once.
+    DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    DWORD flags = FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT;
+    DWORD attributes = GetFileAttributesW(name);
+    if (attributes == INVALID_FILE_ATTRIBUTES) return windows_status(GetLastError());
+    // Links to directories are removed like files.
+    bool link = attributes & FILE_ATTRIBUTE_REPARSE_POINT;
+    bool folder = attributes & FILE_ATTRIBUTE_DIRECTORY;
+    if (!link && directory != folder) return directory ? -RT_NOT_DIRECTORY : -RT_IS_DIRECTORY;
+    HANDLE handle = CreateFileW(name, DELETE, share, NULL, OPEN_EXISTING, flags, NULL);
+    if (handle == INVALID_HANDLE_VALUE) return windows_status(GetLastError());
+    // Delete, with POSIX semantics, even when read-only.
+    DWORD request = 0x1 | 0x2 | 0x10;
+    BOOL done = SetFileInformationByHandle(handle, (FILE_INFO_BY_HANDLE_CLASS)21, &request, sizeof request);
+    DWORD failure = GetLastError();
+    CloseHandle(handle);
+    if (done) return 0;
+    if (failure == ERROR_DIR_NOT_EMPTY) return -RT_NOT_EMPTY;
+    // Older versions and other file systems.
+    return (folder ? RemoveDirectoryW(name) : DeleteFileW(name)) ? 0 : windows_status(GetLastError());
+#else
     return (directory ? rmdir(name) : unlink(name)) < 0 ? status_of(errno) : 0;
+#endif
 }
 int64_t doom_rt_rename(const uint8_t *path, uintptr_t length, const uint8_t *target, uintptr_t target_length) {
     WITH_PATH(name);
+#if defined(_WIN32)
+    wchar_t to[PATH_LIMIT];
+    if (!c_path(to, target, target_length)) return -RT_INVALID;
+    return MoveFileExW(name, to, MOVEFILE_REPLACE_EXISTING) ? 0 : windows_status(GetLastError());
+#else
     char to[PATH_LIMIT];
     if (!c_path(to, target, target_length)) return -RT_INVALID;
-#if defined(_WIN32)
-    if (MoveFileExA(name, to, MOVEFILE_REPLACE_EXISTING)) return 0;
-    return GetLastError() == ERROR_FILE_NOT_FOUND ? -RT_NOT_FOUND : -RT_OTHER;
-#else
     return rename(name, to) < 0 ? status_of(errno) : 0;
 #endif
 }
 
-// Paths larger than the caller's buffer report an invalid argument.
-static int64_t copy_text(const char *text, uint8_t *to, uintptr_t limit) {
-    uintptr_t count = strlen(text);
-    if (count > limit) return -RT_INVALID;
-    memcpy(to, text, count);
-    return (int64_t)count;
-}
 int64_t doom_rt_canonical(const uint8_t *path, uintptr_t length, uint8_t *to, uintptr_t limit) {
     WITH_PATH(name);
 #if defined(_WIN32)
-    char full[PATH_LIMIT];
-    if (_access(name, 0) < 0) return status_of(errno);
-    if (!_fullpath(full, name, PATH_LIMIT)) return -RT_INVALID;
-    for (char *at = full; *at; at++)
-        if (*at == '\\') *at = '/';
-    return copy_text(full, to, limit);
+    DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    HANDLE handle = CreateFileW(name, 0, share, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (handle == INVALID_HANDLE_VALUE) return windows_status(GetLastError());
+    wchar_t full[PATH_LIMIT];
+    DWORD size = GetFinalPathNameByHandleW(handle, full, PATH_LIMIT, 0);
+    DWORD failure = GetLastError();
+    CloseHandle(handle);
+    if (size == 0) return windows_status(failure);
+    return size >= PATH_LIMIT ? -RT_INVALID : copy_path(full, to, limit);
 #elif defined(__wasi__)
     if (access(name, F_OK) < 0) return status_of(errno);
     return copy_text(name, to, limit);
@@ -397,38 +566,45 @@ int64_t doom_rt_canonical(const uint8_t *path, uintptr_t length, uint8_t *to, ui
 #endif
 }
 int64_t doom_rt_current_directory(uint8_t *to, uintptr_t limit) {
+#if defined(_WIN32)
+    wchar_t name[PATH_LIMIT];
+    DWORD size = GetCurrentDirectoryW(PATH_LIMIT, name);
+    return size == 0 || size >= PATH_LIMIT ? -RT_OTHER : copy_path(name, to, limit);
+#else
     char name[PATH_LIMIT];
     if (!getcwd(name, sizeof name)) return status_of(errno);
-#if defined(_WIN32)
-    for (char *at = name; *at; at++)
-        if (*at == '\\') *at = '/';
-#endif
     return copy_text(name, to, limit);
+#endif
 }
 int64_t doom_rt_change_directory(const uint8_t *path, uintptr_t length) {
     WITH_PATH(name);
+#if defined(_WIN32)
+    return SetCurrentDirectoryW(name) ? 0 : windows_status(GetLastError());
+#else
     return chdir(name) < 0 ? status_of(errno) : 0;
+#endif
 }
 
 #if defined(_WIN32)
 typedef struct {
     HANDLE handle;
-    WIN32_FIND_DATAA entry;
+    WIN32_FIND_DATAW entry;
     bool ready;
 } directory;
 #endif
 
 int64_t doom_rt_directory_open(const uint8_t *path, uintptr_t length, void **out) {
 #if defined(_WIN32)
-    char pattern[PATH_LIMIT];
-    if (length + 3 >= PATH_LIMIT || !c_path(pattern, path, length)) return -RT_INVALID;
-    strcat(pattern, "/*");
+    WITH_PATH(pattern);
+    if (wcslen(pattern) + 3 >= PATH_LIMIT) return -RT_INVALID;
+    wcscat(pattern, L"\\*");
     directory *state = malloc(sizeof *state);
     if (!state) return -RT_OTHER;
-    state->handle = FindFirstFileA(pattern, &state->entry);
+    state->handle = FindFirstFileW(pattern, &state->entry);
     if (state->handle == INVALID_HANDLE_VALUE) {
+        int64_t status = windows_status(GetLastError());
         free(state);
-        return -RT_NOT_FOUND;
+        return status;
     }
     state->ready = true;
     *out = state;
@@ -446,19 +622,25 @@ int64_t doom_rt_directory_next(void *state, uint8_t *to, uintptr_t limit) {
 #if defined(_WIN32)
     directory *entries = state;
     for (;;) {
-        if (!entries->ready && !FindNextFileA(entries->handle, &entries->entry)) return 0;
+        if (!entries->ready && !FindNextFileW(entries->handle, &entries->entry)) return 0;
         entries->ready = false;
-        const char *name = entries->entry.cFileName;
+        const wchar_t *name = entries->entry.cFileName;
+        if (wcscmp(name, L".") == 0 || wcscmp(name, L"..") == 0) continue;
+        char *text = to_narrow(name);
+        int64_t count = text ? copy_text(text, to, limit) : -RT_INVALID;
+        free(text);
+        return count;
+    }
 #else
     for (;;) {
         errno = 0;
         struct dirent *entry = readdir(state);
         if (!entry) return errno ? status_of(errno) : 0;
         const char *name = entry->d_name;
-#endif
         if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) continue;
         return copy_text(name, to, limit);
     }
+#endif
 }
 void doom_rt_directory_close(void *state) {
 #if defined(_WIN32)
@@ -472,9 +654,27 @@ void doom_rt_directory_close(void *state) {
 // Environment and time
 
 const uint8_t *doom_rt_environment(const uint8_t *path, uintptr_t length) {
+#if defined(_WIN32)
+    // The caller copies the value before the next call on its thread.
+    static __thread char *value;
+    free(value);
+    value = NULL;
+    wchar_t *name = length ? to_wide((const char *)path, length) : NULL;
+    DWORD size = name ? GetEnvironmentVariableW(name, NULL, 0) : 0;
+    wchar_t *wide = size ? malloc(size * sizeof *wide) : NULL;
+    if (wide) {
+        wide[0] = 0;
+        GetEnvironmentVariableW(name, wide, size);
+        value = to_narrow(wide);
+    }
+    free(wide);
+    free(name);
+    return (const uint8_t *)value;
+#else
     char name[PATH_LIMIT];
     if (!c_path(name, path, length)) return NULL;
     return (const uint8_t *)getenv(name);
+#endif
 }
 int64_t doom_rt_time(bool monotonic) {
 #if defined(_WIN32)
@@ -482,7 +682,8 @@ int64_t doom_rt_time(bool monotonic) {
         LARGE_INTEGER rate, count;
         QueryPerformanceFrequency(&rate);
         QueryPerformanceCounter(&count);
-        return (int64_t)((double)count.QuadPart * 1e9 / (double)rate.QuadPart);
+        int64_t seconds = count.QuadPart / rate.QuadPart;
+        return seconds * 1000000000 + count.QuadPart % rate.QuadPart * 1000000000 / rate.QuadPart;
     }
     FILETIME now;
     GetSystemTimeAsFileTime(&now);
@@ -611,6 +812,41 @@ static char **changed_environment(char **own, const uint8_t *const *changes) {
     return result;
 }
 #endif
+#if defined(_WIN32)
+// The variables of a new program as one block of terminated strings.
+static wchar_t *environment_block(const uint8_t *const *changes) {
+    wchar_t *own = GetEnvironmentStringsW();
+    size_t count = 0;
+    for (wchar_t *at = own; own && *at; at += wcslen(at) + 1) count++;
+    char **texts = calloc(count + 1, sizeof *texts);
+    if (!own || !texts) return NULL;
+    size_t index = 0;
+    for (wchar_t *at = own; *at; at += wcslen(at) + 1) {
+        texts[index] = to_narrow(at);
+        if (texts[index]) index++;
+    }
+    FreeEnvironmentStringsW(own);
+    char **variables = changed_environment(texts, changes);
+    size_t size = 1;
+    for (size_t i = 0; variables && variables[i]; i++) size += strlen(variables[i]) + 1;
+    char *joined = malloc(size);
+    size_t used = 0;
+    for (size_t i = 0; joined && variables && variables[i]; i++) {
+        size_t length = strlen(variables[i]) + 1;
+        memcpy(joined + used, variables[i], length);
+        used += length;
+    }
+    wchar_t *block = joined && variables ? to_wide(joined, used) : NULL;
+    for (size_t i = 0; i < index; i++) free(texts[i]);
+    free(texts);
+    free(variables);
+    free(joined);
+    return block;
+}
+#elif !defined(__wasi__)
+// Another program that starts at the same time must not inherit the pipes.
+static pthread_mutex_t starting = PTHREAD_MUTEX_INITIALIZER;
+#endif
 // Start a program with changed environment variables. Each stream is -1 to
 // inherit, -2 to discard, or -3 to open a pipe whose parent end is stored back.
 int64_t doom_rt_spawn(const uint8_t *const *argv, const uint8_t *directory_path, const uint8_t *const *changes, int64_t *streams) {
@@ -627,7 +863,9 @@ int64_t doom_rt_spawn(const uint8_t *const *argv, const uint8_t *directory_path,
         const char *text = (const char *)argv[index];
         if (at + strlen(text) * 2 + 4 >= sizeof command) return -RT_INVALID;
         if (index) command[at++] = ' ';
-        command[at++] = '"';
+        // Quotes around options confuse some programs, such as cmd.
+        bool quoted = !*text || strpbrk(text, " \t\n\v\"");
+        if (quoted) command[at++] = '"';
         int slashes = 0;
         for (; *text; text++) {
             if (*text == '\\') {
@@ -639,63 +877,72 @@ int64_t doom_rt_spawn(const uint8_t *const *argv, const uint8_t *directory_path,
             }
             command[at++] = *text;
         }
-        for (; slashes > 0; slashes--) command[at++] = '\\';
-        command[at++] = '"';
+        if (quoted) {
+            for (; slashes > 0; slashes--) command[at++] = '\\';
+            command[at++] = '"';
+        }
     }
-    command[at] = 0;
-    STARTUPINFOA startup = {0};
+    wchar_t *line = to_wide(command, at);
+    wchar_t *place = directory_path ? to_wide((const char *)directory_path, strlen((const char *)directory_path)) : NULL;
+    wchar_t *block = changes[0] ? environment_block(changes) : NULL;
+    if (!line || (directory_path && !place) || (changes[0] && !block)) {
+        free(line);
+        free(place);
+        free(block);
+        return -RT_INVALID;
+    }
+    STARTUPINFOW startup = {0};
     startup.cb = sizeof startup;
     startup.dwFlags = STARTF_USESTDHANDLES;
     HANDLE child[3];
+    HANDLE parent[3] = {0};
     SECURITY_ATTRIBUTES inherit = {sizeof inherit, NULL, TRUE};
+    DWORD ids[] = {STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE};
+    bool ready = true;
+    // Another program that starts at the same time must not inherit the pipes.
+    static SRWLOCK starting = SRWLOCK_INIT;
+    AcquireSRWLockExclusive(&starting);
     for (int index = 0; index < 3; index++) {
-        DWORD ids[] = {STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE};
         child[index] = GetStdHandle(ids[index]);
         if (streams[index] == -2) {
-            child[index] = CreateFileA("NUL", index ? GENERIC_WRITE : GENERIC_READ, 3, &inherit, OPEN_EXISTING, 0, NULL);
+            child[index] = CreateFileW(L"NUL", index ? GENERIC_WRITE : GENERIC_READ, 3, &inherit, OPEN_EXISTING, 0, NULL);
         } else if (streams[index] == -3) {
-            HANDLE read_end, write_end;
-            if (!CreatePipe(&read_end, &write_end, &inherit, 0)) return -RT_OTHER;
-            HANDLE parent = index ? read_end : write_end;
-            child[index] = index ? write_end : read_end;
-            SetHandleInformation(parent, HANDLE_FLAG_INHERIT, 0);
-            streams[index] = _open_osfhandle((intptr_t)parent, index ? _O_RDONLY | _O_BINARY : _O_BINARY);
+            HANDLE ends[2] = {0};
+            if (!CreatePipe(&ends[0], &ends[1], &inherit, 0)) ready = false;
+            child[index] = ends[index ? 1 : 0];
+            parent[index] = ends[index ? 0 : 1];
+            if (parent[index]) SetHandleInformation(parent[index], HANDLE_FLAG_INHERIT, 0);
         }
     }
     startup.hStdInput = child[0];
     startup.hStdOutput = child[1];
     startup.hStdError = child[2];
-    // Windows takes the variables as one block of terminated strings.
-    char *block = NULL;
-    if (changes[0]) {
-        char **variables = changed_environment(_environ, changes);
-        size_t size = 1;
-        for (size_t index = 0; variables && variables[index]; index++) size += strlen(variables[index]) + 1;
-        block = variables ? malloc(size) : NULL;
-        char *end = block;
-        for (size_t index = 0; block && variables[index]; index++) {
-            size_t length = strlen(variables[index]) + 1;
-            memcpy(end, variables[index], length);
-            end += length;
-        }
-        if (end) *end = 0;
-        free(variables);
-    }
     PROCESS_INFORMATION process;
-    BOOL started = CreateProcessA(NULL, command, NULL, NULL, TRUE, 0, block, (const char *)directory_path, &startup, &process);
-    DWORD failure = GetLastError();
+    BOOL started = ready && CreateProcessW(NULL, line, NULL, NULL, TRUE, CREATE_UNICODE_ENVIRONMENT, block, place, &startup, &process);
+    DWORD failure = ready ? GetLastError() : ERROR_NOT_ENOUGH_MEMORY;
+    for (int index = 0; index < 3; index++)
+        if (streams[index] < -1 && child[index]) CloseHandle(child[index]);
+    ReleaseSRWLockExclusive(&starting);
+    free(line);
+    free(place);
     free(block);
     for (int index = 0; index < 3; index++) {
-        DWORD ids[] = {STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE};
-        if (child[index] != GetStdHandle(ids[index])) CloseHandle(child[index]);
+        if (!parent[index]) continue;
+        if (started) streams[index] = _open_osfhandle((intptr_t)parent[index], (index ? _O_RDONLY : 0) | _O_BINARY | _O_NOINHERIT);
+        else CloseHandle(parent[index]);
     }
-    if (!started) return failure == ERROR_FILE_NOT_FOUND ? -RT_NOT_FOUND : -RT_OTHER;
+    if (!started) return windows_status(failure);
     CloseHandle(process.hThread);
     return (int64_t)(intptr_t)process.hProcess;
 #else
     int report[2];
     int pipes[3][2];
-    if (pipe(report) < 0) return status_of(errno);
+    pthread_mutex_lock(&starting);
+    if (pipe(report) < 0) {
+        int error = errno;
+        pthread_mutex_unlock(&starting);
+        return status_of(error);
+    }
     fcntl(report[1], F_SETFD, FD_CLOEXEC);
     fcntl(report[0], F_SETFD, FD_CLOEXEC);
     for (int index = 0; index < 3; index++) {
@@ -703,7 +950,16 @@ int64_t doom_rt_spawn(const uint8_t *const *argv, const uint8_t *directory_path,
         if (streams[index] == -2) {
             pipes[index][index == 0 ? 0 : 1] = open("/dev/null", (index ? O_WRONLY : O_RDONLY) | O_CLOEXEC);
         } else if (streams[index] == -3) {
-            if (pipe(pipes[index]) < 0) return status_of(errno);
+            if (pipe(pipes[index]) < 0) {
+                int error = errno;
+                for (int other = 0; other < index; other++)
+                    for (int end = 0; end < 2; end++)
+                        if (pipes[other][end] >= 0) close(pipes[other][end]);
+                close(report[0]);
+                close(report[1]);
+                pthread_mutex_unlock(&starting);
+                return status_of(error);
+            }
             fcntl(pipes[index][0], F_SETFD, FD_CLOEXEC);
             fcntl(pipes[index][1], F_SETFD, FD_CLOEXEC);
         }
@@ -712,8 +968,12 @@ int64_t doom_rt_spawn(const uint8_t *const *argv, const uint8_t *directory_path,
     char **variables = changes[0] ? changed_environment(environ, changes) : NULL;
     fflush(NULL);
     pid_t child = fork();
-    if (child != 0) free(variables);
-    if (child < 0) return status_of(errno);
+    if (child != 0) {
+        int error = errno;
+        pthread_mutex_unlock(&starting);
+        free(variables);
+        if (child < 0) return status_of(error);
+    }
     if (child == 0) {
         for (int index = 0; index < 3; index++) {
             int end = pipes[index][index == 0 ? 0 : 1];
@@ -858,7 +1118,7 @@ int64_t doom_rt_thread_start(thread_entry entry, void *data, void **out) {
         task->entry = entry;
         task->data = data;
 #if defined(_WIN32)
-        state->handle = (HANDLE)_beginthreadex(NULL, 0, thread_main, task, 0, NULL);
+        state->handle = (HANDLE)_beginthreadex(NULL, 8u << 20, thread_main, task, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
         if (state->handle) status = 0;
 #else
         pthread_attr_t attributes;
@@ -959,6 +1219,12 @@ void doom_rt_condition_notify(void *condition, bool all) {
 
 // Sockets
 
+#define WITH_HOST(name)                                                          \
+    char name[256];                                                              \
+    if (length == 0 || length >= sizeof name || memchr(path, 0, length)) return -RT_INVALID; \
+    memcpy(name, path, length);                                                  \
+    name[length] = 0
+
 #if defined(__wasi__)
 int64_t doom_rt_socket_open(const uint8_t *path, uintptr_t length, uint16_t port, uint32_t mode) {
     (void)path;
@@ -1056,7 +1322,7 @@ int64_t doom_rt_socket_open(const uint8_t *path, uintptr_t length, uint16_t port
         ready = true;
     }
 #endif
-    WITH_PATH(name);
+    WITH_HOST(name);
     char service[8];
     snprintf(service, sizeof service, "%u", port);
     struct addrinfo hints = {0}, *found = NULL;
@@ -1191,7 +1457,7 @@ int64_t doom_rt_socket_receive_from(int64_t socket_id, uint8_t *to, uintptr_t co
 }
 // Resolve a name to an address that the socket can reach.
 int64_t doom_rt_socket_address(const uint8_t *path, uintptr_t length, uint16_t port, int64_t socket_id, uint8_t *address, uintptr_t *size) {
-    WITH_PATH(name);
+    WITH_HOST(name);
     char service[8];
     snprintf(service, sizeof service, "%u", port);
     struct sockaddr_storage own;
