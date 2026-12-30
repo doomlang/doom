@@ -4,7 +4,8 @@ import { catchInterrupts, Command, Stream, environment, id, interrupted } from "
 import { IoError, System, system } from "std/os";
 import { Interest, TcpListener, TcpStream, poll } from "std/net";
 import { Thread, yieldNow } from "std/thread";
-import { Duration, Instant } from "std/time";
+import { Duration, Instant, sleep } from "std/time";
+import { measure } from "std/bench";
 import { BufferedWriter } from "std/io";
 
 function scratch(name: str): String {
@@ -191,4 +192,13 @@ test "requests to stop" {
     sender.arg(&`kill -INT ${id()}`);
     assert(sender.run()! == 0);
     while (!interrupted()) { yieldNow(); }
+}
+
+test "measurements" {
+    const result = measure(() => {
+        sleep(Duration.fromMilliseconds(2));
+        return 1;
+    });
+    assert(result.fastest >= Duration.fromMilliseconds(2) && result.median >= result.fastest && result.calls >= 5);
+    assert(result.toString().contains("median"));
 }

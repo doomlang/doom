@@ -167,5 +167,6 @@ test "parse" {
 | sets, queues, heaps, sorted maps | `std/set`, `std/bitset`, `std/deque`, `std/heap`, `std/sortedmap` |
 | shared ownership | `std/box` |
 | text for any value | `std/debug` |
+| measuring functions | `std/bench` |
 
 `doom docs std/fs` shows every declaration of a module as it is installed.

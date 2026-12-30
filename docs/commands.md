@@ -35,7 +35,16 @@ file. It works with all commands, such as `doom watch test`.
 
 `doom test` finds the tests in all files below a directory and runs each file
 in its own process. A failed test does not stop the others. `doom bench` runs
-the programs in `bench/` with optimizations.
+the programs in `bench/` with optimizations. `std/bench` measures functions in them:
+
+```typescript
+import { bench } from "std/bench";
+
+function main(): void {
+    const text = "a,b,c".repeat(100);
+    bench("split", () => text.split(",").count());
+}
+```
 
 ## Fixing and formatting
 

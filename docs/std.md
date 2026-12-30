@@ -163,6 +163,47 @@ export function decode(text: str): Vector<u8> | null
 Decode either alphabet, with or without padding. Returns null for
 malformed input, including nonzero unused bits.
 
+## std/bench
+
+Measure how long functions take, for programs in the `bench` directory of a
+package, which `doom bench` runs.
+
+function main(): void {
+const text = "a,b,c".repeat(100);
+bench("split", () => text.split(",").count());
+}
+
+### Measurement
+
+```doom
+export struct Measurement implements Display {
+    median: Duration;
+    fastest: Duration;
+    calls: u64;
+}
+```
+
+- `function format(self: &Measurement, out: &mut String): void`
+
+```doom
+export function keep<T>(value: &T): void
+```
+
+Use a value in a way that the optimizer cannot remove.
+
+```doom
+export function measure<T>(run: () => T): Measurement
+```
+
+Call a function for about half a second, and return the times. The function
+returns something that depends on its work, or the optimizer could remove it.
+
+```doom
+export function bench<T>(name: str, run: () => T): void
+```
+
+Measure a function and print one line.
+
 ## std/bigint
 
 Whole numbers of any size.
