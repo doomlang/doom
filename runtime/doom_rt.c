@@ -712,6 +712,7 @@ int64_t doom_rt_thread_start(thread_entry entry, void *data, void **out) {
     return -STATUS_UNSUPPORTED;
 }
 void doom_rt_thread_join(void *thread) { (void)thread; }
+void doom_rt_thread_detach(void *thread) { (void)thread; }
 int64_t doom_rt_cpu_count(void) { return 1; }
 void doom_rt_yield(void) {}
 void *doom_rt_mutex_new(void) { return malloc(1); }
@@ -733,6 +734,9 @@ void doom_rt_condition_notify(void *condition, bool all) {
 typedef struct {
     thread_entry entry;
     void *data;
+} thread_task;
+
+typedef struct {
 #if defined(_WIN32)
     HANDLE handle;
 #else
@@ -740,40 +744,48 @@ typedef struct {
 #endif
 } thread;
 
+static void run_task(void *state) {
+    thread_task task = *(thread_task *)state;
+    free(state);
+    task.entry(task.data);
+}
+
 #if defined(_WIN32)
 static unsigned __stdcall thread_main(void *state) {
-    ((thread *)state)->entry(((thread *)state)->data);
+    run_task(state);
     return 0;
 }
 #else
 static void *thread_main(void *state) {
-    ((thread *)state)->entry(((thread *)state)->data);
+    run_task(state);
     return NULL;
 }
 #endif
 
 int64_t doom_rt_thread_start(thread_entry entry, void *data, void **out) {
     thread *state = malloc(sizeof *state);
-    if (!state) return -STATUS_OTHER;
-    state->entry = entry;
-    state->data = data;
+    thread_task *task = malloc(sizeof *task);
+    int64_t status = -STATUS_OTHER;
+    if (state && task) {
+        task->entry = entry;
+        task->data = data;
 #if defined(_WIN32)
-    state->handle = (HANDLE)_beginthreadex(NULL, 0, thread_main, state, 0, NULL);
-    if (!state->handle) {
-        free(state);
-        return -STATUS_OTHER;
-    }
+        state->handle = (HANDLE)_beginthreadex(NULL, 0, thread_main, task, 0, NULL);
+        if (state->handle) status = 0;
 #else
-    pthread_attr_t attributes;
-    pthread_attr_init(&attributes);
-    pthread_attr_setstacksize(&attributes, 8u << 20);
-    int error = pthread_create(&state->handle, &attributes, thread_main, state);
-    pthread_attr_destroy(&attributes);
-    if (error) {
-        free(state);
-        return status_of(error);
-    }
+        pthread_attr_t attributes;
+        pthread_attr_init(&attributes);
+        pthread_attr_setstacksize(&attributes, 8u << 20);
+        int error = pthread_create(&state->handle, &attributes, thread_main, task);
+        pthread_attr_destroy(&attributes);
+        status = error ? status_of(error) : 0;
 #endif
+    }
+    if (status < 0) {
+        free(state);
+        free(task);
+        return status;
+    }
     *out = state;
     return 0;
 }
@@ -783,6 +795,15 @@ void doom_rt_thread_join(void *state) {
     CloseHandle(((thread *)state)->handle);
 #else
     pthread_join(((thread *)state)->handle, NULL);
+#endif
+    free(state);
+}
+// Let a thread finish on its own.
+void doom_rt_thread_detach(void *state) {
+#if defined(_WIN32)
+    CloseHandle(((thread *)state)->handle);
+#else
+    pthread_detach(((thread *)state)->handle);
 #endif
     free(state);
 }

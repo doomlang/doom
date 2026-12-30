@@ -128,3 +128,5 @@ extend String implements Display, Equal, Ordered, Hashable {
         return self.asStr().hash();
     }
 }
+
+unsafe extend String implements ThreadSafe {}

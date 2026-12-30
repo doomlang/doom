@@ -27,6 +27,11 @@ export struct Vector<T> {
         return vector;
     }
 
+    // Take over storage from `allocate` in which every element is initialized.
+    unsafe function fromRaw(data: *mut T, length: usize): Vector<T> {
+        return Vector<T> { data: data, length: length, capacity: length };
+    }
+
     // Copy a vector of copyable elements.
     function clone(self: &Vector<T>): Vector<T> {
         return Vector<T>.from(self.asSlice());
@@ -211,3 +216,5 @@ extend<T extends Hashable> Vector<T> implements Hashable {
         return self.asSlice().hash();
     }
 }
+
+unsafe extend<T extends ThreadSafe> Vector<T> implements ThreadSafe {}

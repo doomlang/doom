@@ -95,3 +95,5 @@ export struct Deque<T> {
         self.capacity = 0;
     }
 }
+
+unsafe extend<T extends ThreadSafe> Deque<T> implements ThreadSafe {}

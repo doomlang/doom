@@ -183,3 +183,5 @@ extend<T extends Copy> Cell<T> {
         return self.update((value) => *value);
     }
 }
+
+unsafe extend<T extends ThreadSafe> Box<T> implements ThreadSafe {}
