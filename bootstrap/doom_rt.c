@@ -2155,7 +2155,8 @@ void doom_rt_events_watch(void *events, int64_t socket_id, uint32_t interest, ui
         }
         item->waiters[item->count++] = (event_waiter){token, 0};
     }
-    item->waiters[index].interest = interest;
+    // A task can wait for both directions with two calls.
+    item->waiters[index].interest |= interest;
 #if defined(EVENTS_EPOLL)
     if (events_arm(own, socket_id, events_interest(item)) < 0) {
         item->waiters[index] = item->waiters[--item->count];

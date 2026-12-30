@@ -13986,176 +13986,176 @@ L2:;
 }
     static T217 f12_openPackage(T81* l1) {
     T217 l0;
-    bool l2;
-    bool l3;
-    T20 l4;
-    bool v4 = 0;
-    T20 l5;
-    bool v5 = 0;
+    T20* l2;
+    doom_str l3;
+    bool l4;
+    bool l5;
     T20* l6;
-    T20 l7;
-    bool v7 = 0;
-    T20 l8;
-    bool v8 = 0;
-    T20* l9;
-    T20* l10;
-    doom_str l11;
-    T219 l12;
+    doom_str l7;
+    bool l8;
+    bool l9;
+    bool l10;
+    bool l11;
+    T20 l12;
     bool v12 = 0;
-    T219 l13;
+    T20 l13;
     bool v13 = 0;
-    int64_t l14;
-    bool l15;
-    bool l16;
-    bool l17;
-    bool l18;
-    bool l19;
-    T20* l20;
-    doom_str l21;
-    bool l22;
+    T20* l14;
+    T20 l15;
+    bool v15 = 0;
+    T20 l16;
+    bool v16 = 0;
+    T20* l17;
+    T20* l18;
+    doom_str l19;
+    T219 l20;
+    bool v20 = 0;
+    T219 l21;
+    bool v21 = 0;
+    int64_t l22;
     bool l23;
     bool l24;
-    T20 l25;
-    bool v25 = 0;
-    T20* l26;
-    T20* l27;
-    T20* l28;
-    T20* l29;
-    T217 l30;
+    bool l25;
+    bool l26;
+    bool l27;
+    bool l28;
+    bool l29;
+    T20 l30;
     bool v30 = 0;
-    T217 l31;
-    bool v31 = 0;
+    T20* l31;
     T20* l32;
     T20* l33;
-    doom_str l34;
-    T290 l35;
+    T20* l34;
+    T217 l35;
     bool v35 = 0;
-    int64_t l36;
-    bool l37;
-    T217 l38;
-    bool v38 = 0;
-    T625* l39;
-    T625* l40;
-    doom_slice l41;
-    uintptr_t l42;
-    bool l43;
-    T90* l44;
-    T90* l45;
-    T261* l46;
-    T261* l47;
-    doom_slice l48;
-    uintptr_t l49;
-    bool l50;
-    T20* l51;
-    T20* l52;
-    T20* l53;
-    T20 l54;
-    bool v54 = 0;
-    T261* l55;
-    T261* l56;
-    T261* l57;
-    doom_slice l58;
-    uintptr_t l59;
-    bool l60;
-    T20* l61;
-    T20* l62;
-    T20 l63;
-    bool v63 = 0;
-    T20* l64;
-    T20* l65;
+    T217 l36;
+    bool v36 = 0;
+    T20* l37;
+    T20* l38;
+    doom_str l39;
+    T290 l40;
+    bool v40 = 0;
+    int64_t l41;
+    bool l42;
+    T217 l43;
+    bool v43 = 0;
+    T625* l44;
+    T625* l45;
+    doom_slice l46;
+    uintptr_t l47;
+    bool l48;
+    T90* l49;
+    T90* l50;
+    T261* l51;
+    T261* l52;
+    doom_slice l53;
+    uintptr_t l54;
+    bool l55;
+    T20* l56;
+    T20* l57;
+    T20* l58;
+    T20 l59;
+    bool v59 = 0;
+    T261* l60;
+    T261* l61;
+    T261* l62;
+    doom_slice l63;
+    uintptr_t l64;
+    bool l65;
     T20* l66;
     T20* l67;
-    T20* l68;
-    T261* l69;
-    T261* l70;
-    T261* l71;
-    doom_slice l72;
-    uintptr_t l73;
-    bool l74;
-    T20* l75;
-    T20* l76;
-    T20* l77;
-    doom_str l78;
+    T20 l68;
+    bool v68 = 0;
+    T20* l69;
+    T20* l70;
+    T20* l71;
+    T20* l72;
+    T20* l73;
+    T261* l74;
+    T261* l75;
+    T261* l76;
+    doom_slice l77;
+    uintptr_t l78;
     bool l79;
-    bool l80;
-    T20 l81;
-    bool v81 = 0;
+    T20* l80;
+    T20* l81;
     T20* l82;
-    T20 l83;
-    bool v83 = 0;
-    T20 l84;
-    bool v84 = 0;
-    T20* l85;
-    T20* l86;
+    doom_str l83;
+    bool l84;
+    bool l85;
+    T20 l86;
+    bool v86 = 0;
     T20* l87;
-    T20* l88;
-    T20* l89;
-    T261* l90;
-    bool l91;
-    bool l92;
+    T20 l88;
+    bool v88 = 0;
+    T20 l89;
+    bool v89 = 0;
+    T20* l90;
+    T20* l91;
+    T20* l92;
     T20* l93;
-    doom_str l94;
-    bool l95;
+    T20* l94;
+    T261* l95;
     bool l96;
-    T217 l97;
-    bool v97 = 0;
-    T625* l98;
-    doom_slice l99;
-    T90* l100;
-    T90* l101;
-    T20 l102;
-    bool v102 = 0;
-    T20* l103;
-    T20* l104;
+    bool l97;
+    bool l98;
+    T217 l99;
+    bool v99 = 0;
+    T625* l100;
+    doom_slice l101;
+    T90* l102;
+    T90* l103;
+    T20 l104;
+    bool v104 = 0;
     T20* l105;
     T20* l106;
     T20* l107;
-    T20 l108;
-    bool v108 = 0;
-    T20 l109;
-    bool v109 = 0;
-    T20* l110;
-    T20* l111;
+    T20* l108;
+    T20* l109;
+    T20 l110;
+    bool v110 = 0;
+    T20 l111;
+    bool v111 = 0;
     T20* l112;
     T20* l113;
     T20* l114;
-    T20 l115;
-    bool v115 = 0;
+    T20* l115;
     T20* l116;
-    T20* l117;
-    doom_str l118;
-    bool l119;
-    bool l120;
-    T20* l121;
-    T20* l122;
-    doom_str l123;
-    bool l124;
-    bool l125;
-    T20* l126;
-    doom_str l127;
-    bool l128;
-    bool l129;
-    T20 l130;
-    bool v130 = 0;
-    T20* l131;
-    T20* l132;
+    T20 l117;
+    bool v117 = 0;
+    T20* l118;
+    T20* l119;
+    doom_str l120;
+    bool l121;
+    bool l122;
+    T20* l123;
+    T20* l124;
+    doom_str l125;
+    bool l126;
+    bool l127;
+    T20* l128;
+    doom_str l129;
+    bool l130;
+    bool l131;
+    T20 l132;
+    bool v132 = 0;
     T20* l133;
     T20* l134;
     T20* l135;
     T20* l136;
     T20* l137;
-    T217 l138;
-    bool v138 = 0;
+    T20* l138;
     T20* l139;
-    doom_str l140;
-    bool l141;
-    bool l142;
-    T20 l143;
-    bool v143 = 0;
-    T20 l144;
-    bool v144 = 0;
-    T20* l145;
-    T20* l146;
+    T217 l140;
+    bool v140 = 0;
+    T20* l141;
+    doom_str l142;
+    bool l143;
+    bool l144;
+    T20 l145;
+    bool v145 = 0;
+    T20 l146;
+    bool v146 = 0;
     T20* l147;
     T20* l148;
     T20* l149;
@@ -14164,559 +14164,569 @@ L2:;
     T20* l152;
     T20* l153;
     T20* l154;
-    T217 l155;
-    bool v155 = 0;
-    T217 l156;
-    bool v156 = 0;
+    T20* l155;
+    T20* l156;
+    T217 l157;
+    bool v157 = 0;
+    T217 l158;
+    bool v158 = 0;
     bool m0 = 0;
     bool m1 = 0;
-    l2 = (*l1).p1.p1 == ((uintptr_t)0u);
-    l3 = l2;
-    if (!l3) goto L0;
-    l5 = f1184_String_from(DOOM_STR(".", 1));
-    v5 = 1;
-    l4 = l5;
-    v5 = 0;
-    v4 = 1;
-    if (v5) {
-    v5 = 0;
-    d20(&l5);
-    }
-    goto L1;
-L0:;
-    l6 = (T20*)&(*l1).p1;
-    l7 = f1181_String_clone(l6);
-    v7 = 1;
-    l4 = l7;
-    v7 = 0;
-    v4 = 1;
-    if (v7) {
-    v7 = 0;
-    d20(&l7);
-    }
-    goto L1;
+    l2 = (T20*)&(*l1).p0;
+    l3 = f1177_String_asStr(l2);
+    l4 = doom_rt_str_equal(l3, DOOM_STR("test", 4));
+    l5 = l4;
+    if (!l5) goto L1;
+    goto L0;
 L1:;
-    l8 = l4;
-    v4 = 0;
-    v8 = 1;
-    if (v4) {
-    v4 = 0;
-    d20(&l4);
-    }
-    l9 = (T20*)&l8;
-    l10 = (T20*)&(*l9);
-    l11 = f1177_String_asStr(l10);
-    l12 = f96_findRoot(l11);
-    v12 = 1;
-    l13 = l12;
-    v12 = 0;
+    l6 = (T20*)&(*l1).p0;
+    l7 = f1177_String_asStr(l6);
+    l8 = doom_rt_str_equal(l7, DOOM_STR("bench", 5));
+    l5 = l8;
+    goto L0;
+L0:;
+    l9 = l5;
+    l10 = (*l1).p1.p1 == ((uintptr_t)0u);
+    l11 = l10;
+    if (!l11) goto L2;
+    l13 = f1184_String_from(DOOM_STR(".", 1));
     v13 = 1;
-    if (v12) {
-    v12 = 0;
-    d219(&l12);
-    }
-    l14 = l13.tag;
-    l15 = l14 != ((int64_t)0u);
-    l16 = !l15;
-    l17 = l16;
-    if (!l17) goto L2;
-    l18 = (*l1).p1.p1 == ((uintptr_t)0u);
-    l19 = l18;
-    if (!l19) goto L4;
-    l20 = (T20*)&(*l1).p0;
-    l21 = f1177_String_asStr(l20);
-    l22 = doom_rt_str_equal(l21, DOOM_STR("test", 4));
-    l23 = !l22;
-    l19 = l23;
-    goto L4;
-L4:;
-    l24 = l19;
-    if (!l24) goto L5;
-    l25 = f117_String_new();
-    v25 = 1;
-    l26 = (T20*)&l25;
-    f119_String_push(l26, DOOM_STR("'doom ", 6));
-    l27 = (T20*)&l25;
-    l28 = (T20*)&(*l1).p0;
-    f1182_String_format(l28, l27);
-    l29 = (T20*)&l25;
-    f119_String_push(l29, DOOM_STR("' needs a source file or a package with a doom.toml", 51));
-    l30 = (T217){.tag = 1, .u.v1 = {l25}};
-    v25 = 0;
-    v30 = 1;
-    l0 = l30;
-    v30 = 0;
-    if (v30) {
-    v30 = 0;
-    d217(&l30);
-    }
-    if (v25) {
-    v25 = 0;
-    d20(&l25);
-    }
+    l12 = l13;
+    v13 = 0;
+    v12 = 1;
     if (v13) {
     v13 = 0;
-    d219(&l13);
+    d20(&l13);
     }
-    if (v8) {
-    v8 = 0;
-    d20(&l8);
-    }
-    return l0;
-L5:;
-    goto L6;
-L6:;
-    l31 = (T217){.tag = 0};
-    v31 = 1;
-    l0 = l31;
-    v31 = 0;
-    if (v31) {
-    v31 = 0;
-    d217(&l31);
-    }
-    if (v13) {
-    v13 = 0;
-    d219(&l13);
-    }
-    if (v8) {
-    v8 = 0;
-    d20(&l8);
-    }
-    return l0;
+    goto L3;
 L2:;
+    l14 = (T20*)&(*l1).p1;
+    l15 = f1181_String_clone(l14);
+    v15 = 1;
+    l12 = l15;
+    v15 = 0;
+    v12 = 1;
+    if (v15) {
+    v15 = 0;
+    d20(&l15);
+    }
     goto L3;
 L3:;
-    l32 = (T20*)&l13.u.v1.p0;
-    l33 = (T20*)&(*l32);
-    l34 = f1177_String_asStr(l33);
-    l35 = f116_resolve(l34, false, (*l1).p14);
-    v35 = 1;
-    m0 = 0;
-    m1 = 0;
-    l36 = l35.tag;
-    l37 = l36 != ((int64_t)0u);
-    if (!l37) goto L7;
-    l38 = (T217){.tag = 1, .u.v1 = {l35.u.v1.p0}};
-    m0 = 1;
-    v38 = 1;
-    l0 = l38;
-    v38 = 0;
-    if (v38) {
-    v38 = 0;
-    d217(&l38);
+    l16 = l12;
+    v12 = 0;
+    v16 = 1;
+    if (v12) {
+    v12 = 0;
+    d20(&l12);
     }
+    l17 = (T20*)&l16;
+    l18 = (T20*)&(*l17);
+    l19 = f1177_String_asStr(l18);
+    l20 = f96_findRoot(l19);
+    v20 = 1;
+    l21 = l20;
+    v20 = 0;
+    v21 = 1;
+    if (v20) {
+    v20 = 0;
+    d219(&l20);
+    }
+    l22 = l21.tag;
+    l23 = l22 != ((int64_t)0u);
+    l24 = !l23;
+    l25 = l24;
+    if (!l25) goto L4;
+    l26 = (*l1).p1.p1 == ((uintptr_t)0u);
+    l27 = l26;
+    if (!l27) goto L6;
+    l28 = !l9;
+    l27 = l28;
+    goto L6;
+L6:;
+    l29 = l27;
+    if (!l29) goto L7;
+    l30 = f117_String_new();
+    v30 = 1;
+    l31 = (T20*)&l30;
+    f119_String_push(l31, DOOM_STR("'doom ", 6));
+    l32 = (T20*)&l30;
+    l33 = (T20*)&(*l1).p0;
+    f1182_String_format(l33, l32);
+    l34 = (T20*)&l30;
+    f119_String_push(l34, DOOM_STR("' needs a source file or a package with a doom.toml", 51));
+    l35 = (T217){.tag = 1, .u.v1 = {l30}};
+    v30 = 0;
+    v35 = 1;
+    l0 = l35;
+    v35 = 0;
     if (v35) {
     v35 = 0;
-    if (l35.tag == 0) {
-    if (!m1) {
-    d93(&l35.u.v0.p0);
+    d217(&l35);
     }
+    if (v30) {
+    v30 = 0;
+    d20(&l30);
     }
-    if (l35.tag == 1) {
-    if (!m0) {
-    d20(&l35.u.v1.p0);
+    if (v21) {
+    v21 = 0;
+    d219(&l21);
     }
-    }
-    }
-    if (v13) {
-    v13 = 0;
-    d219(&l13);
-    }
-    if (v8) {
-    v8 = 0;
-    d20(&l8);
+    if (v16) {
+    v16 = 0;
+    d20(&l16);
     }
     return l0;
 L7:;
-    d93(&(*l1).p27);
-    (*l1).p27 = l35.u.v0.p0;
-    m1 = 1;
-    if (v38) {
-    v38 = 0;
-    d217(&l38);
+    goto L8;
+L8:;
+    l36 = (T217){.tag = 0};
+    v36 = 1;
+    l0 = l36;
+    v36 = 0;
+    if (v36) {
+    v36 = 0;
+    d217(&l36);
     }
-    if (v35) {
-    v35 = 0;
-    if (l35.tag == 0) {
+    if (v21) {
+    v21 = 0;
+    d219(&l21);
+    }
+    if (v16) {
+    v16 = 0;
+    d20(&l16);
+    }
+    return l0;
+L4:;
+    goto L5;
+L5:;
+    l37 = (T20*)&l21.u.v1.p0;
+    l38 = (T20*)&(*l37);
+    l39 = f1177_String_asStr(l38);
+    l40 = f116_resolve(l39, false, (*l1).p14);
+    v40 = 1;
+    m0 = 0;
+    m1 = 0;
+    l41 = l40.tag;
+    l42 = l41 != ((int64_t)0u);
+    if (!l42) goto L9;
+    l43 = (T217){.tag = 1, .u.v1 = {l40.u.v1.p0}};
+    m0 = 1;
+    v43 = 1;
+    l0 = l43;
+    v43 = 0;
+    if (v43) {
+    v43 = 0;
+    d217(&l43);
+    }
+    if (v40) {
+    v40 = 0;
+    if (l40.tag == 0) {
     if (!m1) {
-    d93(&l35.u.v0.p0);
+    d93(&l40.u.v0.p0);
     }
     }
-    if (l35.tag == 1) {
+    if (l40.tag == 1) {
     if (!m0) {
-    d20(&l35.u.v1.p0);
+    d20(&l40.u.v1.p0);
     }
     }
     }
-    l39 = (T625*)&(*l1).p27.p0;
-    l40 = (T625*)&(*l39);
-    l41 = f1238_Vector_Package_asSlice(l40);
-    l42 = ((uintptr_t)0u);
-    goto L11;
-L11:;
-    l43 = l42 < l41.len;
-    if (!l43) goto L9;
-    l44 = (T90*)&((T90*)l41.ptr)[l42];
-    l45 = l44;
-    l46 = (T261*)&(*l45).p9;
-    l47 = (T261*)&(*l46);
-    l48 = f1192_Vector_String_asSlice(l47);
-    l49 = ((uintptr_t)0u);
-    goto L14;
-L14:;
-    l50 = l49 < l48.len;
-    if (!l50) goto L12;
-    l51 = (T20*)&((T20*)l48.ptr)[l49];
-    l52 = l51;
-    l53 = (T20*)&(*l52);
-    l54 = f1181_String_clone(l53);
-    v54 = 1;
-    l55 = (T261*)&(*l1).p7;
-    f1207_Vector_String_push(l55, l54);
-    v54 = 0;
-    if (v54) {
-    v54 = 0;
-    d20(&l54);
+    if (v21) {
+    v21 = 0;
+    d219(&l21);
     }
+    if (v16) {
+    v16 = 0;
+    d20(&l16);
+    }
+    return l0;
+L9:;
+    d93(&(*l1).p27);
+    (*l1).p27 = l40.u.v0.p0;
+    m1 = 1;
+    if (v43) {
+    v43 = 0;
+    d217(&l43);
+    }
+    if (v40) {
+    v40 = 0;
+    if (l40.tag == 0) {
+    if (!m1) {
+    d93(&l40.u.v0.p0);
+    }
+    }
+    if (l40.tag == 1) {
+    if (!m0) {
+    d20(&l40.u.v1.p0);
+    }
+    }
+    }
+    l44 = (T625*)&(*l1).p27.p0;
+    l45 = (T625*)&(*l44);
+    l46 = f1238_Vector_Package_asSlice(l45);
+    l47 = ((uintptr_t)0u);
     goto L13;
 L13:;
-    if (DOOM_UNLIKELY(__builtin_add_overflow(l49, ((uintptr_t)1u), &l49))) doom_rt_trap("integer overflow", "compiler/main.dm:290:9");
-    goto L14;
-L12:;
-    l56 = (T261*)&(*l45).p7;
-    l57 = (T261*)&(*l56);
-    l58 = f1192_Vector_String_asSlice(l57);
-    l59 = ((uintptr_t)0u);
-    goto L17;
-L17:;
-    l60 = l59 < l58.len;
-    if (!l60) goto L15;
-    l61 = (T20*)&((T20*)l58.ptr)[l59];
-    l62 = l61;
-    l63 = f117_String_new();
-    v63 = 1;
-    l64 = (T20*)&l63;
-    l65 = (T20*)&(*l45).p2;
-    f1182_String_format(l65, l64);
-    l66 = (T20*)&l63;
-    f119_String_push(l66, DOOM_STR("/", 1));
-    l67 = (T20*)&l63;
-    l68 = (T20*)&(*l62);
-    f1182_String_format(l68, l67);
-    l69 = (T261*)&(*l1).p26;
-    f1207_Vector_String_push(l69, l63);
-    v63 = 0;
-    if (v63) {
-    v63 = 0;
-    d20(&l63);
-    }
+    l48 = l47 < l46.len;
+    if (!l48) goto L11;
+    l49 = (T90*)&((T90*)l46.ptr)[l47];
+    l50 = l49;
+    l51 = (T261*)&(*l50).p9;
+    l52 = (T261*)&(*l51);
+    l53 = f1192_Vector_String_asSlice(l52);
+    l54 = ((uintptr_t)0u);
     goto L16;
 L16:;
-    if (DOOM_UNLIKELY(__builtin_add_overflow(l59, ((uintptr_t)1u), &l59))) doom_rt_trap("integer overflow", "compiler/main.dm:291:9");
-    goto L17;
+    l55 = l54 < l53.len;
+    if (!l55) goto L14;
+    l56 = (T20*)&((T20*)l53.ptr)[l54];
+    l57 = l56;
+    l58 = (T20*)&(*l57);
+    l59 = f1181_String_clone(l58);
+    v59 = 1;
+    l60 = (T261*)&(*l1).p7;
+    f1207_Vector_String_push(l60, l59);
+    v59 = 0;
+    if (v59) {
+    v59 = 0;
+    d20(&l59);
+    }
+    goto L15;
 L15:;
-    l70 = (T261*)&(*l45).p8;
-    l71 = (T261*)&(*l70);
-    l72 = f1192_Vector_String_asSlice(l71);
-    l73 = ((uintptr_t)0u);
-    goto L20;
-L20:;
-    l74 = l73 < l72.len;
-    if (!l74) goto L18;
-    l75 = (T20*)&((T20*)l72.ptr)[l73];
-    l76 = l75;
-    l77 = (T20*)&(*l76);
-    l78 = f1177_String_asStr(l77);
-    l79 = f1241_str_startsWith(l78, DOOM_STR("-", 1));
-    l80 = l79;
-    if (!l80) goto L21;
-    l82 = (T20*)&(*l76);
-    l83 = f1181_String_clone(l82);
-    v83 = 1;
-    l81 = l83;
-    v83 = 0;
-    v81 = 1;
-    if (v83) {
-    v83 = 0;
-    d20(&l83);
-    }
-    goto L22;
-L21:;
-    l84 = f117_String_new();
-    v84 = 1;
-    l85 = (T20*)&l84;
-    l86 = (T20*)&(*l45).p2;
-    f1182_String_format(l86, l85);
-    l87 = (T20*)&l84;
-    f119_String_push(l87, DOOM_STR("/", 1));
-    l88 = (T20*)&l84;
-    l89 = (T20*)&(*l76);
-    f1182_String_format(l89, l88);
-    l81 = l84;
-    v84 = 0;
-    v81 = 1;
-    if (v84) {
-    v84 = 0;
-    d20(&l84);
-    }
-    goto L22;
-L22:;
-    l90 = (T261*)&(*l1).p9;
-    f1207_Vector_String_push(l90, l81);
-    v81 = 0;
-    if (v81) {
-    v81 = 0;
-    d20(&l81);
-    }
+    if (DOOM_UNLIKELY(__builtin_add_overflow(l54, ((uintptr_t)1u), &l54))) doom_rt_trap("integer overflow", "compiler/main.dm:292:9");
+    goto L16;
+L14:;
+    l61 = (T261*)&(*l50).p7;
+    l62 = (T261*)&(*l61);
+    l63 = f1192_Vector_String_asSlice(l62);
+    l64 = ((uintptr_t)0u);
     goto L19;
 L19:;
-    if (DOOM_UNLIKELY(__builtin_add_overflow(l73, ((uintptr_t)1u), &l73))) doom_rt_trap("integer overflow", "compiler/main.dm:292:9");
-    goto L20;
+    l65 = l64 < l63.len;
+    if (!l65) goto L17;
+    l66 = (T20*)&((T20*)l63.ptr)[l64];
+    l67 = l66;
+    l68 = f117_String_new();
+    v68 = 1;
+    l69 = (T20*)&l68;
+    l70 = (T20*)&(*l50).p2;
+    f1182_String_format(l70, l69);
+    l71 = (T20*)&l68;
+    f119_String_push(l71, DOOM_STR("/", 1));
+    l72 = (T20*)&l68;
+    l73 = (T20*)&(*l67);
+    f1182_String_format(l73, l72);
+    l74 = (T261*)&(*l1).p26;
+    f1207_Vector_String_push(l74, l68);
+    v68 = 0;
+    if (v68) {
+    v68 = 0;
+    d20(&l68);
+    }
+    goto L18;
 L18:;
-    goto L10;
-L10:;
-    if (DOOM_UNLIKELY(__builtin_add_overflow(l42, ((uintptr_t)1u), &l42))) doom_rt_trap("integer overflow", "compiler/main.dm:289:5");
-    goto L11;
-L9:;
-    l91 = (*l1).p1.p1 > ((uintptr_t)0u);
-    l92 = l91;
-    if (!l92) goto L24;
-    goto L23;
-L24:;
-    l93 = (T20*)&(*l1).p0;
-    l94 = f1177_String_asStr(l93);
-    l95 = doom_rt_str_equal(l94, DOOM_STR("test", 4));
-    l92 = l95;
-    goto L23;
+    if (DOOM_UNLIKELY(__builtin_add_overflow(l64, ((uintptr_t)1u), &l64))) doom_rt_trap("integer overflow", "compiler/main.dm:293:9");
+    goto L19;
+L17:;
+    l75 = (T261*)&(*l50).p8;
+    l76 = (T261*)&(*l75);
+    l77 = f1192_Vector_String_asSlice(l76);
+    l78 = ((uintptr_t)0u);
+    goto L22;
+L22:;
+    l79 = l78 < l77.len;
+    if (!l79) goto L20;
+    l80 = (T20*)&((T20*)l77.ptr)[l78];
+    l81 = l80;
+    l82 = (T20*)&(*l81);
+    l83 = f1177_String_asStr(l82);
+    l84 = f1241_str_startsWith(l83, DOOM_STR("-", 1));
+    l85 = l84;
+    if (!l85) goto L23;
+    l87 = (T20*)&(*l81);
+    l88 = f1181_String_clone(l87);
+    v88 = 1;
+    l86 = l88;
+    v88 = 0;
+    v86 = 1;
+    if (v88) {
+    v88 = 0;
+    d20(&l88);
+    }
+    goto L24;
 L23:;
-    l96 = l92;
-    if (!l96) goto L25;
-    l97 = (T217){.tag = 0};
-    v97 = 1;
-    l0 = l97;
-    v97 = 0;
-    if (v97) {
-    v97 = 0;
-    d217(&l97);
+    l89 = f117_String_new();
+    v89 = 1;
+    l90 = (T20*)&l89;
+    l91 = (T20*)&(*l50).p2;
+    f1182_String_format(l91, l90);
+    l92 = (T20*)&l89;
+    f119_String_push(l92, DOOM_STR("/", 1));
+    l93 = (T20*)&l89;
+    l94 = (T20*)&(*l81);
+    f1182_String_format(l94, l93);
+    l86 = l89;
+    v89 = 0;
+    v86 = 1;
+    if (v89) {
+    v89 = 0;
+    d20(&l89);
     }
-    if (v13) {
-    v13 = 0;
-    d219(&l13);
+    goto L24;
+L24:;
+    l95 = (T261*)&(*l1).p9;
+    f1207_Vector_String_push(l95, l86);
+    v86 = 0;
+    if (v86) {
+    v86 = 0;
+    d20(&l86);
     }
-    if (v8) {
-    v8 = 0;
-    d20(&l8);
-    }
-    return l0;
-L25:;
-    goto L26;
+    goto L21;
+L21:;
+    if (DOOM_UNLIKELY(__builtin_add_overflow(l78, ((uintptr_t)1u), &l78))) doom_rt_trap("integer overflow", "compiler/main.dm:294:9");
+    goto L22;
+L20:;
+    goto L12;
+L12:;
+    if (DOOM_UNLIKELY(__builtin_add_overflow(l47, ((uintptr_t)1u), &l47))) doom_rt_trap("integer overflow", "compiler/main.dm:291:5");
+    goto L13;
+L11:;
+    l96 = (*l1).p1.p1 > ((uintptr_t)0u);
+    l97 = l96;
+    if (!l97) goto L26;
+    goto L25;
 L26:;
-    l98 = (T625*)&(*l1).p27.p0;
-    l99 = f1238_Vector_Package_asSlice(l98);
-    doom_rt_index(((uintptr_t)0u), l99.len, "compiler/main.dm:297:22");
-    l100 = (T90*)&((T90*)l99.ptr)[((uintptr_t)0u)];
-    l101 = l100;
-    l102 = f117_String_new();
-    v102 = 1;
-    l103 = (T20*)&l102;
-    l104 = (T20*)&(*l101).p2;
-    f1182_String_format(l104, l103);
-    l105 = (T20*)&l102;
-    f119_String_push(l105, DOOM_STR("/", 1));
-    l106 = (T20*)&l102;
-    l107 = (T20*)&(*l101).p3;
-    f1182_String_format(l107, l106);
-    l108 = l102;
-    v102 = 0;
-    v108 = 1;
-    if (v102) {
-    v102 = 0;
-    d20(&l102);
+    l97 = l9;
+    goto L25;
+L25:;
+    l98 = l97;
+    if (!l98) goto L27;
+    l99 = (T217){.tag = 0};
+    v99 = 1;
+    l0 = l99;
+    v99 = 0;
+    if (v99) {
+    v99 = 0;
+    d217(&l99);
     }
-    l109 = f117_String_new();
-    v109 = 1;
-    l110 = (T20*)&l109;
-    l111 = (T20*)&(*l101).p2;
-    f1182_String_format(l111, l110);
-    l112 = (T20*)&l109;
-    f119_String_push(l112, DOOM_STR("/", 1));
-    l113 = (T20*)&l109;
-    l114 = (T20*)&(*l101).p4;
-    f1182_String_format(l114, l113);
-    l115 = l109;
-    v109 = 0;
-    v115 = 1;
-    if (v109) {
-    v109 = 0;
-    d20(&l109);
+    if (v21) {
+    v21 = 0;
+    d219(&l21);
     }
-    l116 = (T20*)&l108;
-    l117 = (T20*)&(*l116);
-    l118 = f1177_String_asStr(l117);
-    l119 = f1183_exists(l118);
-    l120 = l119;
-    if (!l120) goto L27;
-    d20(&(*l1).p1);
-    (*l1).p1 = l108;
-    v108 = 0;
-    goto L28;
-L27:;
-    l121 = (T20*)&l115;
-    l122 = (T20*)&(*l121);
-    l123 = f1177_String_asStr(l122);
-    l124 = f1183_exists(l123);
-    l125 = l124;
-    if (!l125) goto L29;
-    l126 = (T20*)&(*l1).p0;
-    l127 = f1177_String_asStr(l126);
-    l128 = doom_rt_str_equal(l127, DOOM_STR("run", 3));
-    l129 = l128;
-    if (!l129) goto L31;
-    l130 = f117_String_new();
-    v130 = 1;
-    l131 = (T20*)&l130;
-    f119_String_push(l131, DOOM_STR("'", 1));
-    l132 = (T20*)&l130;
-    l133 = (T20*)&(*l101).p0;
-    f1182_String_format(l133, l132);
-    l134 = (T20*)&l130;
-    f119_String_push(l134, DOOM_STR("' is a library, it has no '", 27));
-    l135 = (T20*)&l130;
-    l136 = (T20*)&(*l101).p3;
-    f1182_String_format(l136, l135);
-    l137 = (T20*)&l130;
-    f119_String_push(l137, DOOM_STR("'", 1));
-    l138 = (T217){.tag = 1, .u.v1 = {l130}};
-    v130 = 0;
-    v138 = 1;
-    l0 = l138;
-    v138 = 0;
-    if (v138) {
-    v138 = 0;
-    d217(&l138);
-    }
-    if (v130) {
-    v130 = 0;
-    d20(&l130);
-    }
-    if (v115) {
-    v115 = 0;
-    d20(&l115);
-    }
-    if (v108) {
-    v108 = 0;
-    d20(&l108);
-    }
-    if (v13) {
-    v13 = 0;
-    d219(&l13);
-    }
-    if (v8) {
-    v8 = 0;
-    d20(&l8);
+    if (v16) {
+    v16 = 0;
+    d20(&l16);
     }
     return l0;
-L31:;
-    goto L32;
-L32:;
-    l139 = (T20*)&(*l1).p3;
-    l140 = f1177_String_asStr(l139);
-    l141 = doom_rt_str_equal(l140, DOOM_STR("exe", 3));
-    l142 = l141;
-    if (!l142) goto L33;
-    l143 = f1184_String_from(DOOM_STR("lib", 3));
-    v143 = 1;
-    d20(&(*l1).p3);
-    (*l1).p3 = l143;
-    v143 = 0;
-    if (v143) {
-    v143 = 0;
-    d20(&l143);
+L27:;
+    goto L28;
+L28:;
+    l100 = (T625*)&(*l1).p27.p0;
+    l101 = f1238_Vector_Package_asSlice(l100);
+    doom_rt_index(((uintptr_t)0u), l101.len, "compiler/main.dm:299:22");
+    l102 = (T90*)&((T90*)l101.ptr)[((uintptr_t)0u)];
+    l103 = l102;
+    l104 = f117_String_new();
+    v104 = 1;
+    l105 = (T20*)&l104;
+    l106 = (T20*)&(*l103).p2;
+    f1182_String_format(l106, l105);
+    l107 = (T20*)&l104;
+    f119_String_push(l107, DOOM_STR("/", 1));
+    l108 = (T20*)&l104;
+    l109 = (T20*)&(*l103).p3;
+    f1182_String_format(l109, l108);
+    l110 = l104;
+    v104 = 0;
+    v110 = 1;
+    if (v104) {
+    v104 = 0;
+    d20(&l104);
     }
-    goto L34;
+    l111 = f117_String_new();
+    v111 = 1;
+    l112 = (T20*)&l111;
+    l113 = (T20*)&(*l103).p2;
+    f1182_String_format(l113, l112);
+    l114 = (T20*)&l111;
+    f119_String_push(l114, DOOM_STR("/", 1));
+    l115 = (T20*)&l111;
+    l116 = (T20*)&(*l103).p4;
+    f1182_String_format(l116, l115);
+    l117 = l111;
+    v111 = 0;
+    v117 = 1;
+    if (v111) {
+    v111 = 0;
+    d20(&l111);
+    }
+    l118 = (T20*)&l110;
+    l119 = (T20*)&(*l118);
+    l120 = f1177_String_asStr(l119);
+    l121 = f1183_exists(l120);
+    l122 = l121;
+    if (!l122) goto L29;
+    d20(&(*l1).p1);
+    (*l1).p1 = l110;
+    v110 = 0;
+    goto L30;
+L29:;
+    l123 = (T20*)&l117;
+    l124 = (T20*)&(*l123);
+    l125 = f1177_String_asStr(l124);
+    l126 = f1183_exists(l125);
+    l127 = l126;
+    if (!l127) goto L31;
+    l128 = (T20*)&(*l1).p0;
+    l129 = f1177_String_asStr(l128);
+    l130 = doom_rt_str_equal(l129, DOOM_STR("run", 3));
+    l131 = l130;
+    if (!l131) goto L33;
+    l132 = f117_String_new();
+    v132 = 1;
+    l133 = (T20*)&l132;
+    f119_String_push(l133, DOOM_STR("'", 1));
+    l134 = (T20*)&l132;
+    l135 = (T20*)&(*l103).p0;
+    f1182_String_format(l135, l134);
+    l136 = (T20*)&l132;
+    f119_String_push(l136, DOOM_STR("' is a library, it has no '", 27));
+    l137 = (T20*)&l132;
+    l138 = (T20*)&(*l103).p3;
+    f1182_String_format(l138, l137);
+    l139 = (T20*)&l132;
+    f119_String_push(l139, DOOM_STR("'", 1));
+    l140 = (T217){.tag = 1, .u.v1 = {l132}};
+    v132 = 0;
+    v140 = 1;
+    l0 = l140;
+    v140 = 0;
+    if (v140) {
+    v140 = 0;
+    d217(&l140);
+    }
+    if (v132) {
+    v132 = 0;
+    d20(&l132);
+    }
+    if (v117) {
+    v117 = 0;
+    d20(&l117);
+    }
+    if (v110) {
+    v110 = 0;
+    d20(&l110);
+    }
+    if (v21) {
+    v21 = 0;
+    d219(&l21);
+    }
+    if (v16) {
+    v16 = 0;
+    d20(&l16);
+    }
+    return l0;
 L33:;
     goto L34;
 L34:;
+    l141 = (T20*)&(*l1).p3;
+    l142 = f1177_String_asStr(l141);
+    l143 = doom_rt_str_equal(l142, DOOM_STR("exe", 3));
+    l144 = l143;
+    if (!l144) goto L35;
+    l145 = f1184_String_from(DOOM_STR("lib", 3));
+    v145 = 1;
+    d20(&(*l1).p3);
+    (*l1).p3 = l145;
+    v145 = 0;
+    if (v145) {
+    v145 = 0;
+    d20(&l145);
+    }
+    goto L36;
+L35:;
+    goto L36;
+L36:;
     d20(&(*l1).p1);
-    (*l1).p1 = l115;
-    v115 = 0;
-    goto L30;
-L29:;
-    l144 = f117_String_new();
-    v144 = 1;
-    l145 = (T20*)&l144;
-    f119_String_push(l145, DOOM_STR("package '", 9));
-    l146 = (T20*)&l144;
-    l147 = (T20*)&(*l101).p0;
-    f1182_String_format(l147, l146);
-    l148 = (T20*)&l144;
-    f119_String_push(l148, DOOM_STR("' has neither '", 15));
-    l149 = (T20*)&l144;
-    l150 = (T20*)&(*l101).p3;
-    f1182_String_format(l150, l149);
-    l151 = (T20*)&l144;
-    f119_String_push(l151, DOOM_STR("' nor '", 7));
-    l152 = (T20*)&l144;
-    l153 = (T20*)&(*l101).p4;
-    f1182_String_format(l153, l152);
-    l154 = (T20*)&l144;
-    f119_String_push(l154, DOOM_STR("'", 1));
-    l155 = (T217){.tag = 1, .u.v1 = {l144}};
-    v144 = 0;
-    v155 = 1;
-    l0 = l155;
-    v155 = 0;
-    if (v155) {
-    v155 = 0;
-    d217(&l155);
+    (*l1).p1 = l117;
+    v117 = 0;
+    goto L32;
+L31:;
+    l146 = f117_String_new();
+    v146 = 1;
+    l147 = (T20*)&l146;
+    f119_String_push(l147, DOOM_STR("package '", 9));
+    l148 = (T20*)&l146;
+    l149 = (T20*)&(*l103).p0;
+    f1182_String_format(l149, l148);
+    l150 = (T20*)&l146;
+    f119_String_push(l150, DOOM_STR("' has neither '", 15));
+    l151 = (T20*)&l146;
+    l152 = (T20*)&(*l103).p3;
+    f1182_String_format(l152, l151);
+    l153 = (T20*)&l146;
+    f119_String_push(l153, DOOM_STR("' nor '", 7));
+    l154 = (T20*)&l146;
+    l155 = (T20*)&(*l103).p4;
+    f1182_String_format(l155, l154);
+    l156 = (T20*)&l146;
+    f119_String_push(l156, DOOM_STR("'", 1));
+    l157 = (T217){.tag = 1, .u.v1 = {l146}};
+    v146 = 0;
+    v157 = 1;
+    l0 = l157;
+    v157 = 0;
+    if (v157) {
+    v157 = 0;
+    d217(&l157);
     }
-    if (v144) {
-    v144 = 0;
-    d20(&l144);
+    if (v146) {
+    v146 = 0;
+    d20(&l146);
     }
-    if (v115) {
-    v115 = 0;
-    d20(&l115);
+    if (v117) {
+    v117 = 0;
+    d20(&l117);
     }
-    if (v108) {
-    v108 = 0;
-    d20(&l108);
+    if (v110) {
+    v110 = 0;
+    d20(&l110);
     }
-    if (v13) {
-    v13 = 0;
-    d219(&l13);
+    if (v21) {
+    v21 = 0;
+    d219(&l21);
     }
-    if (v8) {
-    v8 = 0;
-    d20(&l8);
+    if (v16) {
+    v16 = 0;
+    d20(&l16);
     }
     return l0;
+L32:;
+    goto L30;
 L30:;
-    goto L28;
-L28:;
-    l156 = (T217){.tag = 0};
-    v156 = 1;
-    l0 = l156;
-    v156 = 0;
-    if (v156) {
-    v156 = 0;
-    d217(&l156);
+    l158 = (T217){.tag = 0};
+    v158 = 1;
+    l0 = l158;
+    v158 = 0;
+    if (v158) {
+    v158 = 0;
+    d217(&l158);
     }
-    if (v115) {
-    v115 = 0;
-    d20(&l115);
+    if (v117) {
+    v117 = 0;
+    d20(&l117);
     }
-    if (v108) {
-    v108 = 0;
-    d20(&l108);
+    if (v110) {
+    v110 = 0;
+    d20(&l110);
     }
-    if (v13) {
-    v13 = 0;
-    d219(&l13);
+    if (v21) {
+    v21 = 0;
+    d219(&l21);
     }
-    if (v8) {
-    v8 = 0;
-    d20(&l8);
+    if (v16) {
+    v16 = 0;
+    d20(&l16);
     }
     return l0;
 }
@@ -15083,7 +15093,7 @@ L5:;
     l42 = f1251_Json_get(l41, DOOM_STR("ok", 2));
     l43 = l42.tag;
     l44 = l43 != ((int64_t)0u);
-    if (!l44) doom_rt_trap("value is null", "compiler/main.dm:330:16");
+    if (!l44) doom_rt_trap("value is null", "compiler/main.dm:332:16");
     l45 = (T25*)&(*l42.u.v1.p0);
     l46 = f1252_Json_asBool(l45);
     l47 = true;
@@ -15435,7 +15445,7 @@ L5:;
     l25 = f1251_Json_get(l24, DOOM_STR("ok", 2));
     l26 = l25.tag;
     l27 = l26 != ((int64_t)0u);
-    if (!l27) doom_rt_trap("value is null", "compiler/main.dm:347:16");
+    if (!l27) doom_rt_trap("value is null", "compiler/main.dm:349:16");
     l28 = (T25*)&(*l25.u.v1.p0);
     l29 = f1252_Json_asBool(l28);
     l30 = true;
@@ -15787,22 +15797,22 @@ L14:;
     T20* l224;
     doom_str l225;
     int32_t l226;
-    T20* l227;
-    doom_str l228;
-    bool l229;
-    bool l230;
-    T20* l231;
-    T20* l232;
-    doom_str l233;
-    int32_t l234;
-    T81* l235;
-    T217 l236;
-    bool v236 = 0;
-    T217 l237;
-    bool v237 = 0;
-    T217* l238;
-    bool l239;
-    bool l240;
+    T81* l227;
+    T217 l228;
+    bool v228 = 0;
+    T217 l229;
+    bool v229 = 0;
+    T217* l230;
+    bool l231;
+    bool l232;
+    int32_t l233;
+    T20* l234;
+    doom_str l235;
+    bool l236;
+    bool l237;
+    T20* l238;
+    T20* l239;
+    doom_str l240;
     int32_t l241;
     T20* l242;
     doom_str l243;
@@ -16778,17 +16788,27 @@ L65:;
 L68:;
     goto L69;
 L69:;
-    l227 = (T20*)&l20;
-    l228 = f1177_String_asStr(l227);
-    l229 = doom_rt_str_equal(l228, DOOM_STR("bench", 5));
-    l230 = l229;
-    if (!l230) goto L70;
-    l231 = (T20*)&l152;
-    l232 = (T20*)&(*l231);
-    l233 = f1177_String_asStr(l232);
-    l234 = f25_bench(l17, l233);
-    v17 = 0;
-    l0 = l234;
+    l227 = (T81*)&l17;
+    l228 = f12_openPackage(l227);
+    v228 = 1;
+    l229 = l228;
+    v228 = 0;
+    v229 = 1;
+    if (v228) {
+    v228 = 0;
+    d217(&l228);
+    }
+    l230 = (T217*)&l229;
+    l231 = f1255_Result_void_String_isErr(l230);
+    l232 = l231;
+    if (!l232) goto L70;
+    l233 = f5_finish(l229);
+    v229 = 0;
+    l0 = l233;
+    if (v229) {
+    v229 = 0;
+    d217(&l229);
+    }
     if (v220) {
     v220 = 0;
     if (l220.tag == 1) {
@@ -16813,26 +16833,20 @@ L69:;
 L70:;
     goto L71;
 L71:;
-    l235 = (T81*)&l17;
-    l236 = f12_openPackage(l235);
-    v236 = 1;
+    l234 = (T20*)&l20;
+    l235 = f1177_String_asStr(l234);
+    l236 = doom_rt_str_equal(l235, DOOM_STR("bench", 5));
     l237 = l236;
-    v236 = 0;
-    v237 = 1;
-    if (v236) {
-    v236 = 0;
-    d217(&l236);
-    }
-    l238 = (T217*)&l237;
-    l239 = f1255_Result_void_String_isErr(l238);
-    l240 = l239;
-    if (!l240) goto L72;
-    l241 = f5_finish(l237);
-    v237 = 0;
+    if (!l237) goto L72;
+    l238 = (T20*)&l152;
+    l239 = (T20*)&(*l238);
+    l240 = f1177_String_asStr(l239);
+    l241 = f25_bench(l17, l240);
+    v17 = 0;
     l0 = l241;
-    if (v237) {
-    v237 = 0;
-    d217(&l237);
+    if (v229) {
+    v229 = 0;
+    d217(&l229);
     }
     if (v220) {
     v220 = 0;
@@ -16876,9 +16890,9 @@ L73:;
     v249 = 0;
     d217(&l249);
     }
-    if (v237) {
-    v237 = 0;
-    d217(&l237);
+    if (v229) {
+    v229 = 0;
+    d217(&l229);
     }
     if (v220) {
     v220 = 0;
@@ -16922,9 +16936,9 @@ L75:;
     v258 = 0;
     d217(&l258);
     }
-    if (v237) {
-    v237 = 0;
-    d217(&l237);
+    if (v229) {
+    v229 = 0;
+    d217(&l229);
     }
     if (v220) {
     v220 = 0;
@@ -16978,9 +16992,9 @@ L77:;
     d20(&l270);
     }
     l0 = ((int32_t)2u);
-    if (v237) {
-    v237 = 0;
-    d217(&l237);
+    if (v229) {
+    v229 = 0;
+    d217(&l229);
     }
     if (v220) {
     v220 = 0;
@@ -17012,9 +17026,9 @@ L79:;
     l280 = f15_work(l17, l279);
     v17 = 0;
     l0 = l280;
-    if (v237) {
-    v237 = 0;
-    d217(&l237);
+    if (v229) {
+    v229 = 0;
+    d217(&l229);
     }
     if (v220) {
     v220 = 0;
