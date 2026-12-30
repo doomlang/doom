@@ -1,11 +1,12 @@
 // Packages: `doom.toml` manifests, dependency resolution, and `doom.lock`.
+import * as registry from "./registry.dm";
 import { encode } from "std/hex";
 import { Sha256 } from "std/hash";
 import { Json, writeJsonText } from "std/json";
 import { Requirement, Version } from "std/semver";
 import { environment, id, Command } from "std/process";
 import {
-    canonicalPath, copyFile, createDirectories, exists, isDirectory, linkMetadata, readBytes, readDirectory, readText,
+    canonicalPath, createDirectories, exists, isDirectory, linkMetadata, readBytes, readDirectory, readText,
     removeTree, rename, writeAtomic,
 } from "std/fs";
 import * as path from "std/path";
@@ -173,6 +174,35 @@ function readManifest(root: str, source: Source): Step<Manifest> {
     return Ok(Manifest { package: package, dependencies: dependencies });
 }
 
+// What a registry shows about a package.
+export function describe(root: str): Step<Json> {
+    const manifest = readManifest(root, Source.Registry)?;
+    const file = `${root}/doom.toml`;
+    const text = readText(&file).mapErr((error) => `cannot read '${file}': ${error}`)?;
+    const document = toml.parse(&text).mapErr((error) => `${file}: ${error}`)?;
+    let out = Json.object();
+    out.set("name", Json.from(&manifest.package.name));
+    out.set("version", Json.Text(manifest.package.version == null ? String.new() : `${manifest.package.version!}`));
+    for (const key of ["description", "license", "repository"]) {
+        const value = field(document.get("package")!, *key, &file)?;
+        if (value != null) { out.set(*key, Json.Text(value!)); }
+    }
+    let dependencies = Json.array();
+    for (const (name, given) of &manifest.dependencies) {
+        const isShort = given.asText() != null;
+        const requirement = isShort ? given.asText() : (given.get("version") ?? &Json.Null).asText();
+        if (requirement == null || !isShort && (given.get("path") != null || given.get("git") != null)) {
+            return Err(`dependency '${name}' must come from the registry`);
+        }
+        let item = Json.object();
+        item.set("name", isShort ? Json.from(name) : (given.get("package") ?? &Json.from(name)).clone());
+        item.set("version", Json.from(requirement!));
+        dependencies.push(item);
+    }
+    out.set("dependencies", dependencies);
+    return Ok(out);
+}
+
 // One package pinned by the lock file.
 struct Locked {
     name: String;
@@ -199,7 +229,7 @@ function readLock(file: str): Step<Vector<Locked>> {
 }
 
 // Files that belong to a package, relative to its root and sorted.
-function packageFiles(root: str, below: str, out: &mut Vector<String>): Step<void> {
+export function packageFiles(root: str, below: str, out: &mut Vector<String>): Step<void> {
     const directory = below.length == 0 ? String.from(root) : `${root}/${below}`;
     let names = readDirectory(&directory).mapErr((error) => `cannot read '${directory}': ${error}`)?;
     names.sort();
@@ -218,7 +248,7 @@ function packageFiles(root: str, below: str, out: &mut Vector<String>): Step<voi
 }
 
 // Digest of the names and contents of all files.
-export function checksum(root: str): Step<String> {
+export function checksumOf(root: str): Step<String> {
     let files = Vector<String>.new();
     packageFiles(root, "", &mut files)?;
     let state = Sha256.new();
@@ -291,26 +321,6 @@ function fetchCommit(url: str, commit: str): Step<String> {
     return Ok(target);
 }
 
-// The highest version in the registry that satisfies every requirement.
-function pickVersion(name: str, wanted: &Requirement): Step<Version> {
-    const directory = `${registry()?}/${name}`;
-    const names = readDirectory(&directory).mapErr((_) => `the registry has no package '${name}'`)?;
-    let best: Version | null = null;
-    for (const entry of &names) {
-        const version = Version.parse(entry);
-        if (version == null || !wanted.accepts(&version!)) { continue; }
-        if (best == null || best! < version!) { best = version; }
-    }
-    if (best == null) { return Err(`no version of '${name}' satisfies '${wanted}'`); }
-    return Ok(best!);
-}
-
-function registry(): Step<String> {
-    const found = environment("DOOM_REGISTRY");
-    if (found == null) { return Err(String.from("set DOOM_REGISTRY to the directory of a package registry")); }
-    return Ok(found!);
-}
-
 struct Resolver {
     graph: Graph;
     old: Vector<Locked>;
@@ -379,8 +389,8 @@ struct Resolver {
             const known = self.pinned(&name, "registry");
             let version: Version | null = null;
             if (known != null) { version = Version.parse(&known!.version); }
-            if (version == null || !wanted!.accepts(&version!)) { version = pickVersion(&name, &wanted!)?; }
-            index = self.add(`${registry()?}/${name}/${version!}`, Source.Registry)?;
+            if (version == null || !wanted!.accepts(&version!)) { version = registry.pickVersion(&name, &wanted!)?; }
+            index = self.add(&registry.obtain(&name, &version!)?, Source.Registry)?;
             self.lock(index, String.from("registry"))?;
         } else {
             return Err(`${where} needs a 'path', 'git', or 'version'`);
@@ -400,7 +410,7 @@ struct Resolver {
         for (const item of &self.locked) {
             if (item.name == package.name && item.version == version && item.source == source) { return Ok(); }
         }
-        const digest = checksum(&package.root)?;
+        const digest = checksumOf(&package.root)?;
         for (const item of &self.old) {
             const same = item.name == package.name && item.version == version && item.source == source;
             if (same && item.checksum != digest) {
@@ -524,33 +534,4 @@ export function editDependency(root: str, name: str, entry: str): Step<void> {
     if (resolved.isErr()) { const _ = writeAtomic(&file, text.bytes()); }
     resolved?;
     return Ok();
-}
-
-// Copy a package into the registry. A published version never changes.
-export function publish(graph: &Graph): Step<String> {
-    const package = &graph.packages[0];
-    if (package.version == null) { return Err(String.from("a published package needs a 'version'")); }
-    for (const other of &graph.packages[1..]) {
-        match (other.source) {
-            Local => { return Err(`'${other.name}' is a local dependency, publish it first`); },
-            _ => {},
-        }
-    }
-    const parent = `${registry()?}/${package.name}`;
-    const target = `${parent}/${package.version!}`;
-    if (exists(&target)) { return Err(`'${package.name}' ${package.version!} is already published`); }
-    const work = `${parent}/.tmp-${id()}`;
-    let files = Vector<String>.new();
-    packageFiles(&package.root, "", &mut files)?;
-    for (const name of &files) {
-        const to = `${work}/${name}`;
-        createDirectories(path.directory(&to)).mapErr((error) => `cannot create '${to}': ${error}`)?;
-        copyFile(`${package.root}/${name}`, &to).mapErr((error) => `cannot copy '${name}': ${error}`)?;
-    }
-    const moved = rename(&work, &target);
-    if (moved.isErr()) {
-        const _ = removeTree(&work);
-        return Err(`cannot create '${target}'`);
-    }
-    return Ok(target);
 }

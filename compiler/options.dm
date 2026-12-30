@@ -32,6 +32,7 @@ export struct Options implements Clone {
     // Describe results as JSON.
     json: bool;
     all: bool;
+    undo: bool;
     // How long programs can run when their output is collected.
     limit: Duration;
     // Where a new dependency comes from.
@@ -63,6 +64,7 @@ export function parseOptions(all: []String): Result<Options, String> {
         timings: false,
         json: false,
         all: false,
+        undo: false,
         limit: Duration.fromSeconds(10),
         origin: Map.new(),
         native: Vector.new(),
@@ -90,6 +92,10 @@ export function parseOptions(all: []String): Result<Options, String> {
         }
         if (item == "--all") {
             options.all = true;
+            continue;
+        }
+        if (item == "--undo") {
+            options.undo = true;
             continue;
         }
         if (item == "--timings") {

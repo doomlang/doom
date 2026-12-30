@@ -8,11 +8,13 @@ import { Library } from "./help.dm";
 import * as mcp from "./mcp.dm";
 import { Options, parseOptions, VERSION } from "./options.dm";
 import * as packages from "./package.dm";
+import * as registry from "./registry.dm";
 import { Graph } from "./package.dm";
 import * as server from "./server.dm";
 import { collectSources, Session } from "./session.dm";
 import { Sources } from "./source.dm";
-import { printError, readInput } from "std/io";
+import { isTerminal, printError, readInput, readLine } from "std/io";
+import { Requirement } from "std/semver";
 import { args, environment, executablePath } from "std/process";
 import { writeJsonText } from "std/json";
 import { IoError } from "std/os";
@@ -39,11 +41,14 @@ source files:
 packages:
   new DIR               create a package, or a library with --lib
   init [DIR]            the same in an existing directory
-  add NAME              add a dependency from --path DIR, --git URL, or --version RANGE
+  add NAME[@RANGE]      add a package of the registry, or from --path DIR or --git URL
   remove NAME           remove a dependency
   update                move locked dependencies to their newest versions
   tree                  show the packages of a program
-  publish               copy the package into the registry at DOOM_REGISTRY
+  search WORDS          find packages in the registry
+  publish               put the package into the registry, or test it with --check
+  yank NAME@VERSION     keep others from choosing a version, --undo restores it
+  login [URL]           remember a registry and a token from standard input
   install [FILE]        build an optimized program and copy it to ~/.local/bin
 
 help and tools:
@@ -195,6 +200,12 @@ function currentRoot(): Result<String, String> {
     return packages.findRoot(".").okOr(String.from("there is no doom.toml here, create a package with 'doom init'"));
 }
 
+// "name@version" in two parts.
+function divided(text: str): (str, str) {
+    const at = text.indexOf("@");
+    return at == null ? (text, "") : (text[..at!], text[at! + 1..]);
+}
+
 function managePackage(options: &Options): Result<void, String> {
     const command = options.command.asStr();
     if (command == "init" || command == "new") {
@@ -207,9 +218,28 @@ function managePackage(options: &Options): Result<void, String> {
         println(`created package '${name}'`);
         return Ok();
     }
+    if (command == "search") {
+        const found = registry.search(options.paths.join(" "))?;
+        if (found.isEmpty()) { println("no packages found"); }
+        print(&found);
+        return Ok();
+    }
+    if (command == "login") {
+        const url = options.input.isEmpty() ? registry.address()? : options.input.clone();
+        if (isTerminal(0)) { printError(`Token for ${url}:`); }
+        const secret = readLine().mapErr((error) => `cannot read the token: ${error}`)? ?? String.new();
+        println(registry.login(&url, secret.trim())?);
+        return Ok();
+    }
+    if (command == "yank") {
+        const (name, version) = divided(&options.input);
+        println(registry.yank(name, version, options.undo)?);
+        return Ok();
+    }
     const root = currentRoot()?;
     if (command == "add" || command == "remove") {
-        if (options.paths.length != 1 || !packages.isPackageName(&options.input)) {
+        const (name, version) = divided(&options.input);
+        if (options.paths.length != 1 || !packages.isPackageName(name)) {
             return Err(`'doom ${command}' needs the name of one package`);
         }
         let entry = String.new();
@@ -226,14 +256,19 @@ function managePackage(options: &Options): Result<void, String> {
                 writeJsonText(&text, &mut quoted);
                 fields.push(`${key} = ${quoted}`);
             }
-            if (fields.length == 0) { fields.push(String.from("version = \"*\"")); }
-            entry = `${options.input} = { ${fields.join(", ")} }`;
+            entry = `${name} = { ${fields.join(", ")} }`;
+            if (fields.isEmpty()) {
+                // Everything that is compatible with the newest version.
+                const wanted = version.isEmpty() ? `^${registry.pickVersion(name, &Requirement.parse("*")!)?}` : version.toString();
+                entry = `${name} = "${wanted}"`;
+            }
         }
-        return packages.editDependency(&root, &options.input, &entry);
+        packages.editDependency(&root, name, &entry)?;
+        println(entry.isEmpty() ? `removed '${name}'` : `added ${entry}`);
+        return Ok();
     }
     if (command == "publish") {
-        const target = packages.publish(&packages.resolve(&root, false, options.locked)?)?;
-        println(`published ${target}`);
+        println(registry.publish(&packages.resolve(&root, false, options.locked)?, options.checkOnly)?);
         return Ok();
     }
     const graph = packages.resolve(&root, command == "update", options.locked)?;
@@ -345,7 +380,7 @@ function main(): i32 {
         },
         "fmt" => { return formatFiles(&options); },
         "doc" => { return describeFiles(&options); },
-        "init" | "new" | "add" | "remove" | "update" | "tree" | "publish" => { return finish(managePackage(&options)); },
+        "init" | "new" | "add" | "remove" | "update" | "tree" | "publish" | "search" | "login" | "yank" => { return finish(managePackage(&options)); },
         "completions" => { return finish(commands.completions(&options.input, &usage())); },
         "clean" => { return finish(commands.clean(&options)); },
         "watch" => { return commands.watch(&args()); },
