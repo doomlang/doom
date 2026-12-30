@@ -1,11 +1,10 @@
 import { IoError, checkStatus } from "./os.dm";
 import { readSome, writeAll } from "./io.dm";
-import { strFrom } from "./core/intrinsics.dm";
+import { fromC } from "./c.dm";
 
 extern "C" {
     function doom_rt_argument_count(): i32;
     function doom_rt_argument(index: i32): *const u8;
-    function doom_rt_c_length(text: *const u8): usize;
     function doom_rt_executable(to: *mut u8, limit: usize): i64;
     function doom_rt_exit(status: i32): never;
     function doom_rt_environment(name: *const u8, length: usize): *const u8;
@@ -16,23 +15,22 @@ extern "C" {
     function doom_rt_close(file: i64): i64;
 }
 
-unsafe function fromC(text: *const u8): String {
-    const view = strFrom(text, doom_rt_c_length(text));
-    return String.fromUtf8(view.bytes()) ?? String.from("?");
+unsafe function copyText(text: *const u8): String {
+    return fromC(text) ?? String.from("?");
 }
 
 // Command-line arguments without the program name.
 export function args(): Vector<String> {
     let out = Vector<String>.new();
     unsafe {
-        for (const i of 1..doom_rt_argument_count().max(1)) { out.push(fromC(doom_rt_argument(i))); }
+        for (const i of 1..doom_rt_argument_count().max(1)) { out.push(copyText(doom_rt_argument(i))); }
     }
     return out;
 }
 
 // The path used to start this program.
 export function programName(): String {
-    return unsafe { fromC(doom_rt_argument(0)) };
+    return unsafe { copyText(doom_rt_argument(0)) };
 }
 
 // Absolute path of the running program.

@@ -1,3 +1,4 @@
+import { cBytes, CString, fromC } from "std/c";
 import * as fs from "std/fs";
 import { Command, Stream, environment, id } from "std/process";
 import { IoError, System, system } from "std/os";
@@ -103,4 +104,14 @@ test "connection errors" {
     if (system() == System.Wasi) { return; }
     const free = TcpListener.bind("127.0.0.1", 0).expect("bind").port().expect("port");
     assert(match (TcpStream.connect("127.0.0.1", free)) { Err(error) => error == IoError.ConnectionRefused, Ok(_) => false }, "refused");
+}
+
+test "strings for C libraries" {
+    const text = CString.from("héllo").expect("text");
+    assert(CString.from("a\0b").isNone());
+    unsafe {
+        assert(cBytes(text.pointer()).length == 6 && text.asStr() == "héllo");
+        assert(fromC(text.pointer()) == "héllo");
+        assert(fromC(0 as *const u8).isNone() && fromC(&([255, 0] as [u8; 2])[0]).isNone());
+    }
 }
