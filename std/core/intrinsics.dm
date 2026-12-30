@@ -43,6 +43,18 @@ export extern "intrinsic" {
     function leadingZeros<T>(value: T): u32;
     function trailingZeros<T>(value: T): u32;
 
+    // Vectors. A mask has all bits of a lane set or cleared.
+    function simdSplat<V, T>(value: T): V;
+    function simdEqual<V>(left: V, right: V): V;
+    function simdLess<V>(left: V, right: V): V;
+    function simdAtMost<V>(left: V, right: V): V;
+    function simdAnd<V>(left: V, right: V): V;
+    function simdOr<V>(left: V, right: V): V;
+    function simdNot<V>(mask: V): V;
+    function simdSelect<V>(mask: V, left: V, right: V): V;
+    function simdShiftLeft<V>(value: V, count: u32): V;
+    function simdShiftRight<V>(value: V, count: u32): V;
+
     // Sequentially consistent atomics
     unsafe function atomicLoad<T>(place: *const T): T;
     unsafe function atomicStore<T>(place: *mut T, value: T): void;

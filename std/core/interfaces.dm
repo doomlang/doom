@@ -153,4 +153,6 @@ export interface ThreadSafe {}
 // Satisfied by built-in types only.
 export interface Integer {}
 export interface Float {}
+// Vectors with lanes of a type.
+export interface Simd<T> {}
 export interface Copy {}

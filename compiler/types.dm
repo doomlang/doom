@@ -5,7 +5,7 @@ export enum TypeKind {
     Error, Void, Never, Null, Bool,
     I8, I16, I32, I64, Isize, U8, U16, U32, U64, Usize,
     F32, F64, Str, I128, U128,
-    Reference, Pointer, Slice, Array, Tuple, Function, ForeignFunction, Dyn, Struct, Enum,
+    Reference, Pointer, Slice, Array, Simd, Tuple, Function, ForeignFunction, Dyn, Struct, Enum,
 }
 
 export const ERROR = 0 as u32;
@@ -43,7 +43,7 @@ export const PRIMITIVES = [
 
 export struct Type {
     kind: TypeKind;
-    // 1 for mutable references, pointers, and slices. Array length.
+    // 1 for mutable references, pointers, and slices. Array length, vector lanes.
     // Declaration node of structs, enums, and dynamic interfaces.
     // OWNED and SHAREABLE flags of functions.
     data: u32;
@@ -139,6 +139,11 @@ export struct Types {
     function isFloat(self: &Types, id: u32): bool {
         const kind = self.kind(id);
         return kind == TypeKind.F32 || kind == TypeKind.F64;
+    }
+
+    // Type of the lanes of a vector, or the type itself.
+    function laneOf(self: &Types, id: u32): u32 {
+        return self.kind(id) == TypeKind.Simd ? self.argument(id, 0) : id;
     }
 
     // Integer width. Pointer-sized types report 64 because every supported

@@ -395,8 +395,8 @@ extend Compiler {
         const value = self.follow(raw, node);
         if (value.type == ERROR || value.type == NEVER) { return value; }
         const allowed = minus
-            ? self.types.isFloat(value.type) || self.types.isSigned(value.type)
-            : self.types.isInteger(value.type);
+            ? self.types.isFloat(self.types.laneOf(value.type)) || self.types.isSigned(self.types.laneOf(value.type))
+            : self.types.isInteger(self.types.laneOf(value.type));
         if (!allowed) {
             self.errorAt(node, `operator '${minus ? "-" : "~"}' does not accept ${self.describe(value.type)}`);
             return nothing(ERROR);
@@ -493,8 +493,12 @@ extend Compiler {
                 return nothing(ERROR);
             }
         } else {
-            const accepted = self.types.isInteger(left.type) || !bitwise && self.types.isFloat(left.type)
-                || bitwise && left.type == BOOL;
+            const lane = self.types.laneOf(left.type);
+            // Vectors have no remainder, and no division that could trap.
+            const divides = lane != left.type && (operator == Tok.Percent as u32
+                || operator == Tok.Slash as u32 && self.types.isInteger(lane));
+            const accepted = !divides && (self.types.isInteger(lane) || !bitwise && self.types.isFloat(lane)
+                || bitwise && left.type == BOOL);
             if (!accepted) {
                 self.errorAt(node, `operator '${symbol}' does not accept ${self.describe(left.type)}`);
                 return nothing(ERROR);

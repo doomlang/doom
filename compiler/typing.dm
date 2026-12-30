@@ -1,7 +1,7 @@
 // Type expressions, layout properties, method lookup, and conformance.
 import { Kind, MUTABLE, Node, UNION } from "./ast.dm";
 import { Compiler, EntityKind, Env, Method, plural } from "./compiler.dm";
-import { CLONE, COPY, DROP, FLOAT, INTEGER, OPTION, SELF_TYPE, THREAD_SAFE } from "./symbols.dm";
+import { CLONE, COPY, DROP, FLOAT, INTEGER, OPTION, SELF_TYPE, SIMD, SIMD_TYPE, THREAD_SAFE } from "./symbols.dm";
 import { Tok } from "./lexer.dm";
 import { ERROR, I32, NEVER, NULL, OWNED, PRIMITIVES, SHAREABLE, Type, TypeKind, U32, VOID } from "./types.dm";
 
@@ -119,6 +119,8 @@ extend Compiler {
             const bound = self.frame.env.get(n.b);
             if (bound != null) { return bound!; }
         }
+        const isVector = n.a == 0 && n.b == SIMD_TYPE && self.ast.count(n.c) == 2 && self.namedEntity(n) == null;
+        if (isVector) { return self.vector(node, self.ast.item(n.c, 0), self.ast.item(n.c, 1)); }
         const items = self.resolveList(n.c);
         const entity = self.namedEntity(n);
         if (entity != null) {
@@ -130,6 +132,23 @@ extend Compiler {
         const name = self.text(n.b).toString();
         self.errorAt(node, `unknown type '${name}'`);
         return ERROR;
+    }
+
+    // The type `simd<T, N>`.
+    private function vector(self: &mut Compiler, node: u32, element: u32, length: u32): u32 {
+        const inner = self.resolve(element);
+        if (inner == ERROR) { return ERROR; }
+        const isLane = self.types.isInteger(inner) && self.types.bits(inner) <= 64 || self.types.isFloat(inner);
+        if (!isLane) {
+            self.errorAt(element, `${self.describe(inner)} cannot be the lane type of a vector`);
+            return ERROR;
+        }
+        const lanes = self.constantInteger(length) ?? 0;
+        if (lanes < 2 || lanes > 64 || (lanes & (lanes - 1)) != 0) {
+            self.errorAt(length, "a vector has 2, 4, 8, 16, 32, or 64 lanes");
+            return ERROR;
+        }
+        return self.types.add(TypeKind.Simd, lanes as u32, [inner]);
     }
 
     // The built-in type with a name.
@@ -277,6 +296,7 @@ extend Compiler {
                 if (!isTuple) { out.push(` => ${self.describe(self.types.argument(id, ty.count - 1))}`); }
                 if (shareable) { out.push(") & ThreadSafe"); }
             },
+            Simd => out.push(`simd<${self.describe(self.types.argument(id, 0))}, ${ty.data}>`),
             Struct | Enum | Dyn => {
                 if (ty.kind == TypeKind.Dyn) { out.push("dyn "); }
                 if (self.isOption(id)) {
@@ -608,9 +628,11 @@ extend Compiler {
         self.unify(extension.a, id, params, &mut env);
         self.inferBounds(params, &mut env);
         for (const i of 0..self.ast.count(params)) {
+            if (env.get(self.ast.get(self.ast.item(params, i)).a) == null) { return null; }
+        }
+        for (const i of 0..self.ast.count(params)) {
             const param = self.ast.get(self.ast.item(params, i));
             const bound = env.get(param.a);
-            if (bound == null) { return null; }
             for (const b of 0..self.ast.count(param.b)) {
                 self.frame.env = env.clone();
                 if (!self.conforms(bound!, self.ast.item(param.b, b))) { return null; }
@@ -648,6 +670,9 @@ extend Compiler {
         const ty = self.types.get(id);
         if (ty.kind == TypeKind.Reference) { return self.interfaceItems(self.types.argument(id, 0), contract); }
         if (ty.kind == TypeKind.Dyn) { return ty.data == contract ? Some(self.types.argumentList(id)) : null; }
+        if (self.ast.get(contract).a == SIMD && self.isMarker(contract)) {
+            return ty.kind == TypeKind.Simd ? Some(self.types.argumentList(id)) : null;
+        }
         if (ty.kind == TypeKind.Struct || ty.kind == TypeKind.Enum) {
             const info = self.ast.typeInfo(self.ast.get(ty.data));
             const found = self.listedItems(info.interfaces, self.owner(ty.data), self.typeEnv(id), contract);
@@ -697,9 +722,18 @@ extend Compiler {
         return self.implementsInterface(id, entity!, &items);
     }
 
+    // Whether the core library declares an interface, so that its name can
+    // stand for a property the compiler knows.
+    private function isMarker(self: &Compiler, contract: u32): bool {
+        return self.owner(contract) == self.owner(self.preludeType(COPY));
+    }
+
     function implementsInterface(self: &mut Compiler, id: u32, contract: u32, items: []u32): bool {
         const name = self.ast.get(contract).a;
-        if (self.owner(contract) == self.owner(self.preludeType(COPY))) {
+        if (self.isMarker(contract)) {
+            if (name == SIMD) {
+                return self.types.kind(id) == TypeKind.Simd && (items.length == 0 || self.types.argument(id, 0) == items[0]);
+            }
             if (name == INTEGER) { return self.types.isInteger(id); }
             if (name == FLOAT) { return self.types.isFloat(id); }
             if (name == COPY) { return self.isCopyable(id); }
@@ -789,7 +823,11 @@ extend Compiler {
                     return;
                 }
                 const entity = self.namedEntity(n);
-                if (entity == null) { return; }
+                if (entity == null) {
+                    const isVector = n.a == 0 && n.b == SIMD_TYPE && ty.kind == TypeKind.Simd && self.ast.count(n.c) == 2;
+                    if (isVector) { self.unify(self.ast.item(n.c, 0), self.types.argument(actual, 0), params, env); }
+                    return;
+                }
                 const declaration = self.ast.get(entity!);
                 if (declaration.kind == Kind.Alias) {
                     // Bind the parameters of the alias first.
@@ -888,8 +926,10 @@ extend Compiler {
                 if (n.b == Tok.Minus as u32) { return wrappingSub<u64>(0, value!); }
                 return n.b == Tok.Tilde as u32 ? Some(~value!) : null;
             },
-            Name => {
-                const entity = self.lookup(n.a);
+            Name | TypeName => {
+                // The lanes of a vector type can be named by a constant.
+                if (n.kind == Kind.TypeName && (n.a != 0 || self.ast.count(n.c) > 0)) { return null; }
+                const entity = self.lookup(n.kind == Kind.Name ? n.a : n.b);
                 if (entity == null || entity!.kind != EntityKind.Global) { return null; }
                 const global = self.ast.get(entity!.id);
                 if ((global.d & MUTABLE) != 0) { return null; }

@@ -309,6 +309,10 @@ extend Compiler {
                 const inner = self.layout(self.types.argument(type, 0));
                 Layout { size: inner.size * ty.data as usize, align: inner.align }
             },
+            Simd => {
+                const inner = self.layout(self.types.argument(type, 0));
+                Layout { size: inner.size * ty.data as usize, align: inner.align }
+            },
             Tuple | Struct => {
                 const ends = self.offsetsOf(type, 0);
                 Layout { size: ends.get()[ends.get().length - 2], align: ends.get()[ends.get().length - 1] }
@@ -662,6 +666,9 @@ extend Compiler {
                 if (target.count > 0 && body.isOwned(target)) { self.restored(call, target); }
             },
             Unary => {
+                if (self.types.kind(type) == TypeKind.Simd) {
+                    return Err(self.machine.fail("vector operators cannot be used at compile time"));
+                }
                 const value = self.scalar(call, i.a)?;
                 let result = value ^ 1;
                 if (i.kind == Tok.Tilde as u32) {
@@ -867,6 +874,9 @@ extend Compiler {
         if (inner == STR) {
             const (left, right) = (self.textValue(call, i.a)?, self.textValue(call, i.b)?);
             return Ok(ordered(operator, left.compare(&right)) ? 1 : 0);
+        }
+        if (self.types.kind(inner) == TypeKind.Simd) {
+            return Err(self.machine.fail("vector operators cannot be used at compile time"));
         }
         const (a, b) = (self.scalar(call, i.a)?, self.scalar(call, i.b)?);
         if (type == BOOL) {

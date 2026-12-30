@@ -1,7 +1,7 @@
 // Names available in every module without an import.
 export { finishMain, Option, Result } from "./core/option.dm";
 export {
-    Clone, Display, Equal, Ordered, Hashable, Iterator, Integer, Float, Copy, Drop, ThreadSafe,
+    Clone, Display, Equal, Ordered, Hashable, Iterator, Integer, Simd, Float, Copy, Drop, ThreadSafe,
 } from "./core/interfaces.dm";
 export { panic, assert, copyOf, sizeOf, alignOf, truncate } from "./core/intrinsics.dm";
 export { String } from "./string.dm";
@@ -13,3 +13,4 @@ export { Future, FutureContext } from "./core/future.dm";
 import { hashBytes } from "./core/text.dm";
 import { formatUnsigned } from "./core/numbers.dm";
 import { sliceMarker } from "./core/slices.dm";
+import { Mask } from "./simd.dm";

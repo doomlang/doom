@@ -110,7 +110,7 @@ struct Emitter {
             return;
         }
         const named = ty.kind == TypeKind.Array || ty.kind == TypeKind.Tuple || ty.kind == TypeKind.Struct
-            || ty.kind == TypeKind.Enum || ty.kind == TypeKind.ForeignFunction;
+            || ty.kind == TypeKind.Enum || ty.kind == TypeKind.ForeignFunction || ty.kind == TypeKind.Simd;
         if (!named) {
             self.defined[id as usize] = 2;
             return;
@@ -122,6 +122,12 @@ struct Emitter {
                 const element = self.compiler.types.argument(id, 0);
                 self.define(element);
                 text = `struct ${self.definedName(id)} { ${self.typeName(element)} at[${ty.data}]; };\n`;
+            },
+            Simd => {
+                // The alignment of one lane allows vectors anywhere in memory.
+                const element = self.typeName(self.compiler.types.argument(id, 0));
+                const size = `${ty.data} * sizeof(${element})`;
+                text = `typedef ${element} T${id} __attribute__((vector_size(${size}), aligned(sizeof(${element}))));\n`;
             },
             ForeignFunction => {
                 const list = self.compiler.types.argumentList(id);
@@ -556,7 +562,7 @@ struct Emitter {
                     self.line(`${store}!${value};`);
                 } else if (i.kind == Tok.Tilde as u32) {
                     self.line(`${store}(${self.typeName(type)})~${value};`);
-                } else if (self.compiler.types.isFloat(type)) {
+                } else if (self.compiler.types.isFloat(type) || self.compiler.types.kind(type) == TypeKind.Simd) {
                     self.line(`${store}-${value};`);
                 } else {
                     self.checked("sub", `((${self.typeName(type)})0)`, value, &dest, type, i.node);
@@ -741,6 +747,11 @@ struct Emitter {
             }
             return;
         }
+        if (self.compiler.types.kind(type) == TypeKind.Simd) {
+            // The lanes of integer vectors wrap around.
+            self.line(`${dest} = ${a} ${symbol} ${b};`);
+            return;
+        }
         if (self.compiler.types.isFloat(type)) {
             if (operator == Tok.Percent) {
                 self.line(`${dest} = __builtin_fmod${type == F32 ? "f" : ""}(${a}, ${b});`);
@@ -916,6 +927,25 @@ struct Emitter {
                 self.line(`{ ${element} from = ${args[0]}; _Static_assert(sizeof(from) == sizeof(${dest}), "bitCast needs types of one size"); __builtin_memcpy(&${dest}, &from, sizeof(from)); }`);
                 return;
             },
+            // Subtracting zero converts a number to a vector and keeps -0.0.
+            "simdSplat" => `${args[0]} - (${target}){0}`,
+            "simdEqual" => `(${target})(${args[0]} == ${args[1]})`,
+            "simdLess" => `(${target})(${args[0]} < ${args[1]})`,
+            "simdAtMost" => `(${target})(${args[0]} <= ${args[1]})`,
+            "simdAnd" | "simdOr" | "simdSelect" | "simdNot" => {
+                // Comparing vectors gives an integer vector of the same shape.
+                self.line(`{ typedef __typeof__(${args[0]} == ${args[0]}) mask;`);
+                const result = match (name.asStr()) {
+                    "simdAnd" => `${dest} = (${target})((mask)${args[0]} & (mask)${args[1]}); }`,
+                    "simdOr" => `${dest} = (${target})((mask)${args[0]} | (mask)${args[1]}); }`,
+                    "simdNot" => `${dest} = (${target})~(mask)${args[0]}; }`,
+                    _ => `${dest} = (${target})(((mask)${args[0]} & (mask)${args[1]}) | (~(mask)${args[0]} & (mask)${args[2]})); }`,
+                };
+                self.line(&result);
+                return;
+            },
+            "simdShiftLeft" => `${args[0]} << (${self.typeName(self.compiler.types.laneOf(type))})${args[1]}`,
+            "simdShiftRight" => `${args[0]} >> (${self.typeName(self.compiler.types.laneOf(type))})${args[1]}`,
             "truncate" => `(${target})${args[0]}`,
             "wrappingAdd" => `(${target})((${bits})${args[0]} + (${bits})${args[1]})`,
             "wrappingSub" => `(${target})((${bits})${args[0]} - (${bits})${args[1]})`,

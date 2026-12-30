@@ -619,7 +619,8 @@ struct Parser {
     function typeArguments(self: &mut Parser): Parsed {
         let items = Vector<u32>.new();
         while (true) {
-            items.push(self.type()?);
+            // The number of lanes in `simd<f32, 4>`.
+            items.push(self.kind() == Tok.Int ? self.primary()? : self.type()?);
             if (!self.take(Tok.Comma)) { break; }
         }
         self.closeAngle()?;

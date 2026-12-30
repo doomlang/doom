@@ -29,6 +29,7 @@ const KNOWN = [
     "asMutSlice", "at", "atMut", "next", "length", "pointer", "Some", "None", "Ok", "Err", "Option",
     "Result", "String", "Drop", "Integer", "Float", "Copy", "hash", "std", "_", "Equal", "Ordered",
     "Display", "Iterator", "C", "ThreadSafe", "move", "iterate", "clone", "field", "Future", "FutureContext", "fromStep", "poll", "void", "fail", "finishMain",
+    "Simd", "simd",
 ];
 
 export const EMPTY = 0 as u32;
@@ -79,3 +80,5 @@ export const POLL = 44 as u32;
 export const VOID_NAME = 45 as u32;
 export const FAIL = 46 as u32;
 export const FINISH_MAIN = 47 as u32;
+export const SIMD = 48 as u32;
+export const SIMD_TYPE = 49 as u32;
