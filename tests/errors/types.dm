@@ -1,0 +1,58 @@
+interface Shape { function area(self: &Self): f64; }
+struct Square implements Shape { side: f64; } //! missing method 'area' of Shape
+enum Color { Red, Green, Blue }
+struct Hidden { private value: i32; readonly count: i32; }
+
+function mismatch(): i32 { return "text"; } //! expected i32, found str
+function noReturn(): i32 { } //! 'noReturn' can end without returning i32
+function unknown(): void { println(nothing); } //! unknown name 'nothing'
+function arguments(a: i32): void { arguments(1, 2); } //! 'arguments' expects 1 argument, found 2
+function literal(): u8 { return 300; } //! 300 does not fit into u8
+function constant(): void {
+    const x = 1;
+    x = 2; //! cannot change 'x' because it is not declared with 'let'
+}
+function missingCase(color: Color): i32 {
+    return match (color) { //! this match does not cover 'Blue'
+        Red => 1,
+        Green => 2,
+    };
+}
+function optional(x: i32 | null): i32 {
+    return x + 1; //! operator '+' does not accept i32 | null
+}
+function fails(): Result<i32, String> { return Ok(1); }
+function ignored(): void {
+    fails(); //! this Result is not used, handle it or assign it to '_'
+}
+function wrongPropagate(): i32 {
+    return fails()?; //! operator '?' requires a function that returns a Result
+}
+function pointer(p: *const i32): i32 {
+    return *p; //! dereferencing a pointer requires an 'unsafe' block
+}
+function condition(): void {
+    if (1) { } //! expected bool, found i32
+}
+function mixed(a: i32, b: i64): i64 {
+    return a + b; //! operator '+' needs operands of one type, found i32 and i64
+}
+function noMethod(): void {
+    "text".explode(); //! str has no method 'explode'
+}
+function noField(square: &Square): void {
+    println(square.width); //! Square has no field 'width'
+}
+function largest<T extends Ordered>(a: T, b: T): T { return a > b ? a : b; }
+function bound(square: Square, other: Square): Square {
+    return largest(square, other); //! Square does not implement Ordered
+}
+function outside(): void {
+    break; //! 'break' is only allowed inside a loop
+}
+function displays(square: &Square): void {
+    println(square); //! &Square does not implement Display
+}
+function structFields(): Square {
+    return Square { }; //! missing fields: side
+}
