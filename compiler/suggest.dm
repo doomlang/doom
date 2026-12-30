@@ -1,5 +1,6 @@
 // Finds what was probably meant when a name does not exist.
 import { Kind, PRIVATE } from "./ast.dm";
+import { editDistance } from "./distance.dm";
 import { Compiler, Env } from "./compiler.dm";
 import { AS_STR } from "./symbols.dm";
 import { ERROR, STR, TypeKind } from "./types.dm";
@@ -32,26 +33,6 @@ const FOREIGN = [
     ("HashSet", "'Set'"), ("BTreeMap", "'SortedMap'"), ("BigInteger", "'BigInt'"), ("RegExp", "'Regex'"), ("setTimeout", "'sleep' of std/time or std/async"),
     ("require", "'import'"), ("fetch", "'Client' of std/http"), ("process", "the functions of std/process"),
 ];
-
-// Number of single-byte edits between two names. Exchanged neighbors count
-// as one edit.
-export function editDistance(left: str, right: str): usize {
-    let before = Vector<usize>.new();
-    let row = Vector<usize>.new();
-    for (const i of 0..=right.length) { row.push(i); }
-    for (const i of 0..left.length) {
-        let next = Vector<usize>.withCapacity(row.length);
-        next.push(i + 1);
-        for (const j of 0..right.length) {
-            let best = (row[j] + (left[i] == right[j] ? 0 : 1)).min(row[j + 1] + 1).min(next[j] + 1);
-            if (i > 0 && j > 0 && left[i] == right[j - 1] && left[i - 1] == right[j]) { best = best.min(before[j - 1] + 1); }
-            next.push(best);
-        }
-        before = row;
-        row = next;
-    }
-    return row[right.length];
-}
 
 // The most similar name that is close enough to be a typo.
 struct Nearest {
