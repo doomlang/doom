@@ -1,0 +1,2893 @@
+## std/arena
+
+Region allocation: values that all live until their arena is destroyed.
+
+### Arena
+
+```doom
+export struct Arena {}
+```
+
+Allocation is a pointer increment, and it needs only a shared reference,
+so earlier results stay usable. Values with destructors are rejected
+because the arena does not run them.
+
+- `function new(): Arena`
+- `function create<T>(self: &Arena, value: T): &mut T`  
+  Move a value into the arena.
+- `function text(self: &Arena, value: str): str`  
+  Copy text into the arena.
+- `function copy<T extends Copy>(self: &Arena, items: []T): []T`  
+  Copy the elements of a slice into the arena.
+- `function capacity(self: &Arena): usize`  
+  Bytes reserved from the system.
+- `function reset(self: &mut Arena): void`  
+  Forget every value and keep the largest block for reuse.
+- `function drop(self: &mut Arena): void`
+
+## std/args
+
+Command-line parsing with generated help.
+
+### ArgumentParser
+
+```doom
+export struct ArgumentParser {}
+```
+
+Describe the accepted arguments, then call `parse`.
+
+- `function new(program: str, summary: str): ArgumentParser`
+- `function flag(self: &mut ArgumentParser, name: str, short: str, help: str): void`  
+  Accept `--name` without a value. The short form can be empty.
+- `function option(self: &mut ArgumentParser, name: str, short: str, help: str): void`  
+  Accept `--name VALUE` and `--name=VALUE`, any number of times.
+- `function positional(self: &mut ArgumentParser, name: str, help: str): void`  
+  Accept one argument by position.
+- `function rest(self: &mut ArgumentParser, name: str, help: str): void`  
+  Collect all remaining positional arguments.
+- `function parseProcess(self: &mut ArgumentParser): Result<void, String>`  
+  Parse the arguments of this process.
+- `function parse(self: &mut ArgumentParser, items: []String): Result<void, String>`  
+  `--` ends the options.
+- `function all(self: &ArgumentParser, name: str): []String`  
+  Every value given for a name.
+- `function get(self: &ArgumentParser, name: str): str | null`  
+  The last value given for a name.
+- `function has(self: &ArgumentParser, name: str): bool`
+- `function usage(self: &ArgumentParser): String`
+
+### `extend Entry`
+
+
+## std/async
+
+Runs async functions and combines futures. One thread runs all tasks of an
+executor, and tasks give way to each other where they await something.
+
+```doom
+export function run<T>(future: Future<T>): T
+```
+
+Run a future to its end and return its result. Tasks from `spawn` run at
+the same time, and those that are unfinished at the end are canceled.
+
+```doom
+export function spawn(future: Future<void>): Future<void>
+```
+
+Start a task that runs next to the current one: `await spawn(work());`.
+
+```doom
+export function yieldNow(): Future<void>
+```
+
+Let other tasks run.
+
+```doom
+export function sleep(duration: Duration): Future<void>
+```
+
+```doom
+export function both<A, B>(left: Future<A>, right: Future<B>): Future<(A, B)>
+```
+
+Run two futures at the same time.
+
+```doom
+export function all<T>(futures: Vector<Future<T>>): Future<Vector<T>>
+```
+
+Run futures at the same time and collect their results in order.
+
+```doom
+export function race<T>(futures: Vector<Future<T>>): Future<T>
+```
+
+The result of the future that finishes first. The others are canceled.
+
+```doom
+export function timeout<T>(future: Future<T>, limit: Duration): Future<T | null>
+```
+
+Cancel a future that takes too long and return null.
+
+### AsyncListener
+
+```doom
+export struct AsyncListener {}
+```
+
+A listener whose `accept` lets other tasks run.
+
+- `function bind(host: str, port: u16): Result<AsyncListener, IoError>`
+- `function port(self: &AsyncListener): Result<u16, IoError>`
+- `async function accept(self: &AsyncListener): Result<AsyncStream, IoError>`
+
+### AsyncStream
+
+```doom
+export struct AsyncStream {}
+```
+
+A connection whose reads and writes let other tasks run.
+
+- `function from(stream: TcpStream): Result<AsyncStream, IoError>`
+- `function connect(host: str, port: u16): Result<AsyncStream, IoError>`  
+  Resolving the name and connecting blocks the thread.
+- `async function read(self: &mut AsyncStream, limit: usize, out: &mut Vector<u8>): Result<usize, IoError>`  
+  Append up to `limit` bytes. Zero means that the peer finished sending.
+- `async function write(self: &mut AsyncStream, bytes: []u8): Result<void, IoError>`  
+  Write every byte.
+- `function finish(self: &mut AsyncStream): Result<void, IoError>`  
+  Tell the peer that no more data follows.
+
+## std/base64
+
+Base64 from RFC 4648, in the standard and the URL-safe alphabet.
+
+```doom
+export function encode(bytes: []u8): String
+```
+
+```doom
+export function encodeUrl(bytes: []u8): String
+```
+
+Without padding, for use in URLs and file names.
+
+```doom
+export function decode(text: str): Vector<u8> | null
+```
+
+Decode either alphabet, with or without padding. Returns null for
+malformed input, including nonzero unused bits.
+
+## std/binary
+
+Fixed-width and variable-length integers in byte buffers.
+
+### ByteWriter
+
+```doom
+export struct ByteWriter {
+    bytes: Vector<u8>;
+}
+```
+
+Appends values to a byte vector.
+
+- `function new(): ByteWriter`
+- `function littleEndian<T extends Integer>(self: &mut ByteWriter, value: T): void`
+- `function bigEndian<T extends Integer>(self: &mut ByteWriter, value: T): void`
+- `function varint(self: &mut ByteWriter, value: u64): void`  
+  Seven bits per byte, lowest first (LEB128).
+- `function signedVarint(self: &mut ByteWriter, value: i64): void`  
+  Signed numbers alternate, so small magnitudes stay short.
+- `function append(self: &mut ByteWriter, bytes: []u8): void`
+
+### ByteReader
+
+```doom
+export struct ByteReader {
+    readonly offset: usize;
+}
+```
+
+Reads values from a byte slice. Every method returns null, without
+advancing, when the input is too short or malformed.
+
+- `function new(bytes: []u8): ByteReader`
+- `function remaining(self: &ByteReader): usize`
+- `function take(self: &mut ByteReader, count: usize): []u8 | null`
+- `function littleEndian<T extends Integer>(self: &mut ByteReader): T | null`
+- `function bigEndian<T extends Integer>(self: &mut ByteReader): T | null`
+- `function varint(self: &mut ByteReader): u64 | null`
+- `function signedVarint(self: &mut ByteReader): i64 | null`
+
+## std/box
+
+Heap storage with single and shared ownership.
+
+### Box
+
+```doom
+export struct Box<T> implements Clone {}
+```
+
+Owns one value on the heap. Useful for recursive types.
+
+- `function new(value: T): Box<T>`
+- `function clone(self: &Box<T>): Box<T>`
+- `function get(self: &Box<T>): &T`
+- `function getMut(self: &mut Box<T>): &mut T`
+- `function unwrap(self: Box<T>): T`  
+  Move the value back out.
+- `function drop(self: &mut Box<T>): void`
+
+### `extend<T extends Display> Box<T> implements Display`
+
+- `function format(self: &Box<T>, out: &mut String): void`
+
+### `extend<T extends Equal> Box<T> implements Equal`
+
+- `function equals(self: &Box<T>, other: &Box<T>): bool`
+
+### Rc
+
+```doom
+export struct Rc<T> {}
+```
+
+Shares a value between several owners on one thread. The last owner
+destroys it. Cycles of owners are never destroyed, so break them with Weak.
+
+- `function new(value: T): Rc<T>`
+- `function share(self: &Rc<T>): Rc<T>`  
+  Create another owner of the same value.
+- `function get(self: &Rc<T>): &T`
+- `function getMut(self: &mut Rc<T>): (&mut T) | null`  
+  Exclusive access, or null while other owners or observers exist.
+- `function owners(self: &Rc<T>): usize`
+- `function isSame(self: &Rc<T>, other: &Rc<T>): bool`
+- `function weak(self: &Rc<T>): Weak<T>`
+- `function drop(self: &mut Rc<T>): void`
+
+### Weak
+
+```doom
+export struct Weak<T> {}
+```
+
+Refers to a shared value without keeping it alive.
+
+- `function upgrade(self: &Weak<T>): Rc<T> | null`  
+  Get an owner, or null when the value was destroyed.
+- `function drop(self: &mut Weak<T>): void`
+
+### Cell
+
+```doom
+export struct Cell<T> {}
+```
+
+Allows changes through a shared reference on one thread. Conflicting
+access stops the program.
+
+- `function new(value: T): Cell<T>`
+- `function replace(self: &Cell<T>, value: T): T`  
+  Store a value and return the old one.
+- `function update<R>(self: &Cell<T>, change: (&mut T) => R): R`  
+  Visit the value with exclusive access.
+- `function drop(self: &mut Cell<T>): void`
+
+### `extend<T extends Copy> Cell<T>`
+
+- `function get(self: &Cell<T>): T`
+
+### Owned
+
+```doom
+export struct Owned<D> {}
+```
+
+Owns a value of any type that implements an interface, such as
+`Owned<dyn Shape>`. Collections can hold different types this way.
+
+- `function from<T>(value: T): Owned<D>`  
+  Move a value to the heap.
+- `function get(self: &Owned<D>): &D`
+- `function getMut(self: &mut Owned<D>): &mut D`
+- `function drop(self: &mut Owned<D>): void`
+
+## std/c
+
+Strings for C libraries, which end with a zero byte.
+
+### CString
+
+```doom
+export struct CString {}
+```
+
+Owned text that C functions can read.
+
+- `function from(text: str): CString | null`  
+  Returns null for text that contains a zero byte.
+- `function pointer(self: &CString): *const u8`  
+  Valid as long as this value.
+- `function asStr(self: &CString): str`  
+  The text without the final zero.
+
+```doom
+export unsafe function cBytes(text: *const u8): []u8
+```
+
+The bytes before the final zero. They must outlive the result.
+
+```doom
+export unsafe function fromC(text: *const u8): String | null
+```
+
+A copy of text that ends with a zero byte. Returns null for a null pointer
+and for bytes that are not UTF-8.
+
+## std/core/future
+
+The contract between async functions and the code that runs them.
+
+### Wait
+
+```doom
+export struct Wait {
+    handle: i64;
+    read: bool;
+    write: bool;
+}
+```
+
+A socket that a future waits for.
+
+### Task
+
+```doom
+export struct Task {}
+```
+
+Work that runs next to the future that started it.
+
+- `function new(future: Future<void>): Task`  
+  Tasks can outlive their creator, so they cannot borrow from it.
+- `function poll(self: &mut Task, context: &mut FutureContext): bool`  
+  Continue the work and return whether it is finished.
+- `function drop(self: &mut Task): void`
+
+### FutureContext
+
+```doom
+export struct FutureContext {
+    waits: Vector<Wait>;
+    deadline: i64;
+    spawned: Vector<Task>;
+}
+```
+
+Collects what the polled futures wait for.
+
+- `function new(): FutureContext`
+- `function wakeAt(self: &mut FutureContext, nanoseconds: i64): void`  
+  Poll again at a time on the monotonic clock. Zero polls at once.
+- `function wakeOn(self: &mut FutureContext, handle: i64, read: bool, write: bool): void`  
+  Poll again when a socket can be read or written.
+
+### Future
+
+```doom
+export struct Future<T> {}
+```
+
+A computation that makes progress only while it is polled. Calling an
+`async` function creates one, and dropping it cancels the work.
+
+- `unsafe function fromStep(step: move (&mut FutureContext) => T | null): Future<T>`  
+  Build a future from a function that returns null while it waits. The
+  function tells the context when to call it again. Without a wish it
+  runs again after other tasks made progress.
+  
+  Unsafe because the result must not refer to values the function owns.
+- `function poll(self: &mut Future<T>, context: &mut FutureContext): T | null`  
+  Continue the work. Returns null while it is unfinished.
+- `function isFinished(self: &Future<T>): bool`
+
+## std/core/interfaces
+
+### Display
+
+Append readable text. Template literals and `println` use this.
+
+- `function format(self: &Self, out: &mut String): void`
+- `function toString(self: &Self): String`
+
+### Clone
+
+Creates an independent copy. The compiler writes the methods of Clone,
+Display, Equal, Ordered, and Hashable for types that declare them without
+a body, by combining the fields.
+
+- `function clone(self: &Self): Self`
+
+### Equal
+
+Enables `==` and `!=` on structs and enums with payloads.
+
+- `function equals(self: &Self, other: &Self): bool`
+
+### Ordered
+
+A negative result orders `self` first. Enables `<`, `<=`, `>`, and `>=`.
+
+- `function compare(self: &Self, other: &Self): i32`
+
+### Hashable
+
+Equal values must return equal hashes.
+
+- `function hash(self: &Self): u64`
+
+### Drop
+
+Runs before the fields of a value are destroyed.
+
+- `function drop(self: &mut Self): void`
+
+### Iterator
+
+`for (const item of iterator)` calls `next` until it returns null. The
+methods that return iterators do nothing until those are used.
+
+- `function next(self: &mut Self): T | null`
+- `function map<U>(self: Self, change: (T) => U): Mapped<Self, T, U>`
+- `function filter(self: Self, keep: (&T) => bool): Filtered<Self, T>`
+- `function take(self: Self, count: usize): Taken<Self>`  
+  The first items.
+- `function skip(self: Self, count: usize): Skipped<Self>`  
+  Everything but the first items.
+- `function takeWhile(self: Self, test: (&T) => bool): TakenWhile<Self, T>`  
+  Items up to the first one that fails a test.
+- `function stepBy(self: Self, step: usize): Stepped<Self>`  
+  The first item and every item `step` places after another.
+- `function enumerate(self: Self): Counted<Self>`  
+  Pairs of an index and an item.
+- `function zip<J>(self: Self, other: J): Zipped<Self, J>`  
+  Pairs with the items of another iterator, up to the shorter end.
+- `function chain<J>(self: Self, other: J): Chained<Self, J>`  
+  Continue with another iterator after this one.
+- `function collect(self: Self): Vector<T>`
+- `function count(self: Self): usize`
+- `function forEach(self: Self, visit: (T) => void): void`
+- `function reduce<U>(self: Self, start: U, combine: (U, T) => U): U`  
+  Combine all items into one value.
+- `function find(self: &mut Self, test: (&T) => bool): T | null`  
+  The first item that passes a test.
+- `function last(self: Self): T | null`  
+  The last item.
+- `function some(self: Self, test: (T) => bool): bool`
+- `function every(self: Self, test: (T) => bool): bool`
+
+### ThreadSafe
+
+Other threads can use the value. The compiler derives this from the parts
+of a type. Types with raw pointers assert it with `unsafe extend`.
+
+### Integer
+
+Satisfied by built-in types only.
+
+### Float
+
+### Simd
+
+Vectors with lanes of a type.
+
+### Copy
+
+## std/core/intrinsics
+
+Operations the compiler implements directly. Safe wrappers live elsewhere.
+
+```doom
+function sizeOf<T>(): usize
+```
+
+```doom
+function alignOf<T>(): usize
+```
+
+```doom
+function needsDrop<T>(): bool
+```
+
+```doom
+function typeName<T>(): str
+```
+
+```doom
+function minValue<T>(): T
+```
+
+```doom
+function maxValue<T>(): T
+```
+
+```doom
+function panic(message: str): never
+```
+
+```doom
+function assert(condition: bool, message: str): void
+```
+
+Stop the program unless a condition holds.
+
+```doom
+function copyOf<T>(value: &T): T
+```
+
+A copy of a copyable value, or the result of its `clone` method.
+
+```doom
+function requireStatic<T>(value: &T): void
+```
+
+Reject values that borrow from something the program could destroy.
+
+```doom
+function forget<T>(value: T): void
+```
+
+Destruction
+
+```doom
+unsafe function dropInPlace<T>(place: *mut T): void
+```
+
+```doom
+unsafe function pointerRead<T>(place: *const T): T
+```
+
+Raw memory
+
+```doom
+unsafe function pointerWrite<T>(place: *mut T, value: T): void
+```
+
+```doom
+unsafe function pointerAdd<T>(place: *mut T, count: usize): *mut T
+```
+
+```doom
+unsafe function volatileRead<T>(place: *const T): T
+```
+
+```doom
+unsafe function volatileWrite<T>(place: *mut T, value: T): void
+```
+
+```doom
+unsafe function sliceFrom<T>(place: *const T, length: usize): []T
+```
+
+```doom
+unsafe function mutSliceFrom<T>(place: *mut T, length: usize): []mut T
+```
+
+```doom
+unsafe function strFrom(place: *const u8, length: usize): str
+```
+
+```doom
+unsafe function bitCast<T, U>(value: T): U
+```
+
+```doom
+function truncate<U, T>(value: T): U
+```
+
+Integer operations that do not trap
+
+```doom
+function wrappingAdd<T>(left: T, right: T): T
+```
+
+```doom
+function wrappingSub<T>(left: T, right: T): T
+```
+
+```doom
+function wrappingMul<T>(left: T, right: T): T
+```
+
+```doom
+function addOverflow<T>(left: T, right: T, out: *mut T): bool
+```
+
+```doom
+function subOverflow<T>(left: T, right: T, out: *mut T): bool
+```
+
+```doom
+function mulOverflow<T>(left: T, right: T, out: *mut T): bool
+```
+
+```doom
+function countOnes<T>(value: T): u32
+```
+
+```doom
+function leadingZeros<T>(value: T): u32
+```
+
+```doom
+function trailingZeros<T>(value: T): u32
+```
+
+```doom
+function simdSplat<V, T>(value: T): V
+```
+
+Vectors. A mask has all bits of a lane set or cleared.
+
+```doom
+function simdEqual<V>(left: V, right: V): V
+```
+
+```doom
+function simdLess<V>(left: V, right: V): V
+```
+
+```doom
+function simdAtMost<V>(left: V, right: V): V
+```
+
+```doom
+function simdAnd<V>(left: V, right: V): V
+```
+
+```doom
+function simdOr<V>(left: V, right: V): V
+```
+
+```doom
+function simdNot<V>(mask: V): V
+```
+
+```doom
+function simdSelect<V>(mask: V, left: V, right: V): V
+```
+
+```doom
+function simdShiftLeft<V>(value: V, count: u32): V
+```
+
+```doom
+function simdShiftRight<V>(value: V, count: u32): V
+```
+
+```doom
+unsafe function atomicLoad<T>(place: *const T): T
+```
+
+Sequentially consistent atomics
+
+```doom
+unsafe function atomicStore<T>(place: *mut T, value: T): void
+```
+
+```doom
+unsafe function atomicSwap<T>(place: *mut T, value: T): T
+```
+
+```doom
+unsafe function atomicAdd<T>(place: *mut T, value: T): T
+```
+
+```doom
+unsafe function atomicSub<T>(place: *mut T, value: T): T
+```
+
+```doom
+unsafe function atomicAnd<T>(place: *mut T, value: T): T
+```
+
+```doom
+unsafe function atomicOr<T>(place: *mut T, value: T): T
+```
+
+```doom
+unsafe function atomicCompareSwap<T>(place: *mut T, expected: T, value: T): T
+```
+
+```doom
+function atomicFence(): void
+```
+
+## std/core/iterators
+
+Iterators that change the items of other iterators, and ranges.
+
+### Range
+
+```doom
+export struct Range<T> implements Clone, Equal {
+    start: T;
+    end: T;
+    inclusive: bool;
+}
+```
+
+The integers of `start..end`, or of `start..=end` with the end.
+
+### `extend<T extends Integer> Range<T> implements Iterator<T>`
+
+- `function next(self: &mut Range<T>): T | null`
+- `function isEmpty(self: &Range<T>): bool`
+- `function has(self: &Range<T>, value: T): bool`
+- `function reverse(self: Range<T>): Reversed<T>`  
+  The same integers from the last to the first.
+
+### `extend<T extends Display> Range<T> implements Display`
+
+- `function format(self: &Range<T>, out: &mut String): void`
+
+### Reversed
+
+```doom
+export struct Reversed<T> {
+    range: Range<T>;
+}
+```
+
+### `extend<T extends Integer> Reversed<T> implements Iterator<T>`
+
+- `function next(self: &mut Reversed<T>): T | null`
+
+### Mapped
+
+```doom
+export struct Mapped<I, T, U> {
+    source: I;
+    change: (T) => U;
+}
+```
+
+### `extend<I extends Iterator<T>, T, U> Mapped<I, T, U> implements Iterator<U>`
+
+- `function next(self: &mut Mapped<I, T, U>): U | null`
+
+### Filtered
+
+```doom
+export struct Filtered<I, T> {
+    source: I;
+    keep: (&T) => bool;
+}
+```
+
+### `extend<I extends Iterator<T>, T> Filtered<I, T> implements Iterator<T>`
+
+- `function next(self: &mut Filtered<I, T>): T | null`
+
+### Taken
+
+```doom
+export struct Taken<I> {
+    source: I;
+    left: usize;
+}
+```
+
+### `extend<I extends Iterator<T>, T> Taken<I> implements Iterator<T>`
+
+- `function next(self: &mut Taken<I>): T | null`
+
+### Skipped
+
+```doom
+export struct Skipped<I> {
+    source: I;
+    left: usize;
+}
+```
+
+### `extend<I extends Iterator<T>, T> Skipped<I> implements Iterator<T>`
+
+- `function next(self: &mut Skipped<I>): T | null`
+
+### TakenWhile
+
+```doom
+export struct TakenWhile<I, T> {
+    source: I;
+    test: (&T) => bool;
+    done: bool;
+}
+```
+
+### `extend<I extends Iterator<T>, T> TakenWhile<I, T> implements Iterator<T>`
+
+- `function next(self: &mut TakenWhile<I, T>): T | null`
+
+### Stepped
+
+```doom
+export struct Stepped<I> {
+    source: I;
+    step: usize;
+    first: bool;
+}
+```
+
+### `extend<I extends Iterator<T>, T> Stepped<I> implements Iterator<T>`
+
+- `function next(self: &mut Stepped<I>): T | null`
+
+### Counted
+
+```doom
+export struct Counted<I> {
+    source: I;
+    index: usize;
+}
+```
+
+### `extend<I extends Iterator<T>, T> Counted<I> implements Iterator<(usize, T)>`
+
+- `function next(self: &mut Counted<I>): (usize, T) | null`
+
+### Zipped
+
+```doom
+export struct Zipped<I, J> {
+    left: I;
+    right: J;
+}
+```
+
+### `extend<I extends Iterator<A>, J extends Iterator<B>, A, B> Zipped<I, J> implements Iterator<(A, B)>`
+
+- `function next(self: &mut Zipped<I, J>): (A, B) | null`
+
+### Chained
+
+```doom
+export struct Chained<I, J> {
+    first: I;
+    second: J;
+    inSecond: bool;
+}
+```
+
+### `extend<I extends Iterator<T>, J extends Iterator<T>, T> Chained<I, J> implements Iterator<T>`
+
+- `function next(self: &mut Chained<I, J>): T | null`
+
+### SliceIterator
+
+```doom
+export struct SliceIterator<T> implements Iterator<&T> {
+    items: []T;
+}
+```
+
+References to the items of a slice.
+
+- `function next(self: &mut SliceIterator<T>): (&T) | null`
+
+## std/core/numbers
+
+```doom
+export function mixHash(value: u64): u64
+```
+
+Finalizer from SplitMix64.
+
+```doom
+export function formatUnsigned(value: u64, base: u64, out: &mut String): void
+```
+
+Append digits in a base from 2 to 36.
+
+### `extend u128 implements Display`
+
+- `function format(self: &u128, out: &mut String): void`
+
+### `extend i128 implements Display`
+
+- `function format(self: &i128, out: &mut String): void`
+
+### `extend<T extends Integer> T implements Clone, Display, Ordered, Hashable, Equal`
+
+- `function clone(self: &T): T`
+- `function format(self: &T, out: &mut String): void`
+- `function compare(self: &T, other: &T): i32`
+- `function equals(self: &T, other: &T): bool`
+- `function hash(self: &T): u64`
+- `function min(self: T, other: T): T`
+- `function max(self: T, other: T): T`
+- `function clamp(self: T, low: T, high: T): T`
+- `function abs(self: T): T`  
+  The distance from zero. Traps for the smallest signed value.
+- `function pow(self: T, exponent: u32): T`  
+  Integer power by repeated squaring. Traps on overflow.
+- `function rotateLeft(self: T, count: u32): T`  
+  Move bits past one end back in at the other.
+- `function rotateRight(self: T, count: u32): T`
+- `function toBase(self: T, base: u32): String`  
+  Text in a base from 2 to 36.
+- `function checkedAdd(self: T, other: T): T | null`  
+  Arithmetic that returns null instead of trapping on overflow.
+- `function checkedSub(self: T, other: T): T | null`
+- `function checkedMul(self: T, other: T): T | null`
+- `function wrappingAdd(self: T, other: T): T`  
+  Arithmetic that drops the bits that do not fit.
+- `function wrappingSub(self: T, other: T): T`
+- `function wrappingMul(self: T, other: T): T`
+- `function saturatingAdd(self: T, other: T): T`  
+  Arithmetic that stops at the nearest limit of the type.
+- `function saturatingSub(self: T, other: T): T`
+
+### `extend f64 implements Clone, Display, Ordered, Equal`
+
+- `function clone(self: &f64): f64`
+- `function format(self: &f64, out: &mut String): void`
+- `function toFixed(self: f64, places: u32): String`  
+  Text with a fixed number of decimal places.
+- `function compare(self: &f64, other: &f64): i32`
+- `function equals(self: &f64, other: &f64): bool`
+- `function isNaN(self: f64): bool`
+- `function toBits(self: f64): u64`
+
+### `extend f32 implements Clone, Display, Ordered, Equal`
+
+- `function clone(self: &f32): f32`
+- `function format(self: &f32, out: &mut String): void`
+- `function toFixed(self: f32, places: u32): String`
+- `function compare(self: &f32, other: &f32): i32`
+- `function equals(self: &f32, other: &f32): bool`
+- `function isNaN(self: f32): bool`
+- `function toBits(self: f32): u32`
+
+### `extend<T extends Float> T`
+
+- `function sqrt(self: T): T`
+- `function floor(self: T): T`
+- `function ceil(self: T): T`
+- `function round(self: T): T`  
+  Halfway cases round away from zero.
+- `function trunc(self: T): T`
+- `function sin(self: T): T`  
+  Angles are in radians.
+- `function cos(self: T): T`
+- `function tan(self: T): T`
+- `function asin(self: T): T`
+- `function acos(self: T): T`
+- `function atan(self: T): T`
+- `function exp(self: T): T`
+- `function log(self: T): T`  
+  Natural logarithm.
+- `function log2(self: T): T`
+- `function log10(self: T): T`
+- `function cbrt(self: T): T`
+- `function abs(self: T): T`
+- `function pow(self: T, exponent: T): T`
+- `function atan2(self: T, x: T): T`  
+  The angle of the point (x, self).
+- `function hypot(self: T, other: T): T`
+- `function isFinite(self: T): bool`
+- `function min(self: T, other: T): T`
+- `function max(self: T, other: T): T`
+- `function clamp(self: T, low: T, high: T): T`
+
+### `extend bool implements Clone, Display, Ordered, Hashable, Equal`
+
+- `function clone(self: &bool): bool`
+- `function format(self: &bool, out: &mut String): void`
+- `function compare(self: &bool, other: &bool): i32`
+- `function equals(self: &bool, other: &bool): bool`
+- `function hash(self: &bool): u64`
+
+## std/core/option
+
+### Option
+
+```doom
+export enum Option<T> implements Clone {
+    None,
+    Some(value: T),
+}
+```
+
+`T | null` is another spelling of `Option<T>`, and `null` of `None`.
+
+- `function isSome(self: &Option<T>): bool`
+- `function isNone(self: &Option<T>): bool`
+- `function expect(self: Option<T>, message: str): T`  
+  Return the value or stop the program with a message.
+- `function okOr<E>(self: Option<T>, error: E): Result<T, E>`
+- `function map<U>(self: Option<T>, change: (T) => U): U | null`
+- `function take(self: &mut Option<T>): T | null`  
+  Move the value out and leave null behind.
+
+### `extend<T extends Equal> Option<T> implements Equal`
+
+- `function equals(self: &Option<T>, other: &Option<T>): bool`
+
+### Result
+
+```doom
+export enum Result<T, E> implements Clone, Equal {
+    Ok(value: T),
+    Err(error: E),
+}
+```
+
+- `function isOk(self: &Result<T, E>): bool`
+- `function isErr(self: &Result<T, E>): bool`
+- `function ok(self: Result<T, E>): T | null`
+- `function expect(self: Result<T, E>, message: str): T`
+- `function map<U>(self: Result<T, E>, change: (T) => U): Result<U, E>`
+- `function mapErr<F>(self: Result<T, E>, change: (E) => F): Result<T, F>`
+
+### `extend<T, E extends Display> Result<T, E>`
+
+- `function fail(self: &Result<T, E>): String`  
+  The message of the panic that `!` causes.
+
+```doom
+export function finishMain<T, E extends Display>(result: Result<T, E>): i32
+```
+
+Report the error of a `main` function that returns a Result.
+
+## std/core/slices
+
+```doom
+export const sliceMarker = 0
+```
+
+### `extend<T> []T`
+
+- `function isEmpty(self: []T): bool`
+- `function get(self: []T, index: usize): (&T) | null`
+- `function first(self: []T): (&T) | null`
+- `function last(self: []T): (&T) | null`
+- `function indexOf(self: []T, value: &T): usize | null`  
+  Offset of the first element equal to a value.
+- `function contains(self: []T, value: &T): bool`
+- `function toVector(self: []T): Vector<T>`  
+  Copy the elements into a new vector.
+- `function iterate(self: []T): SliceIterator<T>`  
+  Iterate lazily over references to the items.
+- `function forEach(self: []T, visit: (&T) => void): void`
+- `function map<U>(self: []T, change: (&T) => U): Vector<U>`
+- `function filter(self: []T, keep: (&T) => bool): Vector<T>`
+- `function reduce<U>(self: []T, start: U, combine: (U, &T) => U): U`
+- `function some(self: []T, test: (&T) => bool): bool`
+- `function every(self: []T, test: (&T) => bool): bool`
+- `function binarySearch(self: []T, compare: (&T) => i32): usize | null`  
+  Index of a match in a slice ordered by the same comparison.
+- `function join(self: []T, separator: str): String`  
+  Join displayed elements with a separator.
+
+### `extend<T extends Display> []T implements Display`
+
+- `function format(self: &[]T, out: &mut String): void`
+
+### `extend<T extends Equal> []T implements Equal`
+
+- `function equals(self: &[]T, other: &[]T): bool`
+
+### `extend<T extends Hashable> []T implements Hashable`
+
+- `function hash(self: &[]T): u64`
+
+### `extend<T extends Display> [T; _] implements Display`
+
+- `function format(self: &Self, out: &mut String): void`
+
+### `extend<T extends Hashable> [T; _] implements Hashable`
+
+- `function hash(self: &Self): u64`
+
+### `extend<T extends Equal> [T; _] implements Equal`
+
+- `function equals(self: &Self, other: &Self): bool`
+
+### `extend<T> []mut T`
+
+- `function swap(self: []mut T, left: usize, right: usize): void`
+- `function reverse(self: []mut T): void`
+- `function fill(self: []mut T, value: T): void`
+- `function copyFrom(self: []mut T, source: []T): void`  
+  Copy elements from a slice of the same length.
+- `function sortBy(self: []mut T, compare: (&T, &T) => i32): void`  
+  Stable sort by a comparison that returns a negative, zero, or positive
+  result. Allocates scratch space for half of the elements.
+- `function sort(self: []mut T): void`  
+  Sort elements that implement Ordered.
+
+## std/core/text
+
+```doom
+export function hashBytes(bytes: []u8): u64
+```
+
+```doom
+export function utf8Width(bytes: []u8, index: usize): usize
+```
+
+Byte length of the valid UTF-8 character at an index, or zero.
+
+```doom
+export function invalidUtf8Offset(bytes: []u8): usize | null
+```
+
+Offset of the first malformed sequence, or null for valid text.
+
+```doom
+export function isUtf8(bytes: []u8): bool
+```
+
+### `extend str implements Clone, Display, Equal, Ordered, Hashable`
+
+- `function clone(self: &str): str`
+- `function format(self: &str, out: &mut String): void`
+- `function equals(self: &str, other: &str): bool`
+- `function compare(self: &str, other: &str): i32`
+- `function hash(self: &str): u64`
+- `function isEmpty(self: str): bool`
+- `function bytes(self: str): []u8`
+- `function toString(self: &str): String`
+- `function startsWith(self: str, prefix: str): bool`
+- `function endsWith(self: str, suffix: str): bool`
+- `function indexOfFrom(self: str, needle: str, start: usize): usize | null`  
+  Byte offset of the first match at or after a position.
+- `function indexOf(self: str, needle: str): usize | null`
+- `function lastIndexOf(self: str, needle: str): usize | null`
+- `function contains(self: str, needle: str): bool`
+- `function trim(self: str): str`  
+  Remove ASCII whitespace from both ends.
+- `function trimStart(self: str): str`
+- `function trimEnd(self: str): str`
+- `function stripPrefix(self: str, prefix: str): str | null`
+- `function stripSuffix(self: str, suffix: str): str | null`
+- `function split(self: str, separator: str): Split`  
+  Iterate over the pieces between separators. Empty pieces are kept.
+- `function lines(self: str): Lines`  
+  Iterate over lines without their LF or CRLF endings.
+- `function chars(self: str): Chars`  
+  Iterate over Unicode scalar values.
+- `function concat(self: str, other: str): String`  
+  This text followed by another.
+- `function replace(self: str, from: str, to: str): String`
+- `function repeat(self: str, count: usize): String`
+- `function toUpperAscii(self: str): String`
+- `function toLowerAscii(self: str): String`
+- `function padStart(self: str, width: usize): String`  
+  Pad with spaces to a width counted in Unicode scalar values.
+- `function padEnd(self: str, width: usize): String`
+- `function parseI64(self: str): i64 | null`  
+  Parse a decimal integer with an optional sign.
+- `function parseU64(self: str): u64 | null`
+- `function parseU64Base(self: str, base: u32): u64 | null`  
+  Parse digits in a base from 2 to 36 without a sign or prefix.
+- `function parseI32(self: str): i32 | null`
+- `function parseF64(self: str): f64 | null`  
+  Parse decimal notation with an optional fraction and exponent.
+
+### Split
+
+```doom
+export struct Split implements Iterator<str> {}
+```
+
+- `function next(self: &mut Split): str | null`
+
+### Lines
+
+```doom
+export struct Lines implements Iterator<str> {}
+```
+
+- `function next(self: &mut Lines): str | null`
+
+### Chars
+
+```doom
+export struct Chars implements Iterator<u32> {
+    readonly offset: usize;
+}
+```
+
+- `function next(self: &mut Chars): u32 | null`
+- `function count(self: Chars): usize`  
+  Number of remaining scalar values.
+
+## std/csv
+
+Comma-separated values from RFC 4180.
+
+### CsvReader
+
+```doom
+export struct CsvReader implements Iterator<Vector<String>> {}
+```
+
+Yields one record at a time. Quoted fields can contain separators, line
+breaks, and doubled quotes.
+
+- `function new(text: str): CsvReader`
+- `function withSeparator(text: str, separator: u8): CsvReader`
+- `function next(self: &mut CsvReader): Vector<String> | null`
+
+```doom
+export function writeRecord(fields: []String, out: &mut String): void
+```
+
+Append one record with a CRLF ending. Fields are quoted when needed.
+
+## std/deque
+
+### Deque
+
+```doom
+export struct Deque<T> implements Clone {
+    readonly length: usize;
+}
+```
+
+A queue with constant-time access to both ends, stored in a ring buffer.
+
+- `function new(): Deque<T>`
+- `function clone(self: &Deque<T>): Deque<T>`
+- `function isEmpty(self: &Deque<T>): bool`
+- `function pushBack(self: &mut Deque<T>, value: T): void`
+- `function pushFront(self: &mut Deque<T>, value: T): void`
+- `function popFront(self: &mut Deque<T>): T | null`
+- `function popBack(self: &mut Deque<T>): T | null`
+- `function at(self: &Deque<T>, index: usize): &T`  
+  Count from the front.
+- `function atMut(self: &mut Deque<T>, index: usize): &mut T`
+- `function front(self: &Deque<T>): (&T) | null`
+- `function back(self: &Deque<T>): (&T) | null`
+- `function clear(self: &mut Deque<T>): void`
+- `function drop(self: &mut Deque<T>): void`
+
+## std/fs
+
+### SeekFrom
+
+```doom
+export enum SeekFrom {
+    Start,
+    Current,
+    End,
+}
+```
+
+### File
+
+```doom
+export struct File {
+    readonly handle: i64;
+}
+```
+
+An open file that closes on destruction.
+
+- `function open(path: str): Result<File, IoError>`
+- `function create(path: str): Result<File, IoError>`  
+  Open for writing and discard existing contents.
+- `function createNew(path: str): Result<File, IoError>`  
+  Fail when the path already exists.
+- `function append(path: str): Result<File, IoError>`
+- `function openReadWrite(path: str): Result<File, IoError>`
+- `function read(self: &mut File, limit: usize, out: &mut Vector<u8>): Result<usize, IoError>`  
+  Append up to `limit` bytes. Zero means end of file.
+- `function readToEnd(self: &mut File, out: &mut Vector<u8>): Result<void, IoError>`
+- `function write(self: &mut File, bytes: []u8): Result<void, IoError>`
+- `function writeText(self: &mut File, text: str): Result<void, IoError>`
+- `function seek(self: &mut File, offset: i64, from: SeekFrom): Result<i64, IoError>`  
+  Move the position and return its offset from the start.
+- `function sync(self: &mut File): Result<void, IoError>`  
+  Flush operating system buffers to storage.
+- `function close(self: File): Result<void, IoError>`  
+  Close and report errors that destruction would ignore.
+- `function drop(self: &mut File): void`
+
+```doom
+export function readBytes(path: str): Result<Vector<u8>, IoError>
+```
+
+```doom
+export function readText(path: str): Result<String, IoError>
+```
+
+Read a UTF-8 file. Malformed text reports InvalidData.
+
+```doom
+export function writeBytes(path: str, bytes: []u8): Result<void, IoError>
+```
+
+```doom
+export function writeText(path: str, text: str): Result<void, IoError>
+```
+
+```doom
+export function writeAtomic(path: str, bytes: []u8): Result<void, IoError>
+```
+
+Replace a file in one step so readers never see partial contents.
+
+### FileKind
+
+```doom
+export enum FileKind {
+    File,
+    Directory,
+    SymbolicLink,
+    Other,
+}
+```
+
+### Metadata
+
+```doom
+export struct Metadata {
+    kind: FileKind;
+    size: u64;
+    modified: i64;
+    mode: u32;
+}
+```
+
+```doom
+export function metadata(path: str): Result<Metadata, IoError>
+```
+
+```doom
+export function linkMetadata(path: str): Result<Metadata, IoError>
+```
+
+Describe a symbolic link instead of its target.
+
+```doom
+export function exists(path: str): bool
+```
+
+```doom
+export function isDirectory(path: str): bool
+```
+
+```doom
+export function setMode(path: str, mode: u32): Result<void, IoError>
+```
+
+```doom
+export function createDirectory(path: str): Result<void, IoError>
+```
+
+```doom
+export function createDirectories(path: str): Result<void, IoError>
+```
+
+Create a directory and any missing parents.
+
+```doom
+export function removeFile(path: str): Result<void, IoError>
+```
+
+```doom
+export function removeDirectory(path: str): Result<void, IoError>
+```
+
+```doom
+export function removeTree(path: str): Result<void, IoError>
+```
+
+Remove a directory tree without following symbolic links.
+
+```doom
+export function rename(from: str, to: str): Result<void, IoError>
+```
+
+Replaces an existing file at the target.
+
+```doom
+export function copyFile(from: str, to: str): Result<u64, IoError>
+```
+
+Copy file contents and return the number of bytes.
+
+```doom
+export function readDirectory(path: str): Result<Vector<String>, IoError>
+```
+
+Entry names in operating system order, without `.` and `..`.
+
+```doom
+export function canonicalPath(path: str): Result<String, IoError>
+```
+
+Resolve symbolic links and relative parts of an existing path.
+
+```doom
+export function currentDirectory(): Result<String, IoError>
+```
+
+```doom
+export function changeDirectory(path: str): Result<void, IoError>
+```
+
+## std/hash
+
+Checksums and cryptographic digests.
+
+```doom
+export function crc32(bytes: []u8): u32
+```
+
+CRC-32 with the polynomial used by zip and png.
+
+### Sha256
+
+```doom
+export struct Sha256 implements Clone {}
+```
+
+Incremental SHA-256.
+
+- `function new(): Sha256`
+- `function digest(bytes: []u8): [u8; 32]`  
+  The digest of one message.
+- `function update(self: &mut Sha256, bytes: []u8): void`
+- `function finish(self: Sha256): [u8; 32]`
+
+## std/heap
+
+A priority queue that returns its largest element first.
+
+### Heap
+
+```doom
+export struct Heap<T> {}
+```
+
+A priority queue that returns its largest element first.
+
+- `function new(): Heap<T>`
+- `function size(self: &Heap<T>): usize`
+- `function isEmpty(self: &Heap<T>): bool`
+- `function peek(self: &Heap<T>): (&T) | null`
+- `function push(self: &mut Heap<T>, value: T): void`
+- `function pop(self: &mut Heap<T>): T | null`
+
+### Reverse
+
+```doom
+export struct Reverse<T> implements Ordered {
+    value: T;
+}
+```
+
+Reverses the order of a value, which turns a Heap into a smallest-first
+queue.
+
+- `function compare(self: &Reverse<T>, other: &Reverse<T>): i32`
+
+## std/hex
+
+Hexadecimal text.
+
+```doom
+export function encode(bytes: []u8): String
+```
+
+```doom
+export function decode(text: str): Vector<u8> | null
+```
+
+Returns null for an odd length or a character that is not a digit.
+
+## std/http
+
+HTTP/1.1 messages, a client, and a server. Connections are not encrypted,
+so use a proxy for HTTPS.
+
+```doom
+export const BODY_LIMIT: usize = 67108864
+```
+
+### Headers
+
+```doom
+export struct Headers implements Clone {}
+```
+
+- `function new(): Headers`
+- `function get(self: &Headers, name: str): str | null`  
+  The first value of a header. Upper and lower case are the same.
+- `function add(self: &mut Headers, name: str, value: str): void`  
+  Add a header next to those with the same name.
+- `function set(self: &mut Headers, name: str, value: str): void`
+- `function iterate(self: &Headers): SliceIterator<(String, String)>`
+
+### Request
+
+```doom
+export struct Request {
+    method: String;
+    target: String;
+    headers: Headers;
+    body: Vector<u8>;
+}
+```
+
+- `function new(method: str, target: str): Request`
+- `function encode(self: &Request): Result<Vector<u8>, IoError>`
+
+### Response
+
+```doom
+export struct Response {
+    status: u16;
+    headers: Headers;
+    body: Vector<u8>;
+}
+```
+
+- `function new(status: u16): Response`
+- `function text(status: u16, content: str): Response`
+- `function asText(self: &Response): String | null`  
+  The body as text, or null when it is not valid UTF-8.
+- `function encode(self: &Response): Result<Vector<u8>, IoError>`
+
+```doom
+export function reason(status: u16): str
+```
+
+The usual phrase of a status code.
+
+```doom
+export function send(url: str, request: Request): Result<Response, IoError>
+```
+
+Send a request to the server of a URL and wait for the response.
+
+```doom
+export function get(url: str): Result<Response, IoError>
+```
+
+```doom
+export function post(url: str, contentType: str, body: []u8): Result<Response, IoError>
+```
+
+```doom
+export async function serve(listener: AsyncListener, handle: move (Request) => Response): Result<void, IoError>
+```
+
+Answer requests until accepting connections fails. Every connection has its
+own task, and `handle` runs on the thread of the executor.
+
+## std/io
+
+```doom
+export function writeAll(file: i64, bytes: []u8): Result<void, IoError>
+```
+
+Write every byte to an open file descriptor.
+
+```doom
+export function readSome(file: i64, limit: usize, out: &mut Vector<u8>): Result<usize, IoError>
+```
+
+Append up to `limit` bytes and return the count. Zero means end of input.
+
+```doom
+export function print<T extends Display>(value: T): void
+```
+
+Standard output helpers ignore write errors, such as a closed pipe.
+
+```doom
+export function println<T extends Display>(value: T): void
+```
+
+```doom
+export function printError<T extends Display>(value: T): void
+```
+
+```doom
+export function readLine(): Result<String | null, IoError>
+```
+
+Read one line without its ending. Returns null at the end of input.
+
+```doom
+export function readInput(): Result<Vector<u8>, IoError>
+```
+
+Read everything from standard input.
+
+### BufferedWriter
+
+```doom
+export struct BufferedWriter {}
+```
+
+Collects output and writes it in large pieces.
+
+- `function new(file: i64): BufferedWriter`
+- `function stdout(): BufferedWriter`
+- `function write(self: &mut BufferedWriter, text: str): Result<void, IoError>`
+- `function flush(self: &mut BufferedWriter): Result<void, IoError>`
+- `function drop(self: &mut BufferedWriter): void`
+
+## std/json
+
+JSON from RFC 8259.
+
+### Json
+
+```doom
+export enum Json implements Clone, Display, Equal {
+    Null,
+    Bool(value: bool),
+    Int(value: i64),
+    Number(value: f64),
+    Text(value: String),
+    Array(items: Vector<Json>),
+    Object(fields: Map<String, Json>),
+}
+```
+
+A JSON document. Integers keep full 64-bit precision, and objects keep
+the order of their keys.
+
+- `function object(): Json`
+- `function array(): Json`
+- `function from(text: str): Json`
+- `function parse(text: str): Result<Json, JsonError>`
+- `function get(self: &Json, key: str): (&Json) | null`  
+  Look up an object field.
+- `function at(self: &Json, index: usize): &Json`
+- `function set(self: &mut Json, key: str, value: Json): void`  
+  Set a field of an object.
+- `function push(self: &mut Json, value: Json): void`  
+  Append to an array.
+- `function size(self: &Json): usize`  
+  Number of array items or object fields.
+- `function asText(self: &Json): str | null`
+- `function asInt(self: &Json): i64 | null`
+- `function asNumber(self: &Json): f64 | null`
+- `function asBool(self: &Json): bool | null`
+- `function asArray(self: &Json): []Json`
+- `function format(self: &Json, out: &mut String): void`  
+  Compact text.
+- `function pretty(self: &Json, indent: usize): String`  
+  Text with one item per line.
+- `function equals(self: &Json, other: &Json): bool`  
+  Objects are equal regardless of the order of their fields.
+
+```doom
+export function writeJsonText(text: str, out: &mut String): void
+```
+
+Append a quoted JSON string.
+
+### JsonError
+
+```doom
+export struct JsonError implements Display {
+    message: str;
+    offset: usize;
+}
+```
+
+- `function format(self: &JsonError, out: &mut String): void`
+
+### ToJson
+
+Converts values to JSON. Types that declare the interface without a method
+become objects with their public fields. An enum becomes the name of its
+variant, or an object from that name to the payload.
+
+- `function toJson(self: &Self): Json`
+
+### `extend<T extends Integer> T implements ToJson`
+
+- `function toJson(self: &T): Json`  
+  Numbers beyond 64-bit signed integers lose precision.
+
+### `extend f64 implements ToJson`
+
+- `extend f64 implements ToJson { function toJson(self: &f64): Json`
+
+### `extend f32 implements ToJson`
+
+- `extend f32 implements ToJson { function toJson(self: &f32): Json`
+
+### `extend bool implements ToJson`
+
+- `extend bool implements ToJson { function toJson(self: &bool): Json`
+
+### `extend str implements ToJson`
+
+- `extend str implements ToJson { function toJson(self: &str): Json`
+
+### `extend String implements ToJson`
+
+- `extend String implements ToJson { function toJson(self: &String): Json`
+
+### `extend Json implements ToJson`
+
+- `extend Json implements ToJson { function toJson(self: &Json): Json`
+
+### `extend<T extends ToJson> []T implements ToJson`
+
+- `function toJson(self: &[]T): Json`
+
+### `extend<T extends ToJson> Vector<T> implements ToJson`
+
+- `function toJson(self: &Vector<T>): Json`
+
+### `extend<T extends ToJson> Option<T> implements ToJson`
+
+- `function toJson(self: &Option<T>): Json`
+
+### `extend<V extends ToJson> Map<String, V> implements ToJson`
+
+- `function toJson(self: &Map<String, V>): Json`
+
+## std/map
+
+### Map
+
+```doom
+export struct Map<K, V> implements Clone {
+    readonly length: usize;
+}
+```
+
+A hash map that iterates in insertion order.
+
+Lookups accept any type that can be compared with the key and hashes the
+same way, so a `Map<String, T>` can be searched with a `str`.
+
+- `function new(): Map<K, V>`
+- `function isEmpty(self: &Map<K, V>): bool`
+- `function set(self: &mut Map<K, V>, key: K, value: V): V | null`  
+  Insert or overwrite a value and return the one it replaced.
+- `function get<Q>(self: &Map<K, V>, key: Q): (&V) | null`
+- `function getMut<Q>(self: &mut Map<K, V>, key: Q): (&mut V) | null`
+- `function has<Q>(self: &Map<K, V>, key: Q): bool`
+- `function remove<Q>(self: &mut Map<K, V>, key: Q): V | null`
+- `function clear(self: &mut Map<K, V>): void`
+- `function iterate(self: &Map<K, V>): MapIterator<K, V>`  
+  Iterate over (key, value) reference pairs in insertion order.
+- `function keys(self: &Map<K, V>): MapKeys<K, V>`
+- `function values(self: &Map<K, V>): MapValues<K, V>`
+
+### MapIterator
+
+```doom
+export struct MapIterator<K, V> implements Iterator<(&K, &V)> {}
+```
+
+- `function next(self: &mut MapIterator<K, V>): (&K, &V) | null`
+
+### MapKeys
+
+```doom
+export struct MapKeys<K, V> implements Iterator<&K> {}
+```
+
+- `function next(self: &mut MapKeys<K, V>): (&K) | null`
+
+### MapValues
+
+```doom
+export struct MapValues<K, V> implements Iterator<&V> {}
+```
+
+- `function next(self: &mut MapValues<K, V>): (&V) | null`
+
+## std/math
+
+Mathematical constants and helpers. Functions such as `sqrt` and `sin`
+are methods of f64.
+
+```doom
+export const PI = 3.141592653589793
+```
+
+```doom
+export const TAU = 6.283185307179586
+```
+
+```doom
+export const E = 2.718281828459045
+```
+
+```doom
+export const SQRT2 = 1.4142135623730951
+```
+
+```doom
+export const LN2 = 0.6931471805599453
+```
+
+```doom
+export const LN10 = 2.302585092994046
+```
+
+```doom
+export function infinity(): f64
+```
+
+```doom
+export function notANumber(): f64
+```
+
+```doom
+export function floatFromBits(bits: u64): f64
+```
+
+```doom
+export function radians(degrees: f64): f64
+```
+
+```doom
+export function degrees(radians: f64): f64
+```
+
+```doom
+export function gcd<T extends Integer>(left: T, right: T): T
+```
+
+Greatest common divisor.
+
+```doom
+export function lcm<T extends Integer>(left: T, right: T): T
+```
+
+Least common multiple.
+
+```doom
+export function integerSqrt(value: u64): u64
+```
+
+Largest integer whose square is at most a value.
+
+## std/memory
+
+Typed allocation and moves through raw pointers.
+
+```doom
+export function tryAllocate<T>(count: usize): (*mut T) | null
+```
+
+Allocate uninitialized storage or return null when memory runs out.
+Zero-sized requests return a well-aligned pointer that must not be read.
+
+```doom
+export function allocate<T>(count: usize): *mut T
+```
+
+```doom
+export unsafe function reallocate<T>(place: *mut T, oldCount: usize, count: usize): *mut T
+```
+
+Resize storage from `allocate` and move its elements.
+
+```doom
+export unsafe function release<T>(place: *mut T, count: usize): void
+```
+
+The count must match the allocation. Elements are not destroyed.
+
+```doom
+export unsafe function moveElements<T>(to: *mut T, from: *const T, count: usize): void
+```
+
+Move possibly overlapping elements without destroying the destination.
+
+```doom
+export function replace<T>(place: &mut T, value: T): T
+```
+
+Store a new value and return the old one.
+
+```doom
+export function swap<T>(left: &mut T, right: &mut T): void
+```
+
+```doom
+export function drop<T>(value: T): void
+```
+
+Destroy a value before the end of its scope.
+
+## std/net
+
+TCP connections. Names resolve to IPv4 and IPv6 addresses.
+
+### TcpStream
+
+```doom
+export struct TcpStream {
+    readonly handle: i64;
+}
+```
+
+A connection that closes on destruction.
+
+- `function connect(host: str, port: u16): Result<TcpStream, IoError>`
+- `function read(self: &mut TcpStream, limit: usize, out: &mut Vector<u8>): Result<usize, IoError>`  
+  Append up to `limit` bytes. Zero means that the peer finished sending.
+- `function readToEnd(self: &mut TcpStream, out: &mut Vector<u8>): Result<void, IoError>`
+- `function write(self: &mut TcpStream, bytes: []u8): Result<void, IoError>`  
+  Write every byte.
+- `function writeText(self: &mut TcpStream, text: str): Result<void, IoError>`
+- `function finish(self: &mut TcpStream): Result<void, IoError>`  
+  Tell the peer that no more data follows.
+- `function setTimeout(self: &mut TcpStream, limit: Duration): Result<void, IoError>`  
+  Limit how long reads and writes wait. Zero waits forever.
+- `function setBlocking(self: &mut TcpStream, blocking: bool): Result<void, IoError>`  
+  Without blocking, operations that would wait fail with `WouldBlock`.
+- `function writeSome(self: &mut TcpStream, bytes: []u8): Result<usize, IoError>`  
+  Write what fits without waiting, and return the number of bytes.
+- `function drop(self: &mut TcpStream): void`
+
+### TcpListener
+
+```doom
+export struct TcpListener {
+    readonly handle: i64;
+}
+```
+
+- `function bind(host: str, port: u16): Result<TcpListener, IoError>`  
+  Port zero picks a free port.
+- `function port(self: &TcpListener): Result<u16, IoError>`
+- `function accept(self: &TcpListener): Result<TcpStream, IoError>`  
+  Wait for the next connection.
+- `function setBlocking(self: &TcpListener, blocking: bool): Result<void, IoError>`  
+  Without blocking, `accept` fails with `WouldBlock` instead of waiting.
+- `function drop(self: &mut TcpListener): void`
+
+### Address
+
+```doom
+export struct Address {}
+```
+
+The sender or receiver of a datagram.
+
+- `function equals(self: &Address, other: &Address): bool`
+
+### Packet
+
+```doom
+export struct Packet {
+    bytes: Vector<u8>;
+    from: Address;
+}
+```
+
+A datagram that arrived.
+
+### UdpSocket
+
+```doom
+export struct UdpSocket {
+    readonly handle: i64;
+}
+```
+
+Sends and receives datagrams.
+
+- `function bind(host: str, port: u16): Result<UdpSocket, IoError>`  
+  Port zero picks a free port.
+- `function port(self: &UdpSocket): Result<u16, IoError>`
+- `function resolve(self: &UdpSocket, host: str, port: u16): Result<Address, IoError>`  
+  Look up an address that this socket can send to.
+- `function send(self: &UdpSocket, bytes: []u8, to: &Address): Result<void, IoError>`
+- `function receive(self: &UdpSocket): Result<Packet, IoError>`  
+  Wait for the next datagram.
+- `function setTimeout(self: &UdpSocket, limit: Duration): Result<void, IoError>`  
+  Limit how long `receive` waits. Zero waits forever.
+- `function drop(self: &mut UdpSocket): void`
+
+### Interest
+
+```doom
+export struct Interest {
+    handle: i64;
+    read: bool;
+    write: bool;
+}
+```
+
+```doom
+export function poll(items: []mut Interest, limit: Duration): Result<usize, IoError>
+```
+
+Wait until a socket is ready, and leave the kinds of access that are ready
+in `items`. Returns the number of ready sockets, or zero after the limit.
+
+## std/os
+
+Portable operating system status codes shared by the I/O modules.
+
+### IoError
+
+```doom
+export enum IoError implements Display {
+    Other = 1,
+    NotFound = 2,
+    PermissionDenied = 3,
+    AlreadyExists = 4,
+    InvalidInput = 5,
+    IsDirectory = 6,
+    NotDirectory = 7,
+    DirectoryNotEmpty = 8,
+    NoSpace = 9,
+    Interrupted = 10,
+    BrokenPipe = 11,
+    ConnectionRefused = 12,
+    ConnectionReset = 13,
+    TimedOut = 14,
+    Unsupported = 15,
+    AddressUnavailable = 16,
+    WouldBlock = 17,
+    InvalidData = 18,
+}
+```
+
+Values match the status table in runtime/doom_rt.c.
+
+- `function message(self: IoError): str`
+- `function format(self: &IoError, out: &mut String): void`
+
+```doom
+export function checkStatus(status: i64): Result<i64, IoError>
+```
+
+Turn a runtime result into its nonnegative value or an error.
+
+### System
+
+```doom
+export enum System {
+    Other,
+    Linux,
+    MacOs,
+    Windows,
+    Wasi,
+}
+```
+
+### Processor
+
+```doom
+export enum Processor {
+    Other,
+    X86_64,
+    Arm64,
+    Wasm32,
+    RiscV64,
+}
+```
+
+```doom
+export function system(): System
+```
+
+The system this program was built for.
+
+```doom
+export function processor(): Processor
+```
+
+## std/path
+
+Textual path handling with `/` separators. Windows accepts them too, and
+drive prefixes such as `C:` count as part of the root.
+
+```doom
+export function isAbsolute(path: str): bool
+```
+
+```doom
+export function join(base: str, path: str): String
+```
+
+Append a relative path. An absolute second path replaces the first.
+
+```doom
+export function directory(path: str): str
+```
+
+The path without its last part: "a/b.txt" to "a", and "a" to "".
+
+```doom
+export function fileName(path: str): str
+```
+
+The last part: "a/b.txt" to "b.txt".
+
+```doom
+export function extension(path: str): str
+```
+
+The extension without its dot: "b.tar.gz" to "gz". Names that start with
+their only dot have none.
+
+```doom
+export function stem(path: str): str
+```
+
+The file name without its extension.
+
+```doom
+export function normalize(path: str): String
+```
+
+Resolve `.`, `..`, and repeated separators without reading the disk.
+
+```doom
+export function relative(from: str, to: str): String
+```
+
+The path that leads from a directory to a target. Both must be absolute or
+both relative to the same place.
+
+## std/process
+
+```doom
+export function args(): Vector<String>
+```
+
+Command-line arguments without the program name.
+
+```doom
+export function programName(): String
+```
+
+The path used to start this program.
+
+```doom
+export function executablePath(): Result<String, IoError>
+```
+
+Absolute path of the running program.
+
+```doom
+export function environment(name: str): String | null
+```
+
+```doom
+export function exit(status: i32): never
+```
+
+Stop immediately. Values in scope are not destroyed.
+
+```doom
+export function id(): i64
+```
+
+### Stream
+
+```doom
+export enum Stream {
+    Inherit,
+    Discard,
+    Pipe,
+}
+```
+
+### Output
+
+```doom
+export struct Output {
+    status: i32;
+    stdout: Vector<u8>;
+}
+```
+
+### Command
+
+```doom
+export struct Command {}
+```
+
+Describes a program to start. Arguments are passed without a shell.
+
+- `function new(program: str): Command`
+- `function arg(self: &mut Command, value: str): void`
+- `function workingDirectory(self: &mut Command, path: str): void`
+- `function variable(self: &mut Command, name: str, value: str): void`  
+  Set an environment variable for the program.
+- `function stdin(self: &mut Command, stream: Stream): void`
+- `function stdout(self: &mut Command, stream: Stream): void`
+- `function stderr(self: &mut Command, stream: Stream): void`
+- `function spawn(self: &Command): Result<Child, IoError>`
+- `function run(self: &Command): Result<i32, IoError>`  
+  Run to completion and return the exit status.
+- `function output(self: &mut Command): Result<Output, IoError>`  
+  Run to completion and collect standard output.
+
+### Child
+
+```doom
+export struct Child {
+    readonly process: i64;
+}
+```
+
+A running program. Destruction closes its pipes and does not stop it.
+
+- `function write(self: &mut Child, bytes: []u8): Result<void, IoError>`  
+  Write to a piped standard input.
+- `function read(self: &mut Child, limit: usize, out: &mut Vector<u8>): Result<usize, IoError>`  
+  Append from a piped standard output. Zero means end of output.
+- `function readError(self: &mut Child, limit: usize, out: &mut Vector<u8>): Result<usize, IoError>`  
+  Append from a piped standard error. Zero means end of output.
+- `function closeInput(self: &mut Child): void`
+- `function wait(self: &mut Child): Result<i32, IoError>`  
+  Close standard input and wait. Signals report 128 plus their number.
+- `function kill(self: &mut Child): Result<void, IoError>`
+- `function drop(self: &mut Child): void`
+
+## std/random
+
+Random numbers. `Random` is fast and predictable. Use `secureBytes` for
+keys and tokens.
+
+```doom
+export function secureBytes(out: []mut u8): Result<void, IoError>
+```
+
+Fill a slice from the operating system.
+
+### Random
+
+```doom
+export struct Random {}
+```
+
+The xoshiro256** generator. Equal seeds give equal sequences.
+
+- `function seeded(seed: u64): Random`
+- `function new(): Random`  
+  Seed from the operating system.
+- `function next(self: &mut Random): u64`
+- `function below(self: &mut Random, limit: u64): u64`  
+  An unbiased number below a limit.
+- `function range(self: &mut Random, low: i64, high: i64): i64`  
+  From `low` up to, but not including, `high`.
+- `function float(self: &mut Random): f64`  
+  From 0 up to, but not including, 1.
+- `function chance(self: &mut Random, probability: f64): bool`
+- `function shuffle<T>(self: &mut Random, items: []mut T): void`
+- `function choose<T>(self: &mut Random, items: []T): (&T) | null`
+
+## std/reflect
+
+Access to the structure of types. Everything is resolved at compile time.
+
+```doom
+function visitFields<T, V>(value: &T, visitor: &mut V): void
+```
+
+Call `visitor.field<F>(name: str, value: &F)` for every public field of
+a struct, every element of a tuple, or the payload of the active variant
+of an enum. The visitor's method is compiled for the type of each field.
+
+```doom
+function variantName<T>(value: &T): str
+```
+
+Name of the active variant of an enum. Empty for other types.
+
+## std/semver
+
+Semantic versions and requirements, following semver.org 2.0.0.
+
+### Version
+
+```doom
+export struct Version implements Clone, Display, Equal, Ordered {
+    major: u64;
+    minor: u64;
+    patch: u64;
+    prerelease: String;
+    build: String;
+}
+```
+
+Semantic versions and requirements, following semver.org 2.0.0.
+
+- `function parse(text: str): Version | null`
+- `function format(self: &Version, out: &mut String): void`
+- `function equals(self: &Version, other: &Version): bool`
+- `function compare(self: &Version, other: &Version): i32`  
+  Build metadata does not affect precedence.
+
+### Requirement
+
+```doom
+export struct Requirement implements Display {}
+```
+
+Accepted versions such as "^1.2.0", "~1.2", ">=1.0.0 <2.0.0", "1.2.3",
+or "*". A plain version means the same as with `^`.
+
+- `function parse(text: str): Requirement | null`
+- `function accepts(self: &Requirement, version: &Version): bool`  
+  Prereleases only match when a bound names the same release.
+- `function format(self: &Requirement, out: &mut String): void`
+
+## std/set
+
+### Set
+
+```doom
+export struct Set<T> implements Clone {}
+```
+
+A hash set that iterates in insertion order.
+
+- `function new(): Set<T>`
+- `function from(items: []T): Set<T>`  
+  Copy the elements of a slice.
+- `function size(self: &Set<T>): usize`
+- `function isEmpty(self: &Set<T>): bool`
+- `function add(self: &mut Set<T>, value: T): bool`  
+  Insert a value and return whether it was new.
+- `function has<Q>(self: &Set<T>, value: Q): bool`
+- `function remove<Q>(self: &mut Set<T>, value: Q): bool`  
+  Remove a value and return whether it was present.
+- `function clear(self: &mut Set<T>): void`
+- `function iterate(self: &Set<T>): MapKeys<T, bool>`
+- `function isSubsetOf(self: &Set<T>, other: &Set<T>): bool`
+
+### `extend<T extends Copy> Set<T>`
+
+- `function union(self: &Set<T>, other: &Set<T>): Set<T>`
+- `function intersection(self: &Set<T>, other: &Set<T>): Set<T>`
+- `function difference(self: &Set<T>, other: &Set<T>): Set<T>`
+
+### `extend<T> Set<T> implements Equal`
+
+- `function equals(self: &Set<T>, other: &Set<T>): bool`
+
+### `extend<T extends Display> Set<T> implements Display`
+
+- `function format(self: &Set<T>, out: &mut String): void`
+
+## std/simd
+
+Vectors of numbers that the processor computes in one step.
+
+`simd<T, N>` holds N lanes of an integer or floating-point type. Operators
+work on all lanes. The lanes of integer vectors wrap around on overflow,
+unlike single integers, because processors cannot check lanes one by one.
+
+### Mask
+
+```doom
+export struct Mask<V> implements Clone {}
+```
+
+Lanes chosen by a comparison.
+
+- `function select(self: Mask<V>, chosen: V, other: V): V`
+- `function and(self: Mask<V>, other: Mask<V>): Mask<V>`
+- `function or(self: Mask<V>, other: Mask<V>): Mask<V>`
+- `function not(self: Mask<V>): Mask<V>`
+- `function any(self: &Mask<V>): bool`
+- `function all(self: &Mask<V>): bool`
+
+### `extend<V extends Simd<T>, T> Mask<V>`
+
+- `function lane(self: &Mask<V>, index: usize): bool`  
+  Whether a lane is chosen.
+- `function count(self: &Mask<V>): usize`  
+  Number of chosen lanes.
+- `function first(self: &Mask<V>): usize | null`  
+  Position of the first chosen lane.
+
+### `extend<V extends Simd<T>, T> V implements Display, Equal`
+
+- `function laneCount(): usize`  
+  Number of lanes.
+- `function splat(value: T): V`  
+  The same number in every lane.
+- `function from(items: []T): V`  
+  One number for each lane.
+- `function load(items: []T): V`  
+  Read the first numbers of a slice, which must fill all lanes.
+- `function store(self: V, out: []mut T): void`  
+  Write all lanes to the start of a slice.
+- `function lane(self: &V, index: usize): T`
+- `function withLane(self: V, index: usize, value: T): V`  
+  A copy with one lane replaced.
+- `function format(self: &V, out: &mut String): void`
+- `function equals(self: &V, other: &V): bool`
+- `function equalTo(self: V, other: V): Mask<V>`
+- `function lessThan(self: V, other: V): Mask<V>`
+- `function atMost(self: V, other: V): Mask<V>`
+- `function greaterThan(self: V, other: V): Mask<V>`
+- `function atLeast(self: V, other: V): Mask<V>`
+- `function min(self: V, other: V): V`
+- `function max(self: V, other: V): V`
+- `function clamp(self: V, low: V, high: V): V`
+- `function map(self: V, change: (T) => T): V`  
+  Apply a function to each lane.
+- `function reduce(self: V, combine: (T, T) => T): T`  
+  Combine all lanes, starting with the first.
+- `function sum(self: V): T`  
+  Sum of all lanes. Integers trap on overflow.
+- `function minLane(self: V): T`  
+  The smallest lane.
+- `function maxLane(self: V): T`  
+  The largest lane.
+- `function reverse(self: V): V`  
+  The lanes from last to first.
+- `function convert<W extends Simd<U>, U>(self: V): W`  
+  Convert each lane like `as` does.
+
+### `extend<V extends Simd<T>, T extends Integer> V`
+
+- `function shiftLeft(self: V, count: u32): V`  
+  Shift each lane. The count must be smaller than the width of a lane.
+- `function shiftRight(self: V, count: u32): V`  
+  Signed lanes keep their sign.
+- `function wrappingSum(self: V): T`  
+  Sum of all lanes that wraps around.
+
+### `extend<V extends Simd<T>, T extends Float> V`
+
+- `function abs(self: V): V`
+- `function sqrt(self: V): V`
+- `function dot(self: V, other: V): T`  
+  Sum of the products of matching lanes.
+
+## std/string
+
+### String
+
+```doom
+export struct String implements Clone {
+    readonly length: usize;
+    readonly capacity: usize;
+}
+```
+
+Owned, growable UTF-8 text. Every `str` method is available on a String.
+
+- `function new(): String`
+- `function withCapacity(capacity: usize): String`
+- `function from(text: str): String`
+- `function fromUtf8(bytes: []u8): String | null`  
+  Copy bytes that contain valid UTF-8.
+- `function asStr(self: &String): str`
+- `function reserve(self: &mut String, additional: usize): void`
+- `function push(self: &mut String, text: str): void`
+- `function pushAscii(self: &mut String, byte: u8): void`  
+  Append one ASCII character.
+- `function pushChar(self: &mut String, scalar: u32): void`  
+  Append a Unicode scalar value.
+- `function truncate(self: &mut String, length: usize): void`  
+  Keep the first `length` bytes, which must end on a character boundary.
+- `function clear(self: &mut String): void`
+- `function clone(self: &String): String`
+- `function drop(self: &mut String): void`
+
+### `extend String implements Display, Equal, Ordered, Hashable`
+
+- `function format(self: &String, out: &mut String): void`
+- `function equals(self: &String, other: &String): bool`
+- `function compare(self: &String, other: &String): i32`
+- `function hash(self: &String): u64`
+
+## std/sync
+
+Sharing data between threads.
+
+### Atomic
+
+```doom
+export struct Atomic<T> {}
+```
+
+An integer that threads can change together. Every operation is
+sequentially consistent.
+
+- `function new(value: T): Atomic<T>`
+- `function load(self: &Atomic<T>): T`
+- `function store(self: &Atomic<T>, value: T): void`
+- `function swap(self: &Atomic<T>, value: T): T`  
+  Store a value and return the old one.
+- `function add(self: &Atomic<T>, value: T): T`  
+  The changes below return the old value and wrap on overflow.
+- `function subtract(self: &Atomic<T>, value: T): T`
+- `function and(self: &Atomic<T>, value: T): T`
+- `function or(self: &Atomic<T>, value: T): T`
+- `function compareSwap(self: &Atomic<T>, expected: T, value: T): T`  
+  Store a value if the current one is as expected. Returns the old value,
+  which equals `expected` on success.
+- `function drop(self: &mut Atomic<T>): void`  
+  Keeps the value from being copied by accident.
+
+### Arc
+
+```doom
+export struct Arc<T> {}
+```
+
+Shares a value between owners on any thread. The last owner destroys it.
+
+- `function new(value: T): Arc<T>`
+- `function share(self: &Arc<T>): Arc<T>`  
+  Create another owner of the same value.
+- `function get(self: &Arc<T>): &T`
+- `function drop(self: &mut Arc<T>): void`
+
+### Mutex
+
+```doom
+export struct Mutex<T> {}
+```
+
+Gives one thread at a time access to a value. Locking twice on one thread
+deadlocks.
+
+- `function new(value: T): Mutex<T>`
+- `function lock(self: &Mutex<T>): MutexGuard<T>`  
+  Wait for access, which lasts until the guard is destroyed.
+- `function with<R>(self: &Mutex<T>, change: (&mut T) => R): R`  
+  Run a function with access.
+- `function drop(self: &mut Mutex<T>): void`
+
+### MutexGuard
+
+```doom
+export struct MutexGuard<T> {}
+```
+
+- `function get(self: &MutexGuard<T>): &T`
+- `function getMut(self: &mut MutexGuard<T>): &mut T`
+- `function set(self: &mut MutexGuard<T>, value: T): void`
+- `function drop(self: &mut MutexGuard<T>): void`
+
+### Condition
+
+```doom
+export struct Condition {}
+```
+
+Lets threads wait until another thread changes a guarded value.
+
+- `function new(): Condition`
+- `function wait<T>(self: &Condition, guard: &mut MutexGuard<T>): void`  
+  Release the lock while waiting. Wakeups can be spurious, so call this
+  in a loop that tests the awaited state.
+- `function notifyOne(self: &Condition): void`
+- `function notifyAll(self: &Condition): void`
+- `function drop(self: &mut Condition): void`
+
+```doom
+export function channel<T>(): (Sender<T>, Receiver<T>)
+```
+
+Create a queue that moves values between threads.
+
+```doom
+export function boundedChannel<T>(limit: usize): (Sender<T>, Receiver<T>)
+```
+
+Sending waits while the queue holds `limit` values.
+
+### Sender
+
+```doom
+export struct Sender<T> {}
+```
+
+- `function send(self: &Sender<T>, value: T): Result<void, T>`  
+  Returns the value when the receiver is gone.
+- `function share(self: &Sender<T>): Sender<T>`  
+  Create another sender for the same receiver.
+- `function drop(self: &mut Sender<T>): void`
+
+### Receiver
+
+```doom
+export struct Receiver<T> implements Iterator<T> {}
+```
+
+- `function receive(self: &Receiver<T>): T | null`  
+  Wait for a value. Returns null after every sender is gone and the
+  queue is empty.
+- `function tryReceive(self: &Receiver<T>): T | null`  
+  Return null at once when no value is ready.
+- `function next(self: &mut Receiver<T>): T | null`
+- `function drop(self: &mut Receiver<T>): void`
+
+## std/thread
+
+Threads. Functions that run on another thread own what they capture, and
+everything they use must be ThreadSafe.
+
+### Thread
+
+```doom
+export struct Thread<R> {}
+```
+
+A running thread. Without a call to `join` it finishes on its own, and it
+stops when the program ends.
+
+- `function start(run: (move () => R) & ThreadSafe): Result<Thread<R>, IoError>`  
+  Fails when the system has no threads or cannot start another one.
+- `function join(self: &mut Thread<R>): R`  
+  Wait for the thread and return its result.
+- `function drop(self: &mut Thread<R>): void`
+
+```doom
+export function processorCount(): usize
+```
+
+Number of threads that can run at the same time.
+
+```doom
+export function yieldNow(): void
+```
+
+Let other threads run.
+
+```doom
+export function parallelFor(count: usize, run: ((usize) => void) & ThreadSafe): void
+```
+
+Call a function for every index below a count, spread over the processors.
+Returns when all calls are done.
+
+```doom
+export function parallelMap<T extends ThreadSafe, U extends ThreadSafe>(items: []T, change: ((&T) => U) & ThreadSafe): Vector<U>
+```
+
+Transform the elements of a slice in parallel, keeping their order.
+
+## std/time
+
+Durations, clocks, and calendar dates in UTC.
+
+### Duration
+
+```doom
+export struct Duration implements Display, Equal, Ordered {
+    readonly nanoseconds: i64;
+}
+```
+
+A signed span of time with nanosecond precision, up to about 292 years.
+
+- `function fromNanoseconds(count: i64): Duration`
+- `function fromMicroseconds(count: i64): Duration`
+- `function fromMilliseconds(count: i64): Duration`
+- `function fromSeconds(count: i64): Duration`
+- `function milliseconds(self: Duration): i64`
+- `function seconds(self: Duration): f64`
+- `function plus(self: Duration, other: Duration): Duration`
+- `function minus(self: Duration, other: Duration): Duration`
+- `function times(self: Duration, factor: i64): Duration`
+- `function equals(self: &Duration, other: &Duration): bool`
+- `function compare(self: &Duration, other: &Duration): i32`
+- `function format(self: &Duration, out: &mut String): void`  
+  Such as "1.50s", "20.0ms", or "350ns".
+
+### Instant
+
+```doom
+export struct Instant {}
+```
+
+A point on a clock that never goes backwards, for measuring.
+
+- `function now(): Instant`
+- `function elapsed(self: &Instant): Duration`
+- `function since(self: &Instant, earlier: &Instant): Duration`
+
+```doom
+export function sleep(duration: Duration): void
+```
+
+```doom
+export function unixNanoseconds(): i64
+```
+
+Nanoseconds since 1970-01-01T00:00:00Z.
+
+### DateTime
+
+```doom
+export struct DateTime implements Display, Equal, Ordered {
+    year: i32;
+    month: u32;
+    day: u32;
+    hour: u32;
+    minute: u32;
+    second: u32;
+    nanosecond: u32;
+}
+```
+
+A date and time in UTC in the Gregorian calendar.
+
+- `function now(): DateTime`
+- `function fromUnix(nanoseconds: i64): DateTime`
+- `function unixSeconds(self: &DateTime): i64`  
+  Seconds since the Unix epoch.
+- `function weekday(self: &DateTime): u32`  
+  Day of the week from 0 for Sunday to 6 for Saturday.
+- `function parse(text: str): DateTime | null`  
+  Parse "2024-05-01T12:30:00Z" with an optional fraction and offset.
+- `function plusSeconds(self: &DateTime, seconds: i64): DateTime`
+- `function equals(self: &DateTime, other: &DateTime): bool`
+- `function compare(self: &DateTime, other: &DateTime): i32`
+- `function format(self: &DateTime, out: &mut String): void`  
+  RFC 3339, with milliseconds when there is a fraction.
+
+```doom
+export function isLeapYear(year: i32): bool
+```
+
+```doom
+export function daysInMonth(year: i32, month: u32): u32
+```
+
+## std/toml
+
+TOML 1.0 documents, read into Json values. Dates become text.
+
+### TomlError
+
+```doom
+export struct TomlError implements Display {
+    message: String;
+    line: u32;
+}
+```
+
+- `function format(self: &TomlError, out: &mut String): void`
+
+```doom
+export function parse(text: str): Result<Json, TomlError>
+```
+
+```doom
+export function writeKey(key: str, out: &mut String): void
+```
+
+Append a key, quoted when needed.
+
+## std/uri
+
+Percent-encoding and URI parsing from RFC 3986.
+
+```doom
+export function encodeComponent(text: str): String
+```
+
+Encode text for use as one component, such as a query value.
+
+```doom
+export function decodeComponent(text: str): String | null
+```
+
+Returns null for malformed escapes and text that is not UTF-8.
+
+### Uri
+
+```doom
+export struct Uri {
+    scheme: str | null;
+    user: str | null;
+    host: str | null;
+    port: u16 | null;
+    path: str;
+    query: str | null;
+    fragment: str | null;
+}
+```
+
+The parts of a URI, still encoded. Absent parts are null.
+
+- `function parse(text: str): Uri | null`
+- `function parameters(self: &Uri): Vector<(String, String)>`  
+  Decoded pairs of a query such as "a=1&b=2". Plus signs mean spaces.
+
+## std/vector
+
+### Vector
+
+```doom
+export struct Vector<T> implements Clone {
+    readonly length: usize;
+    readonly capacity: usize;
+}
+```
+
+A growable array that owns its elements.
+
+- `function new(): Vector<T>`
+- `function withCapacity(capacity: usize): Vector<T>`
+- `function from(items: []T): Vector<T>`  
+  Copy the elements of a slice.
+- `unsafe function fromRaw(data: *mut T, length: usize): Vector<T>`  
+  Take over storage from `allocate` in which every element is initialized.
+- `function clone(self: &Vector<T>): Vector<T>`
+- `function isEmpty(self: &Vector<T>): bool`
+- `function reserve(self: &mut Vector<T>, additional: usize): void`  
+  Make room for more elements.
+- `function push(self: &mut Vector<T>, value: T): void`
+- `function pop(self: &mut Vector<T>): T | null`
+- `function at(self: &Vector<T>, index: usize): &T`
+- `function atMut(self: &mut Vector<T>, index: usize): &mut T`
+- `function get(self: &Vector<T>, index: usize): (&T) | null`
+- `function last(self: &Vector<T>): (&T) | null`
+- `function asSlice(self: &Vector<T>): []T`
+- `function asMutSlice(self: &mut Vector<T>): []mut T`
+- `function insert(self: &mut Vector<T>, index: usize, value: T): void`
+- `function removeAt(self: &mut Vector<T>, index: usize): T`  
+  Remove an element and close the gap.
+- `function removeRange(self: &mut Vector<T>, start: usize, end: usize): void`  
+  Remove the elements from `start` up to but not including `end`.
+- `function swapRemove(self: &mut Vector<T>, index: usize): T`  
+  Remove an element by moving the last one into its place.
+- `function truncate(self: &mut Vector<T>, length: usize): void`
+- `function clear(self: &mut Vector<T>): void`
+- `function append(self: &mut Vector<T>, items: []T): void`  
+  Append copies of the elements of a slice.
+- `function resize(self: &mut Vector<T>, length: usize, value: T): void`
+- `function swap(self: &mut Vector<T>, left: usize, right: usize): void`
+- `function intoIterator(self: Vector<T>): VectorIterator<T>`  
+  Consume the vector and yield its elements in order.
+- `function drop(self: &mut Vector<T>): void`
+
+### VectorIterator
+
+```doom
+export struct VectorIterator<T> implements Iterator<T> {}
+```
+
+- `function next(self: &mut VectorIterator<T>): T | null`
+- `function drop(self: &mut VectorIterator<T>): void`  
+  Destroy the elements that were not taken.
+
+### `extend<T extends Display> Vector<T> implements Display`
+
+- `function format(self: &Vector<T>, out: &mut String): void`
+
+### `extend<T extends Equal> Vector<T> implements Equal`
+
+- `function equals(self: &Vector<T>, other: &Vector<T>): bool`
+
+### `extend<T extends Hashable> Vector<T> implements Hashable`
+
+- `function hash(self: &Vector<T>): u64`
+
