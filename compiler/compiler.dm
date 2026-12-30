@@ -1,5 +1,6 @@
 // Shared state of one compilation, module loading, and name collection.
 import { Ast, EXPORTED, Kind } from "./ast.dm";
+import { Graph } from "./package.dm";
 import { parse } from "./parser.dm";
 import { Sources } from "./source.dm";
 import { Symbols } from "./symbols.dm";
@@ -24,6 +25,8 @@ export struct Module {
     links: Vector<(u32, u32)>;
     // Checked completely, including functions nothing calls.
     root: bool;
+    // Index in the package graph.
+    package: u32;
 }
 
 export struct Bound {
@@ -101,6 +104,7 @@ export struct Compiler {
     types: Types;
     modules: Vector<Module>;
     standard: String;
+    packages: Graph;
     // Declaring module of methods and declarations.
     owners: Map<u32, u32>;
     extensions: Vector<u32>;
@@ -130,6 +134,7 @@ export struct Compiler {
             types: Types.new(),
             modules: Vector.new(),
             standard: normalize(&standard),
+            packages: Graph.new(),
             owners: Map.new(),
             extensions: Vector.new(),
             instances: Vector.new(),
@@ -160,7 +165,7 @@ export struct Compiler {
     // Load the prelude, a root file, and everything they import.
     function load(self: &mut Compiler, path: str): bool {
         const prelude = `${self.standard}/prelude.dm`;
-        if (!self.addModule(prelude, 0, false) || !self.addModule(String.from(path), 0, true)) { return false; }
+        if (!self.addModule(prelude, 0, false, 0) || !self.addModule(String.from(path), 0, true, 0)) { return false; }
         let index: usize = 0;
         while (index < self.modules.length) {
             self.loadImports(index);
@@ -171,7 +176,7 @@ export struct Compiler {
         return self.sources.errors == 0;
     }
 
-    private function addModule(self: &mut Compiler, path: String, position: u32, root: bool): bool {
+    private function addModule(self: &mut Compiler, path: String, position: u32, root: bool, package: u32): bool {
         const text = readText(path);
         const problem = match (&text) {
             Ok(_) => String.new(),
@@ -198,6 +203,7 @@ export struct Compiler {
             exports: Map.new(),
             links: Vector.new(),
             root: root,
+            package: package,
         });
         return true;
     }
@@ -208,29 +214,40 @@ export struct Compiler {
             const node = self.ast.get(item);
             if (node.kind != Kind.Import) { continue; }
             const specifier = self.text(node.a).toString();
-            const target = self.resolveImport(index, specifier);
+            const isPackage = specifier.startsWith("pkg/");
+            const target = isPackage ? self.locatePackage(index, &specifier) : Some(self.resolveImport(index, &specifier));
+            if (target == null) {
+                self.sources.error(node.start, node.end, `no dependency provides '${specifier}', see [dependencies] in doom.toml`);
+                continue;
+            }
             let found: u32 | null = null;
             for (const at of 0..self.modules.length) {
-                if (self.modules[at].path == target) { found = at as u32; }
+                if (self.modules[at].path == target!.0) { found = at as u32; }
             }
             if (found == null) {
                 // Files belong to the root when they are reached by relative paths from it.
-                const root = self.modules[index].root && !specifier.startsWith("std/");
-                if (!self.addModule(target, node.start, root)) { continue; }
+                const root = self.modules[index].root && !specifier.startsWith("std/") && !isPackage;
+                if (!self.addModule(target!.0.clone(), node.start, root, target!.1)) { continue; }
                 found = self.modules.length as u32 - 1;
             }
             self.modules[index].links.push((item, found!));
         }
     }
 
-    private function resolveImport(self: &Compiler, index: usize, specifier: str): String {
+    // File and package of an import such as "pkg/shapes/circle".
+    private function locatePackage(self: &Compiler, index: usize, specifier: str): (String, u32) | null {
+        const name = specifier[4..];
+        return self.packages.locate(self.modules[index].package, name.stripSuffix(".dm") ?? name);
+    }
+
+    private function resolveImport(self: &Compiler, index: usize, specifier: str): (String, u32) {
         const suffix = specifier.endsWith(".dm") ? "" : ".dm";
         const library = specifier.stripPrefix("std/");
-        if (library != null) { return normalize(`${self.standard}/${library!}${suffix}`); }
+        if (library != null) { return (normalize(`${self.standard}/${library!}${suffix}`), 0); }
         const importer = self.modules[index].path.asStr();
         const slash = importer.lastIndexOf("/");
         const parent = slash == null ? "" : importer[..slash! + 1];
-        return normalize(`${parent}${specifier}${suffix}`);
+        return (normalize(`${parent}${specifier}${suffix}`), self.modules[index].package);
     }
 
     private function collect(self: &mut Compiler): void {

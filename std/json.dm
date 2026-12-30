@@ -34,6 +34,26 @@ export enum Json implements Display, Equal {
         return Ok(value);
     }
 
+    function clone(self: &Json): Json {
+        return match (self) {
+            Null => Json.Null,
+            Bool(value) => Json.Bool(*value),
+            Int(value) => Json.Int(*value),
+            Number(value) => Json.Number(*value),
+            Text(value) => Json.Text(value.clone()),
+            Array(items) => {
+                let copies = Vector<Json>.new();
+                for (const item of items) { copies.push(item.clone()); }
+                Json.Array(copies)
+            },
+            Object(fields) => {
+                let copies = Map<String, Json>.new();
+                for (const (key, value) of fields) { copies.set(key.clone(), value.clone()); }
+                Json.Object(copies)
+            },
+        };
+    }
+
     // Look up an object field.
     function get(self: &Json, key: str): (&Json) | null {
         return match (self) {

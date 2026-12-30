@@ -1054,6 +1054,10 @@ extend Compiler {
                 }
             }
         }
+        if (count == 0 && kind == TypeKind.Slice) {
+            // An empty slice borrows nothing.
+            return self.constant(OperandKind.Zero, inner, 0);
+        }
         let operands = Vector<u32>.new();
         for (const i of 0..count) {
             const item = self.ast.item(n.a, i);

@@ -4,10 +4,14 @@ import * as driver from "./driver.dm";
 import { Entry } from "./driver.dm";
 import { format } from "./format.dm";
 import * as lint from "./lint.dm";
+import * as packages from "./package.dm";
+import { Graph } from "./package.dm";
 import { Severity, Sources } from "./source.dm";
 import { printError, readInput } from "std/io";
 import { args, Command, environment, executablePath, id } from "std/process";
+import { writeJsonText } from "std/json";
 import { IoError } from "std/os";
+import { fileName, relative } from "std/path";
 import { canonicalPath, createDirectories, exists, isDirectory, readBytes, readDirectory, readText, removeFile, removeTree, writeText } from "std/fs";
 
 export const VERSION = "0.3.0";
@@ -16,13 +20,22 @@ function usage(): String {
     return `usage: doom <command> [options]
 
 commands:
-  check FILE            report errors without building
-  build FILE            build a program or library
-  run FILE [ARGS]       build and run a program
-  test [FILE | DIR]     run the tests in a file or directory
+  check [FILE]          report errors without building
+  build [FILE]          build a program or library
+  run [FILE] [ARGS]     build and run a program
+  test [FILE | DIR]...  run the tests in files or directories
   fmt [FILE | DIR]      format source files, or report them with --check
+  init [DIR]            create a package, or a library with --lib
+  add NAME              add a dependency from --path DIR, --git URL, or --version RANGE
+  remove NAME           remove a dependency
+  update                move locked dependencies to their newest versions
+  tree                  show the packages of a program
+  publish               copy the package into the registry at DOOM_REGISTRY
   version               print the version
   help                  print this text
+
+Without FILE, check, build, run, and test use the package around the current
+directory, which is described by its doom.toml.
 
 build options:
   -o PATH               output path
@@ -33,6 +46,7 @@ build options:
   --runner COMMAND      start built programs with a command, such as an emulator
   --cflag FLAG          pass a flag to the C compiler
   --link FILE           add an object file, library, or linker flag
+  --locked              fail instead of changing doom.lock
 `;
 }
 
@@ -52,6 +66,13 @@ struct Options {
     release: bool;
     // Report instead of writing.
     checkOnly: bool;
+    locked: bool;
+    library: bool;
+    // Where a new dependency comes from.
+    origin: Map<String, String>;
+    // C sources of packages.
+    native: Vector<String>;
+    graph: Graph;
 }
 
 function parseOptions(all: []String): Result<Options, String> {
@@ -69,6 +90,11 @@ function parseOptions(all: []String): Result<Options, String> {
         paths: Vector.new(),
         release: false,
         checkOnly: false,
+        locked: false,
+        library: false,
+        origin: Map.new(),
+        native: Vector.new(),
+        graph: Graph.new(),
     };
     let i: usize = 1;
     while (i < all.length) {
@@ -80,6 +106,23 @@ function parseOptions(all: []String): Result<Options, String> {
         }
         if (item == "--check") {
             options.checkOnly = true;
+            continue;
+        }
+        if (item == "--locked") {
+            options.locked = true;
+            continue;
+        }
+        if (item == "--lib") {
+            options.library = true;
+            continue;
+        }
+        // `doom run` passes everything after the program on to it.
+        if (options.command == "run" && (item == "--" || !item.startsWith("-") && !item.endsWith(".dm"))) {
+            if (item != "--") { options.rest.push(String.from(item)); }
+            while (i < all.length) {
+                options.rest.push(all[i].clone());
+                i += 1;
+            }
             continue;
         }
         if (!item.startsWith("-") || item == "-") {
@@ -104,6 +147,9 @@ function parseOptions(all: []String): Result<Options, String> {
             "--runner" => { options.runner = value; },
             "--cflag" => { options.flags.push(value); },
             "--link" => { options.links.push(value); },
+            "--path" | "--git" | "--tag" | "--branch" | "--commit" | "--version" => {
+                options.origin.set(String.from(item[2..]), value);
+            },
             _ => { return Err(`unknown option '${item}'`); },
         }
     }
@@ -156,8 +202,9 @@ function report(compiler: &mut Compiler): bool {
 }
 
 // Translate a program, reporting diagnostics. Returns null on errors.
-function translate(home: str, input: str, entry: Entry, debug: bool): String | null {
+function translate(home: str, input: str, graph: &Graph, entry: Entry, debug: bool): String | null {
     let compiler = Compiler.new(`${home}/std`);
+    compiler.packages = graph.clone();
     const text = compiler.load(input) ? compiler.translate(entry, debug) : null;
     const _ = report(&mut compiler);
     return text;
@@ -165,16 +212,24 @@ function translate(home: str, input: str, entry: Entry, debug: bool): String | n
 
 function outputPath(options: &Options): String {
     if (options.output.length > 0) { return options.output.clone(); }
-    const name = stem(&options.input);
+    const inPackage = options.graph.packages.length > 0 && options.paths.length == 0;
+    const name = inPackage ? options.graph.packages[0].name.clone() : stem(&options.input);
     const target = options.target.asStr();
     const windows = target.contains("windows") || target.contains("mingw");
-    return match (options.emit.asStr()) {
+    const file = match (options.emit.asStr()) {
         "c" => `${name}.c`,
         "obj" => `${name}.o`,
         "lib" => `lib${name}.a`,
         "shared" => windows ? `${name}.dll` : target.contains("darwin") ? `lib${name}.dylib` : `lib${name}.so`,
-        _ => windows ? `${name}.exe` : target.contains("wasm") ? `${name}.wasm` : name,
+        _ => windows ? `${name}.exe` : target.contains("wasm") ? `${name}.wasm` : name.clone(),
     };
+    if (!inPackage) { return file; }
+    // Packages are built inside their target directory.
+    const profile = options.release ? "release" : "debug";
+    const system = target.length == 0 ? String.new() : `${target}/`;
+    const directory = `${options.graph.packages[0].root}/target/${system}${profile}`;
+    const _ = createDirectories(&directory);
+    return `${directory}/${file}`;
 }
 
 function runCommand(command: &Command, what: str): bool {
@@ -232,6 +287,7 @@ function compileC(options: &Options, home: str, source: str, output: str): bool 
     command.arg(source);
     if (!object) {
         command.arg(`${home}/runtime/doom_rt.c`);
+        for (const item of &options.native) { command.arg(item); }
         for (const item of &options.links) { command.arg(item); }
         if (options.target.contains("windows") || options.target.contains("mingw")) {
             for (const library of ["-lws2_32", "-lbcrypt", "-ladvapi32"]) { command.arg(*library); }
@@ -245,15 +301,26 @@ function compileC(options: &Options, home: str, source: str, output: str): bool 
         return false;
     }
     if (options.emit != "lib") { return true; }
-    // A static library also carries the runtime.
-    let runtime = compilerCommand(options);
-    for (const flag of ["-std=gnu11", "-O2", "-c", "-o"]) { runtime.arg(*flag); }
-    runtime.arg(`${output}.rt.o`);
-    runtime.arg(`${home}/runtime/doom_rt.c`);
+    // A static library also carries the runtime and the C parts of packages.
     let archive = Command.new(environment("DOOM_AR") ?? String.from("ar"));
-    for (const item of [String.from("rcs"), String.from(output), target.clone(), `${output}.rt.o`]) { archive.arg(item); }
-    const ok = runCommand(&runtime, &options.cc) && runCommand(&archive, "ar");
-    for (const item of [target.clone(), `${output}.rt.o`]) { const _ = removeFile(item); }
+    archive.arg("rcs");
+    archive.arg(output);
+    archive.arg(&target);
+    let objects = Vector<String>.new();
+    let ok = true;
+    for (const i of 0..options.native.length + 1) {
+        let compile = compilerCommand(options);
+        for (const flag of ["-std=gnu11", "-O2", "-c", "-o"]) { compile.arg(*flag); }
+        const object = `${output}.${i}.o`;
+        compile.arg(&object);
+        compile.arg(i == 0 ? `${home}/runtime/doom_rt.c` : options.native[i - 1].clone());
+        ok = ok && runCommand(&compile, &options.cc);
+        archive.arg(&object);
+        objects.push(object);
+    }
+    ok = ok && runCommand(&archive, "ar");
+    objects.push(target.clone());
+    for (const item of &objects) { const _ = removeFile(item); }
     return ok;
 }
 
@@ -264,7 +331,7 @@ function temporaryDirectory(): String {
 
 function build(options: &Options, home: str, entry: Entry, output: str): bool {
     const debug = !options.release && options.emit != "c";
-    const text = translate(home, &options.input, entry, debug);
+    const text = translate(home, &options.input, &options.graph, entry, debug);
     if (text == null) { return false; }
     const directory = temporaryDirectory();
     const source = options.emit == "c" ? String.from(output) : `${directory}/${stem(&options.input)}.c`;
@@ -339,9 +406,16 @@ function testFile(options: &Options, home: str, path: str): (u32, u32) {
         paths: Vector.new(),
         release: options.release,
         checkOnly: false,
+        locked: false,
+        library: false,
+        origin: Map.new(),
+        native: Vector.new(),
+        graph: Graph.new(),
     };
     for (const flag of &options.flags) { own.flags.push(flag.clone()); }
     for (const item of &options.links) { own.links.push(item.clone()); }
+    for (const item of &options.native) { own.native.push(item.clone()); }
+    own.graph = options.graph.clone();
     const directory = `${temporaryDirectory()}-test`;
     const _ = createDirectories(&directory);
     const program = `${directory}/test`;
@@ -373,7 +447,10 @@ function testFile(options: &Options, home: str, path: str): (u32, u32) {
 function test(options: &Options, home: str): i32 {
     let files = Vector<String>.new();
     for (const path of &options.paths) { collectSources(path, true, &mut files); }
-    if (options.paths.length == 0) { collectSources(".", true, &mut files); }
+    if (options.paths.length == 0) {
+        const root = options.graph.packages.length > 0 ? options.graph.packages[0].root.asStr() : ".";
+        collectSources(root, true, &mut files);
+    }
     let passed: u32 = 0;
     let failed: u32 = 0;
     for (const path of &files) {
@@ -429,16 +506,116 @@ function formatFiles(options: &Options): i32 {
     return status;
 }
 
+function finish(result: Result<void, String>): i32 {
+    return match (result) {
+        Ok(_) => 0,
+        Err(message) => {
+            printError(`error: ${message}`);
+            1
+        },
+    };
+}
+
+function currentRoot(): Result<String, String> {
+    return packages.findRoot(".").okOr(String.from("there is no doom.toml here, create a package with 'doom init'"));
+}
+
+function managePackage(options: &Options): Result<void, String> {
+    const command = options.command.asStr();
+    if (command == "init") {
+        const directory = options.input.length == 0 ? "." : options.input.asStr();
+        createDirectories(directory).mapErr((error) => `cannot create '${directory}': ${error}`)?;
+        const full = canonicalPath(directory).mapErr((error) => `cannot open '${directory}': ${error}`)?;
+        const name = fileName(&full).toLowerAscii();
+        packages.create(directory, &name, options.library)?;
+        println(`created package '${name}'`);
+        return Ok();
+    }
+    const root = currentRoot()?;
+    if (command == "add" || command == "remove") {
+        if (options.paths.length != 1 || !packages.isPackageName(&options.input)) {
+            return Err(`'doom ${command}' needs the name of one package`);
+        }
+        let entry = String.new();
+        if (command == "add") {
+            let fields = Vector<String>.new();
+            for (const (key, value) of &options.origin) {
+                // Paths are given from here and stored from the manifest.
+                let text = value.clone();
+                if (key == "path") {
+                    const full = canonicalPath(value).mapErr((error) => `cannot open '${value}': ${error}`)?;
+                    text = relative(&root, &full);
+                }
+                let quoted = String.new();
+                writeJsonText(&text, &mut quoted);
+                fields.push(`${key} = ${quoted}`);
+            }
+            if (fields.length == 0) { fields.push(String.from("version = \"*\"")); }
+            entry = `${options.input} = { ${fields.join(", ")} }`;
+        }
+        return packages.editDependency(&root, &options.input, &entry);
+    }
+    if (command == "publish") {
+        const target = packages.publish(&packages.resolve(&root, false, options.locked)?)?;
+        println(`published ${target}`);
+        return Ok();
+    }
+    const graph = packages.resolve(&root, command == "update", options.locked)?;
+    if (command == "tree") { printTree(&graph, 0, 0); }
+    return Ok();
+}
+
+function printTree(graph: &Graph, index: u32, depth: usize): void {
+    const package = &graph.packages[index];
+    const version = package.version == null ? String.new() : ` ${package.version!}`;
+    println(`${"  ".repeat(depth)}${package.name}${version}`);
+    for (const item of &package.aliases) { printTree(graph, item.package, depth + 1); }
+}
+
+// Find the package around the input and use its settings.
+function openPackage(options: &mut Options): Result<void, String> {
+    const start = options.input.length == 0 ? String.from(".") : options.input.clone();
+    const root = packages.findRoot(&start);
+    if (root == null) {
+        if (options.input.length == 0 && options.command != "test") {
+            return Err(`'doom ${options.command}' needs a source file or a package with a doom.toml`);
+        }
+        return Ok();
+    }
+    options.graph = packages.resolve(&root!, false, options.locked)?;
+    for (const package of &options.graph.packages) {
+        for (const flag of &package.flags) { options.flags.push(flag.clone()); }
+        for (const item of &package.native) { options.native.push(`${package.root}/${item}`); }
+        for (const item of &package.links) {
+            options.links.push(item.startsWith("-") ? item.clone() : `${package.root}/${item}`);
+        }
+    }
+    if (options.input.length > 0 || options.command == "test") { return Ok(); }
+    const package = &options.graph.packages[0];
+    const program = `${package.root}/${package.main}`;
+    const library = `${package.root}/${package.library}`;
+    if (exists(&program)) {
+        options.input = program;
+    } else if (exists(&library)) {
+        if (options.command == "run") { return Err(`'${package.name}' is a library, it has no '${package.main}'`); }
+        if (options.emit == "exe") { options.emit = String.from("lib"); }
+        options.input = library;
+    } else {
+        return Err(`package '${package.name}' has neither '${package.main}' nor '${package.library}'`);
+    }
+    return Ok();
+}
+
 function main(): i32 {
     const parsed = parseOptions(&args());
-    const options = match (parsed) {
+    let options = match (parsed) {
         Ok(options) => options,
         Err(message) => {
             printError(`error: ${message}`);
             return 2;
         },
     };
-    const command = options.command.asStr();
+    const command = options.command.clone();
     if (command == "version" || command == "--version") {
         println(`doom ${VERSION}`);
         return 0;
@@ -448,15 +625,15 @@ function main(): i32 {
         return 0;
     }
     if (command == "fmt") { return formatFiles(&options); }
-    const known = ["check", "build", "run", "test"];
-    if (!known.contains(&command)) {
+    if (["init", "add", "remove", "update", "tree", "publish"].contains(&command.asStr())) {
+        return finish(managePackage(&options));
+    }
+    if (!["check", "build", "run", "test"].contains(&command.asStr())) {
         printError(`error: unknown command '${command}', see 'doom help'`);
         return 2;
     }
-    if (options.input.length == 0 && command != "test") {
-        printError(`error: 'doom ${command}' needs a source file`);
-        return 2;
-    }
+    const ready = openPackage(&mut options);
+    if (ready.isErr()) { return finish(ready); }
     const home = match (findHome()) {
         Ok(home) => home,
         Err(message) => {
@@ -466,6 +643,7 @@ function main(): i32 {
     };
     if (command == "check") {
         let compiler = Compiler.new(`${home}/std`);
+        compiler.packages = options.graph.clone();
         const ok = compiler.load(&options.input) && compiler.translate(Entry.Library, false) != null;
         return report(&mut compiler) && ok ? 0 : 1;
     }
