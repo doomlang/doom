@@ -26,6 +26,7 @@ which 0028 replaced. They are kept as history.
 - [0046 Support Linux with glibc 2.35 or musl](0046-oldest-linux.md)
 - [0047 Give every map a seed for its hashes](0047-hashes-with-a-seed.md)
 - [0048 Borrow arguments of generic functions that take `&T`](0048-generic-functions-borrow.md)
+- [0049 Let `?` turn errors into text](0049-errors-as-text.md)
 
 ## History
 

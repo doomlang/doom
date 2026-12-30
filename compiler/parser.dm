@@ -66,6 +66,8 @@ struct Parser {
     depth: u32;
     // Whether the last parameter list ended with "...".
     variadic: bool;
+    // Whether the type being read is the result of a closure.
+    beforeArrow: bool;
 
     function kind(self: &Parser): Tok {
         return self.tokens[self.at].kind;
@@ -670,6 +672,7 @@ struct Parser {
     }
 
     function typeOperand(self: &mut Parser): Parsed {
+        const beforeArrow = replace(&mut self.beforeArrow, false);
         const start = self.start();
         if (self.borrows()) {
             const exclusive: u32 = self.take(Tok.Mut) ? 1 : 0;
@@ -719,7 +722,7 @@ struct Parser {
                 if (!self.take(Tok.Comma)) { break; }
             }
             self.expect(Tok.RightParen)?;
-            if (foreign == 1 || self.kind() == Tok.Arrow) {
+            if (foreign == 1 || self.kind() == Tok.Arrow && !beforeArrow) {
                 self.expect(Tok.Arrow)?;
                 const result = self.type()?;
                 return Ok(self.add(Kind.TypeFunction, start, self.ast.addList(&items), result, foreign, owned ? OWNED : 0));
@@ -1036,7 +1039,12 @@ struct Parser {
             const param = [self.parameter()?];
             params = self.ast.addList(&param);
         }
-        const result = self.take(Tok.Colon) ? self.type()? : 0;
+        let result: u32 = 0;
+        if (self.take(Tok.Colon)) {
+            // The arrow after `(A, B)` belongs to the closure here.
+            self.beforeArrow = true;
+            result = self.type()?;
+        }
         self.expect(Tok.Arrow)?;
         const body = self.kind() == Tok.LeftBrace ? self.block()? : self.expression()?;
         return Ok(self.add(Kind.Closure, start, params, result, body, owned));
@@ -1477,7 +1485,7 @@ export function parse(ast: &mut Ast, sources: &mut Sources, symbols: &mut Symbol
 }
 
 export function parseTokens(ast: &mut Ast, sources: &mut Sources, symbols: &mut Symbols, tokens: Vector<Token>): Vector<u32> {
-    let parser = Parser { ast: ast, sources: sources, symbols: symbols, tokens: tokens, at: 0, depth: 0, variadic: false };
+    let parser = Parser { ast: ast, sources: sources, symbols: symbols, tokens: tokens, at: 0, depth: 0, variadic: false, beforeArrow: false };
     return parser.module();
 }
 
@@ -1486,7 +1494,7 @@ export function parseMethods(ast: &mut Ast, sources: &mut Sources, symbols: &mut
     let methods = Vector<u32>.new();
     const tokens = lex(sources, symbols, file).ok() ?? Vector<Token>.new();
     if (tokens.length == 0) { return methods; }
-    let parser = Parser { ast: ast, sources: sources, symbols: symbols, tokens: tokens, at: 0, depth: 0, variadic: false };
+    let parser = Parser { ast: ast, sources: sources, symbols: symbols, tokens: tokens, at: 0, depth: 0, variadic: false, beforeArrow: false };
     while (parser.take(Tok.Function)) {
         const method = parser.function(parser.start(), 0, true).ok();
         if (method == null) { break; }

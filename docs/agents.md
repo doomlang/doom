@@ -129,6 +129,7 @@ test "parse" {
 - `==` compares values. Comparing a reference with a value needs `*`.
 - Errors are values: `Result<T, E>` with `?`, `match`, `.ok()`, or
   `.expect("why")`. An unused `Result` is an error, `const _ = f();` ignores it.
+  `?` turns errors into text when the function returns `Result<T, String>`.
 - `T | null` must be checked: `?? other`, `!`, or `if (x != null)`, after which
   a `const` can be used directly. There is no `?.`, use `.map(...)`.
 - `match` must cover every case. A name of a constant compares with its value,

@@ -5,7 +5,7 @@ import { Tok } from "./lexer.dm";
 import { Value, nothing } from "./lower.dm";
 import { Op, OperandKind, Place, Projection } from "./mir.dm";
 import {
-    AS_MUT_SLICE, AT, AT_MUT, COMPARE, EMPTY, EQUALS, ERR, FAIL, FORMAT, LENGTH, NEW, NONE, OK, OPTION, POINTER, RANGE, RESULT, SOME,
+    AS_MUT_SLICE, AT, AT_MUT, COMPARE, DISPLAY, EMPTY, EQUALS, ERR, FAIL, FORMAT, LENGTH, NEW, NONE, OK, OPTION, POINTER, RANGE, RESULT, SOME,
     STRING,
 } from "./symbols.dm";
 import { ANY, BOOL, ERROR, F64, I32, I64, NEVER, NULL, STR, TypeKind, U8, USIZE, VOID } from "./types.dm";
@@ -1413,7 +1413,7 @@ extend Compiler {
             const from = self.types.argument(value.type, 1);
             const to = self.types.argument(result, 1);
             const error = self.placeValue(self.project(place, Projection.Payload, 0, 1, from));
-            const converted = self.coerce(node, error, to);
+            const converted = self.convertedError(node, error, to);
             if (converted.type == ERROR) { return converted; }
             const operand = self.use(converted, node);
             const list = self.frame.body.addList([operand]);
@@ -1427,26 +1427,45 @@ extend Compiler {
     }
 
     private function template(self: &mut Compiler, node: u32, n: Node): Value {
-        const string = self.types.add(TypeKind.Struct, self.preludeType(STRING), []);
-        const create = self.findMethod(string, NEW).expect("String.new");
-        const push = self.findMethod(string, self.symbols.add("push")).expect("String.push");
-        const out = self.materialize(self.invoke(node, create, null, [], [], ANY), node);
+        const out = self.emptyText(node);
         for (const i of 0..self.ast.count(n.a)) {
             const part = self.ast.item(n.a, i);
             const item = self.ast.get(part);
             if (item.kind == Kind.Str && item.a == EMPTY) { continue; }
             const raw = self.raw(part, ANY);
             const value = self.follow(raw, part);
-            if (value.type == ERROR || value.type == NEVER) { continue; }
-            const target = self.borrow(out, true, part);
-            if (value.type == STR) {
-                self.callWith(part, push.clone(), target, [value]);
-                continue;
-            }
-            if (self.formatDynamic(part, value, target)) { continue; }
-            const method = self.displayMethod(part, value.type);
-            if (method != null) { self.callWith(part, method!, value, [target]); }
+            if (value.type != ERROR && value.type != NEVER) { self.appendText(part, out, value); }
         }
+        return self.placeValue(out);
+    }
+
+    private function stringType(self: &mut Compiler): u32 {
+        return self.types.add(TypeKind.Struct, self.preludeType(STRING), []);
+    }
+
+    private function emptyText(self: &mut Compiler, node: u32): u32 {
+        const create = self.findMethod(self.stringType(), NEW).expect("String.new");
+        return self.materialize(self.invoke(node, create, null, [], [], ANY), node);
+    }
+
+    private function appendText(self: &mut Compiler, node: u32, out: u32, value: Value): void {
+        const target = self.borrow(out, true, node);
+        if (value.type == STR) {
+            const push = self.findMethod(self.stringType(), self.symbols.add("push")).expect("String.push");
+            self.callWith(node, push, target, [value]);
+            return;
+        }
+        if (self.formatDynamic(node, value, target)) { return; }
+        const method = self.displayMethod(node, value.type);
+        if (method != null) { self.callWith(node, method!, value, [target]); }
+    }
+
+    // The error that `?` returns. A `String` takes the text of other errors.
+    private function convertedError(self: &mut Compiler, node: u32, error: Value, to: u32): Value {
+        const isText = to == self.stringType() && error.type != to && error.type != ERROR;
+        if (!isText || !self.implementsInterface(error.type, self.preludeType(DISPLAY), [])) { return self.coerce(node, error, to); }
+        const out = self.emptyText(node);
+        self.appendText(node, out, self.follow(error, node));
         return self.placeValue(out);
     }
 

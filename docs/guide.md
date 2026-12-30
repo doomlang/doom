@@ -295,6 +295,9 @@ function main(): void {
 }
 ```
 
+In a function whose error is a `String`, `?` turns any other error that can be
+printed into its text, so `mapErr` is only needed to say more.
+
 ## Ownership
 
 Every value has one owner and is destroyed when its owner goes out of scope.

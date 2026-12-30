@@ -1,4 +1,5 @@
 // Structs, enums, generics, interfaces, and closures.
+import { IoError } from "std/os";
 
 struct Point {
     x: i32;
@@ -285,4 +286,30 @@ function sumOf(values: []f32): f32 {
 
 test "repeated values adopt the element type of a slice" {
     assert(sumOf([0.5; 4]) == 2.0);
+}
+
+function parsed(text: str): Result<i64, String> {
+    const list: Result<i64, IoError> = text == "?" ? Err(IoError.NotFound) : Ok(1);
+    return Ok(list? + text.parseI64().okOr("no number")?);
+}
+
+test "errors turn into text" {
+    assert(parsed("4") == Ok(5) && parsed("x").err()! == "no number" && parsed("?").err()! == `${IoError.NotFound}`);
+}
+
+test "closures that return tuples" {
+    const pair = (a: i32): (i32, i32) => (a, a + 1);
+    const apply = (a: i32): ((i32) => i32) => (b) => b + 1;
+    assert(pair(1) == (1, 2) && apply(1)(2) == 3);
+}
+
+struct Entry implements Clone, Display, Equal, Hashable, Ordered { name: String | null; size: i32 | null; }
+
+test "optional values print, hash, and compare" {
+    const first = Entry { name: null, size: 3 };
+    const second = Entry { name: String.from("a"), size: null };
+    assert(`${first} ${second}` == "Entry { name: null, size: 3 } Entry { name: a, size: null }", `${first} ${second}`);
+    assert(first < second && first.hash(1) != second.hash(1) && first.hash(1) == first.clone().hash(1));
+    const list = [first.clone(), second.clone()];
+    assert(list.filter((entry) => entry.size == null) == [second]);
 }
