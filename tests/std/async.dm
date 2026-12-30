@@ -1,8 +1,8 @@
-import { all, AsyncListener, AsyncStream, both, race, run, sleep, spawn, timeout, yieldNow } from "std/async";
+import { all, AsyncListener, AsyncStream, both, race, run, Signal, sleep, spawn, timeout, Workers, yieldNow } from "std/async";
 import { Cell, Rc } from "std/box";
 import { UdpSocket } from "std/net";
 import { IoError, System, system } from "std/os";
-import { Duration, Instant } from "std/time";
+import { Duration, Instant, sleep as pause } from "std/time";
 
 function ms(count: i64): Duration { return Duration.fromMilliseconds(count); }
 
@@ -114,4 +114,53 @@ test "datagrams" {
     assert(answer.bytes.asSlice() == "pong".bytes() && answer.from.equals(&to));
     right.setTimeout(ms(5)).expect("io");
     assert(right.receive().isErr());
+}
+
+async function turns(signal: Rc<Signal>, count: Rc<Cell<i32>>): void {
+    await signal.get().wait();
+    count.get().update((value) => { *value += 1; });
+}
+
+async function signals(): i32 {
+    const (signal, count) = (Rc.new(Signal.new()), Rc.new(Cell.new(0)));
+    // A task that gave up takes no notification.
+    assert((await timeout(turns(signal.share(), count.share()), ms(1))) == null);
+    for (const _ of 0..5) { await spawn(turns(signal.share(), count.share())); }
+    await sleep(ms(1));
+    signal.get().notifyOne();
+    while (count.get().get() == 0) { await yieldNow(); }
+    await sleep(ms(1));
+    assert(count.get().get() == 1);
+    signal.get().notifyAll();
+    while (count.owners() > 1) { await yieldNow(); }
+    return count.get().get();
+}
+
+test "signals between tasks" {
+    assert(run(signals()) == 5);
+}
+
+async function calculate(): i32 {
+    const workers = Workers.start(3).expect("threads");
+    let results = Vector<Future<i32>>.new();
+    for (const i of 0..20) {
+        results.push(workers.run(move () => {
+            pause(ms(2));
+            return i * i;
+        }));
+    }
+    let sum: i32 = 0;
+    for (const value of await all(results)) { sum += value; }
+    return sum;
+}
+
+test "work on other threads" {
+    if (system() == System.Wasi) { return; }
+    assert(run(calculate()) == 2470);
+}
+
+test "many timers" {
+    let items = Vector<Future<i32>>.new();
+    for (const i of 0..2000) { items.push(after((i % 7) as i64, i)); }
+    assert(run(all(items)).length == 2000);
 }

@@ -1,13 +1,22 @@
 // Runs async functions and combines futures. One thread runs all tasks of an
 // executor, and tasks give way to each other where they await something.
-import { Task, Wait } from "./core/future.dm";
+import { Task, Waker } from "./core/future.dm";
+import { Cell, Rc, Weak } from "./box.dm";
+import { Heap } from "./heap.dm";
 import { replace } from "./memory.dm";
-import { Interest, poll, TcpListener, TcpStream } from "./net.dm";
+import { TcpListener, TcpStream } from "./net.dm";
 import { IoError } from "./os.dm";
-import { Duration, sleep as pause } from "./time.dm";
+import { Arc, channel, Mutex, Sender } from "./sync.dm";
+import { Thread } from "./thread.dm";
+import { Duration } from "./time.dm";
 
 extern "C" {
     function doom_rt_time(monotonic: bool): i64;
+    function doom_rt_events_new(): *mut void;
+    function doom_rt_events_free(events: *mut void): void;
+    function doom_rt_events_wake(events: *mut void, task: u64): void;
+    function doom_rt_events_watch(events: *mut void, handle: i64, interest: u32, task: u64): void;
+    function doom_rt_events_wait(events: *mut void, tasks: *mut u64, limit: usize, nanoseconds: i64): i64;
 }
 
 function now(): i64 {
@@ -16,117 +25,172 @@ function now(): i64 {
 
 const NEVER: i64 = 9223372036854775807;
 
-// What a task waits for.
-struct Schedule {
-    waits: Vector<Wait>;
-    deadline: i64;
-    ready: bool;
+// A time at which a task continues, the earliest first.
+struct Alarm implements Ordered {
+    time: i64;
+    task: usize;
 
-    function new(): Schedule {
-        return Schedule { waits: Vector.new(), deadline: 0, ready: true };
-    }
-
-    // Tasks without a wish depend on the progress of others.
-    function isIdle(self: &Schedule): bool {
-        return self.waits.isEmpty() && self.deadline == NEVER;
-    }
-
-    function update(self: &mut Schedule, context: &mut FutureContext): void {
-        self.waits = replace(&mut context.waits, Vector.new());
-        self.deadline = context.deadline;
-        self.ready = false;
+    function compare(self: &Alarm, other: &Alarm): i32 {
+        return other.time.compare(&self.time);
     }
 }
 
-struct Running {
-    task: Task;
-    schedule: Schedule;
+// What the executor knows about a task.
+struct Slot {
+    // Null for the future of `run` itself, and for places without a task.
+    task: Task | null;
+    // When the task wants to continue, and the earliest alarm that is set.
+    deadline: i64;
+    alarm: i64;
+    // The task is in the queue of those that can continue.
+    isQueued: bool;
+    // The task told nobody what it waits for.
+    isIdle: bool;
+}
+
+struct Executor {
+    events: *mut void;
+    slots: Vector<Slot>;
+    free: Vector<usize>;
+    queue: Vector<usize>;
+    alarms: Heap<Alarm>;
+    idle: usize;
+
+    function new(): Executor {
+        const events = unsafe { doom_rt_events_new() };
+        if (events as usize == 0) { panic("the system has no more events"); }
+        return Executor {
+            events: events, slots: Vector.new(), free: Vector.new(), queue: Vector.new(), alarms: Heap.new(), idle: 0,
+        };
+    }
+
+    function add(self: &mut Executor, task: Task | null): void {
+        const slot = Slot { task: task, deadline: NEVER, alarm: NEVER, isQueued: false, isIdle: false };
+        const place = self.free.pop();
+        const index = place ?? self.slots.length;
+        if (place == null) { self.slots.push(slot); } else { self.slots[index] = slot; }
+        self.enqueue(index);
+    }
+
+    function enqueue(self: &mut Executor, index: usize): void {
+        // Events can arrive after the end of their task.
+        if (index >= self.slots.length || self.slots[index].isQueued) { return; }
+        self.slots[index].isQueued = true;
+        self.queue.push(index);
+    }
+
+    function start(self: &mut Executor, index: usize): FutureContext {
+        const slot = &mut self.slots[index];
+        slot.isQueued = false;
+        slot.deadline = NEVER;
+        if (slot.isIdle) {
+            slot.isIdle = false;
+            self.idle -= 1;
+        }
+        let context = FutureContext.new();
+        context.events = self.events;
+        context.task = index as u64;
+        return context;
+    }
+
+    // Remember what a task waits for after it was polled.
+    function finish(self: &mut Executor, index: usize, given: FutureContext, isDone: bool): void {
+        let context = given;
+        // Others that wait without a wish may depend on this progress.
+        if (self.idle > 0) {
+            for (const i of 0..self.slots.length) { if (self.slots[i].isIdle && i != index) { self.enqueue(i); } }
+        }
+        for (const task of replace(&mut context.spawned, Vector.new()).intoIterator()) { self.add(Some(task)); }
+        if (isDone) {
+            self.slots[index].task = null;
+            self.free.push(index);
+            return;
+        }
+        for (const wait of &context.waits) {
+            const interest: u32 = (wait.read ? 1 : 0) + (wait.write ? 2 : 0);
+            unsafe { doom_rt_events_watch(self.events, wait.handle, interest, index as u64); }
+        }
+        if (context.deadline != NEVER) { self.setAlarm(index, context.deadline); }
+        else if (context.waits.isEmpty() && !context.awaitsWaker) {
+            self.slots[index].isIdle = true;
+            self.idle += 1;
+        }
+    }
+
+    // A task has one alarm. One that rings too early is set again.
+    function setAlarm(self: &mut Executor, index: usize, time: i64): void {
+        const slot = &mut self.slots[index];
+        slot.deadline = time;
+        if (time <= 0) {
+            self.enqueue(index);
+        } else if (time < slot.alarm) {
+            slot.alarm = time;
+            self.alarms.push(Alarm { time: time, task: index });
+        }
+    }
+
+    // Queue the tasks whose time has come.
+    function ring(self: &mut Executor): void {
+        if (self.alarms.isEmpty()) { return; }
+        const time = now();
+        while (self.alarms.peek() != null && self.alarms.peek()!.time <= time) {
+            const alarm = self.alarms.pop()!;
+            const slot = &mut self.slots[alarm.task];
+            // Replaced by an earlier one.
+            if (slot.alarm != alarm.time) { continue; }
+            slot.alarm = NEVER;
+            if (slot.deadline <= time) { self.enqueue(alarm.task); }
+            else if (slot.deadline != NEVER) { self.setAlarm(alarm.task, slot.deadline); }
+        }
+    }
+
+    // Queue the tasks that can continue, and wait when there are none.
+    function wait(self: &mut Executor): void {
+        self.ring();
+        let limit: i64 = 0;
+        if (self.queue.isEmpty()) {
+            const next = self.alarms.peek();
+            limit = next == null ? -1 : (next!.time - now()).max(0);
+            if (next == null && self.idle == self.slots.length - self.free.length) { panic("every task waits for another one"); }
+        }
+        let tasks: [u64; 256] = [0; 256];
+        const count = unsafe { doom_rt_events_wait(self.events, &mut tasks[0], 256, limit) };
+        for (const task of tasks[..count as usize]) { self.enqueue(*task as usize); }
+        if (limit != 0) { self.ring(); }
+    }
+
+    function drop(self: &mut Executor): void {
+        unsafe { doom_rt_events_free(self.events); }
+    }
 }
 
 // Run a future to its end and return its result. Tasks from `spawn` run at
 // the same time, and those that are unfinished at the end are canceled.
 export function run<T>(future: Future<T>): T {
     let main = future;
-    let schedule = Schedule.new();
-    let tasks = Vector<Running>.new();
+    let executor = Executor.new();
+    executor.add(null);
     while (true) {
-        let progress = false;
-        let started = Vector<Task>.new();
-        if (schedule.ready) {
-            let context = FutureContext.new();
-            const result = main.poll(&mut context);
-            if (result.isSome()) { return result!; }
-            schedule.update(&mut context);
-            started = replace(&mut context.spawned, Vector.new());
-            progress = true;
-        }
-        let at: usize = 0;
-        while (at < tasks.length) {
-            if (!tasks[at].schedule.ready) {
-                at += 1;
+        for (const index of replace(&mut executor.queue, Vector.new()).intoIterator()) {
+            if (index == 0) {
+                let context = executor.start(0);
+                const result = main.poll(&mut context);
+                if (result.isSome()) { return result!; }
+                executor.finish(0, context, false);
                 continue;
             }
-            let context = FutureContext.new();
-            const finished = tasks[at].task.poll(&mut context);
-            tasks[at].schedule.update(&mut context);
-            for (const task of replace(&mut context.spawned, Vector.new()).intoIterator()) { started.push(task); }
-            progress = true;
-            if (finished) { tasks.swapRemove(at); } else { at += 1; }
+            let task = executor.slots[index].task.take();
+            if (task == null) {
+                executor.slots[index].isQueued = false;
+                continue;
+            }
+            let context = executor.start(index);
+            const isDone = task!.poll(&mut context);
+            if (!isDone) { executor.slots[index].task = task; }
+            executor.finish(index, context, isDone);
         }
-        for (const task of started.intoIterator()) { tasks.push(Running { task: task, schedule: Schedule.new() }); }
-        wake(&mut schedule, tasks.asMutSlice(), progress);
+        executor.wait();
     }
-}
-
-// Collects what an executor waits for.
-struct Pause {
-    items: Vector<Interest>;
-    deadline: i64;
-    ready: bool;
-
-    function add(self: &mut Pause, schedule: &mut Schedule, progress: bool): void {
-        if (progress && schedule.isIdle()) { schedule.ready = true; }
-        if (schedule.ready) { self.ready = true; }
-        self.deadline = self.deadline.min(schedule.deadline);
-        for (const wait of &schedule.waits) {
-            self.items.push(Interest { handle: wait.handle, read: wait.read, write: wait.write });
-        }
-    }
-
-    function wait(self: &mut Pause): void {
-        if (!self.ready && self.items.isEmpty() && self.deadline == NEVER) { panic("every task waits for another one"); }
-        let left: i64 = 0;
-        if (!self.ready) {
-            // Rounding up avoids short waits that end too early.
-            left = (self.deadline.saturatingSub(now()).max(0).min(3600000000000) + 999999) / 1000000;
-        }
-        if (!self.items.isEmpty()) {
-            poll(self.items.asMutSlice(), Duration.fromMilliseconds(left)).expect("cannot wait for sockets");
-        } else if (left > 0) {
-            pause(Duration.fromMilliseconds(left));
-        }
-    }
-
-    // Mark a task that can continue. Its sockets start at an index.
-    function finish(self: &Pause, schedule: &mut Schedule, start: usize, time: i64): usize {
-        if (schedule.deadline <= time) { schedule.ready = true; }
-        const end = start + schedule.waits.length;
-        for (const i of start..end) {
-            if (self.items[i].read || self.items[i].write) { schedule.ready = true; }
-        }
-        return end;
-    }
-}
-
-// Mark the tasks that can continue, and wait when there are none.
-function wake(main: &mut Schedule, tasks: []mut Running, progress: bool): void {
-    let pause = Pause { items: Vector.new(), deadline: NEVER, ready: false };
-    pause.add(main, progress);
-    for (const task of tasks) { pause.add(&mut task.schedule, progress); }
-    pause.wait();
-    const time = now();
-    let at = pause.finish(main, 0, time);
-    for (const task of tasks) { at = pause.finish(&mut task.schedule, at, time); }
 }
 
 // Start a task that runs next to the current one: `await spawn(work());`.
@@ -249,24 +313,34 @@ function ready(handle: i64, write: bool): Future<void> {
 
 // A listener whose `accept` lets other tasks run.
 export struct AsyncListener {
-    private inner: TcpListener;
+    private inner: Arc<TcpListener>;
 
     function bind(host: str, port: u16): Result<AsyncListener, IoError> {
         const inner = TcpListener.bind(host, port)?;
         inner.setBlocking(false)?;
-        return Ok(AsyncListener { inner: inner });
+        return Ok(AsyncListener { inner: Arc.new(inner) });
+    }
+
+    // Accept connections of the same address in another task or thread.
+    function share(self: &AsyncListener): AsyncListener {
+        return AsyncListener { inner: self.inner.share() };
     }
 
     function port(self: &AsyncListener): Result<u16, IoError> {
-        return self.inner.port();
+        return self.inner.get().port();
     }
 
     async function accept(self: &AsyncListener): Result<AsyncStream, IoError> {
         while (true) {
-            const result = self.inner.accept();
+            const result = self.inner.get().accept();
             if (!wouldBlock(&result)) { return AsyncStream.from(result?); }
-            await ready(self.inner.handle, false);
+            await ready(self.inner.get().handle, false);
         }
+    }
+
+    // Wait until somebody connects, unless another task is faster.
+    function ready(self: &AsyncListener): Future<void> {
+        return ready(self.inner.get().handle, false);
     }
 }
 
@@ -319,4 +393,113 @@ function wouldBlock<T>(result: &Result<T, IoError>): bool {
         Err(error) => *error == IoError.WouldBlock,
         Ok(_) => false,
     };
+}
+
+struct Notice {
+    waker: Waker;
+    happened: Cell<bool>;
+}
+
+// Lets tasks of one executor tell each other that something happened.
+export struct Signal {
+    // Canceled tasks disappear from it on their own.
+    private waiting: Cell<Vector<Weak<Notice>>>;
+
+    function new(): Signal {
+        return Signal { waiting: Cell.new(Vector.new()) };
+    }
+
+    // Wait for the next notification.
+    function wait(self: &Signal): Future<void> {
+        let notice: Rc<Notice> | null = null;
+        return unsafe {
+            Future.fromStep(move (context) => {
+                const known = notice.take();
+                if (known != null && known!.get().happened.get()) { return Some(); }
+                const next = Rc.new(Notice { waker: context.waker(), happened: Cell.new(false) });
+                self.waiting.update((list) => list.push(next.weak()));
+                notice = next;
+                return null;
+            })
+        };
+    }
+
+    // Continue the task that waits longest.
+    function notifyOne(self: &Signal): void {
+        while (true) {
+            const first = self.waiting.update((list) => list.isEmpty() ? null : Some(list.removeAt(0)));
+            if (first == null) { return; }
+            const notice = first!.upgrade();
+            if (notice == null) { continue; }
+            notice!.get().happened.replace(true);
+            notice!.get().waker.wake();
+            return;
+        }
+    }
+
+    function notifyAll(self: &Signal): void {
+        for (const item of self.waiting.replace(Vector.new()).intoIterator()) {
+            const notice = item.upgrade();
+            if (notice == null) { continue; }
+            notice!.get().happened.replace(true);
+            notice!.get().waker.wake();
+        }
+    }
+}
+
+type Job = (move () => void) & ThreadSafe;
+
+struct Outcome<R> {
+    result: R | null;
+    waker: Waker | null;
+}
+
+// Threads for work that would keep the other tasks of an executor waiting,
+// such as long calculations. They end after the value was destroyed.
+export struct Workers {
+    private jobs: Sender<Job>;
+
+    function start(count: usize): Result<Workers, IoError> {
+        const (sender, receiver) = channel<Job>();
+        const jobs = Arc.new(Mutex.new(receiver));
+        for (const _ of 0..count.max(1)) {
+            const own = jobs.share();
+            Thread.start(move () => {
+                while (true) {
+                    const job = own.get().lock().get().receive();
+                    if (job == null) { return; }
+                    (job!)();
+                }
+            })?;
+        }
+        return Ok(Workers { jobs: sender });
+    }
+
+    // Use the same threads from another thread.
+    function share(self: &Workers): Workers {
+        return Workers { jobs: self.jobs.share() };
+    }
+
+    // Do work on one of the threads. It starts now, and still runs to its
+    // end when the future is dropped.
+    function run<R>(self: &Workers, work: (move () => R) & ThreadSafe): Future<R> {
+        const outcome = Arc.new(Mutex.new(Outcome<R> { result: null, waker: null }));
+        const place = outcome.share();
+        const _ = self.jobs.send(move () => {
+            const result = work();
+            const waker = place.get().with((state) => {
+                state.result = result;
+                return state.waker.take();
+            });
+            if (waker != null) { waker!.wake(); }
+        });
+        return unsafe {
+            Future.fromStep(move (context) => {
+                let state = outcome.get().lock();
+                const result = state.getMut().result.take();
+                if (result == null) { state.getMut().waker = context.waker(); }
+                return result;
+            })
+        };
+    }
 }

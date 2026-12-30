@@ -3,6 +3,12 @@ import { dropInPlace, forget, maxValue, panic, pointerRead, pointerWrite, requir
 import { allocate, release } from "../memory.dm";
 import { Vector } from "../vector.dm";
 
+extern "C" {
+    function doom_rt_events_share(events: *mut void): *mut void;
+    function doom_rt_events_free(events: *mut void): void;
+    function doom_rt_events_wake(events: *mut void, task: u64): void;
+}
+
 // A socket that a future waits for.
 export struct Wait {
     handle: i64;
@@ -37,15 +43,42 @@ export struct Task {
     }
 }
 
+// Lets a task continue that waits for something other than a socket or the
+// time. Any thread can use it.
+export struct Waker {
+    private events: *mut void;
+    private task: u64;
+
+    // The task is polled again. It may already be finished, which is no error.
+    function wake(self: &Waker): void {
+        unsafe { doom_rt_events_wake(self.events, self.task); }
+    }
+
+    function drop(self: &mut Waker): void {
+        unsafe { doom_rt_events_free(self.events); }
+    }
+}
+
+unsafe extend Waker implements ThreadSafe {}
+
 // Collects what the polled futures wait for.
 export struct FutureContext {
     waits: Vector<Wait>;
     // Earliest wake-up on the monotonic clock in nanoseconds, or the largest value.
     deadline: i64;
     spawned: Vector<Task>;
+    // The executor and its name for the current task.
+    events: *mut void;
+    task: u64;
+    // Somebody promised to wake the task.
+    awaitsWaker: bool;
 
+    // Without an executor, wakers have no effect.
     function new(): FutureContext {
-        return FutureContext { waits: Vector.new(), deadline: maxValue<i64>(), spawned: Vector.new() };
+        return FutureContext {
+            waits: Vector.new(), deadline: maxValue<i64>(), spawned: Vector.new(),
+            events: 0 as *mut void, task: 0, awaitsWaker: false,
+        };
     }
 
     // Poll again at a time on the monotonic clock. Zero polls at once.
@@ -56,6 +89,12 @@ export struct FutureContext {
     // Poll again when a socket can be read or written.
     function wakeOn(self: &mut FutureContext, handle: i64, read: bool, write: bool): void {
         self.waits.push(Wait { handle: handle, read: read, write: write });
+    }
+
+    // Poll again when somebody calls `wake` on the result.
+    function waker(self: &mut FutureContext): Waker {
+        self.awaitsWaker = true;
+        return Waker { events: unsafe { doom_rt_events_share(self.events) }, task: self.task };
     }
 }
 
