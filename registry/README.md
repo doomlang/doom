@@ -22,7 +22,8 @@ packages.example.com {
 ```
 
 The `doom` command refuses to send tokens without HTTPS to other machines. It
-uses `curl` for HTTPS. Limits on the number of requests belong into the proxy.
+uses the encryption of the system for HTTPS, and `curl` on Windows. Limits on
+the number of requests belong into the proxy.
 
 ## Use it
 

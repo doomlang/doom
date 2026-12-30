@@ -14,8 +14,8 @@ The server unpacks each archive, checks its manifest, and computes the same
 checksum that `doom.lock` contains. The client compares downloads with it, so
 a changed archive is noticed even when the server is not honest.
 
-The server speaks HTTP behind a proxy that adds HTTPS. The client uses `curl`
-for HTTPS and sends tokens without encryption only to the same machine.
+The server speaks HTTP behind a proxy that adds HTTPS. The client uses
+`std/tls` for HTTPS, or `curl` where that is not supported, and sends tokens without encryption only to the same machine.
 
 Open registration, signatures of publishers, and a public instance are not
 part of this decision.

@@ -8,7 +8,7 @@ import {
 } from "std/fs";
 import { Sha256 } from "std/hash";
 import { encode } from "std/hex";
-import { Request, send } from "std/http";
+import { Client, Request } from "std/http";
 import { Json } from "std/json";
 import { directory } from "std/path";
 import { Command, environment, id } from "std/process";
@@ -238,14 +238,19 @@ function isLocal(url: str): bool {
 }
 
 function ask(method: str, url: str, secret: str, body: []u8): Step<Reply> {
-    if (url.startsWith("https://")) { return askSecurely(method, url, secret, body); }
-    if (!secret.isEmpty() && !isLocal(url)) { return Err(String.from("a token is only sent over https")); }
+    if (!secret.isEmpty() && !url.startsWith("https://") && !isLocal(url)) { return Err(String.from("a token is only sent over https")); }
     let request = Request.new(method, requestTarget(url));
-    request.headers.set("User-Agent", `doom/${VERSION}`);
     if (!secret.isEmpty()) { request.headers.set("Authorization", `Bearer ${secret}`); }
+    if (!body.isEmpty()) { request.headers.set("Content-Type", "application/gzip"); }
     request.body.append(body);
-    const response = send(url, request).mapErr((error) => `cannot reach the registry: ${error}`)?;
-    return Ok(Reply { status: response.status, body: response.body.clone() });
+    let client = Client.new();
+    client.headers.set("User-Agent", `doom/${VERSION}`);
+    client.bodyLimit = ARCHIVE_LIMIT * 2;
+    return match (client.send(url, request)) {
+        Ok(response) => Ok(Reply { status: response.status, body: response.body }),
+        Err(Unsupported) => askCurl(method, url, secret, body),
+        Err(error) => Err(`cannot reach the registry: ${error}`),
+    };
 }
 
 function requestTarget(url: str): str {
@@ -254,9 +259,9 @@ function requestTarget(url: str): str {
     return slash == null ? "/" : url[start + slash!..];
 }
 
-// curl brings the certificates and the encryption of the system. Its options
+// For systems without std/tls. curl brings its own encryption. Its options
 // come from standard input, where other users cannot see the token.
-function askSecurely(method: str, url: str, secret: str, body: []u8): Step<Reply> {
+function askCurl(method: str, url: str, secret: str, body: []u8): Step<Reply> {
     const file = `${cacheDirectory()?}/upload-${id()}`;
     let settings = `url = "${url}"\nrequest = "${method}"\nuser-agent = "doom/${VERSION}"\nmax-filesize = ${ARCHIVE_LIMIT * 2}\n`;
     if (!secret.isEmpty()) { settings.push(`header = "Authorization: Bearer ${secret}"\n`); }
@@ -269,7 +274,7 @@ function askSecurely(method: str, url: str, secret: str, body: []u8): Step<Reply
     for (const item of ["--silent", "--show-error", "--proto", "=https", "--config", "-", "--write-out", "\n%{http_code}"]) { command.arg(*item); }
     const result = command.capture(settings.bytes(), Duration.fromSeconds(300));
     const _ = removeTree(&file);
-    const done = result.mapErr((error) => `registries with https need curl: ${error}`)?;
+    const done = result.mapErr((error) => `registries with https need curl on this system: ${error}`)?;
     if (done.status != 0) { return Err(`cannot reach the registry: ${String.fromUtf8Lossy(&done.stderr).trim()}`); }
     const line = done.stdout.length - done.stdout.iterate().reduce(0 as usize, (count, byte) => *byte == '\n' ? 0 : count + 1);
     const status = (String.fromUtf8(done.stdout[line..]) ?? String.new()).parseU64() ?? 0;
