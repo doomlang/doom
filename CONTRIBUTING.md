@@ -31,6 +31,9 @@ build/doom2 doc std -o docs/std.md                      # after changes to std
 
 `doom test` takes files too, such as `build/doom2 test tests/std/http.dm`.
 
+`python3 tools/fuzz.py` spends a minute on looking for crashes with damaged
+programs.
+
 The compiler and the standard library can only use features that
 `bootstrap/doom.c` understands. A new language feature therefore takes two
 steps: implement it, update the seed, and use it afterwards.
