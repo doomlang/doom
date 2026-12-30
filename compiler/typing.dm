@@ -827,6 +827,7 @@ extend Compiler {
                 if (n.c == Tok.Caret as u32) { return left! ^ right!; }
                 return null;
             },
+            Comptime => { return self.comptimeInteger(node); },
             _ => { return null; },
         }
     }

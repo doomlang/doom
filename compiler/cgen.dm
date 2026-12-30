@@ -1,10 +1,11 @@
 // C11 output. The text does not depend on the target, because everything
 // that differs between systems lives in the C runtime.
 import { Compiler, InstanceKind } from "./compiler.dm";
+import { floatOf } from "./comptime.dm";
 import { Tok } from "./lexer.dm";
 import { Body, Instruction, Op, OperandKind, Place, Projection } from "./mir.dm";
 import { EMPTY } from "./symbols.dm";
-import { BOOL, ERROR, F32, I32, NEVER, STR, TypeKind, VOID } from "./types.dm";
+import { BOOL, ERROR, F32, I32, NEVER, STR, TypeKind, U8, VOID } from "./types.dm";
 import { replace } from "std/memory";
 
 struct Emitter {
@@ -20,6 +21,10 @@ struct Emitter {
     wraps: Map<u32, bool>;
     // Definitions and destructors of the heap blocks of closures.
     blocks: Vector<String>;
+    // Definitions of values computed at compile time, and the element types
+    // of the memory blocks they use.
+    constants: Vector<String>;
+    blockTypes: Map<u64, u32>;
     releases: Vector<String>;
     // Places moved out of a local of the current function.
     moved: Vector<u32>;
@@ -294,7 +299,7 @@ struct Emitter {
         let inside = false;
         for (const i of 0..self.moved.length) {
             const other = body.place(self.moved[i]);
-            if (!self.isPrefix(body, place, count, other)) { continue; }
+            if (!body.isPrefix(place, count, other)) { continue; }
             if (other.count == count) { exact = i; } else { inside = true; }
         }
         const guarded = exact < self.moved.length;
@@ -339,7 +344,7 @@ struct Emitter {
         // Continue along a moved path that takes this step, if there is one.
         for (const i of 0..self.moved.length) {
             const other = body.place(self.moved[i]);
-            if (other.count <= count || !self.isPrefix(body, place, count, other)) { continue; }
+            if (other.count <= count || !body.isPrefix(place, count, other)) { continue; }
             const step = body.step(other, count);
             if (step.kind == kind && step.index == index && step.variant == variant) {
                 self.destroy(body, other, count + 1, text, type);
@@ -352,34 +357,13 @@ struct Emitter {
         }
     }
 
-    // Whether the first steps of a place lead to another place.
-    private function isPrefix(self: &Emitter, body: &Body, place: Place, count: u32, other: Place): bool {
-        if (other.local != place.local || other.isGlobal != place.isGlobal || other.count < count) { return false; }
-        for (const i of 0..count) {
-            const left = body.step(place, i);
-            const right = body.step(other, i);
-            if (left.kind != right.kind || left.index != right.index || left.variant != right.variant) { return false; }
-        }
-        return true;
-    }
-
-    // Whether a place lies inside a local without following pointers.
-    private function isOwned(self: &Emitter, body: &Body, place: Place): bool {
-        if (place.isGlobal) { return false; }
-        for (const i of 0..place.count) {
-            const kind = body.step(place, i).kind;
-            if (kind != Projection.Field && kind != Projection.Payload) { return false; }
-        }
-        return true;
-    }
-
     private function findMoves(self: &mut Emitter, body: &Body): void {
         self.moved.clear();
         for (const operand of &body.operands) {
             if (operand.kind != OperandKind.Move) { continue; }
             const id = operand.value as u32;
             const place = body.place(id);
-            if (place.count == 0 || !self.isOwned(body, place)) { continue; }
+            if (place.count == 0 || !body.isOwned(place)) { continue; }
             if (!self.compiler.needsDrop(place.type)) { continue; }
             if (self.movedIndex(body, place) == self.moved.length) { self.moved.push(id); }
         }
@@ -388,7 +372,7 @@ struct Emitter {
     private function movedIndex(self: &Emitter, body: &Body, place: Place): usize {
         for (const i of 0..self.moved.length) {
             const other = body.place(self.moved[i]);
-            if (other.count == place.count && self.isPrefix(body, place, place.count, other)) { return i; }
+            if (other.count == place.count && body.isPrefix(place, place.count, other)) { return i; }
         }
         return self.moved.length;
     }
@@ -398,7 +382,7 @@ struct Emitter {
         const operand = body.operand(id);
         if (operand.kind != OperandKind.Move) { return; }
         const place = body.place(operand.value as u32);
-        if (!self.compiler.needsDrop(place.type) || !self.isOwned(body, place)) { return; }
+        if (!self.compiler.needsDrop(place.type) || !body.isOwned(place)) { return; }
         if (place.count == 0) {
             self.line(`v${place.local} = 0;`);
         } else {
@@ -409,7 +393,7 @@ struct Emitter {
     // A place received a new value, so nothing below it is moved.
     private function restored(self: &mut Emitter, body: &Body, place: Place): void {
         for (const i of 0..self.moved.length) {
-            if (self.isPrefix(body, place, place.count, body.place(self.moved[i]))) { self.line(`m${i} = 0;`); }
+            if (body.isPrefix(place, place.count, body.place(self.moved[i]))) { self.line(`m${i} = 0;`); }
         }
     }
 
@@ -495,7 +479,7 @@ struct Emitter {
                 self.line(`${store}${self.operand(body, i.a)};`);
                 self.released(body, i.a);
                 const place = body.place(i.dest);
-                if (place.count > 0 && self.isOwned(body, place)) { self.restored(body, place); }
+                if (place.count > 0 && body.isOwned(place)) { self.restored(body, place); }
             },
             Unary => {
                 const value = self.operand(body, i.a);
@@ -597,7 +581,7 @@ struct Emitter {
             },
             DropValue => {
                 const place = body.place(i.dest);
-                if (self.isOwned(body, place)) {
+                if (body.isOwned(place)) {
                     self.destroy(body, place, place.count, &dest, type);
                 } else {
                     const name = self.destructor(type);
@@ -883,6 +867,7 @@ struct Emitter {
         // Bodies first, because they request types, wrappers, and destructors.
         let bodies = Vector<String>.new();
         for (const id of 0..self.compiler.instances.length) {
+            if (self.isComputed(id as u32)) { continue; }
             const body = self.compiler.instances[id].body.take();
             if (body == null) { continue; }
             self.function(id as u32, &body!);
@@ -937,12 +922,121 @@ struct Emitter {
         for (const id of 0..self.compiler.instances.length) {
             if (self.compiler.instances[id].kind == InstanceKind.Global) {
                 const type = self.compiler.instances[id].result;
-                self.out.push(`static ${self.typeName(type)} g${id};\n`);
+                const address = self.isComputed(id as u32) ? *self.compiler.machine.computed.get(id as u32)! : 0;
+                if (address != 0) {
+                    const value = self.constantText(id as u32, type, address);
+                    self.constants.push(`static ${self.typeName(type)} g${id} = ${value};\n`);
+                } else {
+                    self.out.push(`static ${self.typeName(type)} g${id};\n`);
+                }
             }
             const text = self.prototype(id as u32, []);
             self.out.push(`${text};\n`);
         }
+        for (const text of &self.constants) { self.out.push(text); }
         return self.take();
+    }
+
+    // Values computed at compile time
+
+    private function isComputed(self: &Emitter, id: u32): bool {
+        return self.compiler.comptimes.contains(&id) && self.compiler.machine.computed.has(id);
+    }
+
+    // A C initializer for a value in the memory of the interpreter.
+    private function constantText(self: &mut Emitter, owner: u32, type: u32, address: u64): String {
+        const size = self.compiler.layout(type).size;
+        const bytes = self.compiler.machine.bytes(address, size).ok() ?? Vector<u8>.new();
+        const ty = self.compiler.types.get(type);
+        const compound = ty.kind == TypeKind.Array || ty.kind == TypeKind.Tuple || ty.kind == TypeKind.Struct
+            || ty.kind == TypeKind.Enum;
+        let isZero = true;
+        for (const byte of &bytes) { if (*byte != 0) { isZero = false; } }
+        if (isZero) { return String.from(compound || size > 8 ? "{0}" : "0"); }
+        const first = self.compiler.machine.read(address, size.min(8)).ok() ?? 0;
+        if (self.compiler.types.isFloat(type)) {
+            const value = floatOf(type, first);
+            if (value.isNaN()) { return String.from("__builtin_nan(\"\")"); }
+            if (!value.isFinite()) { return String.from(value > 0.0 ? "__builtin_inf()" : "-__builtin_inf()"); }
+            const text = `${value}`;
+            return text.contains(".") || text.contains("e") ? text : `${text}.0`;
+        }
+        match (ty.kind) {
+            Bool | I8 | I16 | I32 | I64 | Isize | U8 | U16 | U32 | U64 | Usize => {
+                return `(${self.typeName(type)})${first}ull`;
+            },
+            Str => {
+                const length = self.compiler.machine.read(address + 8, 8).ok() ?? 0;
+                const text = self.compiler.machine.bytes(first, length as usize).ok() ?? Vector<u8>.new();
+                return `{(uint8_t*)${quotedBytes(&text)}, ${length}}`;
+            },
+            Reference | Pointer | Slice => {
+                const inner = self.compiler.types.argument(type, 0);
+                const kind = self.compiler.types.kind(inner);
+                if (kind != TypeKind.Dyn && kind != TypeKind.Void) {
+                    const place = self.staticBlock(owner, inner, first);
+                    if (ty.kind != TypeKind.Slice) { return `(${self.typeName(type)})${place}`; }
+                    return `{(void*)${place}, ${self.compiler.machine.read(address + 8, 8).ok() ?? 0}}`;
+                }
+            },
+            Array => {
+                const inner = self.compiler.types.argument(type, 0);
+                const step = self.compiler.layout(inner).size as u64;
+                let items = String.new();
+                for (const i of 0..ty.data) { items.push(`${self.constantText(owner, inner, address + i as u64 * step)}, `); }
+                return `{{${items}}}`;
+            },
+            Tuple | Struct | Enum => {
+                const isEnum = ty.kind == TypeKind.Enum;
+                const variant = isEnum ? self.compiler.variantAt(address, type).ok() ?? 0 : 0;
+                const parts = self.compiler.partsOf(type, variant);
+                let items = String.new();
+                for (const i of 0..parts.length) {
+                    const at = self.compiler.partAddress(address, type, variant, i as u32);
+                    items.push(`${self.constantText(owner, parts[i], at)}, `);
+                }
+                if (!isEnum) { return `{${items}}`; }
+                const tag = self.compiler.discriminant(ty.data, variant);
+                return parts.length == 0 ? `{.tag = ${tag}}` : `{.tag = ${tag}, .u.v${variant} = {${items}}}`;
+            },
+            _ => {},
+        }
+        const message = `a value of type ${self.compiler.describe(type)} cannot be stored at compile time`;
+        self.compiler.errorAt(self.compiler.instances[owner].node, &message);
+        return String.from("0");
+    }
+
+    // Store a block of the interpreter in static memory and point into it.
+    private function staticBlock(self: &mut Emitter, owner: u32, type: u32, address: u64): String {
+        const start = address >> 32 << 32;
+        const size = self.compiler.layout(type).size;
+        const extent = self.compiler.machine.extent(address);
+        const offset = (address - start) as usize;
+        if (extent == 0 || size == 0) { return String.from("0"); }
+        const known = self.blockTypes.get(start);
+        const isSame = known == null || *known! == type;
+        if (!isSame || offset % size != 0 || extent % size != 0) {
+            const message = "this compile-time value points into the middle of another value";
+            self.compiler.errorAt(self.compiler.instances[owner].node, message);
+            return String.from("0");
+        }
+        const name = `c${start >> 32}`;
+        if (known == null) {
+            self.blockTypes.set(start, type);
+            const count = extent / size;
+            // Values can refer to each other, so every block is declared first.
+            self.out.push(`static ${self.typeName(type)} ${name}[${count}];\n`);
+            let items = String.new();
+            if (type == U8) {
+                const bytes = self.compiler.machine.bytes(start, extent).ok() ?? Vector<u8>.new();
+                items = quotedBytes(&bytes);
+            } else {
+                for (const i of 0..count) { items.push(`${self.constantText(owner, type, start + (i * size) as u64)}, `); }
+                items = `{${items}}`;
+            }
+            self.constants.push(`static ${self.typeName(type)} ${name}[${count}] = ${items};\n`);
+        }
+        return `(${name} + ${offset / size})`;
     }
 
     // Types with errors or without values have no C definition.
@@ -1018,7 +1112,9 @@ struct Emitter {
 
     private function globals(self: &mut Emitter): void {
         self.out.push("\nstatic void doom_globals(void) {\n");
-        for (const id of self.globalOrder().intoIterator()) { self.line(`${self.functionName(id)}();`); }
+        for (const id of self.globalOrder().intoIterator()) {
+            if (!self.isComputed(id)) { self.line(`${self.functionName(id)}();`); }
+        }
         self.out.push("}\n");
     }
 
@@ -1129,8 +1225,12 @@ function operatorOf(value: u32): Tok {
 
 // A C string literal. Octal escapes cannot absorb the characters after them.
 function quoted(text: str): String {
+    return quotedBytes(text.bytes());
+}
+
+function quotedBytes(bytes: []u8): String {
     let out = String.from("\"");
-    for (const item of text.bytes()) {
+    for (const item of bytes) {
         const byte = *item;
         if (byte >= ' ' && byte < 127 && byte != '"' && byte != '\\' && byte != '?') {
             out.pushAscii(byte);
@@ -1156,6 +1256,8 @@ export function emitC(compiler: &mut Compiler, main: u32 | null, tests: bool, de
         wrapped: Vector.new(),
         wraps: Map.new(),
         blocks: Vector.new(),
+        constants: Vector.new(),
+        blockTypes: Map.new(),
         releases: Vector.new(),
         moved: Vector.new(),
         names: Vector.new(),

@@ -670,6 +670,16 @@ struct Parser {
     function simple(self: &mut Parser): Parsed {
         const start = self.start();
         if (self.kind() == Tok.Let || self.kind() == Tok.Const) { return self.binding(); }
+        if (self.kind() == Tok.Comptime && self.ahead(1) == Tok.Const) {
+            // `comptime const x = value` means `const x = comptime value`.
+            self.at += 1;
+            const node = self.binding()?;
+            const value = self.ast.get(node).c;
+            const at = self.ast.get(value);
+            const wrapped = self.ast.add(Node { kind: Kind.Comptime, start: at.start, end: at.end, a: value, b: 0, c: 0, d: 0 });
+            self.ast.nodes[node].c = wrapped;
+            return Ok(node);
+        }
         const target = self.expression()?;
         const token = self.tokens[self.at];
         if (token.kind == Tok.Equal) {

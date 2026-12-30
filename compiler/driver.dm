@@ -2,6 +2,7 @@
 import { EXTERN_C, INTRINSIC, Kind } from "./ast.dm";
 import { emitC } from "./cgen.dm";
 import { Compiler, Env, Frame, Instance, InstanceKind } from "./compiler.dm";
+import * as interpreter from "./comptime.dm";
 import { checkOwnership } from "./ownership.dm";
 import * as typing from "./typing.dm";
 import * as lower from "./lower.dm";
@@ -196,6 +197,7 @@ extend Compiler {
         self.checkInterfaces();
         const main = self.lowerProgram(entry);
         if (self.sources.errors == 0) { checkOwnership(self); }
+        self.evaluateConstants();
         return main;
     }
 

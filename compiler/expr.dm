@@ -1,5 +1,5 @@
 // Lowering of expressions.
-import { Kind, MUTABLE, Node, PRIVATE } from "./ast.dm";
+import { COMPTIME, Kind, MUTABLE, Node, PRIVATE } from "./ast.dm";
 import { Binding, Compiler, Constant, EntityKind, Env, Frame, Method } from "./compiler.dm";
 import { Tok } from "./lexer.dm";
 import { Value, nothing } from "./lower.dm";
@@ -123,8 +123,8 @@ extend Compiler {
                 return nothing(ERROR);
             },
             Comptime => {
-                self.errorAt(node, "'comptime' expressions are not supported yet");
-                return nothing(ERROR);
+                const constant = self.comptimeExpression(node, want);
+                return constant == null ? nothing(ERROR) : self.constantValue(constant!, 0, node);
             },
             Await => {
                 self.errorAt(node, "'await' is not supported yet");
@@ -328,9 +328,12 @@ extend Compiler {
         const n = self.ast.get(id);
         self.constants.set(id, Constant { type: ERROR, instance: null, inlined: self.frame.body.operand(0) });
         const module = self.owner(id);
+        if ((n.d & COMPTIME) != 0 && (n.d & MUTABLE) != 0) {
+            self.errorAt(id, "a compile-time value cannot change, use 'comptime const'");
+        }
         self.begin(Frame.new(module, Env.new(), VOID));
         const want = n.b == 0 ? ANY : self.resolveValue(n.b);
-        const value = self.expr(n.c, want);
+        const value = (n.d & COMPTIME) != 0 ? self.comptimeBody(n.c, want) : self.expr(n.c, want);
         self.requireValue(n.c, value.type);
         let constant = Constant { type: value.type, instance: null, inlined: self.frame.body.operand(0) };
         if (value.place == 0 && self.frame.body.code.length == 0 && (n.d & MUTABLE) == 0) {
@@ -351,6 +354,7 @@ extend Compiler {
         constant.instance = instance;
         self.constants.set(id, constant);
         self.initializers.push(instance);
+        if ((n.d & COMPTIME) != 0) { self.comptimes.push(instance); }
         return self.constantValue(constant, id, node);
     }
 
@@ -362,7 +366,7 @@ extend Compiler {
         if (constant.instance == null) {
             return self.constant(constant.inlined.kind, constant.type, constant.inlined.value);
         }
-        if ((self.ast.get(id).d & MUTABLE) != 0) { self.requireUnsafe(node, "using a mutable global"); }
+        if (id != 0 && (self.ast.get(id).d & MUTABLE) != 0) { self.requireUnsafe(node, "using a mutable global"); }
         self.frame.body.places.push(globalPlace(constant.instance!, constant.type));
         return self.placeValue(self.frame.body.places.length as u32 - 1);
     }
@@ -646,6 +650,10 @@ extend Compiler {
                 self.emit(Op.Binary, Tok.Amp as u32, dest, old, operand, 0, node);
             }
             return self.placeValue(dest);
+        }
+        if (kind == TypeKind.Array) {
+            const (x, y) = (self.sliceOf(left, false, node), self.sliceOf(right, false, node));
+            if (x != null && y != null) { return self.equal(node, x!, y!); }
         }
         const direct = kind < TypeKind.Reference || kind == TypeKind.Pointer || kind == TypeKind.ForeignFunction;
         if (!direct && method != null) {

@@ -1,5 +1,6 @@
 // Shared state of one compilation, module loading, and name collection.
 import { Ast, EXPORTED, Kind } from "./ast.dm";
+import { Machine } from "./comptime.dm";
 import { Graph } from "./package.dm";
 import { parse } from "./parser.dm";
 import { Sources } from "./source.dm";
@@ -126,6 +127,9 @@ export struct Compiler {
     initializers: Vector<u32>;
     // Method tables of dynamic interface values: (type, interface type, first instance).
     tables: Vector<MethodTable>;
+    // Global instances whose values must be computed at compile time.
+    comptimes: Vector<u32>;
+    machine: Machine;
     // Memoized answers per type: 0 unknown, 1 yes, 2 no.
     copyable: Vector<u8>;
     shareable: Vector<u8>;
@@ -158,6 +162,8 @@ export struct Compiler {
             constants: Map.new(),
             initializers: Vector.new(),
             tables: Vector.new(),
+            comptimes: Vector.new(),
+            machine: Machine.new(),
             copyable: Vector.new(),
             shareable: Vector.new(),
             droppable: Vector.new(),

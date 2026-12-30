@@ -542,12 +542,13 @@ extend Compiler {
     }
 
     function addGlobal(self: &mut Compiler, node: u32, module: u32, type: u32): u32 {
+        const n = self.ast.get(node);
         self.instances.push(Instance {
             kind: InstanceKind.Global,
             node: node,
             module: module,
             env: Env.new(),
-            name: String.from(self.text(self.ast.get(node).a)),
+            name: String.from(n.kind == Kind.Global ? self.text(n.a) : "constant"),
             parameters: Vector.new(),
             result: type,
             exported: false,

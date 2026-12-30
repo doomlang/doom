@@ -146,6 +146,41 @@ export struct Body {
         return self.lists[(list + 1 + index) as usize];
     }
 
+    // Whether the first steps of a place lead to another place.
+    function isPrefix(self: &Body, place: Place, count: u32, other: Place): bool {
+        if (other.local != place.local || other.isGlobal != place.isGlobal || other.count < count) { return false; }
+        for (const i of 0..count) {
+            const left = self.step(place, i);
+            const right = self.step(other, i);
+            if (left.kind != right.kind || left.index != right.index || left.variant != right.variant) { return false; }
+        }
+        return true;
+    }
+
+    // Whether a place lies inside a local without following pointers.
+    function isOwned(self: &Body, place: Place): bool {
+        if (place.isGlobal) { return false; }
+        for (const i of 0..place.count) {
+            const kind = self.step(place, i).kind;
+            if (kind != Projection.Field && kind != Projection.Payload) { return false; }
+        }
+        return true;
+    }
+
+    function clone(self: &Body): Body {
+        return Body {
+            locals: Vector.from(&self.locals),
+            places: Vector.from(&self.places),
+            steps: Vector.from(&self.steps),
+            operands: Vector.from(&self.operands),
+            lists: Vector.from(&self.lists),
+            code: Vector.from(&self.code),
+            labels: Vector.from(&self.labels),
+            parameters: self.parameters,
+            result: self.result,
+        };
+    }
+
     function addList(self: &mut Body, items: []u32): u32 {
         if (items.length == 0) { return 0; }
         const id = self.lists.length as u32;
