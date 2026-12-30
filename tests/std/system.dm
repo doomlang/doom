@@ -1,6 +1,6 @@
 import * as fs from "std/fs";
 import { Command, Stream, environment, id } from "std/process";
-import { IoError } from "std/os";
+import { IoError, System, system } from "std/os";
 import { Interest, TcpListener, TcpStream, poll } from "std/net";
 import { Thread } from "std/thread";
 import { Duration } from "std/time";
@@ -56,6 +56,7 @@ test "buffered output" {
 }
 
 test "processes" {
+    if (system() == System.Wasi) { return; }
     let echo = Command.new("sh");
     echo.arg("-c");
     echo.arg("read line; echo \"got $line\"; exit 3");
@@ -70,6 +71,7 @@ test "processes" {
 }
 
 test "tcp" {
+    if (system() == System.Wasi) { return; }
     const listener = TcpListener.bind("127.0.0.1", 0).expect("bind");
     const port = listener.port().expect("port");
     let server = Thread.start(move () => {
@@ -91,6 +93,7 @@ test "tcp" {
 }
 
 test "connection errors" {
+    if (system() == System.Wasi) { return; }
     const free = TcpListener.bind("127.0.0.1", 0).expect("bind").port().expect("port");
     assert(match (TcpStream.connect("127.0.0.1", free)) { Err(error) => error == IoError.ConnectionRefused, Ok(_) => false }, "refused");
 }

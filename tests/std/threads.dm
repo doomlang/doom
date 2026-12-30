@@ -1,7 +1,9 @@
+import { System, system } from "std/os";
 import { Arc, Atomic, Mutex, Receiver, Sender, boundedChannel, channel } from "std/sync";
 import { Thread, parallelFor, parallelMap, processorCount } from "std/thread";
 
 test "threads return results" {
+    if (system() == System.Wasi) { return; }
     const text = String.from("abc");
     let thread = Thread.start(move () => text.toUpperAscii()).expect("start");
     assert(thread.join() == "ABC", "result");
@@ -11,6 +13,7 @@ test "threads return results" {
 }
 
 test "mutex and atomics" {
+    if (system() == System.Wasi) { return; }
     const total = Arc.new(Mutex.new(0));
     const calls = Arc.new(Atomic.new<u64>(0));
     let threads = Vector<Thread<void>>.new();
@@ -29,6 +32,7 @@ test "mutex and atomics" {
 }
 
 test "channels" {
+    if (system() == System.Wasi) { return; }
     const (sender, receiver) = channel<String>();
     let threads = Vector<Thread<void>>.new();
     for (const id of 0..4) {
@@ -47,6 +51,7 @@ test "channels" {
 }
 
 test "bounded channels wait for the receiver" {
+    if (system() == System.Wasi) { return; }
     const (sender, receiver) = boundedChannel<i32>(2);
     let producer = Thread.start(move () => {
         for (const i of 0..50) { sender.send(i).expect("receiver is open"); }

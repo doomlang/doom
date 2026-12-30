@@ -1,7 +1,7 @@
 // JSON from RFC 8259.
 import { Display, Equal } from "./core/interfaces.dm";
 
-const MAX_DEPTH: u32 = 512;
+const MAX_DEPTH: u32 = 128;
 
 // A JSON document. Integers keep full 64-bit precision, and objects keep
 // the order of their keys.

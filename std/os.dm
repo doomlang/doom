@@ -66,3 +66,32 @@ export function checkStatus(status: i64): Result<i64, IoError> {
     if (index >= 18) { return Err(IoError.Other); }
     return Err(ERRORS[index as usize]);
 }
+
+extern "C" {
+    function doom_rt_platform(): i32;
+}
+
+export enum System { Other, Linux, MacOs, Windows, Wasi }
+
+export enum Processor { Other, X86_64, Arm64, Wasm32, RiscV64 }
+
+// The system this program was built for.
+export function system(): System {
+    return match (unsafe { doom_rt_platform() } / 256) {
+        1 => System.Linux,
+        2 => System.MacOs,
+        3 => System.Windows,
+        4 => System.Wasi,
+        _ => System.Other,
+    };
+}
+
+export function processor(): Processor {
+    return match (unsafe { doom_rt_platform() } % 256) {
+        1 => Processor.X86_64,
+        2 => Processor.Arm64,
+        3 => Processor.Wasm32,
+        4 => Processor.RiscV64,
+        _ => Processor.Other,
+    };
+}

@@ -24,7 +24,8 @@ build options:
   --emit KIND           exe, obj, lib, shared, or c
   --release             optimize
   --target TRIPLE       build for another system, such as x86_64-linux-gnu
-  --cc COMMAND          C compiler, clang by default
+  --cc COMMAND          C compiler, clang by default. Try "zig cc" for other systems
+  --runner COMMAND      start built programs with a command, such as an emulator
   --cflag FLAG          pass a flag to the C compiler
   --link FILE           add an object file, library, or linker flag
 `;
@@ -37,6 +38,7 @@ struct Options {
     emit: String;
     target: String;
     cc: String;
+    runner: String;
     flags: Vector<String>;
     links: Vector<String>;
     rest: Vector<String>;
@@ -51,6 +53,7 @@ function parseOptions(all: []String): Result<Options, String> {
         emit: String.from("exe"),
         target: String.new(),
         cc: environment("DOOM_CC") ?? String.from("clang"),
+        runner: String.new(),
         flags: Vector.new(),
         links: Vector.new(),
         rest: Vector.new(),
@@ -82,6 +85,7 @@ function parseOptions(all: []String): Result<Options, String> {
             "--emit" => { options.emit = value; },
             "--target" => { options.target = value; },
             "--cc" => { options.cc = value; },
+            "--runner" => { options.runner = value; },
             "--cflag" => { options.flags.push(value); },
             "--link" => { options.links.push(value); },
             _ => { return Err(`unknown option '${item}'`); },
@@ -155,10 +159,30 @@ function runCommand(command: &Command, what: str): bool {
     };
 }
 
+// Start a command line from space-separated words.
+function splitCommand(text: str): Command {
+    const words = text.split(" ").collect();
+    let command = Command.new(words[0]);
+    for (const word of words[1..]) { if (word.length > 0) { command.arg(*word); } }
+    return command;
+}
+
+function compilerCommand(options: &Options): Command {
+    let command = splitCommand(&options.cc);
+    if (options.target.length > 0) { command.arg(`--target=${options.target}`); }
+    return command;
+}
+
+function programCommand(options: &Options, program: str): Command {
+    if (options.runner.length == 0) { return Command.new(program); }
+    let command = splitCommand(&options.runner);
+    command.arg(program);
+    return command;
+}
+
 // Compile generated C into the requested artifact.
 function compileC(options: &Options, home: str, source: str, output: str): bool {
-    let command = Command.new(&options.cc);
-    if (options.target.length > 0) { command.arg(`--target=${options.target}`); }
+    let command = compilerCommand(options);
     for (const flag of ["-std=gnu11", "-w", "-fno-strict-aliasing", "-fwrapv"]) { command.arg(*flag); }
     command.arg(`-I${home}/runtime`);
     if (options.release) {
@@ -194,8 +218,7 @@ function compileC(options: &Options, home: str, source: str, output: str): bool 
     }
     if (options.emit != "lib") { return true; }
     // A static library also carries the runtime.
-    let runtime = Command.new(&options.cc);
-    if (options.target.length > 0) { runtime.arg(`--target=${options.target}`); }
+    let runtime = compilerCommand(options);
     for (const flag of ["-std=gnu11", "-O2", "-c", "-o"]) { runtime.arg(*flag); }
     runtime.arg(`${output}.rt.o`);
     runtime.arg(`${home}/runtime/doom_rt.c`);
@@ -235,7 +258,7 @@ function run(options: &Options, home: str): i32 {
     const program = `${directory}/${stem(&options.input)}`;
     let status: i32 = 1;
     if (build(options, home, Entry.Main, &program)) {
-        let command = Command.new(&program);
+        let command = programCommand(options, &program);
         for (const item of &options.rest) { command.arg(item); }
         status = match (command.run()) {
             Ok(status) => status,
@@ -276,6 +299,7 @@ function testFile(options: &Options, home: str, path: str): (u32, u32) {
         emit: String.from("exe"),
         target: options.target.clone(),
         cc: options.cc.clone(),
+        runner: options.runner.clone(),
         flags: Vector.new(),
         links: Vector.new(),
         rest: Vector.new(),
@@ -295,7 +319,7 @@ function testFile(options: &Options, home: str, path: str): (u32, u32) {
         let start: usize = 0;
         while (true) {
             const progress = `${directory}/progress-${start}`;
-            let command = Command.new(&program);
+            let command = programCommand(options, &program);
             command.arg(`${start}`);
             command.arg(&progress);
             const status = command.run().ok() ?? 1;

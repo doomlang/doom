@@ -205,7 +205,7 @@ struct Parser {
 
     function value(self: &mut Parser): Step<Json> {
         self.depth += 1;
-        if (self.depth > 256) { return fail("the document is nested too deeply"); }
+        if (self.depth > 128) { return fail("the document is nested too deeply"); }
         const result = match (self.peek()) {
             '"' | '\'' => self.string(true).map((text) => Json.Text(text)),
             '[' => self.array(),
