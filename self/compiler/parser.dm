@@ -1,0 +1,1216 @@
+import { Failure, Tok, Token, isContextual, lex } from "./lexer.dm";
+import { Sources } from "./source.dm";
+import { Symbols, UNDERSCORE } from "./symbols.dm";
+import {
+    ASYNC, Ast, COMPTIME, EXPORTED, EXTERN_C, INTRINSIC, KERNEL, Kind, MUTABLE, Node, PRIVATE, READONLY, UNSAFE,
+} from "./ast.dm";
+
+type Parsed = Result<u32, Failure>;
+
+const MAX_DEPTH: u32 = 200;
+
+function precedence(kind: Tok): u32 {
+    return match (kind) {
+        QuestionQuestion => 1,
+        PipePipe => 2,
+        AmpAmp => 3,
+        Pipe => 4,
+        Caret => 5,
+        Amp => 6,
+        EqualEqual | BangEqual => 7,
+        Less | LessEqual | Greater | GreaterEqual => 8,
+        LessLess | GreaterGreater => 9,
+        Plus | Minus => 10,
+        Star | Slash | Percent => 11,
+        _ => 0,
+    };
+}
+
+// The binary operator of a compound assignment.
+function compound(kind: Tok): Tok {
+    return match (kind) {
+        PlusEqual | PlusPlus => Tok.Plus,
+        MinusEqual | MinusMinus => Tok.Minus,
+        StarEqual => Tok.Star,
+        SlashEqual => Tok.Slash,
+        PercentEqual => Tok.Percent,
+        AmpEqual => Tok.Amp,
+        PipeEqual => Tok.Pipe,
+        CaretEqual => Tok.Caret,
+        LessLessEqual => Tok.LessLess,
+        GreaterGreaterEqual => Tok.GreaterGreater,
+        _ => Tok.None,
+    };
+}
+
+struct Parser {
+    ast: &mut Ast;
+    sources: &mut Sources;
+    symbols: &mut Symbols;
+    tokens: Vector<Token>;
+    at: usize;
+    depth: u32;
+
+    function kind(self: &Parser): Tok {
+        return self.tokens[self.at].kind;
+    }
+
+    function start(self: &Parser): u32 {
+        return self.tokens[self.at].start;
+    }
+
+    function ahead(self: &Parser, count: usize): Tok {
+        return self.tokens[(self.at + count).min(self.tokens.length - 1)].kind;
+    }
+
+    function bump(self: &mut Parser): Token {
+        const token = self.tokens[self.at];
+        if (token.kind != Tok.Eof) { self.at += 1; }
+        return token;
+    }
+
+    function take(self: &mut Parser, kind: Tok): bool {
+        if (self.kind() != kind) { return false; }
+        self.at += 1;
+        return true;
+    }
+
+    function fail(self: &mut Parser, message: str): Failure {
+        const token = self.tokens[self.at];
+        self.sources.error(token.start, token.end, String.from(message));
+        return Failure {};
+    }
+
+    function expect(self: &mut Parser, kind: Tok): Result<Token, Failure> {
+        if (self.kind() == kind) { return Ok(self.bump()); }
+        // A missing semicolon is clearest at the end of the previous token.
+        if (kind == Tok.Semicolon && self.at > 0) {
+            const end = self.tokens[self.at - 1].end;
+            self.sources.error(end, end + 1, String.from("expected ';'"));
+            return Err(Failure {});
+        }
+        const found = self.kind();
+        const message = `expected '${kind.text()}', found '${found.text()}'`;
+        return Err(self.fail(&message));
+    }
+
+    // Consume one '>' and split longer operators that start with it.
+    function closeAngle(self: &mut Parser): Result<void, Failure> {
+        const rest = match (self.kind()) {
+            GreaterGreaterEqual => Tok.GreaterEqual,
+            GreaterGreater => Tok.Greater,
+            GreaterEqual => Tok.Equal,
+            _ => Tok.None,
+        };
+        if (rest == Tok.None) {
+            self.expect(Tok.Greater)?;
+            return Ok();
+        }
+        const at = self.at;
+        self.tokens[at].kind = rest;
+        self.tokens[at].start += 1;
+        return Ok();
+    }
+
+    function ident(self: &mut Parser): Parsed {
+        const kind = self.kind();
+        if (kind == Tok.Ident || isContextual(kind)) { return Ok(self.bump().symbol); }
+        return Err(self.fail("expected an identifier"));
+    }
+
+    // Member names may reuse keywords.
+    function memberName(self: &mut Parser): Parsed {
+        const token = self.tokens[self.at];
+        if (token.kind != Tok.Ident && (token.kind < Tok.Import || token.kind > Tok.Mut)) {
+            return Err(self.fail("expected a name"));
+        }
+        self.at += 1;
+        return Ok(token.symbol);
+    }
+
+    function isName(self: &Parser, ahead: usize): bool {
+        const kind = self.ahead(ahead);
+        return kind == Tok.Ident || isContextual(kind);
+    }
+
+    function add(self: &mut Parser, kind: Kind, start: u32, a: u32, b: u32, c: u32, d: u32): u32 {
+        const end = self.at == 0 ? start : self.tokens[self.at - 1].end;
+        return self.ast.add(Node { kind: kind, start: start, end: end.max(start), a: a, b: b, c: c, d: d });
+    }
+
+    function enter(self: &mut Parser): Result<void, Failure> {
+        self.depth += 1;
+        if (self.depth > MAX_DEPTH) { return Err(self.fail("code is nested too deeply")); }
+        return Ok();
+    }
+
+    // Declarations
+
+    function module(self: &mut Parser): Vector<u32> {
+        let items = Vector<u32>.new();
+        while (self.kind() != Tok.Eof) {
+            const before = self.at;
+            self.depth = 0;
+            if (self.declaration(&mut items).isErr()) {
+                if (self.at == before) { self.at += 1; }
+                self.recover();
+            }
+        }
+        return items;
+    }
+
+    // Skip to a token that plausibly starts a declaration.
+    function recover(self: &mut Parser): void {
+        while (true) {
+            const token = self.tokens[self.at];
+            const starts = match (token.kind) {
+                Eof => true,
+                Import | Export | Function | Struct | Enum | Interface | Extend | Extern => {
+                    // Declarations start a line in the first column.
+                    const at = self.sources.locate(token.start);
+                    at.column == 1
+                },
+                _ => false,
+            };
+            if (starts) { return; }
+            self.at += 1;
+        }
+    }
+
+    function declaration(self: &mut Parser, items: &mut Vector<u32>): Result<void, Failure> {
+        const start = self.start();
+        if (self.take(Tok.Import)) {
+            items.push(self.import(start, 0)?);
+            return Ok();
+        }
+        let flags: u32 = 0;
+        if (self.take(Tok.Export)) {
+            flags |= EXPORTED;
+            if (self.kind() == Tok.LeftBrace) {
+                items.push(self.import(start, 1)?);
+                return Ok();
+            }
+        }
+        const token = self.tokens[self.at];
+        if (token.kind == Tok.Ident && self.ahead(1) == Tok.Str && self.symbols.text(token.symbol) == "test") {
+            self.at += 1;
+            const name = self.bump().symbol;
+            const body = self.block()?;
+            items.push(self.add(Kind.Test, start, name, body, 0, 0));
+            return Ok();
+        }
+        if (self.take(Tok.Comptime)) { flags |= COMPTIME; }
+        const binding = self.kind();
+        if (binding == Tok.Let || binding == Tok.Const) {
+            self.at += 1;
+            if (binding == Tok.Let) { flags |= MUTABLE; }
+            const name = self.ident()?;
+            const ty = self.take(Tok.Colon) ? self.type()? : 0;
+            self.expect(Tok.Equal)?;
+            const value = self.expression()?;
+            self.expect(Tok.Semicolon)?;
+            items.push(self.add(Kind.Global, start, name, ty, value, flags));
+            return Ok();
+        }
+        if (self.take(Tok.Extern)) {
+            const abi = self.expect(Tok.Str)?;
+            const text = self.symbols.text(abi.symbol);
+            if (text == "C") {
+                flags |= EXTERN_C;
+            } else if (text == "intrinsic") {
+                flags |= INTRINSIC;
+            } else {
+                self.at -= 1;
+                return Err(self.fail("only the C ABI is supported"));
+            }
+            if (self.take(Tok.LeftBrace)) {
+                while (!self.take(Tok.RightBrace)) {
+                    const start = self.start();
+                    let own = flags;
+                    if (self.take(Tok.Unsafe) || (flags & EXTERN_C) != 0) { own |= UNSAFE; }
+                    self.expect(Tok.Function)?;
+                    items.push(self.function(start, own, false)?);
+                }
+                return Ok();
+            }
+        }
+        if (self.kind() == Tok.Async && self.ahead(1) != Tok.Colon) {
+            self.at += 1;
+            flags |= ASYNC;
+        }
+        if (self.take(Tok.Unsafe)) { flags |= UNSAFE; }
+        const node = match (self.kind()) {
+            Function => {
+                self.at += 1;
+                self.function(start, flags, true)?
+            },
+            Kernel => {
+                self.at += 1;
+                self.function(start, flags | KERNEL, true)?
+            },
+            Struct => self.structure(start, flags)?,
+            Enum => self.enumeration(start, flags)?,
+            Interface => {
+                self.at += 1;
+                const name = self.ident()?;
+                const params = self.typeParams()?;
+                const methods = self.methods()?;
+                self.add(Kind.Interface, start, name, params, methods, flags)
+            },
+            Extend => {
+                self.at += 1;
+                const params = self.typeParams()?;
+                const target = self.type()?;
+                const interfaces = self.implements()?;
+                const methods = self.methods()?;
+                self.add(Kind.Extend, start, target, params, methods, interfaces)
+            },
+            Type => {
+                self.at += 1;
+                const name = self.ident()?;
+                const params = self.typeParams()?;
+                self.expect(Tok.Equal)?;
+                const ty = self.type()?;
+                self.expect(Tok.Semicolon)?;
+                self.add(Kind.Alias, start, name, params, ty, flags)
+            },
+            _ => { return Err(self.fail("expected a declaration")); },
+        };
+        items.push(node);
+        return Ok();
+    }
+
+    function import(self: &mut Parser, start: u32, reexport: u32): Parsed {
+        let names = Vector<u32>.new();
+        let namespace: u32 = 0;
+        if (self.take(Tok.Star)) {
+            self.expect(Tok.As)?;
+            namespace = self.ident()?;
+        } else {
+            self.expect(Tok.LeftBrace)?;
+            while (self.kind() != Tok.RightBrace) {
+                const position = self.start();
+                const name = self.ident()?;
+                names.push(name);
+                names.push(self.take(Tok.As) ? self.ident()? : name);
+                names.push(position);
+                if (!self.take(Tok.Comma)) { break; }
+            }
+            self.expect(Tok.RightBrace)?;
+        }
+        self.expect(Tok.From)?;
+        const path = self.expect(Tok.Str)?;
+        const node = self.add(Kind.Import, path.start, path.symbol, self.ast.addList(&names), namespace, reexport);
+        self.expect(Tok.Semicolon)?;
+        return Ok(node);
+    }
+
+    function structure(self: &mut Parser, start: u32, flags: u32): Parsed {
+        self.at += 1;
+        const name = self.ident()?;
+        const params = self.typeParams()?;
+        const interfaces = self.implements()?;
+        self.expect(Tok.LeftBrace)?;
+        let fields = Vector<u32>.new();
+        let methods = Vector<u32>.new();
+        while (!self.take(Tok.RightBrace)) {
+            const start = self.start();
+            const flags = self.modifiers();
+            if (self.take(Tok.Function)) {
+                methods.push(self.function(start, flags, true)?);
+                continue;
+            }
+            const position = self.start();
+            const name = self.ident()?;
+            self.expect(Tok.Colon)?;
+            const ty = self.type()?;
+            self.expect(Tok.Semicolon)?;
+            fields.push(self.add(Kind.Field, position, name, ty, flags, 0));
+        }
+        const fieldList = self.ast.addList(&fields);
+        const methodList = self.ast.addList(&methods);
+        const record = self.ast.addRecord(methodList, interfaces, flags);
+        return Ok(self.add(Kind.Struct, start, name, params, fieldList, record));
+    }
+
+    function enumeration(self: &mut Parser, start: u32, flags: u32): Parsed {
+        self.at += 1;
+        const name = self.ident()?;
+        const params = self.typeParams()?;
+        const interfaces = self.implements()?;
+        self.expect(Tok.LeftBrace)?;
+        let variants = Vector<u32>.new();
+        let methods = Vector<u32>.new();
+        while (!self.take(Tok.RightBrace)) {
+            const start = self.start();
+            const flags = self.modifiers();
+            if (self.take(Tok.Function)) {
+                methods.push(self.function(start, flags, true)?);
+                continue;
+            }
+            const name = self.ident()?;
+            const payload = self.take(Tok.LeftParen) ? self.parameters()? : 0;
+            const value = self.take(Tok.Equal) ? self.expression()? : 0;
+            variants.push(self.add(Kind.Variant, start, name, payload, value, 0));
+            if (!self.take(Tok.Comma) && self.kind() != Tok.RightBrace) {
+                return Err(self.fail("expected ',' or '}' after an enum variant"));
+            }
+        }
+        const variantList = self.ast.addList(&variants);
+        const methodList = self.ast.addList(&methods);
+        const record = self.ast.addRecord(methodList, interfaces, flags);
+        return Ok(self.add(Kind.Enum, start, name, params, variantList, record));
+    }
+
+    function modifiers(self: &mut Parser): u32 {
+        let flags: u32 = 0;
+        while (true) {
+            if (self.take(Tok.Private)) {
+                flags |= PRIVATE;
+            } else if (self.take(Tok.Readonly)) {
+                flags |= READONLY;
+            } else if (self.take(Tok.Unsafe)) {
+                flags |= UNSAFE;
+            } else if (self.kind() == Tok.Async && self.ahead(1) == Tok.Function) {
+                self.at += 1;
+                flags |= ASYNC;
+            } else {
+                return flags;
+            }
+        }
+        return flags;
+    }
+
+    function implements(self: &mut Parser): Parsed {
+        let items = Vector<u32>.new();
+        if (self.take(Tok.Implements)) {
+            while (true) {
+                items.push(self.typePrimary()?);
+                if (!self.take(Tok.Comma)) { break; }
+            }
+        }
+        return Ok(self.ast.addList(&items));
+    }
+
+    function methods(self: &mut Parser): Parsed {
+        self.expect(Tok.LeftBrace)?;
+        let items = Vector<u32>.new();
+        while (!self.take(Tok.RightBrace)) {
+            const start = self.start();
+            const flags = self.modifiers();
+            self.expect(Tok.Function)?;
+            items.push(self.function(start, flags, true)?);
+        }
+        return Ok(self.ast.addList(&items));
+    }
+
+    function typeParams(self: &mut Parser): Parsed {
+        if (!self.take(Tok.Less)) { return Ok(0); }
+        let items = Vector<u32>.new();
+        while (true) {
+            const start = self.start();
+            const name = self.ident()?;
+            let bounds = Vector<u32>.new();
+            if (self.take(Tok.Extends)) {
+                while (true) {
+                    bounds.push(self.typePrimary()?);
+                    if (!self.take(Tok.Amp)) { break; }
+                }
+            }
+            const list = self.ast.addList(&bounds);
+            items.push(self.add(Kind.TypeParam, start, name, list, 0, 0));
+            if (!self.take(Tok.Comma)) { break; }
+        }
+        self.closeAngle()?;
+        return Ok(self.ast.addList(&items));
+    }
+
+    // Parameters up to the closing parenthesis.
+    function parameters(self: &mut Parser): Parsed {
+        let items = Vector<u32>.new();
+        while (self.kind() != Tok.RightParen) {
+            items.push(self.parameter()?);
+            if (!self.take(Tok.Comma)) { break; }
+        }
+        self.expect(Tok.RightParen)?;
+        return Ok(self.ast.addList(&items));
+    }
+
+    function parameter(self: &mut Parser): Parsed {
+        const start = self.start();
+        const name = self.ident()?;
+        const ty = self.take(Tok.Colon) ? self.type()? : 0;
+        return Ok(self.add(Kind.Param, start, name, ty, 0, 0));
+    }
+
+    function function(self: &mut Parser, start: u32, flags: u32, hasBody: bool): Parsed {
+        const position = self.start();
+        const name = self.memberName()?;
+        const params = self.typeParams()?;
+        self.expect(Tok.LeftParen)?;
+        const list = self.parameters()?;
+        const result = self.take(Tok.Colon) ? self.type()? : 0;
+        let end = self.at;
+        let body: u32 = 0;
+        if (hasBody && self.kind() == Tok.LeftBrace) {
+            body = self.block()?;
+        } else {
+            self.expect(Tok.Semicolon)?;
+        }
+        const record = self.ast.addRecord(result, body, flags);
+        const node = self.add(Kind.Function, position, name, params, list, record);
+        // Point diagnostics at the signature instead of the whole body.
+        self.ast.nodes[node as usize].end = self.tokens[end - 1].end;
+        return Ok(node);
+    }
+
+    // Types
+
+    function type(self: &mut Parser): Parsed {
+        const start = self.start();
+        let node = self.typePrimary()?;
+        while (self.kind() == Tok.Pipe && self.ahead(1) == Tok.Null) {
+            self.at += 2;
+            node = self.add(Kind.TypeOption, start, node, 0, 0, 0);
+        }
+        return Ok(node);
+    }
+
+    function typePrimary(self: &mut Parser): Parsed {
+        self.enter()?;
+        const node = self.typeOperand()?;
+        self.depth -= 1;
+        return Ok(node);
+    }
+
+    function typeOperand(self: &mut Parser): Parsed {
+        const start = self.start();
+        if (self.take(Tok.Amp)) {
+            const exclusive: u32 = self.take(Tok.Mut) ? 1 : 0;
+            const inner = self.typePrimary()?;
+            return Ok(self.add(Kind.TypeReference, start, inner, exclusive, 0, 0));
+        }
+        if (self.take(Tok.Star)) {
+            const exclusive: u32 = self.take(Tok.Mut) ? 1 : 0;
+            if (exclusive == 0) { self.expect(Tok.Const)?; }
+            const inner = self.typePrimary()?;
+            return Ok(self.add(Kind.TypePointer, start, inner, exclusive, 0, 0));
+        }
+        if (self.take(Tok.LeftBracket)) {
+            if (self.take(Tok.RightBracket)) {
+                const exclusive: u32 = self.take(Tok.Mut) ? 1 : 0;
+                const inner = self.typePrimary()?;
+                return Ok(self.add(Kind.TypeSlice, start, inner, exclusive, 0, 0));
+            }
+            const inner = self.type()?;
+            self.expect(Tok.Semicolon)?;
+            const length = self.expression()?;
+            self.expect(Tok.RightBracket)?;
+            return Ok(self.add(Kind.TypeArray, start, inner, length, 0, 0));
+        }
+        if (self.take(Tok.Dyn)) {
+            const inner = self.typePrimary()?;
+            return Ok(self.add(Kind.TypeDyn, start, inner, 0, 0, 0));
+        }
+        let foreign: u32 = 0;
+        if (self.take(Tok.Extern)) {
+            const abi = self.expect(Tok.Str)?;
+            if (self.symbols.text(abi.symbol) != "C") {
+                self.at -= 1;
+                return Err(self.fail("only the C ABI is supported"));
+            }
+            foreign = 1;
+        }
+        if (self.take(Tok.LeftParen)) {
+            let items = Vector<u32>.new();
+            while (self.kind() != Tok.RightParen) {
+                if (self.isName(0) && self.ahead(1) == Tok.Colon) { self.at += 2; }
+                items.push(self.type()?);
+                if (!self.take(Tok.Comma)) { break; }
+            }
+            self.expect(Tok.RightParen)?;
+            if (foreign == 1 || self.kind() == Tok.Arrow) {
+                self.expect(Tok.Arrow)?;
+                const result = self.type()?;
+                return Ok(self.add(Kind.TypeFunction, start, self.ast.addList(&items), result, foreign, 0));
+            }
+            if (items.length == 1) { return Ok(items[0]); }
+            return Ok(self.add(Kind.TypeTuple, start, self.ast.addList(&items), 0, 0, 0));
+        }
+        let name = self.ident()?;
+        let namespace: u32 = 0;
+        if (self.take(Tok.Dot)) {
+            namespace = name;
+            name = self.ident()?;
+        }
+        const arguments = self.take(Tok.Less) ? self.typeArguments()? : 0;
+        return Ok(self.add(Kind.TypeName, start, namespace, name, arguments, 0));
+    }
+
+    function typeArguments(self: &mut Parser): Parsed {
+        let items = Vector<u32>.new();
+        while (true) {
+            items.push(self.type()?);
+            if (!self.take(Tok.Comma)) { break; }
+        }
+        self.closeAngle()?;
+        return Ok(self.ast.addList(&items));
+    }
+
+    // Statements
+
+    function block(self: &mut Parser): Parsed {
+        self.enter()?;
+        const start = self.expect(Tok.LeftBrace)?.start;
+        let items = Vector<u32>.new();
+        let tail: u32 = 0;
+        while (self.kind() != Tok.RightBrace && self.kind() != Tok.Eof) {
+            const node = self.statement(true)?;
+            const statement = self.ast.get(node);
+            if (statement.kind == Kind.Evaluate && statement.b == 1) {
+                tail = statement.a;
+                break;
+            }
+            if (self.kind() == Tok.RightBrace && self.yields(node)) {
+                tail = node;
+                break;
+            }
+            items.push(node);
+        }
+        self.expect(Tok.RightBrace)?;
+        self.depth -= 1;
+        return Ok(self.add(Kind.Block, start, self.ast.addList(&items), tail, 0, 0));
+    }
+
+    // Whether an `if` with an `else` ends in a value.
+    private function yields(self: &Parser, node: u32): bool {
+        const n = self.ast.get(node);
+        return match (n.kind) {
+            If => n.c != 0 && (self.yields(n.b) || self.yields(n.c)),
+            Block => n.b != 0,
+            _ => false,
+        };
+    }
+
+    function statement(self: &mut Parser, inBlock: bool): Parsed {
+        const start = self.start();
+        match (self.kind()) {
+            LeftBrace => { return self.block(); },
+            Unsafe => {
+                if (self.ahead(1) == Tok.LeftBrace) {
+                    self.at += 1;
+                    const body = self.block()?;
+                    return Ok(self.add(Kind.Unsafe, start, body, 0, 0, 0));
+                }
+            },
+            If => {
+                self.at += 1;
+                return self.conditional(start);
+            },
+            While => {
+                self.at += 1;
+                const condition = self.condition()?;
+                const body = self.block()?;
+                return Ok(self.add(Kind.While, start, condition, body, 0, 0));
+            },
+            For => {
+                self.at += 1;
+                return self.forLoop(start);
+            },
+            Return => {
+                self.at += 1;
+                const value = self.kind() == Tok.Semicolon ? 0 : self.expression()?;
+                self.expect(Tok.Semicolon)?;
+                return Ok(self.add(Kind.Return, start, value, 0, 0, 0));
+            },
+            Break | Continue => {
+                const kind = self.bump().kind == Tok.Break ? Kind.Break : Kind.Continue;
+                self.expect(Tok.Semicolon)?;
+                return Ok(self.add(kind, start, 0, 0, 0, 0));
+            },
+            Defer => {
+                self.at += 1;
+                const body = self.statement(false)?;
+                return Ok(self.add(Kind.Defer, start, body, 0, 0, 0));
+            },
+            _ => {},
+        }
+        const node = self.simple()?;
+        const statement = self.ast.get(node);
+        if (statement.kind == Kind.Evaluate) {
+            if (inBlock && self.kind() == Tok.RightBrace) {
+                self.ast.nodes[node as usize].b = 1;
+                return Ok(node);
+            }
+            if (self.ast.get(statement.a).kind == Kind.Match && self.kind() != Tok.Semicolon) { return Ok(node); }
+        }
+        self.expect(Tok.Semicolon)?;
+        return Ok(node);
+    }
+
+    // A binding, assignment, or expression without its semicolon.
+    function simple(self: &mut Parser): Parsed {
+        const start = self.start();
+        if (self.kind() == Tok.Let || self.kind() == Tok.Const) { return self.binding(); }
+        const target = self.expression()?;
+        const token = self.tokens[self.at];
+        if (token.kind == Tok.Equal) {
+            self.at += 1;
+            const value = self.expression()?;
+            return Ok(self.add(Kind.Assign, start, target, value, 0, 0));
+        }
+        const operator = compound(token.kind);
+        if (operator != Tok.None) {
+            self.at += 1;
+            const step = token.kind == Tok.PlusPlus || token.kind == Tok.MinusMinus;
+            const value = step ? self.add(Kind.Int, token.start, 1, 0, 0, 0) : self.expression()?;
+            return Ok(self.add(Kind.Assign, start, target, value, operator as u32, 0));
+        }
+        return Ok(self.add(Kind.Evaluate, start, target, 0, 0, 0));
+    }
+
+    function binding(self: &mut Parser): Parsed {
+        const token = self.bump();
+        const mutable: u32 = token.kind == Tok.Let ? 1 : 0;
+        const pattern = self.bindingPattern()?;
+        const ty = self.take(Tok.Colon) ? self.type()? : 0;
+        self.expect(Tok.Equal)?;
+        const value = self.expression()?;
+        return Ok(self.add(Kind.Let, token.start, pattern, ty, value, mutable));
+    }
+
+    function bindingPattern(self: &mut Parser): Parsed {
+        const start = self.start();
+        if (self.take(Tok.LeftParen)) {
+            let items = Vector<u32>.new();
+            while (self.kind() != Tok.RightParen) {
+                items.push(self.bindingPattern()?);
+                if (!self.take(Tok.Comma)) { break; }
+            }
+            self.expect(Tok.RightParen)?;
+            return Ok(self.add(Kind.TuplePattern, start, self.ast.addList(&items), 0, 0, 0));
+        }
+        const name = self.ident()?;
+        return Ok(self.add(name == UNDERSCORE ? Kind.AnyPattern : Kind.BindPattern, start, name, 0, 0, 0));
+    }
+
+    function condition(self: &mut Parser): Parsed {
+        self.expect(Tok.LeftParen)?;
+        const node = self.expression()?;
+        self.expect(Tok.RightParen)?;
+        return Ok(node);
+    }
+
+    function conditional(self: &mut Parser, start: u32): Parsed {
+        self.enter()?;
+        const condition = self.condition()?;
+        const yes = self.block()?;
+        let no: u32 = 0;
+        if (self.take(Tok.Else)) {
+            const start = self.start();
+            no = self.take(Tok.If) ? self.conditional(start)? : self.block()?;
+        }
+        self.depth -= 1;
+        return Ok(self.add(Kind.If, start, condition, yes, no, 0));
+    }
+
+    function forLoop(self: &mut Parser, start: u32): Parsed {
+        self.expect(Tok.LeftParen)?;
+        if (self.kind() == Tok.Const || self.kind() == Tok.Let) {
+            const save = self.at;
+            self.at += 1;
+            const pattern = self.bindingPattern()?;
+            if (self.take(Tok.Of)) {
+                const items = self.expression()?;
+                self.expect(Tok.RightParen)?;
+                const body = self.block()?;
+                return Ok(self.add(Kind.ForOf, start, pattern, items, body, 0));
+            }
+            self.at = save;
+        }
+        const first = self.kind() == Tok.Semicolon ? 0 : self.simple()?;
+        self.expect(Tok.Semicolon)?;
+        const condition = self.kind() == Tok.Semicolon ? 0 : self.expression()?;
+        self.expect(Tok.Semicolon)?;
+        const update = self.kind() == Tok.RightParen ? 0 : self.simple()?;
+        self.expect(Tok.RightParen)?;
+        const body = self.block()?;
+        return Ok(self.add(Kind.For, start, first, condition, update, body));
+    }
+
+    // Expressions
+
+    function expression(self: &mut Parser): Parsed {
+        self.enter()?;
+        const start = self.start();
+        if (self.atClosure()) {
+            const node = self.closure(start)?;
+            self.depth -= 1;
+            return Ok(node);
+        }
+        let node = self.binary(1)?;
+        if (self.take(Tok.Question)) {
+            const yes = self.expression()?;
+            self.expect(Tok.Colon)?;
+            const no = self.expression()?;
+            node = self.add(Kind.Ternary, start, node, yes, no, 0);
+        } else if (self.kind() == Tok.DotDot || self.kind() == Tok.DotDotEqual) {
+            const inclusive: u32 = self.bump().kind == Tok.DotDotEqual ? 1 : 0;
+            const open = self.kind() == Tok.RightBracket || self.kind() == Tok.RightParen;
+            const end = open ? 0 : self.binary(1)?;
+            node = self.add(Kind.Range, start, node, end, inclusive, 0);
+        }
+        self.depth -= 1;
+        return Ok(node);
+    }
+
+    // Offset of the token after the parenthesis matching the current one.
+    function afterParens(self: &Parser): usize {
+        let depth = 0;
+        let ahead: usize = 0;
+        while (self.ahead(ahead) != Tok.Eof) {
+            const kind = self.ahead(ahead);
+            ahead += 1;
+            if (kind == Tok.LeftParen) { depth += 1; }
+            if (kind == Tok.RightParen) {
+                depth -= 1;
+                if (depth == 0) { break; }
+            }
+        }
+        return ahead;
+    }
+
+    function atClosure(self: &Parser): bool {
+        if (self.isName(0) && self.ahead(1) == Tok.Arrow) { return true; }
+        if (self.kind() != Tok.LeftParen) { return false; }
+        if (self.isName(1) && self.ahead(2) == Tok.Colon) { return true; }
+        const after = self.ahead(self.afterParens());
+        return after == Tok.Arrow || self.ahead(1) == Tok.RightParen && after == Tok.Colon;
+    }
+
+    function closure(self: &mut Parser, start: u32): Parsed {
+        let params: u32 = 0;
+        if (self.take(Tok.LeftParen)) {
+            params = self.parameters()?;
+        } else {
+            const param = [self.parameter()?];
+            params = self.ast.addList(&param);
+        }
+        const result = self.take(Tok.Colon) ? self.type()? : 0;
+        self.expect(Tok.Arrow)?;
+        const body = self.kind() == Tok.LeftBrace ? self.block()? : self.expression()?;
+        return Ok(self.add(Kind.Closure, start, params, result, body, 0));
+    }
+
+    function binary(self: &mut Parser, minimum: u32): Parsed {
+        const start = self.start();
+        let left = self.cast()?;
+        while (true) {
+            const operator = self.kind();
+            const level = precedence(operator);
+            if (level == 0 || level < minimum) { break; }
+            self.at += 1;
+            const right = self.binary(level + 1)?;
+            left = self.add(Kind.Binary, start, left, right, operator as u32, 0);
+        }
+        return Ok(left);
+    }
+
+    function cast(self: &mut Parser): Parsed {
+        const start = self.start();
+        let node = self.unary()?;
+        while (self.take(Tok.As)) {
+            const ty = self.castType()?;
+            node = self.add(Kind.Cast, start, node, ty, 0, 0);
+        }
+        return Ok(node);
+    }
+
+    // In `value as usize < limit` the operator does not start type arguments.
+    private function castType(self: &mut Parser): Parsed {
+        if (self.isName(0) && self.ahead(1) == Tok.Less) {
+            const start = self.start();
+            self.at += 1;
+            const isGeneric = self.genericEnd() != 0;
+            self.at -= 1;
+            if (!isGeneric) {
+                const name = self.bump().symbol;
+                return Ok(self.add(Kind.TypeName, start, 0, name, 0, 0));
+            }
+        }
+        return self.typePrimary();
+    }
+
+    function unary(self: &mut Parser): Parsed {
+        const start = self.start();
+        const kind = self.kind();
+        const prefix = match (kind) { Minus | Bang | Tilde | Amp | Star | Await => true, _ => false };
+        if (!prefix || kind == Tok.Await && !self.startsOperand(1)) { return self.postfix(); }
+        self.enter()?;
+        self.at += 1;
+        const exclusive: u32 = kind == Tok.Amp && self.take(Tok.Mut) ? 1 : 0;
+        const operand = self.unary()?;
+        self.depth -= 1;
+        return Ok(match (kind) {
+            Amp => self.add(Kind.Borrow, start, operand, exclusive, 0, 0),
+            Star => self.add(Kind.Deref, start, operand, 0, 0, 0),
+            Await => self.add(Kind.Await, start, operand, 0, 0, 0),
+            _ => self.add(Kind.Unary, start, operand, kind as u32, 0, 0),
+        });
+    }
+
+    // Skip a balanced type argument list starting at '<'. Returns the offset
+    // of the next token, or 0 when the tokens cannot form one.
+    function genericEnd(self: &Parser): usize {
+        let angles = 0;
+        let parens = 0;
+        let ahead: usize = 0;
+        while (true) {
+            match (self.ahead(ahead)) {
+                Less => { angles += 1; },
+                Greater => { angles -= 1; },
+                GreaterGreater => { angles -= 2; },
+                LeftParen => { parens += 1; },
+                RightParen => {
+                    parens -= 1;
+                    if (parens < 0) { return 0; }
+                },
+                Ident | Int | LeftBracket | RightBracket | Comma | Dot | Amp | Star | Pipe | Arrow | Semicolon
+                    | Mut | Const | Null | Dyn | Colon => {},
+                _ => { return 0; },
+            }
+            ahead += 1;
+            if (angles <= 0) { return angles == 0 ? ahead : 0; }
+        }
+        return 0;
+    }
+
+    // Turn a name or namespace member into a type with the given arguments.
+    function nameToType(self: &mut Parser, node: u32, arguments: u32): u32 {
+        const value = self.ast.get(node);
+        const namespace = value.kind == Kind.Member ? self.ast.get(value.a).a : 0;
+        const name = value.kind == Kind.Member ? value.b : value.a;
+        return self.add(Kind.TypeName, value.start, namespace, name, arguments, 0);
+    }
+
+    function postfix(self: &mut Parser): Parsed {
+        const start = self.start();
+        let node = self.primary()?;
+        while (true) {
+            const base = self.ast.get(node);
+            const named = base.kind == Kind.Name
+                || base.kind == Kind.Member && self.ast.get(base.a).kind == Kind.Name;
+            match (self.kind()) {
+                LeftParen => {
+                    self.at += 1;
+                    const arguments = self.arguments()?;
+                    node = self.add(Kind.Call, start, node, arguments, 0, 0);
+                },
+                Less => {
+                    if (base.kind != Kind.Name && base.kind != Kind.Member) { break; }
+                    const end = self.genericEnd();
+                    const after = end == 0 ? Tok.None : self.ahead(end);
+                    if (after == Tok.LeftParen) {
+                        self.at += 1;
+                        const types = self.typeArguments()?;
+                        self.expect(Tok.LeftParen)?;
+                        const arguments = self.arguments()?;
+                        node = self.add(Kind.Call, start, node, arguments, types, 0);
+                    } else if (named && (after == Tok.Dot || after == Tok.LeftBrace)) {
+                        self.at += 1;
+                        const types = self.typeArguments()?;
+                        const ty = self.nameToType(node, types);
+                        node = after == Tok.Dot
+                            ? self.add(Kind.TypeValue, start, ty, 0, 0, 0)
+                            : self.structLiteral(start, ty)?;
+                    } else {
+                        break;
+                    }
+                },
+                LeftBrace => {
+                    if (!named) { break; }
+                    const ty = self.nameToType(node, 0);
+                    node = self.structLiteral(start, ty)?;
+                },
+                Dot => {
+                    self.at += 1;
+                    if (self.kind() == Tok.Int) {
+                        node = self.add(Kind.Member, start, node, self.bump().symbol, 0, 0);
+                    } else {
+                        const name = self.memberName()?;
+                        node = self.add(Kind.Member, start, node, name, 0, 0);
+                    }
+                },
+                LeftBracket => {
+                    self.at += 1;
+                    const index = self.indexOperand()?;
+                    self.expect(Tok.RightBracket)?;
+                    node = self.add(Kind.Index, start, node, index, 0, 0);
+                },
+                Bang => {
+                    self.at += 1;
+                    node = self.add(Kind.Unwrap, start, node, 0, 0, 0);
+                },
+                Question => {
+                    // A question mark followed by an operand starts a ternary.
+                    if (self.startsOperand(1)) { break; }
+                    self.at += 1;
+                    node = self.add(Kind.Try, start, node, 0, 0, 0);
+                },
+                _ => { break; },
+            }
+        }
+        return Ok(node);
+    }
+
+    function arguments(self: &mut Parser): Parsed {
+        let items = Vector<u32>.new();
+        while (self.kind() != Tok.RightParen) {
+            items.push(self.expression()?);
+            if (!self.take(Tok.Comma)) { break; }
+        }
+        self.expect(Tok.RightParen)?;
+        return Ok(self.ast.addList(&items));
+    }
+
+    function indexOperand(self: &mut Parser): Parsed {
+        const start = self.start();
+        if (self.kind() != Tok.DotDot && self.kind() != Tok.DotDotEqual) { return self.expression(); }
+        const inclusive: u32 = self.bump().kind == Tok.DotDotEqual ? 1 : 0;
+        const end = self.kind() == Tok.RightBracket ? 0 : self.binary(1)?;
+        return Ok(self.add(Kind.Range, start, 0, end, inclusive, 0));
+    }
+
+    function startsOperand(self: &Parser, ahead: usize): bool {
+        const token = self.tokens[(self.at + ahead).min(self.tokens.length - 1)];
+        return match (token.kind) {
+            Ident | Int | Float | Char | Str | CStr | True | False | Null | Match | Comptime | Unsafe
+                | LeftParen | LeftBracket | Minus | Bang | Tilde | Amp | Star => true,
+            From | Of | Type | Kernel | Await | Async => true,
+            TemplateHead | TemplateTail => token.value == 0,
+            _ => false,
+        };
+    }
+
+    function structLiteral(self: &mut Parser, start: u32, ty: u32): Parsed {
+        self.expect(Tok.LeftBrace)?;
+        let items = Vector<u32>.new();
+        while (self.kind() != Tok.RightBrace) {
+            const start = self.start();
+            const name = self.ident()?;
+            // `{ name }` is short for `{ name: name }`.
+            const value = self.take(Tok.Colon) ? self.expression()? : self.add(Kind.Name, start, name, 0, 0, 0);
+            items.push(self.add(Kind.FieldInit, start, name, value, 0, 0));
+            if (!self.take(Tok.Comma)) { break; }
+        }
+        self.expect(Tok.RightBrace)?;
+        return Ok(self.add(Kind.StructLiteral, start, ty, self.ast.addList(&items), 0, 0));
+    }
+
+    function primary(self: &mut Parser): Parsed {
+        const token = self.tokens[self.at];
+        const start = token.start;
+        match (token.kind) {
+            Int | Char => {
+                self.at += 1;
+                const character: u32 = token.kind == Tok.Char ? 1 : 0;
+                const low = truncate<u32, u64>(token.value);
+                return Ok(self.add(Kind.Int, start, low, (token.value >> 32) as u32, character, 0));
+            },
+            Float => {
+                self.at += 1;
+                return Ok(self.add(Kind.Float, start, token.symbol, 0, 0, 0));
+            },
+            Str => {
+                self.at += 1;
+                return Ok(self.add(Kind.Str, start, token.symbol, 0, 0, 0));
+            },
+            CStr => {
+                self.at += 1;
+                return Ok(self.add(Kind.CStr, start, token.symbol, 0, 0, 0));
+            },
+            True | False => {
+                self.at += 1;
+                return Ok(self.add(Kind.Bool, start, token.kind == Tok.True ? 1 : 0, 0, 0, 0));
+            },
+            Null => {
+                self.at += 1;
+                return Ok(self.add(Kind.Null, start, 0, 0, 0, 0));
+            },
+            TemplateHead | TemplateTail => {
+                if (token.value == 0) { return self.template(start); }
+            },
+            Match => {
+                self.at += 1;
+                return self.matchExpression(start);
+            },
+            Comptime => {
+                self.at += 1;
+                const body = self.kind() == Tok.LeftBrace ? self.block()? : self.cast()?;
+                return Ok(self.add(Kind.Comptime, start, body, 0, 0, 0));
+            },
+            Unsafe => {
+                self.at += 1;
+                const body = self.block()?;
+                return Ok(self.add(Kind.Unsafe, start, body, 0, 0, 0));
+            },
+            LeftParen => {
+                self.at += 1;
+                const first = self.expression()?;
+                if (self.take(Tok.RightParen)) { return Ok(first); }
+                let items = Vector<u32>.new();
+                items.push(first);
+                while (self.take(Tok.Comma)) {
+                    if (self.kind() == Tok.RightParen) { break; }
+                    items.push(self.expression()?);
+                }
+                self.expect(Tok.RightParen)?;
+                return Ok(self.add(Kind.Tuple, start, self.ast.addList(&items), 0, 0, 0));
+            },
+            LeftBracket => {
+                self.at += 1;
+                let items = Vector<u32>.new();
+                while (self.kind() != Tok.RightBracket) {
+                    items.push(self.expression()?);
+                    if (items.length == 1 && self.take(Tok.Semicolon)) {
+                        const count = self.expression()?;
+                        self.expect(Tok.RightBracket)?;
+                        return Ok(self.add(Kind.Repeat, start, items[0], count, 0, 0));
+                    }
+                    if (!self.take(Tok.Comma)) { break; }
+                }
+                self.expect(Tok.RightBracket)?;
+                return Ok(self.add(Kind.Array, start, self.ast.addList(&items), 0, 0, 0));
+            },
+            _ => {
+                if (self.isName(0)) {
+                    self.at += 1;
+                    return Ok(self.add(Kind.Name, start, token.symbol, 0, 0, 0));
+                }
+            },
+        }
+        return Err(self.fail("expected an expression"));
+    }
+
+    function template(self: &mut Parser, start: u32): Parsed {
+        let parts = Vector<u32>.new();
+        while (true) {
+            const chunk = self.tokens[self.at];
+            if (chunk.kind != Tok.TemplateHead && chunk.kind != Tok.TemplateTail) {
+                return Err(self.fail("expected '}' after a template expression"));
+            }
+            self.at += 1;
+            parts.push(self.add(Kind.Str, chunk.start, chunk.symbol, 0, 0, 0));
+            if (chunk.kind == Tok.TemplateTail) { break; }
+            parts.push(self.expression()?);
+        }
+        return Ok(self.add(Kind.Template, start, self.ast.addList(&parts), 0, 0, 0));
+    }
+
+    function matchExpression(self: &mut Parser, start: u32): Parsed {
+        const value = self.condition()?;
+        self.expect(Tok.LeftBrace)?;
+        let arms = Vector<u32>.new();
+        while (!self.take(Tok.RightBrace)) {
+            const start = self.start();
+            const pattern = self.pattern()?;
+            const guard = self.take(Tok.If) ? self.condition()? : 0;
+            self.expect(Tok.Arrow)?;
+            const block = self.kind() == Tok.LeftBrace;
+            const body = block ? self.block()? : self.armBody()?;
+            arms.push(self.add(Kind.Arm, start, pattern, guard, body, 0));
+            if (!self.take(Tok.Comma) && !block && self.kind() != Tok.RightBrace) {
+                return Err(self.fail("expected ',' or '}' after a match arm"));
+            }
+        }
+        return Ok(self.add(Kind.Match, start, value, self.ast.addList(&arms), 0, 0));
+    }
+
+    // An expression, assignment, or jump as a match arm.
+    function armBody(self: &mut Parser): Parsed {
+        const start = self.start();
+        let node: u32 = 0;
+        if (self.take(Tok.Return)) {
+            const none = self.kind() == Tok.Comma || self.kind() == Tok.RightBrace;
+            const value = none ? 0 : self.expression()?;
+            node = self.add(Kind.Return, start, value, 0, 0, 0);
+        } else if (self.take(Tok.Break)) {
+            node = self.add(Kind.Break, start, 0, 0, 0, 0);
+        } else if (self.take(Tok.Continue)) {
+            node = self.add(Kind.Continue, start, 0, 0, 0, 0);
+        } else {
+            node = self.simple()?;
+            const statement = self.ast.get(node);
+            if (statement.kind == Kind.Evaluate) { return Ok(statement.a); }
+        }
+        const items = [node];
+        return Ok(self.add(Kind.Block, start, self.ast.addList(&items), 0, 0, 0));
+    }
+
+    function pattern(self: &mut Parser): Parsed {
+        const start = self.start();
+        self.enter()?;
+        let items = Vector<u32>.new();
+        while (true) {
+            items.push(self.patternOperand()?);
+            if (!self.take(Tok.Pipe)) { break; }
+        }
+        self.depth -= 1;
+        if (items.length == 1) { return Ok(items[0]); }
+        return Ok(self.add(Kind.OrPattern, start, self.ast.addList(&items), 0, 0, 0));
+    }
+
+    // Patterns up to the closing parenthesis.
+    function patterns(self: &mut Parser): Parsed {
+        let items = Vector<u32>.new();
+        while (self.kind() != Tok.RightParen) {
+            items.push(self.pattern()?);
+            if (!self.take(Tok.Comma)) { break; }
+        }
+        self.expect(Tok.RightParen)?;
+        return Ok(self.ast.addList(&items));
+    }
+
+    function patternOperand(self: &mut Parser): Parsed {
+        const start = self.start();
+        if (self.take(Tok.LeftParen)) {
+            const items = self.patterns()?;
+            return Ok(self.add(Kind.TuplePattern, start, items, 0, 0, 0));
+        }
+        if (!self.isName(0)) {
+            let value = self.unary()?;
+            if (self.kind() == Tok.DotDot || self.kind() == Tok.DotDotEqual) {
+                const inclusive: u32 = self.bump().kind == Tok.DotDotEqual ? 1 : 0;
+                const end = self.unary()?;
+                value = self.add(Kind.Range, start, value, end, inclusive, 0);
+            }
+            return Ok(self.add(Kind.LiteralPattern, start, value, 0, 0, 0));
+        }
+        let name = self.ident()?;
+        let owner: u32 = 0;
+        if (name == UNDERSCORE) { return Ok(self.add(Kind.AnyPattern, start, 0, 0, 0, 0)); }
+        if (self.take(Tok.Dot)) {
+            owner = name;
+            name = self.ident()?;
+        }
+        if (self.take(Tok.LeftParen)) {
+            const items = self.patterns()?;
+            return Ok(self.add(Kind.VariantPattern, start, owner, name, items, 0));
+        }
+        if (owner != 0) { return Ok(self.add(Kind.VariantPattern, start, owner, name, 0, 0)); }
+        return Ok(self.add(Kind.BindPattern, start, name, 0, 0, 0));
+    }
+}
+
+// Parse a registered file and return its declarations. Syntax errors are
+// reported to `sources` and parsing resumes at the next declaration.
+export function parse(ast: &mut Ast, sources: &mut Sources, symbols: &mut Symbols, file: usize): Vector<u32> {
+    const tokens = lex(sources, symbols, file);
+    return match (tokens) {
+        Ok(tokens) => {
+            let parser = Parser { ast: ast, sources: sources, symbols: symbols, tokens: tokens, at: 0, depth: 0 };
+            parser.module()
+        },
+        Err(_) => Vector.new(),
+    };
+}
