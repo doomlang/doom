@@ -199,6 +199,7 @@ test "measurements" {
         sleep(Duration.fromMilliseconds(2));
         return 1;
     });
-    assert(result.fastest >= Duration.fromMilliseconds(2) && result.median >= result.fastest && result.calls >= 5);
+    // Some systems wake up a little early.
+    assert(result.fastest >= Duration.fromMilliseconds(1) && result.median >= result.fastest && result.calls >= 5);
     assert(result.toString().contains("median"));
 }

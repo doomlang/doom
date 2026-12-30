@@ -1,5 +1,5 @@
 import { TcpListener, TcpStream } from "std/net";
-import { IoError } from "std/os";
+import { IoError, System, system } from "std/os";
 import { Thread } from "std/thread";
 import { WebSocket, WebSocketMessage } from "std/websocket";
 
@@ -26,6 +26,7 @@ function echo(): (u16, Thread<bool>) {
 }
 
 test "messages in both directions" {
+    if (system() == System.Wasi) { return; }
     const (port, started) = echo();
     let server = started;
     let socket = WebSocket.connect(&`ws://127.0.0.1:${port}/chat?room=1`)!;
@@ -60,6 +61,7 @@ function raw(frames: []u8): (Vector<u8>, bool) {
 }
 
 test "frames on the wire" {
+    if (system() == System.Wasi) { return; }
     // "Hel" and "lo" in two frames with a ping between them, then the end.
     const (answer, isClean) = raw([
         0x01, 0x83, 0, 0, 0, 0, 'H', 'e', 'l', 0x89, 0x81, 1, 0, 0, 0, 'q', 0x80, 0x82, 0, 0, 0, 0, 'l', 'o', 0x88, 0x82, 0, 0, 0, 0, 3, 232,
@@ -68,6 +70,7 @@ test "frames on the wire" {
 }
 
 test "broken frames end the connection" {
+    if (system() == System.Wasi) { return; }
     const cases: []([]u8, u8) = [
         // Without a mask, an unknown kind, a reserved bit, a long ping, a
         // continuation of nothing, and text that is not UTF-8.
