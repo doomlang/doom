@@ -2269,6 +2269,70 @@ int64_t doom_rt_events_wait(void *events, uint64_t *tokens, uintptr_t limit, int
     return (int64_t)done;
 }
 
+// Time zones
+//
+// Windows has no files with zones that a program could read, but a library
+// with the same data. The result are times, offsets, and whether it is summer
+// time, starting with the offset before the first change.
+#if defined(_WIN32) || defined(DOOM_TEST_ZONES)
+#if defined(_WIN32)
+#define ICU __cdecl
+static void *zone_function(const char *name) {
+    HMODULE library = LoadLibraryExA("icu.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    return library ? (void *)GetProcAddress(library, name) : NULL;
+}
+#else
+#define ICU
+#include <dlfcn.h>
+static void *zone_function(const char *name) { return dlsym(dlopen("/usr/lib/libicucore.dylib", 1), name); }
+#endif
+
+int64_t doom_rt_zone(const uint8_t *name, uintptr_t length, int64_t *out, uintptr_t limit) {
+    void *(ICU *open)(const uint16_t *, int32_t, const char *, int, int *) = zone_function("ucal_open");
+    void (ICU *close)(void *) = zone_function("ucal_close");
+    void (ICU *set)(void *, double, int *) = zone_function("ucal_setMillis");
+    int32_t (ICU *get)(const void *, int, int *) = zone_function("ucal_get");
+    signed char (ICU *next)(const void *, int, double *, int *) = zone_function("ucal_getTimeZoneTransitionDate");
+    int32_t (ICU *known)(const uint16_t *, int32_t, uint16_t *, int32_t, signed char *, int *) = zone_function("ucal_getCanonicalTimeZoneID");
+    if (!open || !close || !set || !get || !next || !known) return -RT_UNSUPPORTED;
+    uint16_t wide[256], canonical[256];
+    if (length > 255) return -RT_NOT_FOUND;
+    for (uintptr_t i = 0; i < length; i++) wide[i] = name[i];
+    int error = 0;
+    if (length) {
+        // Unknown names would mean the time of Greenwich.
+        known(wide, (int32_t)length, canonical, 256, NULL, &error);
+        if (error > 0) return -RT_NOT_FOUND;
+    }
+    void *calendar = open(length ? wide : NULL, (int32_t)length, "en", 0, &error);
+    if (error > 0 || !calendar) return -RT_OTHER;
+    // From 1800 to 2200, in milliseconds.
+    double time = -5364662400000.0, end = 7258118400000.0;
+    uintptr_t count = 0;
+    while (count < limit && time < end) {
+        set(calendar, time, &error);
+        int64_t summer = get(calendar, 16, &error);
+        int64_t offset = (get(calendar, 15, &error) + summer) / 1000;
+        if (error > 0) break;
+        out[count * 3] = (int64_t)(time / 1000);
+        out[count * 3 + 1] = offset;
+        out[count * 3 + 2] = summer != 0;
+        count++;
+        if (!next(calendar, 0, &time, &error) || error > 0) break;
+    }
+    close(calendar);
+    return error > 0 ? -RT_OTHER : (int64_t)count;
+}
+#else
+int64_t doom_rt_zone(const uint8_t *name, uintptr_t length, int64_t *out, uintptr_t limit) {
+    (void)name;
+    (void)length;
+    (void)out;
+    (void)limit;
+    return -RT_UNSUPPORTED;
+}
+#endif
+
 // Encrypted connections
 //
 // The library of the system does the work: Secure Transport on macOS, and

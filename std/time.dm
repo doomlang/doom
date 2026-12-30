@@ -129,7 +129,7 @@ export struct DateTime implements Display, Equal, Ordered {
     }
 
     function fromUnixSeconds(seconds: i64): DateTime {
-        return DateTime.fromUnix(seconds * 1000000000);
+        return DateTime.fromUnix(0).plusSeconds(seconds);
     }
 
     // Seconds since the Unix epoch.

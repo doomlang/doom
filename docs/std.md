@@ -3848,6 +3848,84 @@ export function isLeapYear(year: i32): bool
 export function daysInMonth(year: i32, month: u32): u32
 ```
 
+## std/timezone
+
+Time zones, with the offsets of the past and the rules for the future.
+
+The zones come from the database of the system: the files in
+/usr/share/zoneinfo, or in the directory that `TZDIR` names, and the ICU
+library on Windows 10 and later. A program can also bring a file of the
+database and use `fromBytes`.
+
+const zone = TimeZone.load("Europe/Berlin")?;
+println(zone.at(&DateTime.now()));
+
+### ZoneOffset
+
+```doom
+export struct ZoneOffset implements Clone, Display, Equal {
+    seconds: i32;
+    isDaylight: bool;
+    abbreviation: String;
+}
+```
+
+How far local time is ahead of UTC.
+
+- `function equals(self: &ZoneOffset, other: &ZoneOffset): bool`
+- `function format(self: &ZoneOffset, out: &mut String): void`  
+  Such as "+02:00".
+
+### TimeZone
+
+```doom
+export struct TimeZone implements Clone {
+    readonly name: String;
+}
+```
+
+- `function utc(): TimeZone`
+- `function fixed(seconds: i32): TimeZone`  
+  A zone that never changes. `seconds` is positive to the east.
+- `function load(name: str): Result<TimeZone, IoError>`  
+  Look up a zone by the name that the IANA gave it. Fails with `NotFound`
+  for unknown names, and `Unsupported` on systems without zones.
+- `function local(): Result<TimeZone, IoError>`  
+  The zone of the user: the one that `TZ` names, or that of the system.
+- `function fromBytes(name: str, bytes: []u8): TimeZone | null`  
+  Read a file of the database, in the format of RFC 9636.
+- `function fromRule(text: str): TimeZone | null`  
+  A zone from a rule of POSIX, such as "CET-1CEST,M3.5.0,M10.5.0/3".
+- `function offsetAt(self: &TimeZone, time: &DateTime): ZoneOffset`  
+  The offset at a time in UTC.
+- `function at(self: &TimeZone, time: &DateTime): ZonedTime`  
+  What clocks in this zone show at a time in UTC.
+- `function resolve(self: &TimeZone, local: &DateTime): ZonedTime`  
+  The time at which clocks in this zone show a date and time. When clocks
+  are set back, some times happen twice, and the result is the first one.
+  Times that are skipped move forward by the length of the gap.
+- `function isAmbiguous(self: &TimeZone, local: &DateTime): bool`  
+  Whether clocks in this zone skip a date and time, or show it twice.
+
+### ZonedTime
+
+```doom
+export struct ZonedTime implements Clone, Display, Equal, Ordered {
+    utc: DateTime;
+    local: DateTime;
+    offset: ZoneOffset;
+}
+```
+
+A moment, and what clocks somewhere show then.
+
+- `function clone(self: &ZonedTime): ZonedTime`
+- `function equals(self: &ZonedTime, other: &ZonedTime): bool`  
+  Equal when they are the same moment, wherever that is.
+- `function compare(self: &ZonedTime, other: &ZonedTime): i32`
+- `function format(self: &ZonedTime, out: &mut String): void`  
+  RFC 3339, such as "2024-05-01T14:30:00+02:00".
+
 ## std/tls
 
 Encrypted connections to servers.
