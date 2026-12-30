@@ -35,9 +35,9 @@ export struct TlsStream {
     // A connection that ends without saying so is an error, because somebody
     // else could have cut it.
     function read(self: &mut TlsStream, limit: usize, out: &mut Vector<u8>): Result<usize, IoError> {
-        let chunk: [u8; 16384] = [0; 16384];
-        const done = checkStatus(unsafe { doom_rt_tls_read(self.connection, &mut chunk[0], limit.min(16384)) })? as usize;
-        out.append(chunk[..done]);
+        const count = limit.min(65536);
+        const done = checkStatus(unsafe { doom_rt_tls_read(self.connection, out.spare(count), count) })? as usize;
+        unsafe { out.assumeWritten(done); }
         return Ok(done);
     }
 

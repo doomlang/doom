@@ -35,9 +35,9 @@ export struct TcpStream {
 
     // Append up to `limit` bytes. Zero means that the peer finished sending.
     function read(self: &mut TcpStream, limit: usize, out: &mut Vector<u8>): Result<usize, IoError> {
-        let chunk: [u8; 16384] = [0; 16384];
-        const done = checkStatus(unsafe { doom_rt_socket_read(self.handle, &mut chunk[0], limit.min(16384)) })? as usize;
-        out.append(chunk[..done]);
+        const count = limit.min(65536);
+        const done = checkStatus(unsafe { doom_rt_socket_read(self.handle, out.spare(count), count) })? as usize;
+        unsafe { out.assumeWritten(done); }
         return Ok(done);
     }
 

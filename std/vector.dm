@@ -53,6 +53,17 @@ export struct Vector<T> implements Clone {
         self.capacity = capacity;
     }
 
+    // Room for more elements behind the last one. `assumeWritten` adds those
+    // that were written there.
+    unsafe function spare(self: &mut Vector<T>, count: usize): *mut T {
+        self.reserve(count);
+        return pointerAdd(self.data, self.length);
+    }
+
+    unsafe function assumeWritten(self: &mut Vector<T>, count: usize): void {
+        self.length += count;
+    }
+
     function push(self: &mut Vector<T>, value: T): void {
         if (self.length == self.capacity) { self.reserve(1); }
         unsafe { pointerWrite(pointerAdd(self.data, self.length), value); }
