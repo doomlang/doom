@@ -93,3 +93,8 @@ test "repeating the end of a vector" {
     words.repeatEnd(1, 2);
     assert(words.join("") == "abbb" && "ab".repeat(5) == "ababababab" && "ä".repeat(3) == "äää" && "x".repeat(0) == "");
 }
+
+test "a better match just before the end" {
+    // The two bytes after such a match once became the same match again.
+    for (const end of ["", "]", "]}", "]}\n"]) { agree(`xab-abcdefgh-xabcdefgh${*end}`.bytes()); }
+}

@@ -499,7 +499,6 @@ function writePlain(writer: &mut BitWriter, bytes: []u8, isLast: bool): void {
     }
 }
 
-const HASH_SIZE: usize = 32768;
 const NONE: u32 = 0xFFFFFFFF;
 
 struct Matcher {
@@ -507,13 +506,15 @@ struct Matcher {
     // Last position of each hash, and the one before each position.
     head: Vector<u32>;
     before: Vector<u32>;
+    // How far to shift a hash, so it fits the table.
+    shift: u32;
     tries: usize;
 
     // Remember a position and return the last one with the same hash.
     function enter(self: &mut Matcher, at: usize): u32 {
         const bytes = self.bytes;
         const word = bytes[at] as u32 | bytes[at + 1] as u32 << 8 | bytes[at + 2] as u32 << 16;
-        const hash = (word.wrappingMul(0x9E3779B1) >> 17) as usize;
+        const hash = (word.wrappingMul(0x9E3779B1) >> self.shift) as usize;
         const last = self.head[hash];
         self.before[at % WINDOW] = last;
         self.head[hash] = at as u32;
@@ -548,16 +549,18 @@ struct Matcher {
 // Compress bytes.
 export function deflate(bytes: []u8): Vector<u8> {
     let writer = BitWriter { out: Vector.new(), bits: 0, count: 0 };
-    let matcher = Matcher { bytes: bytes, head: Vector.new(), before: Vector.new(), tries: 64 };
-    matcher.head.resize(HASH_SIZE, NONE);
-    matcher.before.resize(WINDOW, NONE);
+    // Small inputs need small tables only.
+    const shift = (bytes.length.min(WINDOW) as u32 | 255).leadingZeros();
+    let matcher = Matcher { bytes: bytes, head: Vector.new(), before: Vector.new(), shift: shift, tries: 64 };
+    matcher.head.resize(1 << (32 - shift), NONE);
+    matcher.before.resize(bytes.length.min(WINDOW), NONE);
     let block = Block { tokens: Vector.new(), literals: [0; 286], distances: [0; 30] };
     let at: usize = 0;
     let blockStart: usize = 0;
     let known: (usize, usize) = (0, 0);
     let isKnown = false;
     while (at < bytes.length) {
-        let found = known;
+        let found: (usize, usize) = isKnown ? known : (0, 0);
         if (!isKnown && at + 3 <= bytes.length) { found = matcher.find(at, matcher.enter(at), 2); }
         isKnown = false;
         if (found.0 >= 3 && found.0 < 32 && at + 4 <= bytes.length) {
