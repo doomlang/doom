@@ -1,6 +1,6 @@
 // C11 output. The text does not depend on the target, because everything
 // that differs between systems lives in the C runtime.
-import { Compiler, InstanceKind } from "./compiler.dm";
+import { Compiler, InstanceKind, NO_METHOD } from "./compiler.dm";
 import { floatOf } from "./comptime.dm";
 import { Tok } from "./lexer.dm";
 import { Body, Instruction, Op, OperandKind, Place, Projection } from "./mir.dm";
@@ -1135,6 +1135,10 @@ struct Emitter {
     private function methodTable(self: &mut Emitter, id: usize): void {
         let text = `static const void *const table${id}[] = {`;
         for (const method of self.compiler.tables[id].methods.clone().intoIterator()) {
+            if (method == NO_METHOD) {
+                text.push("0, ");
+                continue;
+            }
             // Callers do not know the type of the receiver.
             if (self.receivers.set(method, true) == null) { self.receiverWrapper(method); }
             text.push(`(void*)t${method}, `);

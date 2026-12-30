@@ -333,13 +333,6 @@ export struct Split implements Iterator<str> {
         self.text = text[at! + self.separator.length..];
         return text[..at!];
     }
-
-    function collect(self: Split): Vector<str> {
-        let iterator = self;
-        let out = Vector<str>.new();
-        for (const piece of &mut iterator) { out.push(piece); }
-        return out;
-    }
 }
 
 export struct Lines implements Iterator<str> {

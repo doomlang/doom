@@ -159,7 +159,7 @@ export struct Vector<T> implements Clone {
     function append(self: &mut Vector<T>, items: []T): void {
         self.reserve(items.length);
         for (const i of 0..items.length) {
-            unsafe { pointerWrite(pointerAdd(self.data, self.length), items[i]); }
+            unsafe { pointerWrite(pointerAdd(self.data, self.length), copyOf(&items[i])); }
             self.length += 1;
         }
     }
@@ -167,7 +167,7 @@ export struct Vector<T> implements Clone {
     function resize(self: &mut Vector<T>, length: usize, value: T): void {
         if (length < self.length) { self.truncate(length); }
         self.reserve(length - self.length);
-        while (self.length < length) { self.push(value); }
+        while (self.length < length) { self.push(copyOf(&value)); }
     }
 
     function swap(self: &mut Vector<T>, left: usize, right: usize): void {

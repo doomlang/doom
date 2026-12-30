@@ -1,4 +1,6 @@
 import { String } from "../string.dm";
+import { Vector } from "../vector.dm";
+import { Chained, Counted, Filtered, Mapped, Skipped, Taken, Zipped } from "./iterators.dm";
 
 // Append readable text. Template literals and `println` use this.
 export interface Display {
@@ -32,9 +34,110 @@ export interface Drop {
     function drop(self: &mut Self): void;
 }
 
-// `for (const item of iterator)` calls `next` until it returns null.
+// `for (const item of iterator)` calls `next` until it returns null. The
+// methods that return iterators do nothing until those are used.
 export interface Iterator<T> {
     function next(self: &mut Self): T | null;
+
+    function map<U>(self: Self, change: (T) => U): Mapped<Self, T, U> {
+        return Mapped<Self, T, U> { source: self, change: change };
+    }
+
+    function filter(self: Self, keep: (&T) => bool): Filtered<Self, T> {
+        return Filtered<Self, T> { source: self, keep: keep };
+    }
+
+    // The first items.
+    function take(self: Self, count: usize): Taken<Self> {
+        return Taken<Self> { source: self, left: count };
+    }
+
+    // Everything but the first items.
+    function skip(self: Self, count: usize): Skipped<Self> {
+        return Skipped<Self> { source: self, left: count };
+    }
+
+    // Pairs of an index and an item.
+    function enumerate(self: Self): Counted<Self> {
+        return Counted<Self> { source: self, index: 0 };
+    }
+
+    // Pairs with the items of another iterator, up to the shorter end.
+    function zip<J>(self: Self, other: J): Zipped<Self, J> {
+        return Zipped<Self, J> { left: self, right: other };
+    }
+
+    // Continue with another iterator after this one.
+    function chain<J>(self: Self, other: J): Chained<Self, J> {
+        return Chained<Self, J> { first: self, second: other, inSecond: false };
+    }
+
+    function collect(self: Self): Vector<T> {
+        let source = self;
+        let out = Vector<T>.new();
+        while (true) {
+            const item = source.next();
+            if (item.isNone()) { return out; }
+            out.push(item!);
+        }
+    }
+
+    function count(self: Self): usize {
+        let source = self;
+        let count: usize = 0;
+        while (source.next().isSome()) { count += 1; }
+        return count;
+    }
+
+    function forEach(self: Self, visit: (T) => void): void {
+        let source = self;
+        while (true) {
+            const item = source.next();
+            if (item.isNone()) { return; }
+            visit(item!);
+        }
+    }
+
+    // Combine all items into one value.
+    function reduce<U>(self: Self, start: U, combine: (U, T) => U): U {
+        let source = self;
+        let value = start;
+        while (true) {
+            const item = source.next();
+            if (item.isNone()) { return value; }
+            value = combine(value, item!);
+        }
+    }
+
+    // The first item that passes a test.
+    function find(self: &mut Self, test: (&T) => bool): T | null {
+        while (true) {
+            const item = self.next();
+            const matches = match (&item) {
+                Some(value) => test(value),
+                None => true,
+            };
+            if (matches) { return item; }
+        }
+    }
+
+    function some(self: Self, test: (T) => bool): bool {
+        let source = self;
+        while (true) {
+            const item = source.next();
+            if (item.isNone()) { return false; }
+            if (test(item!)) { return true; }
+        }
+    }
+
+    function every(self: Self, test: (T) => bool): bool {
+        let source = self;
+        while (true) {
+            const item = source.next();
+            if (item.isNone()) { return true; }
+            if (!test(item!)) { return false; }
+        }
+    }
 }
 
 // Other threads can use the value. The compiler derives this from the parts

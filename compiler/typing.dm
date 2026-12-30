@@ -576,6 +576,7 @@ extend Compiler {
         if (!possible) { return null; }
         let env = Env.new();
         self.unify(extension.a, id, params, &mut env);
+        self.inferBounds(params, &mut env);
         for (const i of 0..self.ast.count(params)) {
             const param = self.ast.get(self.ast.item(params, i));
             const bound = env.get(param.a);
@@ -589,6 +590,61 @@ extend Compiler {
         if (!blanket && target.kind != Kind.TypeArray && self.resolve(extension.a) != id) { return null; }
         env.add(SELF_TYPE, id);
         return env;
+    }
+
+    // Bind parameters that only appear in bounds, such as T in
+    // `<I extends Iterator<T>, T>`, by the interfaces of the others.
+    function inferBounds(self: &mut Compiler, params: u32, env: &mut Env): void {
+        for (const i of 0..self.ast.count(params)) {
+            const param = self.ast.get(self.ast.item(params, i));
+            const type = env.get(param.a);
+            if (type == null) { continue; }
+            for (const b of 0..self.ast.count(param.b)) {
+                const bound = self.ast.get(self.ast.item(param.b, b));
+                if (self.allResolvable(bound.c, params, env)) { continue; }
+                const contract = self.namedEntity(bound);
+                if (contract == null) { continue; }
+                const items = self.interfaceItems(type!, contract!);
+                if (items == null) { continue; }
+                for (const k of 0..self.ast.count(bound.c).min(items!.length as u32)) {
+                    self.unify(self.ast.item(bound.c, k), items![k as usize], params, env);
+                }
+            }
+        }
+    }
+
+    // The type arguments with which a type implements an interface.
+    private function interfaceItems(self: &mut Compiler, id: u32, contract: u32): Vector<u32> | null {
+        const ty = self.types.get(id);
+        if (ty.kind == TypeKind.Reference) { return self.interfaceItems(self.types.argument(id, 0), contract); }
+        if (ty.kind == TypeKind.Dyn) { return ty.data == contract ? Some(self.types.argumentList(id)) : null; }
+        if (ty.kind == TypeKind.Struct || ty.kind == TypeKind.Enum) {
+            const info = self.ast.typeInfo(self.ast.get(ty.data));
+            const found = self.listedItems(info.interfaces, self.owner(ty.data), self.typeEnv(id), contract);
+            if (found != null) { return found; }
+        }
+        for (const i of 0..self.extensions.length) {
+            const extension = self.extensions[i];
+            const interfaces = self.ast.get(extension).d;
+            if (interfaces == 0) { continue; }
+            const env = self.matchExtend(extension, id);
+            if (env == null) { continue; }
+            const found = self.listedItems(interfaces, self.owner(extension), env!, contract);
+            if (found != null) { return found; }
+        }
+        return null;
+    }
+
+    private function listedItems(self: &mut Compiler, interfaces: u32, module: u32, env: Env, contract: u32): Vector<u32> | null {
+        const saved = self.enter(module, env);
+        let found: Vector<u32> | null = null;
+        for (const i of 0..self.ast.count(interfaces)) {
+            const n = self.ast.get(self.ast.item(interfaces, i));
+            const entity = self.namedEntity(n);
+            if (found == null && entity != null && entity! == contract) { found = self.resolveList(n.c); }
+        }
+        self.leave(saved);
+        return found;
     }
 
     private function isParam(self: &Compiler, params: u32, name: u32): bool {

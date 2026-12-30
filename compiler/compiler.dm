@@ -412,6 +412,9 @@ export struct Compiler {
     }
 }
 
+// Marks the slot of a method that dynamic calls cannot reach.
+export const NO_METHOD: u32 = 4294967295;
+
 export struct MethodTable {
     type: u32;
     contract: u32;

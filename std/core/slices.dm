@@ -1,3 +1,4 @@
+import { SliceIterator } from "./iterators.dm";
 import { Display, Equal, Hashable, Ordered } from "./interfaces.dm";
 import { mutSliceFrom, panic, pointerAdd, pointerRead, pointerWrite, sliceFrom } from "./intrinsics.dm";
 import { mixHash } from "./numbers.dm";
@@ -40,6 +41,11 @@ extend<T> []T {
     // Copy the elements into a new vector.
     function toVector(self: []T): Vector<T> {
         return Vector<T>.from(self);
+    }
+
+    // Iterate lazily over references to the items.
+    function iterate(self: []T): SliceIterator<T> {
+        return SliceIterator<T> { items: self };
     }
 
     function forEach(self: []T, visit: (&T) => void): void {

@@ -1,6 +1,8 @@
 // Lowering of calls, closures, and dynamic dispatch.
 import { ASYNC, EXTERN_C, INTRINSIC, KERNEL, Kind, Node, PRIVATE, UNSAFE } from "./ast.dm";
-import { Binding, Compiler, EntityKind, Env, Frame, Instance, InstanceKind, Method, MethodTable, plural } from "./compiler.dm";
+import {
+    Binding, Compiler, EntityKind, Env, Frame, Instance, InstanceKind, Method, MethodTable, NO_METHOD, plural,
+} from "./compiler.dm";
 import { Value, nothing } from "./lower.dm";
 import { Tok } from "./lexer.dm";
 import { Op, OperandKind, Projection } from "./mir.dm";
@@ -196,6 +198,10 @@ extend Compiler {
         }
         const id = self.ast.item(interface_.c, slot);
         const method = self.ast.get(id);
+        if (!self.isDispatchable(method)) {
+            self.errorAt(node, `method '${self.text(name)}' cannot be called through 'dyn'`);
+            return nothing(ERROR);
+        }
         const info = self.ast.functionInfo(method);
         const count = self.ast.count(method.c);
         if (count == 0 || count as usize != items.length + 1) {
@@ -375,6 +381,11 @@ extend Compiler {
         }
         if (want != ANY && !self.allBound(params, &env)) {
             self.inferResult(&method, info.result, params, want, &mut env);
+        }
+        if (!self.allBound(params, &env)) {
+            const saved = self.enter(method.module, env.clone());
+            self.inferBounds(params, &mut env);
+            self.leave(saved);
         }
         let bound = Vector<u32>.new();
         for (const i of 0..self.ast.count(params)) {
@@ -832,6 +843,13 @@ extend Compiler {
         return self.compute(Op.MakeDyn, 0, want, operand, table, 0, node);
     }
 
+    // Method tables cannot hold generic methods and methods that take `self`
+    // by value.
+    private function isDispatchable(self: &Compiler, method: Node): bool {
+        if (method.b != 0 || self.ast.count(method.c) == 0) { return false; }
+        return self.ast.get(self.ast.get(self.ast.item(method.c, 0)).b).kind == Kind.TypeReference;
+    }
+
     private function methodTable(self: &mut Compiler, node: u32, type: u32, dynamic: u32): u32 {
         for (const i of 0..self.tables.length) {
             const table = &self.tables[i];
@@ -841,13 +859,15 @@ extend Compiler {
         const list = self.ast.get(self.types.get(dynamic).data).c;
         for (const i of 0..self.ast.count(list)) {
             const declared = self.ast.get(self.ast.item(list, i));
-            const first = self.ast.count(declared.c) == 0 ? 0 : self.ast.get(self.ast.item(declared.c, 0)).b;
-            if (declared.b != 0 || self.ast.get(first).kind != Kind.TypeReference) {
-                self.errorAt(node, `method '${self.text(declared.a)}' cannot be called through 'dyn'`);
-                return 0;
+            if (!self.isDispatchable(declared)) {
+                methods.push(NO_METHOD);
+                continue;
             }
             const method = self.findMethod(type, declared.a);
-            if (method == null) { continue; }
+            if (method == null) {
+                methods.push(NO_METHOD);
+                continue;
+            }
             methods.push(self.instance(method!.node, method!.module, method!.env));
         }
         self.tables.push(MethodTable { type: type, contract: dynamic, methods: methods });
