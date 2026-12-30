@@ -1,5 +1,5 @@
 // Shared state of one compilation, module loading, and name collection.
-import { Ast, EXPORTED, Kind } from "./ast.dm";
+import { ASYNC, Ast, CALLER, EXPORTED, Kind } from "./ast.dm";
 import { HeaderReader } from "./cimport.dm";
 import { Machine } from "./comptime.dm";
 import { Graph } from "./package.dm";
@@ -211,6 +211,15 @@ export struct Compiler {
     function errorAt(self: &mut Compiler, node: u32, message: str): void {
         const at = self.ast.get(node);
         self.sources.error(at.start, at.end, String.from(message));
+    }
+
+    // Whether failures in a function are reported where it was called.
+    function isTracked(self: &Compiler, instance: u32): bool {
+        const item = &self.instances[instance];
+        if (item.kind != InstanceKind.Function || item.exported) { return false; }
+        const node = self.ast.get(item.node);
+        if (node.kind != Kind.Function) { return false; }
+        return (self.ast.functionInfo(node).flags & (CALLER | ASYNC)) == CALLER;
     }
 
     // Report a name that the standard library has but the file does not import.

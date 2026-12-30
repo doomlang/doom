@@ -110,6 +110,8 @@ export const ASYNC = 256 as u32;
 export const KERNEL = 512 as u32;
 export const UNION = 1024 as u32;
 export const VARIADIC = 2048 as u32;
+// Failures are reported where the function was called.
+export const CALLER = 4096 as u32;
 
 // Fixed records stored in the list buffer.
 export struct FunctionInfo {

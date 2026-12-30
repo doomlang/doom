@@ -34,6 +34,8 @@ struct Emitter {
     moved: Vector<u32>;
     // Prefix of the flags that track ownership in the current function.
     flags: str;
+    // Whether failures of the current function belong to its caller.
+    tracked: bool;
     // Resume points of the current async function.
     resumes: u32;
     // Names of the locals of the current function.
@@ -206,11 +208,12 @@ struct Emitter {
                 text.push(`${self.typeName(params[i])} l${i + 1}`);
             }
         }
-        if (text.length == 0) { text.push("void"); }
+        if (text.length == 0 && (environment || !self.compiler.isTracked(id))) { text.push("void"); }
         const declaration = self.compiler.ast.get(self.compiler.instances[id as usize].node);
         if (declaration.kind == Kind.Function && (self.compiler.ast.functionInfo(declaration).flags & VARIADIC) != 0) {
             text.push(", ...");
         }
+        if (!environment && self.compiler.isTracked(id)) { text.push(params.length == 0 ? "const char *place$" : ", const char *place$"); }
         return `${self.typeName(result)} ${name}(${text})`;
     }
 
@@ -224,6 +227,16 @@ struct Emitter {
 
     // "file:line:column" as a C string.
     private function location(self: &Emitter, node: u32): String {
+        return self.tracked ? String.from("place$") : self.written(node);
+    }
+
+    // The arguments of a call of a function. Some also take a location.
+    private function call(self: &Emitter, id: u32, arguments: str, place: str): String {
+        const separator = arguments.isEmpty() ? "" : ", ";
+        return self.compiler.isTracked(id) ? `${self.functionName(id)}(${arguments}${separator}${place})` : `${self.functionName(id)}(${arguments})`;
+    }
+
+    private function written(self: &Emitter, node: u32): String {
         return quoted(&self.compiler.sources.place(self.compiler.ast.get(node).start));
     }
 
@@ -427,6 +440,7 @@ struct Emitter {
     // Bodies
 
     function function(self: &mut Emitter, id: u32, body: &Body): void {
+        self.tracked = self.compiler.isTracked(id);
         self.findMoves(body);
         self.nameLocals(body);
         const names = replace(&mut self.names, Vector.new());
@@ -601,7 +615,8 @@ struct Emitter {
             },
             Tag => { self.line(`${store}${self.place(body, i.a)}.tag;`); },
             Call => {
-                self.line(`${store}${self.functionName(i.a)}(${self.list(body, i.b, "")});`);
+                const arguments = self.list(body, i.b, "");
+                self.line(`${store}${self.call(i.a, &arguments, &self.location(i.node))};`);
                 self.releasedList(body, i.b);
             },
             CallValue => {
@@ -1302,7 +1317,7 @@ struct Emitter {
             arguments.push(`, l${i + 1}`);
         }
         const keyword = result == VOID || result == NEVER ? "" : "return ";
-        self.out.push(`${self.scope}${self.typeName(result)} t${id}(${list}) { ${keyword}${self.functionName(id)}(${arguments}); }\n`);
+        self.out.push(`${self.scope}${self.typeName(result)} t${id}(${list}) { ${keyword}${self.call(id, &arguments, &self.written(self.compiler.instances[id as usize].node))}; }\n`);
     }
 
     // A named function used as a closure ignores its environment.
@@ -1313,7 +1328,7 @@ struct Emitter {
         for (const i of 0..count) { arguments.push(`${i > 0 ? ", " : ""}l${i + 1}`); }
         const result = self.compiler.instances[id as usize].result;
         const keyword = result == VOID || result == NEVER ? "" : "return ";
-        self.out.push(`${self.scope}${text} { ${keyword}${self.functionName(id)}(${arguments}); }\n`);
+        self.out.push(`${self.scope}${text} { ${keyword}${self.call(id, &arguments, &self.written(self.compiler.instances[id as usize].node))}; }\n`);
     }
 
     private function destructorBody(self: &mut Emitter, type: u32): void {
@@ -1322,7 +1337,8 @@ struct Emitter {
         if (method != null) {
             const found = method!;
             const instance = self.compiler.instance(found.node, found.module, found.env);
-            self.line(`${self.functionName(instance)}(p);`);
+            const place = self.written(found.node);
+            self.line(`${self.call(instance, "p", &place)};`);
         }
         const ty = self.compiler.types.get(type);
         match (ty.kind) {
@@ -1522,6 +1538,7 @@ export function emitC(compiler: &mut Compiler, main: u32 | null, tests: bool, de
         moved: Vector.new(),
         names: Vector.new(),
         flags: "",
+        tracked: false,
         resumes: 0,
         debug: debug,
         lastLine: 0,

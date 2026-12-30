@@ -51,6 +51,8 @@ struct Code {
     labels: Vector<usize>;
     offsets: Vector<usize>;
     size: usize;
+    // Failures belong to the caller.
+    tracked: bool;
 }
 
 // A captured value inside the block of an owned closure.
@@ -453,7 +455,7 @@ extend Compiler {
             offsets.push(size);
             size += layout.size;
         }
-        const code = Rc.new(Code { body: body, labels: labels, offsets: offsets, size: size });
+        const code = Rc.new(Code { body: body, labels: labels, offsets: offsets, size: size, tracked: self.isTracked(instance) });
         self.machine.codes.set(instance, code.share());
         return Ok(code);
     }
@@ -501,7 +503,7 @@ extend Compiler {
                 _ => {
                     const done = self.instruction(&mut call, i);
                     if (done.isErr()) {
-                        if (self.machine.at == 0) { self.machine.at = i.node; }
+                        if (self.machine.at == 0 && !code.get().tracked) { self.machine.at = i.node; }
                         return done;
                     }
                 },

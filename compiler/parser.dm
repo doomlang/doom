@@ -4,7 +4,7 @@ import { Sources } from "./source.dm";
 import { FUTURE, MOVE, Symbols, THREAD_SAFE, UNDERSCORE, VOID_NAME } from "./symbols.dm";
 import { OWNED, SHAREABLE } from "./types.dm";
 import {
-    ASYNC, Ast, COMPTIME, EXPORTED, EXTERN_C, INTRINSIC, KERNEL, Kind, MUTABLE, Node, PRIVATE, READONLY, UNION,
+    ASYNC, Ast, CALLER, COMPTIME, EXPORTED, EXTERN_C, INTRINSIC, KERNEL, Kind, MUTABLE, Node, PRIVATE, READONLY, UNION,
     UNSAFE, VARIADIC,
 } from "./ast.dm";
 
@@ -198,7 +198,7 @@ struct Parser {
             return Ok();
         }
         let flags = self.attributes()?;
-        const isLayout = flags != 0;
+        const isLayout = (flags & EXTERN_C) != 0;
         if (self.take(Tok.Export)) {
             flags |= EXPORTED;
             if (self.kind() == Tok.LeftBrace) {
@@ -259,6 +259,7 @@ struct Parser {
         }
         if (self.take(Tok.Unsafe)) { flags |= UNSAFE; }
         if (isLayout && self.kind() != Tok.Struct) { return Err(self.fail("'@repr' describes structs only")); }
+        if ((flags & CALLER) != 0 && self.kind() != Tok.Function) { return Err(self.fail("'@caller' describes functions only")); }
         const node = match (self.kind()) {
             Function => {
                 self.at += 1;
@@ -307,11 +308,17 @@ struct Parser {
     }
 
     // `@repr("C")` guarantees the field order and padding of C, which is also
-    // what `extern "C" struct` means.
+    // what `extern "C" struct` means. `@caller` makes failures inside of a
+    // function appear at its call.
     private function attributes(self: &mut Parser): Parsed {
         let flags: u32 = 0;
         while (self.take(Tok.At)) {
-            if (!self.isWord("repr")) { return Err(self.fail("unknown attribute, only '@repr' is supported")); }
+            if (self.isWord("caller")) {
+                self.at += 1;
+                flags |= CALLER;
+                continue;
+            }
+            if (!self.isWord("repr")) { return Err(self.fail("unknown attribute, '@repr' and '@caller' are supported")); }
             self.at += 1;
             self.expect(Tok.LeftParen)?;
             const layout = self.expect(Tok.Str)?;
@@ -374,7 +381,7 @@ struct Parser {
         let methods = Vector<u32>.new();
         while (!self.take(Tok.RightBrace)) {
             const start = self.start();
-            const flags = self.modifiers();
+            const flags = self.modifiers()?;
             if (self.take(Tok.Function)) {
                 methods.push(self.function(start, flags, true)?);
                 continue;
@@ -403,7 +410,7 @@ struct Parser {
         let methods = Vector<u32>.new();
         while (!self.take(Tok.RightBrace)) {
             const start = self.start();
-            const flags = self.modifiers();
+            const flags = self.modifiers()?;
             if (self.take(Tok.Function)) {
                 methods.push(self.function(start, flags, true)?);
                 continue;
@@ -423,8 +430,9 @@ struct Parser {
         return Ok(self.add(Kind.Enum, start, name, params, variantList, record));
     }
 
-    function modifiers(self: &mut Parser): u32 {
-        let flags: u32 = 0;
+    function modifiers(self: &mut Parser): Parsed {
+        let flags = self.attributes()?;
+        if ((flags & EXTERN_C) != 0) { return Err(self.fail("'@repr' describes structs only")); }
         while (true) {
             if (self.take(Tok.Private)) {
                 flags |= PRIVATE;
@@ -436,10 +444,11 @@ struct Parser {
                 self.at += 1;
                 flags |= ASYNC;
             } else {
-                return flags;
+                if ((flags & CALLER) != 0 && self.kind() != Tok.Function) { return Err(self.fail("'@caller' describes functions only")); }
+                return Ok(flags);
             }
         }
-        return flags;
+        return Ok(flags);
     }
 
     function implements(self: &mut Parser): Parsed {
@@ -458,7 +467,7 @@ struct Parser {
         let items = Vector<u32>.new();
         while (!self.take(Tok.RightBrace)) {
             const start = self.start();
-            const flags = self.modifiers();
+            const flags = self.modifiers()?;
             self.expect(Tok.Function)?;
             items.push(self.function(start, flags, true)?);
         }
