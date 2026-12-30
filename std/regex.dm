@@ -15,7 +15,7 @@ import { swap } from "./memory.dm";
 const NONE: usize = 0xFFFFFFFF;
 // Limits against patterns that need too much memory.
 const MAX_CODE: usize = 50000;
-const MAX_DEPTH: u32 = 250;
+const MAX_DEPTH: u32 = 100;
 const FOREVER: u32 = 0xFFFFFFFF;
 
 // Where a pattern is wrong.
