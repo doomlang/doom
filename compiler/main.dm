@@ -1,6 +1,7 @@
 // The `doom` command.
 import { Compiler } from "./compiler.dm";
 import * as driver from "./driver.dm";
+import { document } from "./document.dm";
 import { Entry } from "./driver.dm";
 import { format } from "./format.dm";
 import { Options, parseOptions } from "./options.dm";
@@ -11,7 +12,9 @@ import * as server from "./server.dm";
 import { Severity, Sources } from "./source.dm";
 import { compileC, headerReader, programCommand, stem, targetSystem, temporaryDirectory } from "./toolchain.dm";
 import { printError, readInput } from "std/io";
-import { args, environment, executablePath } from "std/process";
+import { args, Child, Command, environment, executablePath, Stream } from "std/process";
+import { Deque } from "std/deque";
+import { processorCount } from "std/thread";
 import { writeJsonText } from "std/json";
 import { IoError, System } from "std/os";
 import { fileName, relative } from "std/path";
@@ -28,6 +31,7 @@ commands:
   run [FILE] [ARGS]     build and run a program
   test [FILE | DIR]...  run the tests in files or directories
   fmt [FILE | DIR]      format source files, or report them with --check
+  doc [FILE | DIR]...   describe exported declarations in Markdown
   init [DIR]            create a package, or a library with --lib
   add NAME              add a dependency from --path DIR, --git URL, or --version RANGE
   remove NAME           remove a dependency
@@ -262,6 +266,58 @@ function testFile(options: &Options, home: str, path: str): (u32, u32) {
     return (passed, failed);
 }
 
+// Test each file in a process of its own and show the output in order.
+function testTogether(options: &Options, files: []String, jobs: usize): (u32, u32) {
+    const program = executablePath().ok() ?? String.from("doom");
+    const arguments = args();
+    let running = Deque<Child>.new();
+    let next: usize = 0;
+    let passed: u32 = 0;
+    let failed: u32 = 0;
+    while (next < files.length || running.length > 0) {
+        if (next < files.length && running.length < jobs) {
+            let command = Command.new(&program);
+            command.arg("test");
+            command.arg(&files[next]);
+            // Pass every option on, but not the paths.
+            for (const argument of &arguments[1..]) {
+                if (!options.paths.contains(argument)) { command.arg(argument); }
+            }
+            command.arg("--jobs");
+            command.arg("1");
+            command.stdout(Stream.Pipe);
+            match (command.spawn()) {
+                Ok(child) => running.pushBack(child),
+                Err(error) => {
+                    printError(`error: cannot start '${program}': ${error}`);
+                    return (passed, failed + 1);
+                },
+            }
+            next += 1;
+            continue;
+        }
+        let child = running.popFront()!;
+        let bytes = Vector<u8>.new();
+        while ((child.read(65536, &mut bytes).ok() ?? 0) > 0) {}
+        const status = child.wait().ok() ?? 1;
+        const text = String.fromUtf8(&bytes) ?? String.new();
+        // The last line is "N passed, M failed".
+        const body = text.trimEnd();
+        const start = body.lastIndexOf("\n");
+        const counts = body[(start == null ? 0 : start! + 1)..].split(" ").collect();
+        if (start == null || counts.length != 4) {
+            print(&text);
+            failed += 1;
+            continue;
+        }
+        println(body[..start!]);
+        passed += (counts[0].parseU64() ?? 0) as u32;
+        const bad = (counts[2].parseU64() ?? 0) as u32;
+        failed += bad == 0 && status != 0 ? 1 : bad;
+    }
+    return (passed, failed);
+}
+
 function test(options: &Options, home: str): i32 {
     let files = Vector<String>.new();
     for (const path of &options.paths) { collectSources(path, true, &mut files); }
@@ -271,6 +327,13 @@ function test(options: &Options, home: str): i32 {
     }
     let passed: u32 = 0;
     let failed: u32 = 0;
+    const jobs = options.jobs == 0 ? processorCount() : options.jobs;
+    if (files.length > 1 && jobs > 1) {
+        const (good, bad) = testTogether(options, &files, jobs);
+        passed = good;
+        failed = bad;
+        files.clear();
+    }
     for (const path of &files) {
         const (good, bad) = testFile(options, home, path);
         passed += good;
@@ -322,6 +385,42 @@ function formatFiles(options: &Options): i32 {
         }
     }
     return status;
+}
+
+// Write one page for all files.
+function describeFiles(options: &Options): i32 {
+    let out = String.new();
+    let paths = options.paths.clone();
+    if (paths.isEmpty()) { paths.push(String.from(".")); }
+    for (const root of &paths) {
+        let files = Vector<String>.new();
+        collectSources(root, false, &mut files);
+        for (const path of &files) {
+            const text = match (readText(path)) {
+                Ok(text) => text,
+                Err(error) => {
+                    printError(`error: cannot read '${path}': ${error}`);
+                    return 1;
+                },
+            };
+            // Names are relative to the parent of the directory, as in imports.
+            const parent = root.trimEnd().lastIndexOf("/");
+            const short = parent == null || !isDirectory(root) ? path.asStr() : path[parent! + 1..];
+            const page = document(short.stripSuffix(".dm") ?? short, path, &text);
+            if (page == null) {
+                printError(`error: '${path}' has syntax errors, see 'doom check'`);
+                return 1;
+            }
+            out.push(&page!);
+        }
+    }
+    if (options.output.isEmpty()) {
+        print(&out);
+    } else if (writeText(&options.output, &out).isErr()) {
+        printError(`error: cannot write '${options.output}'`);
+        return 1;
+    }
+    return 0;
 }
 
 function finish(result: Result<void, String>): i32 {
@@ -443,6 +542,7 @@ function main(): i32 {
         return 0;
     }
     if (command == "fmt") { return formatFiles(&options); }
+    if (command == "doc") { return describeFiles(&options); }
     if (["init", "add", "remove", "update", "tree", "publish"].contains(&command.asStr())) {
         return finish(managePackage(&options));
     }
