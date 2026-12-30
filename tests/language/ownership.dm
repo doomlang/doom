@@ -158,3 +158,32 @@ test "several variables change together" {
     };
     assert(swapped == 21);
 }
+
+struct Counter { value: i32; seen: Vector<i32>; }
+
+extend Counter {
+    function note(self: &mut Counter, value: i32): i32 {
+        self.value += value;
+        return self.value;
+    }
+}
+
+test "an index can use the container that it changes" {
+    let items = [1, 2, 3].toVector();
+    items[items.length - 1] = 9;
+    items[items[0] as usize] += 5;
+    let table = [items.clone(), items.clone()].toVector();
+    table[table.length - 1].push(4);
+    table[0][1] = 8;
+    items[items.length - 2..items.length].fill(0);
+    assert(items.asSlice() == [1, 0, 0]);
+    assert(table[1].asSlice() == [1, 7, 9, 4] && table[0].asSlice() == [1, 8, 9]);
+}
+
+test "arguments without references do not extend a borrow" {
+    let counter = Counter { value: 1, seen: [1, 2].toVector() };
+    const first = counter.note(2);
+    const second = counter.note(first);
+    counter.seen.push(second);
+    assert(counter.value == 6 && counter.seen.asSlice() == [1, 2, 6]);
+}

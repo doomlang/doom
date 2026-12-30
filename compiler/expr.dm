@@ -5,7 +5,7 @@ import { Tok } from "./lexer.dm";
 import { Value, nothing } from "./lower.dm";
 import { Op, OperandKind, Place, Projection } from "./mir.dm";
 import {
-    AT, AT_MUT, COMPARE, EMPTY, EQUALS, ERR, FAIL, FORMAT, LENGTH, NEW, NONE, OK, OPTION, POINTER, RANGE, RESULT, SOME,
+    AS_MUT_SLICE, AT, AT_MUT, COMPARE, EMPTY, EQUALS, ERR, FAIL, FORMAT, LENGTH, NEW, NONE, OK, OPTION, POINTER, RANGE, RESULT, SOME,
     STRING,
 } from "./symbols.dm";
 import { ANY, BOOL, ERROR, F64, I32, I64, NEVER, NULL, STR, TypeKind, U8, USIZE, VOID } from "./types.dm";
@@ -994,6 +994,13 @@ extend Compiler {
         let base = self.follow(raw, n.a);
         if (base.type == ERROR || base.type == NEVER) { return base; }
         const outer = self.types.kind(base.type);
+        // The index can use a container before it is borrowed for a change.
+        let early: Value | null = null;
+        if (exclusive && outer == TypeKind.Struct && self.findMethod(base.type, AS_MUT_SLICE) != null) {
+            const position = self.expr(n.b, USIZE);
+            if (position.type == ERROR) { return position; }
+            early = self.placeValue(self.operandPlace(self.hold(position, true, n.b), n.b));
+        }
         if (outer == TypeKind.Struct || outer == TypeKind.Enum) {
             // Containers that are slices underneath report failures here
             // instead of inside of their methods.
@@ -1016,7 +1023,7 @@ extend Compiler {
         }
         const place = self.materialize(base, n.a);
         const element = base.type == STR ? U8 : self.types.argument(base.type, 0);
-        const position = self.expr(n.b, USIZE);
+        const position = early ?? self.expr(n.b, USIZE);
         if (position.type == ERROR) { return position; }
         const at = self.hold(position, true, n.b);
         if (kind == TypeKind.Pointer) {
@@ -1037,6 +1044,17 @@ extend Compiler {
         if (raw.type == ERROR || raw.type == NEVER) { return raw; }
         let whole = raw;
         const kind = self.types.kind(raw.type);
+        let bounds: [Value | null; 2] = [null, null];
+        if (exclusive && kind == TypeKind.Struct) {
+            // As with an index, they can use the container.
+            for (const i of 0..2) {
+                const bound = i == 0 ? range.a : range.b;
+                if (bound == 0) { continue; }
+                const value = self.expr(bound, USIZE);
+                if (value.type == ERROR) { return value; }
+                bounds[i] = self.placeValue(self.operandPlace(self.hold(value, true, bound), bound));
+            }
+        }
         if (exclusive && kind != TypeKind.Reference && kind != TypeKind.Slice) {
             const place = self.materialize(raw, n.a);
             if (!self.requireMutable(place, node)) { return nothing(ERROR); }
@@ -1049,11 +1067,11 @@ extend Compiler {
             return nothing(ERROR);
         }
         const place = self.materialize(base!, n.a);
-        const start = range.a == 0 ? self.integer(USIZE, 0) : self.expr(range.a, USIZE);
+        const start = range.a == 0 ? self.integer(USIZE, 0) : bounds[0] ?? self.expr(range.a, USIZE);
         const from = self.hold(start, range.b != 0, node);
         let end = range.b == 0
             ? self.placeValue(self.project(place, Projection.Field, 1, 0, USIZE))
-            : self.expr(range.b, USIZE);
+            : bounds[1] ?? self.expr(range.b, USIZE);
         if (range.c == 1) { end = self.arithmetic(node, Tok.Plus as u32, end, self.integer(USIZE, 1)); }
         const to = self.use(end, node);
         const source = self.use(self.placeValue(place), node);

@@ -1200,6 +1200,15 @@ extend Checker {
     }
 
     private function publish(self: &mut Checker, id: usize): bool {
+        // Nothing can be stored behind a parameter whose type has no room for
+        // a reference.
+        for (const i of 0..self.result.flows.length) {
+            if (self.result.flows[i].isEmpty()) { continue; }
+            const type = self.compiler.instances[id].parameters[i];
+            const kind = self.compiler.types.kind(type);
+            if (kind != TypeKind.Reference || self.compiler.types.kind(self.compiler.types.argument(type, 0)) == TypeKind.Dyn) { continue; }
+            if (!self.compiler.holdsBorrow(self.compiler.types.argument(type, 0))) { self.result.flows[i].clear(); }
+        }
         const known = &mut self.summaries[id];
         let changed = merge(&mut known.outer, &self.result.outer);
         if (merge(&mut known.inner, &self.result.inner)) { changed = true; }

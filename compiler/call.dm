@@ -105,7 +105,11 @@ extend Compiler {
     private function takesMutable(self: &mut Compiler, base: u32, name: u32): bool {
         const type = self.types.stripReferences(base);
         const method = self.findMethod(type, name);
-        if (method == null) { return false; }
+        if (method == null) {
+            // Part of a slice can be changed when the whole can.
+            const isShared = self.types.kind(type) == TypeKind.Slice && !self.types.isMutable(type);
+            return isShared && self.findMethod(self.types.slice(self.types.argument(type, 0), true), name) != null;
+        }
         const params = self.ast.get(method!.node).c;
         if (self.ast.count(params) == 0) { return false; }
         const first = self.ast.get(self.ast.get(self.ast.item(params, 0)).b);
@@ -1068,7 +1072,7 @@ extend Compiler {
     }
 
     // Store an operand so that a place can start from it.
-    private function operandPlace(self: &mut Compiler, operand: u32, node: u32): u32 {
+    function operandPlace(self: &mut Compiler, operand: u32, node: u32): u32 {
         const type = self.frame.body.operand(operand).type;
         return self.materialize(Value { place: 0, operand: operand, type: type }, node);
     }
