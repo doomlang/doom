@@ -392,10 +392,13 @@ extend<T> []mut T {
         if (self.length >= 512 && self.length as u64 <= maxValue<u32>() as u64) {
             const pointer = self.pointer;
             const name = typeName<T>();
-            if (name == "u64" || name == "usize" || name == "i64") {
+            // The size of `usize` depends on the system.
+            const isWord = name == "usize" && sizeOf<T>() == 8;
+            const isHalf = name == "usize" && !isWord;
+            if (name == "u64" || name == "i64" || isWord) {
                 return unsafe { sortWords(pointer as *mut u64, self.length, name == "i64" ? 1 << 63 : 0) };
             }
-            if (name == "u32" || name == "i32") { return unsafe { sortHalves(pointer as *mut u32, self.length, name == "i32" ? 1 << 31 : 0) }; }
+            if (name == "u32" || name == "i32" || isHalf) { return unsafe { sortHalves(pointer as *mut u32, self.length, name == "i32" ? 1 << 31 : 0) }; }
         }
         self.sortBy((left, right) => left.compare(right));
     }
