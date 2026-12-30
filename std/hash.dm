@@ -23,7 +23,7 @@ const ROUNDS: [u32; 64] = [
 ];
 
 // Incremental SHA-256.
-export struct Sha256 {
+export struct Sha256 implements Clone {
     private state: [u32; 8];
     private block: [u8; 64];
     private filled: usize;

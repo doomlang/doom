@@ -28,10 +28,9 @@ export struct Workspace {
 
     // Run a program in a directory and return its output, or null when it fails.
     function run(self: &Workspace, place: str, program: str, arguments: []str): String | null {
-        let command = Command.new("env");
-        command.arg(`DOOM_CACHE=${self.root}/cache`);
-        command.arg(`DOOM_REGISTRY=${self.root}/registry`);
-        command.arg(program);
+        let command = Command.new(program);
+        command.variable("DOOM_CACHE", `${self.root}/cache`);
+        command.variable("DOOM_REGISTRY", `${self.root}/registry`);
         for (const argument of arguments) { command.arg(*argument); }
         command.workingDirectory(`${self.root}/${place}`);
         command.stderr(Stream.Discard);

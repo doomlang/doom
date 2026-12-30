@@ -57,6 +57,13 @@ test "buffered output" {
 
 test "processes" {
     if (system() == System.Wasi) { return; }
+    let show = Command.new("sh");
+    show.arg("-c");
+    show.arg("printf %s \"$DOOM_ONE,$DOOM_TWO,${HOME:+home}\"");
+    show.variable("DOOM_ONE", "a b");
+    show.variable("DOOM_TWO", "old");
+    show.variable("DOOM_TWO", "x=y");
+    assert(String.fromUtf8(&show.output().expect("sh").stdout) == "a b,x=y,home");
     let echo = Command.new("sh");
     echo.arg("-c");
     echo.arg("read line; echo \"got $line\"; exit 3");

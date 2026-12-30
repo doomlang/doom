@@ -9,7 +9,7 @@ extern "C" {
     function doom_rt_executable(to: *mut u8, limit: usize): i64;
     function doom_rt_exit(status: i32): never;
     function doom_rt_environment(name: *const u8, length: usize): *const u8;
-    function doom_rt_spawn(argv: *const *const u8, directory: *const u8, streams: *mut i64): i64;
+    function doom_rt_spawn(argv: *const *const u8, directory: *const u8, changes: *const *const u8, streams: *mut i64): i64;
     function doom_rt_wait(process: i64): i64;
     function doom_rt_kill(process: i64): i64;
     function doom_rt_process_id(): i64;
@@ -66,16 +66,25 @@ export struct Output {
     stdout: Vector<u8>;
 }
 
+// Pointers to strings that end in zero, followed by a null pointer.
+function terminated(items: []String): Vector<*const u8> {
+    let pointers = Vector<*const u8>.new();
+    for (const item of items) { pointers.push(item.asStr().pointer); }
+    pointers.push(0 as *const u8);
+    return pointers;
+}
+
 // Describes a program to start. Arguments are passed without a shell.
 export struct Command {
     private arguments: Vector<String>;
     private directory: String;
+    private variables: Vector<String>;
     private streams: [i64; 3];
 
     function new(program: str): Command {
         let arguments = Vector<String>.new();
         arguments.push(`${program}\0`);
-        return Command { arguments: arguments, directory: String.new(), streams: [-1, -1, -1] };
+        return Command { arguments: arguments, directory: String.new(), variables: Vector.new(), streams: [-1, -1, -1] };
     }
 
     function arg(self: &mut Command, value: str): void {
@@ -84,6 +93,12 @@ export struct Command {
 
     function workingDirectory(self: &mut Command, path: str): void {
         self.directory = `${path}\0`;
+    }
+
+    // Set an environment variable for the program.
+    function variable(self: &mut Command, name: str, value: str): void {
+        assert(name.length > 0 && !name.contains("="), "invalid name of an environment variable");
+        self.variables.push(`${name}=${value}\0`);
     }
 
     function stdin(self: &mut Command, stream: Stream): void {
@@ -99,13 +114,12 @@ export struct Command {
     }
 
     function spawn(self: &Command): Result<Child, IoError> {
-        let pointers = Vector<*const u8>.new();
-        for (const argument of &self.arguments) { pointers.push(argument.asStr().pointer); }
-        pointers.push(0 as *const u8);
+        const pointers = terminated(&self.arguments);
+        const changes = terminated(&self.variables);
         let streams = self.streams;
         const directory = self.directory.length == 0 ? 0 as *const u8 : self.directory.asStr().pointer;
         const process = checkStatus(unsafe {
-            doom_rt_spawn(pointers.asSlice().pointer, directory, &mut streams[0])
+            doom_rt_spawn(pointers.asSlice().pointer, directory, changes.asSlice().pointer, &mut streams[0])
         })?;
         return Ok(Child { process: process, streams: streams, waited: false });
     }
