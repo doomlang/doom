@@ -1,4 +1,4 @@
-# 0050 Event queues for async programs
+# 0050 Wait with event queues in async programs
 
 ## Decision
 
