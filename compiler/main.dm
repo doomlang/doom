@@ -48,6 +48,7 @@ build options:
   --runner COMMAND      start built programs with a command, such as an emulator
   --cflag FLAG          pass a flag to the C compiler
   --link FILE           add an object file, library, or linker flag
+  --freestanding        build without an operating system or C library
   --locked              fail instead of changing doom.lock
 `;
 }
@@ -69,6 +70,8 @@ struct Options {
     // Report instead of writing.
     checkOnly: bool;
     locked: bool;
+    // Build without an operating system.
+    freestanding: bool;
     library: bool;
     // Where a new dependency comes from.
     origin: Map<String, String>;
@@ -93,6 +96,7 @@ function parseOptions(all: []String): Result<Options, String> {
         release: false,
         checkOnly: false,
         locked: false,
+        freestanding: false,
         library: false,
         origin: Map.new(),
         native: Vector.new(),
@@ -108,6 +112,10 @@ function parseOptions(all: []String): Result<Options, String> {
         }
         if (item == "--check") {
             options.checkOnly = true;
+            continue;
+        }
+        if (item == "--freestanding") {
+            options.freestanding = true;
             continue;
         }
         if (item == "--locked") {
@@ -266,6 +274,10 @@ function splitCommand(text: str): Command {
 function compilerCommand(options: &Options): Command {
     let command = splitCommand(&options.cc);
     if (options.target.length > 0) { command.arg(`--target=${options.target}`); }
+    if (options.freestanding) {
+        // Loops must not become calls to the functions they implement.
+        for (const flag of ["-ffreestanding", "-fno-builtin", "-DDOOM_FREESTANDING"]) { command.arg(*flag); }
+    }
     return command;
 }
 
@@ -299,11 +311,11 @@ function compileC(options: &Options, home: str, source: str, output: str): bool 
     command.arg(&target);
     command.arg(source);
     if (!object) {
-        command.arg(`${home}/runtime/doom_rt.c`);
+        command.arg(options.freestanding ? `${home}/runtime/doom_rt_bare.c` : `${home}/runtime/doom_rt.c`);
         for (const item of &options.native) { command.arg(item); }
         for (const item of &options.links) { command.arg(item); }
         // Windows and WebAssembly reserve small stacks unless told otherwise.
-        const flags: []str = match (targetSystem(options)) {
+        const flags: []str = options.freestanding ? ["-nostdlib"] : match (targetSystem(options)) {
             Windows => ["-lws2_32", "-lbcrypt", "-ladvapi32", "-Wl,--stack,8388608"],
             Wasi => ["-Wl,-z,stack-size=8388608"],
             _ => ["-lm", "-pthread"],
@@ -320,6 +332,7 @@ function compileC(options: &Options, home: str, source: str, output: str): bool 
     archive.arg("rcs");
     archive.arg(output);
     archive.arg(&target);
+    const runtime = `${home}/runtime/${options.freestanding ? "doom_rt_bare.c" : "doom_rt.c"}`;
     let objects = Vector<String>.new();
     let ok = true;
     for (const i of 0..options.native.length + 1) {
@@ -327,7 +340,7 @@ function compileC(options: &Options, home: str, source: str, output: str): bool 
         for (const flag of ["-std=gnu11", "-O2", "-c", "-o"]) { compile.arg(*flag); }
         const object = `${output}.${i}.o`;
         compile.arg(&object);
-        compile.arg(i == 0 ? `${home}/runtime/doom_rt.c` : options.native[i - 1].clone());
+        compile.arg(i == 0 ? runtime.clone() : options.native[i - 1].clone());
         ok = ok && runCommand(&compile, &options.cc);
         archive.arg(&object);
         objects.push(object);
@@ -434,6 +447,7 @@ function testFile(options: &Options, home: str, path: str): (u32, u32) {
         release: options.release,
         checkOnly: false,
         locked: false,
+        freestanding: false,
         library: false,
         origin: Map.new(),
         native: Vector.new(),
@@ -688,7 +702,7 @@ function main(): i32 {
         return 2;
     }
     if (options.emit == "header") { return writeHeader(&options, &home) ? 0 : 1; }
-    const isLibrary = options.emit == "obj" || options.emit == "lib" || options.emit == "shared";
+    const isLibrary = options.freestanding || options.emit == "obj" || options.emit == "lib" || options.emit == "shared";
     const output = outputPath(&options);
     return build(&options, &home, isLibrary ? Entry.Library : Entry.Main, &output) ? 0 : 1;
 }

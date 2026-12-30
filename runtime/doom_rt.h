@@ -1,7 +1,7 @@
 // Support code shared by every DOOM program compiled through C11.
 //
-// The first half works in freestanding builds. Programs supply
-// doom_rt_panic there. Hosted builds link doom_rt.c, which wraps the
+// The first half works in freestanding builds, where programs supply
+// doom_panic and doom_rt_bare.c replaces doom_rt.c. Hosted builds link doom_rt.c, which wraps the
 // operating system behind status codes that match std/os.dm.
 #ifndef DOOM_RT_H
 #define DOOM_RT_H
@@ -50,7 +50,15 @@ typedef struct {
 #define DOOM_UNLIKELY(test) __builtin_expect(!!(test), 0)
 
 // Report a failure and stop. `place` is "file:line:column".
+#if defined(DOOM_FREESTANDING)
+void doom_panic(uint8_t *message, uintptr_t length, uint8_t *place);
+DOOM_COLD static void doom_rt_panic(doom_str message, const char *place) {
+    doom_panic((uint8_t *)message.ptr, message.len, (uint8_t *)place);
+    for (;;) {}
+}
+#else
 DOOM_COLD void doom_rt_panic(doom_str message, const char *place);
+#endif
 
 static inline uintptr_t doom_rt_length(const char *text) {
     uintptr_t count = 0;
