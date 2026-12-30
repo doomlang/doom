@@ -6,6 +6,7 @@ import { IoError, checkStatus } from "./os.dm";
 extern "C" {
     function doom_rt_write(file: i64, from: *const u8, count: usize): i64;
     function doom_rt_read(file: i64, to: *mut u8, count: usize): i64;
+    function doom_rt_is_terminal(file: i64): i64;
 }
 
 // Write every byte to an open file descriptor.
@@ -73,6 +74,48 @@ export function readInput(): Result<Vector<u8>, IoError> {
     let out = Vector<u8>.new();
     while (readSome(0, 16384, &mut out)? > 0) {}
     return Ok(out);
+}
+
+// Whether an open file descriptor is a terminal.
+export function isTerminal(file: i64): bool {
+    return unsafe { doom_rt_is_terminal(file) } == 1;
+}
+
+// Reads lines in large pieces. Use only one reader for a file.
+export struct LineReader {
+    private file: i64;
+    private buffer: Vector<u8>;
+    private start: usize;
+    private ended: bool;
+
+    function new(file: i64): LineReader {
+        return LineReader { file: file, buffer: Vector.new(), start: 0, ended: false };
+    }
+
+    function stdin(): LineReader {
+        return LineReader.new(0);
+    }
+
+    // The next line without its ending, or null at the end.
+    function read(self: &mut LineReader): Result<String | null, IoError> {
+        let scanned = self.start;
+        while (true) {
+            while (scanned < self.buffer.length && self.buffer[scanned] != '\n') { scanned += 1; }
+            const isWhole = scanned < self.buffer.length;
+            if (isWhole || self.ended) {
+                if (!isWhole && scanned == self.start) { return Ok(null); }
+                const end = scanned > self.start && self.buffer[scanned - 1] == '\r' ? scanned - 1 : scanned;
+                const text = String.fromUtf8(&self.buffer[self.start..end]);
+                self.start = isWhole ? scanned + 1 : scanned;
+                return text == null ? Err(IoError.InvalidData) : Ok(text);
+            }
+            self.buffer.removeRange(0, self.start);
+            scanned -= self.start;
+            self.start = 0;
+            self.ended = readSome(self.file, 65536, &mut self.buffer)? == 0;
+        }
+        return Ok(null);
+    }
 }
 
 // Collects output and writes it in large pieces.
