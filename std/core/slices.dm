@@ -1,6 +1,6 @@
 import { Chunks, SliceIterator, Windows } from "./iterators.dm";
 import { Display, Equal, Hashable } from "./interfaces.dm";
-import { mutSliceFrom, panic, pointerAdd, pointerRead, pointerWrite } from "./intrinsics.dm";
+import { maxValue, mutSliceFrom, panic, pointerAdd, pointerRead, pointerWrite, typeName } from "./intrinsics.dm";
 import { allocate, moveElements, release } from "../memory.dm";
 import { String } from "../string.dm";
 import { Vector } from "../vector.dm";
@@ -258,16 +258,99 @@ extend<T> []mut T {
     }
 
     // Stable sort by a comparison that returns a negative, zero, or positive
-    // result. Allocates scratch space for half of the elements.
+    // result. Allocates scratch space for all elements.
     function sortBy(self: []mut T, compare: (&T, &T) => i32): void {
+        const count = self.length;
+        if (count <= 32) { return self.mergeBy(compare); }
+        // Many lists are in order already, or backwards.
+        let at: usize = 1;
+        while (at < count && compare(&self[at], &self[at - 1]) >= 0) { at += 1; }
+        if (at == count) { return; }
+        if (at == 1) {
+            while (at < count && compare(&self[at], &self[at - 1]) < 0) { at += 1; }
+            if (at == count) { return self.reverse(); }
+        }
+        unsafe {
+            const scratch = allocate<T>(count);
+            self.divideBy(scratch, 2 * (64 - (count as u64).leadingZeros()), compare);
+            release(scratch, count);
+        }
+    }
+
+    // Quicksort that is stable, because it divides the elements into the
+    // scratch space. After too many bad divisions, the merge sort continues.
+    private unsafe function divideBy(self: []mut T, scratch: *mut T, depth: u32, compare: (&T, &T) => i32): void {
+        let rest = self;
+        let left = depth;
+        while (rest.length > 24) {
+            if (left == 0) { return rest.mergeBy(compare); }
+            left -= 1;
+            const count = rest.length;
+            const pivot = rest.middleOf(compare);
+            let smaller = rest.partition(scratch, pivot, false, compare);
+            if (smaller == 0) {
+                // The pivot is the smallest, so all that equal it are done.
+                smaller = rest.partition(scratch, pivot, true, compare);
+            } else {
+                mutSliceFrom(rest.pointer, smaller).divideBy(scratch, left, compare);
+            }
+            rest = mutSliceFrom(pointerAdd(rest.pointer, smaller), count - smaller);
+        }
+        rest.mergeBy(compare);
+    }
+
+    // An element that is probably close to the middle.
+    private function middleOf(self: []mut T, compare: (&T, &T) => i32): usize {
+        const median = (a: usize, b: usize, c: usize): usize => {
+            const isRising = compare(&self[a], &self[b]) < 0;
+            if ((compare(&self[b], &self[c]) < 0) == isRising) { return b; }
+            return (compare(&self[a], &self[c]) < 0) == isRising ? c : a;
+        };
+        const step = self.length / 8;
+        const middle = median(step, step * 4, step * 7);
+        if (self.length < 128) { return middle; }
+        return median(median(step - 1, step * 4 - 1, step * 7 - 1), middle, median(step + 1, step * 4 + 1, step * 7 + 1));
+    }
+
+    // Move the elements below a pivot to the front and return their number.
+    // Both parts keep their order.
+    private unsafe function partition(self: []mut T, scratch: *mut T, pivot: usize, withEqual: bool, compare: (&T, &T) => i32): usize {
+        const (base, count) = (self.pointer, self.length);
+        const middle = &*pointerAdd(base, pivot);
+        const limit: i32 = withEqual ? 1 : 0;
+        const last = count.wrappingSub(1);
+        let left: usize = 0;
+        // The upper part fills the scratch space from its end. Only the place
+        // depends on the comparison, so there is nothing to predict.
+        for (const i of 0..count) {
+            const item = pointerAdd(base, i);
+            const goesLeft = compare(&*item, middle) < limit;
+            const above: usize = goesLeft ? 0 : last.wrappingSub(i);
+            pointerWrite(pointerAdd(scratch, left.wrappingAdd(above)), pointerRead(item));
+            left = left.wrappingAdd(goesLeft as usize);
+        }
+        moveElements(base, scratch, left);
+        for (const i of left..count) { pointerWrite(pointerAdd(base, i), pointerRead(pointerAdd(scratch, last.wrappingSub(i.wrappingSub(left))))); }
+        return left;
+    }
+
+    // Stable, and never slower than a fixed number of comparisons.
+    private function mergeBy(self: []mut T, compare: (&T, &T) => i32): void {
         const count = self.length;
         if (count < 2) { return; }
         if (count <= 16) {
+            // Move each element to its place among those before it.
             for (const i of 1..count) {
-                let at = i;
-                while (at > 0 && compare(&self[at], &self[at - 1]) < 0) {
-                    self.swap(at, at - 1);
-                    at -= 1;
+                if (compare(&self[i], &self[i - 1]) >= 0) { continue; }
+                unsafe {
+                    const base = self.pointer;
+                    const value = pointerRead(pointerAdd(base, i));
+                    let at = i;
+                    while (at > 0 && compare(&value, &*pointerAdd(base, at - 1)) < 0) {
+                        pointerWrite(pointerAdd(base, at), pointerRead(pointerAdd(base, at - 1)));
+                        at -= 1;
+                    }
+                    pointerWrite(pointerAdd(base, at), value);
                 }
             }
             return;
@@ -275,26 +358,25 @@ extend<T> []mut T {
         const middle = count / 2;
         unsafe {
             const base = self.pointer;
-            mutSliceFrom(base, middle).sortBy(compare);
-            mutSliceFrom(pointerAdd(base, middle), count - middle).sortBy(compare);
+            mutSliceFrom(base, middle).mergeBy(compare);
+            mutSliceFrom(pointerAdd(base, middle), count - middle).mergeBy(compare);
             if (compare(&self[middle], &self[middle - 1]) >= 0) { return; }
             const scratch = allocate<T>(middle);
             moveElements(scratch, base, middle);
             let left: usize = 0;
             let right = middle;
             let to: usize = 0;
-            while (left < middle) {
-                const takeRight = right < count
-                    && compare(&*pointerAdd(base, right), &*pointerAdd(scratch, left)) < 0;
-                if (takeRight) {
-                    pointerWrite(pointerAdd(base, to), pointerRead(pointerAdd(base, right)));
-                    right += 1;
-                } else {
-                    pointerWrite(pointerAdd(base, to), pointerRead(pointerAdd(scratch, left)));
-                    left += 1;
-                }
-                to += 1;
+            // The choice moves places and not the program, because nobody can
+            // predict it.
+            while (left < middle && right < count) {
+                const (first, second) = (pointerAdd(scratch, left), pointerAdd(base, right));
+                const takesRight = compare(&*second, &*first) < 0;
+                pointerWrite(pointerAdd(base, to), pointerRead(takesRight ? second : first));
+                right = right.wrappingAdd(takesRight as usize);
+                left = left.wrappingAdd(!takesRight as usize);
+                to = to.wrappingAdd(1);
             }
+            moveElements(pointerAdd(base, to), pointerAdd(scratch, left), middle - left);
             release(scratch, middle);
         }
     }
@@ -306,6 +388,89 @@ extend<T> []mut T {
 
     // Sort elements that implement Ordered.
     function sort(self: []mut T): void {
+        // Integers of a long list are sorted by their bytes, without comparing.
+        if (self.length >= 512 && self.length as u64 <= maxValue<u32>() as u64) {
+            const pointer = self.pointer;
+            const name = typeName<T>();
+            if (name == "u64" || name == "usize" || name == "i64") {
+                return unsafe { sortWords(pointer as *mut u64, self.length, name == "i64" ? 1 << 63 : 0) };
+            }
+            if (name == "u32" || name == "i32") { return unsafe { sortHalves(pointer as *mut u32, self.length, name == "i32" ? 1 << 31 : 0) }; }
+        }
         self.sortBy((left, right) => left.compare(right));
     }
+}
+
+// Sort numbers by one byte after the other, beginning with the lowest. `sign`
+// is the bit that makes negative numbers come first.
+unsafe function sortWords(items: *mut u64, count: usize, sign: u64): void {
+    let counts: [[u32; 256]; 8] = [[0; 256]; 8];
+    let isSorted = true;
+    let last: u64 = 0;
+    for (const i of 0..count) {
+        const value = *pointerAdd(items, i) ^ sign;
+        isSorted = isSorted && value >= last;
+        last = value;
+        for (const digit of 0..8) { counts[digit][(value >> (digit * 8)) & 255] += 1; }
+    }
+    if (isSorted) { return; }
+    const scratch = allocate<u64>(count);
+    let (from, to) = (items, scratch);
+    for (const digit of 0..8) {
+        const shift = digit * 8;
+        const places = &mut counts[digit];
+        // Often all numbers have the same upper bytes.
+        if (places[((*from ^ sign) >> shift) & 255] as usize == count) { continue; }
+        let sum: u32 = 0;
+        for (const i of 0..256) {
+            const next = sum + places[i];
+            places[i] = sum;
+            sum = next;
+        }
+        for (const i of 0..count) {
+            const value = *pointerAdd(from, i);
+            const place = &mut places[((value ^ sign) >> shift) & 255];
+            *pointerAdd(to, *place as usize) = value;
+            *place = place.wrappingAdd(1);
+        }
+        (from, to) = (to, from);
+    }
+    if (from != items) { moveElements(items, from, count); }
+    release(scratch, count);
+}
+
+unsafe function sortHalves(items: *mut u32, count: usize, sign: u32): void {
+    let counts: [[u32; 256]; 4] = [[0; 256]; 4];
+    let isSorted = true;
+    let last: u32 = 0;
+    for (const i of 0..count) {
+        const value = *pointerAdd(items, i) ^ sign;
+        isSorted = isSorted && value >= last;
+        last = value;
+        for (const digit of 0..4) { counts[digit][(value >> (digit * 8)) & 255] += 1; }
+    }
+    if (isSorted) { return; }
+    const scratch = allocate<u32>(count);
+    let (from, to) = (items, scratch);
+    for (const digit of 0..4) {
+        const shift = digit * 8;
+        const places = &mut counts[digit];
+        // Often all numbers have the same upper bytes.
+        if (places[((*from ^ sign) >> shift) & 255] as usize == count) { continue; }
+        let sum: u32 = 0;
+        for (const i of 0..256) {
+            const next = sum + places[i];
+            places[i] = sum;
+            sum = next;
+        }
+        for (const i of 0..count) {
+            const value = *pointerAdd(from, i);
+            const place = &mut places[((value ^ sign) >> shift) & 255];
+            *pointerAdd(to, *place as usize) = value;
+            *place = place.wrappingAdd(1);
+        }
+        (from, to) = (to, from);
+    }
+    if (from != items) { moveElements(items, from, count); }
+    release(scratch, count);
 }

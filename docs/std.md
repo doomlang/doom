@@ -1484,7 +1484,7 @@ export const sliceMarker = 0
   Copy elements from a slice of the same length.
 - `function sortBy(self: []mut T, compare: (&T, &T) => i32): void`  
   Stable sort by a comparison that returns a negative, zero, or positive
-  result. Allocates scratch space for half of the elements.
+  result. Allocates scratch space for all elements.
 - `function sortByKey<K>(self: []mut T, key: (&T) => K): void`  
   Stable sort by what a function returns for each element.
 - `function sort(self: []mut T): void`  
