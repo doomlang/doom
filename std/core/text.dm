@@ -171,6 +171,11 @@ extend str implements Display, Equal, Ordered, Hashable {
         return Chars { bytes: self.bytes(), offset: 0 };
     }
 
+    // This text followed by another.
+    function concat(self: str, other: str): String {
+        return `${self}${other}`;
+    }
+
     function replace(self: str, from: str, to: str): String {
         let out = String.new();
         let first = true;

@@ -1,3 +1,4 @@
+import * as toml from "std/toml";
 import { Json } from "std/json";
 import { ArgumentParser } from "std/args";
 
@@ -51,4 +52,45 @@ test "argument parsing" {
     assert(parser.get("SOURCE")! == "a" && parser.all("TARGETS").length == 2 && parser.all("TARGETS")[1] == "-c", "positions");
     assert(parser.usage().contains("-l, --level VALUE  compression level"), &parser.usage());
     assert(parser.parse(&[String.from("--what")]).isErr(), "unknown");
+}
+
+test "toml" {
+    const text = `# comment
+title = "A\\tb" # end
+numbers = [1, 0x1F, 1_000,
+  -3, # inner
+]
+when = 2024-01-02T03:04:05Z
+[server]
+host.name = 'C:\\x'
+port = 80
+rate = 1.5e2
+[server.tls]
+on = true
+[[item]]
+id = 1
+[item.sub]
+x = 1
+[[item]]
+id = 2
+[item.sub]
+x = 2
+inline = { a = 1, b.c = "d" }
+long = """
+one \\
+   two"""
+`;
+    const root = toml.parse(&text).expect("valid");
+    const expected = `{"title":"A\\tb","numbers":[1,31,1000,-3],"when":"2024-01-02T03:04:05Z",`
+        .concat(`"server":{"host":{"name":"C:\\\\x"},"port":80,"rate":150.0,"tls":{"on":true}},`)
+        .concat(`"item":[{"id":1,"sub":{"x":1}},{"id":2,"sub":{"x":2,"inline":{"a":1,"b":{"c":"d"}},"long":"one two"}}]}`);
+    assert(`${root}` == expected, &`${root}`);
+    const cases = [
+        "a = 1\na = 2", "[a]\n[a]", "a", "a =", "a = 01", "a = 1 b = 2", "a = \"x", "[a", "a = [1", "a = 1__0", "= 1", "a = 1\n[a.b]",
+    ];
+    for (const bad of cases) { assert(toml.parse(*bad).isErr(), *bad); }
+    match (toml.parse("a = 1\nb = ?")) {
+        Ok(_) => panic("accepted"),
+        Err(error) => assert(error.line == 2, "line"),
+    }
 }
