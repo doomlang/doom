@@ -1,0 +1,1031 @@
+// C11 output. The text does not depend on the target, because everything
+// that differs between systems lives in the C runtime.
+import { Compiler, InstanceKind } from "./compiler.dm";
+import { Tok } from "./lexer.dm";
+import { Body, Instruction, Op, OperandKind, Place, Projection } from "./mir.dm";
+import { BOOL, ERROR, F32, I32, NEVER, STR, TypeKind, VOID } from "./types.dm";
+import { replace } from "std/memory";
+
+struct Emitter {
+    compiler: &mut Compiler;
+    out: String;
+    // Progress of type definitions: 0 new, 1 started, 2 done.
+    defined: Vector<u8>;
+    // Types whose destructor is needed, in order of discovery.
+    destroyed: Vector<u32>;
+    destroys: Map<u32, bool>;
+    // Functions that need a wrapper with an environment parameter.
+    wrapped: Vector<u32>;
+    wraps: Map<u32, bool>;
+    // Places moved out of a local of the current function.
+    moved: Vector<u32>;
+
+    // Types
+
+    function typeName(self: &mut Emitter, id: u32): String {
+        const ty = self.compiler.types.get(id);
+        const simple = match (ty.kind) {
+            Void | Never | Error | Null => "void",
+            Bool => "bool",
+            I8 => "int8_t",
+            I16 => "int16_t",
+            I32 => "int32_t",
+            I64 => "int64_t",
+            Isize => "intptr_t",
+            U8 => "uint8_t",
+            U16 => "uint16_t",
+            U32 => "uint32_t",
+            U64 => "uint64_t",
+            Usize => "uintptr_t",
+            F32 => "float",
+            F64 => "double",
+            Str => "doom_str",
+            Slice => "doom_slice",
+            Function => "doom_closure",
+            Dyn => "doom_dyn",
+            _ => "",
+        };
+        if (simple.length > 0) { return String.from(simple); }
+        if (ty.kind == TypeKind.Reference || ty.kind == TypeKind.Pointer) {
+            const inner = self.compiler.types.argument(id, 0);
+            if (self.compiler.types.kind(inner) == TypeKind.Dyn) { return String.from("doom_dyn"); }
+            const name = self.typeName(inner);
+            return `${name}*`;
+        }
+        return `T${id}`;
+    }
+
+    // Define the types a type contains by value, then the type itself.
+    function define(self: &mut Emitter, id: u32): void {
+        self.defined.resize(self.compiler.types.list.length, 0);
+        const state = self.defined[id as usize];
+        const ty = self.compiler.types.get(id);
+        if (state == 2) { return; }
+        if (state == 1) {
+            const name = self.compiler.describe(id);
+            const message = `${name} contains itself, store it behind a Box`;
+            self.compiler.errorAt(ty.data, &message);
+            return;
+        }
+        const named = ty.kind == TypeKind.Array || ty.kind == TypeKind.Tuple || ty.kind == TypeKind.Struct
+            || ty.kind == TypeKind.Enum || ty.kind == TypeKind.ForeignFunction;
+        if (!named) {
+            self.defined[id as usize] = 2;
+            return;
+        }
+        self.defined[id as usize] = 1;
+        let text = String.new();
+        match (ty.kind) {
+            Array => {
+                const element = self.compiler.types.argument(id, 0);
+                self.define(element);
+                text = `struct T${id} { ${self.typeName(element)} at[${ty.data}]; };\n`;
+            },
+            ForeignFunction => {
+                const list = self.compiler.types.argumentList(id);
+                let params = String.new();
+                for (const i of 0..list.length - 1) {
+                    self.define(list[i]);
+                    if (i > 0) { params.push(", "); }
+                    params.push(self.typeName(list[i]));
+                }
+                const result = list[list.length - 1];
+                self.define(result);
+                text = `typedef ${self.typeName(result)} (*T${id})(${params.length == 0 ? "void" : params.asStr()});\n`;
+            },
+            Enum => {
+                let variants = String.new();
+                for (const v of 0..self.compiler.fieldCount(id)) {
+                    const payload = self.compiler.payload(id, v);
+                    if (payload.length == 0) { continue; }
+                    variants.push(`struct { ${self.fields(&payload)}} v${v}; `);
+                }
+                const union_ = variants.length == 0 ? String.new() : `union { ${variants}} u; `;
+                text = `struct T${id} { ${self.tagType(id)} tag; ${union_}};\n`;
+            },
+            _ => {
+                let items = Vector<u32>.new();
+                if (ty.kind == TypeKind.Tuple) {
+                    items = self.compiler.types.argumentList(id);
+                } else {
+                    for (const i of 0..self.compiler.fieldCount(id)) { items.push(self.compiler.fieldType(id, i)); }
+                }
+                text = `struct T${id} { ${self.fields(&items)}};\n`;
+            },
+        }
+        self.out.push(&text);
+        self.defined.resize(self.compiler.types.list.length, 0);
+        self.defined[id as usize] = 2;
+    }
+
+    private function fields(self: &mut Emitter, items: []u32): String {
+        let text = String.new();
+        for (const i of 0..items.length) {
+            self.define(items[i]);
+            text.push(`${self.typeName(items[i])} f${i}; `);
+        }
+        return text;
+    }
+
+    // The smallest tag for implicit values. Explicit values use a C int.
+    private function tagType(self: &mut Emitter, id: u32): str {
+        const declaration = self.compiler.types.get(id).data;
+        const count = self.compiler.fieldCount(id);
+        let isExplicit = false;
+        let wide = false;
+        for (const v of 0..count) {
+            if (self.compiler.variantNode(id, v).c != 0) { isExplicit = true; }
+            const value = self.compiler.discriminant(declaration, v);
+            if (value > 2147483647 || value < -2147483648) { wide = true; }
+        }
+        if (wide) { return "int64_t"; }
+        return isExplicit ? "int32_t" : count <= 256 ? "uint8_t" : "uint16_t";
+    }
+
+    // Functions
+
+    function functionName(self: &Emitter, id: u32): String {
+        const instance = &self.compiler.instances[id as usize];
+        const node = self.compiler.ast.get(instance.node);
+        if (instance.exported) { return self.compiler.text(node.a).toString(); }
+        let name = `f${id}_`;
+        for (const byte of instance.name.bytes()) {
+            const plain = byte >= '0' && byte <= '9' || byte >= 'a' && byte <= 'z' || byte >= 'A' && byte <= 'Z';
+            if (plain) { name.pushAscii(*byte); } else if (!name.endsWith("_")) { name.push("_"); }
+        }
+        return name;
+    }
+
+    private function signature(self: &mut Emitter, id: u32, name: str, environment: bool): String {
+        const params = self.compiler.instances[id as usize].parameters.clone();
+        const isGlobal = self.compiler.instances[id as usize].kind == InstanceKind.Global;
+        const result = isGlobal ? VOID : self.compiler.instances[id as usize].result;
+        let text = String.new();
+        if (environment) { text.push("void *env"); }
+        for (const i of 0..params.length) {
+            if (text.length > 0) { text.push(", "); }
+            text.push(`${self.typeName(params[i])} l${i + 1}`);
+        }
+        if (text.length == 0) { text.push("void"); }
+        return `${self.typeName(result)} ${name}(${text})`;
+    }
+
+    private function prototype(self: &mut Emitter, id: u32): String {
+        const kind = self.compiler.instances[id as usize].kind;
+        const exported = self.compiler.instances[id as usize].exported;
+        const name = self.functionName(id);
+        const text = self.signature(id, &name, kind == InstanceKind.Closure);
+        return kind == InstanceKind.Foreign ? `extern ${text}` : exported ? text : `static ${text}`;
+    }
+
+    // "file:line:column" as a C string.
+    private function location(self: &Emitter, node: u32): String {
+        return quoted(&self.compiler.sources.place(self.compiler.ast.get(node).start));
+    }
+
+    // Places and operands
+
+    private function place(self: &mut Emitter, body: &Body, id: u32): String {
+        const place = body.place(id);
+        return self.partial(body, place, place.count);
+    }
+
+    // Text of a place without its last steps.
+    private function partial(self: &mut Emitter, body: &Body, place: Place, count: u32): String {
+        let text = place.isGlobal ? `g${place.local}` : `l${place.local}`;
+        let type = place.isGlobal
+            ? self.compiler.instances[place.local as usize].result
+            : body.locals[place.local as usize].type;
+        for (const i of 0..count) {
+            const step = body.step(place, i);
+            const kind = self.compiler.types.kind(type);
+            text = match (step.kind) {
+                Capture => `(*(${self.typeName(step.type)}*)((void**)env)[${step.index}])`,
+                // References to dynamic values are already fat pointers.
+                Dereference => self.compiler.types.kind(step.type) == TypeKind.Dyn ? text : `(*${text})`,
+                Field => {
+                    if (kind == TypeKind.Slice || kind == TypeKind.Str) {
+                        step.index == 1 ? `${text}.len` : `((${self.typeName(step.type)})${text}.ptr)`
+                    } else {
+                        `${text}.f${step.index}`
+                    }
+                },
+                Payload => `${text}.u.v${step.variant}.f${step.index}`,
+                Index => {
+                    const at = self.operand(body, step.index);
+                    if (kind == TypeKind.Slice) {
+                        `((${self.typeName(step.type)}*)${text}.ptr)[${at}]`
+                    } else if (kind == TypeKind.Array) {
+                        `${text}.at[${at}]`
+                    } else if (kind == TypeKind.Str) {
+                        `${text}.ptr[${at}]`
+                    } else {
+                        `${text}[${at}]`
+                    }
+                },
+            };
+            type = step.type;
+        }
+        return text;
+    }
+
+    private function operand(self: &mut Emitter, body: &Body, id: u32): String {
+        const operand = body.operand(id);
+        const name = self.typeName(operand.type);
+        return match (operand.kind) {
+            None => String.from("0"),
+            Copy | Move => self.place(body, operand.value as u32),
+            Integer => {
+                if (operand.type == BOOL) { return String.from(operand.value == 0 ? "false" : "true"); }
+                `((${name})${operand.value}${operand.value > 0xFFFFFFFF ? "ull" : "u"})`
+            },
+            Float => {
+                const text = self.compiler.text(operand.value as u32);
+                `((${name})${text}${operand.type == F32 ? "f" : ""})`
+            },
+            Text => {
+                const text = self.compiler.text(operand.value as u32);
+                `DOOM_STR(${quoted(text)}, ${text.length})`
+            },
+            CText => `((uint8_t*)${quoted(self.compiler.text(operand.value as u32))})`,
+            Zero => {
+                const kind = self.compiler.types.kind(operand.type);
+                if (kind == TypeKind.Pointer || kind == TypeKind.ForeignFunction) { return `((${name})0)`; }
+                kind == TypeKind.Void || kind == TypeKind.Never ? String.from("0") : `((${name}){0})`
+            },
+        };
+    }
+
+    private function line(self: &mut Emitter, text: str): void {
+        self.out.push("    ");
+        self.out.push(text);
+        self.out.push("\n");
+    }
+
+    // Destruction
+
+    // Request the destructor of a type and return its name.
+    private function destructor(self: &mut Emitter, type: u32): String {
+        if (!self.destroys.has(type)) {
+            self.destroys.set(type, true);
+            self.destroyed.push(type);
+        }
+        return `d${type}`;
+    }
+
+    // Destroy the parts of a local that were not moved out of it.
+    private function destroy(self: &mut Emitter, body: &Body, place: Place, count: u32, text: str, type: u32): void {
+        if (!self.compiler.needsDrop(type)) { return; }
+        let exact: usize = self.moved.length;
+        let inside = false;
+        for (const i of 0..self.moved.length) {
+            const other = body.place(self.moved[i]);
+            if (!self.isPrefix(body, place, count, other)) { continue; }
+            if (other.count == count) { exact = i; } else { inside = true; }
+        }
+        const guarded = exact < self.moved.length;
+        if (guarded) { self.line(`if (!m${exact}) {`); }
+        if (!inside) {
+            const name = self.destructor(type);
+            self.line(`${name}(&${text});`);
+        } else {
+            self.destroyParts(body, place, count, text, type);
+        }
+        if (guarded) { self.line("}"); }
+    }
+
+    private function destroyParts(self: &mut Emitter, body: &Body, place: Place, count: u32, text: str, type: u32): void {
+        // Paths below this place are described by extending it.
+        const kind = self.compiler.types.kind(type);
+        if (kind == TypeKind.Enum) {
+            const declaration = self.compiler.types.get(type).data;
+            for (const v of 0..self.compiler.fieldCount(type)) {
+                const payload = self.compiler.payload(type, v);
+                if (payload.length == 0) { continue; }
+                self.line(`if (${text}.tag == ${self.compiler.discriminant(declaration, v)}) {`);
+                for (const i of 0..payload.length) {
+                    const part = `${text}.u.v${v}.f${i}`;
+                    self.destroyPart(body, place, count, Projection.Payload, i as u32, v, &part, payload[i]);
+                }
+                self.line("}");
+            }
+            return;
+        }
+        const total = kind == TypeKind.Tuple ? self.compiler.types.get(type).count : self.compiler.fieldCount(type);
+        for (const i of 0..total) {
+            const part = `${text}.f${i}`;
+            const inner = kind == TypeKind.Tuple ? self.compiler.types.argument(type, i) : self.compiler.fieldType(type, i);
+            self.destroyPart(body, place, count, Projection.Field, i, 0, &part, inner);
+        }
+    }
+
+    private function destroyPart(
+        self: &mut Emitter, body: &Body, place: Place, count: u32, kind: Projection, index: u32, variant: u32, text: str, type: u32,
+    ): void {
+        // Continue along a moved path that takes this step, if there is one.
+        for (const i of 0..self.moved.length) {
+            const other = body.place(self.moved[i]);
+            if (other.count <= count || !self.isPrefix(body, place, count, other)) { continue; }
+            const step = body.step(other, count);
+            if (step.kind == kind && step.index == index && step.variant == variant) {
+                self.destroy(body, other, count + 1, text, type);
+                return;
+            }
+        }
+        if (self.compiler.needsDrop(type)) {
+            const name = self.destructor(type);
+            self.line(`${name}(&${text});`);
+        }
+    }
+
+    // Whether the first steps of a place lead to another place.
+    private function isPrefix(self: &Emitter, body: &Body, place: Place, count: u32, other: Place): bool {
+        if (other.local != place.local || other.isGlobal != place.isGlobal || other.count < count) { return false; }
+        for (const i of 0..count) {
+            const left = body.step(place, i);
+            const right = body.step(other, i);
+            if (left.kind != right.kind || left.index != right.index || left.variant != right.variant) { return false; }
+        }
+        return true;
+    }
+
+    // Whether a place lies inside a local without following pointers.
+    private function isOwned(self: &Emitter, body: &Body, place: Place): bool {
+        if (place.isGlobal) { return false; }
+        for (const i of 0..place.count) {
+            const kind = body.step(place, i).kind;
+            if (kind != Projection.Field && kind != Projection.Payload) { return false; }
+        }
+        return true;
+    }
+
+    private function findMoves(self: &mut Emitter, body: &Body): void {
+        self.moved.clear();
+        for (const operand of &body.operands) {
+            if (operand.kind != OperandKind.Move) { continue; }
+            const id = operand.value as u32;
+            const place = body.place(id);
+            if (place.count == 0 || !self.isOwned(body, place)) { continue; }
+            if (!self.compiler.needsDrop(place.type)) { continue; }
+            if (self.movedIndex(body, place) == self.moved.length) { self.moved.push(id); }
+        }
+    }
+
+    private function movedIndex(self: &Emitter, body: &Body, place: Place): usize {
+        for (const i of 0..self.moved.length) {
+            const other = body.place(self.moved[i]);
+            if (other.count == place.count && self.isPrefix(body, place, place.count, other)) { return i; }
+        }
+        return self.moved.length;
+    }
+
+    // Clear the ownership of a moved operand.
+    private function released(self: &mut Emitter, body: &Body, id: u32): void {
+        const operand = body.operand(id);
+        if (operand.kind != OperandKind.Move) { return; }
+        const place = body.place(operand.value as u32);
+        if (!self.compiler.needsDrop(place.type) || !self.isOwned(body, place)) { return; }
+        if (place.count == 0) {
+            self.line(`v${place.local} = 0;`);
+        } else {
+            self.line(`m${self.movedIndex(body, place)} = 1;`);
+        }
+    }
+
+    // A place received a new value, so nothing below it is moved.
+    private function restored(self: &mut Emitter, body: &Body, place: Place): void {
+        for (const i of 0..self.moved.length) {
+            if (self.isPrefix(body, place, place.count, body.place(self.moved[i]))) { self.line(`m${i} = 0;`); }
+        }
+    }
+
+    // Bodies
+
+    function function(self: &mut Emitter, id: u32, body: &Body): void {
+        self.findMoves(body);
+        const text = self.prototype(id);
+        self.out.push(`${text} {\n`);
+        for (const i of 0..body.locals.length) {
+            const local = body.locals[i];
+            const isParameter = i > 0 && i <= body.parameters as usize;
+            if (!isParameter && local.type != VOID && local.type != NEVER && local.type != ERROR) {
+                self.line(`${self.typeName(local.type)} l${i};`);
+            }
+            if (local.needsDrop) { self.line(`bool v${i} = 0;`); }
+        }
+        for (const i of 0..self.moved.length) { self.line(`bool m${i} = 0;`); }
+        for (const instruction of &body.code) { self.instruction(body, *instruction); }
+        self.out.push("}\n");
+    }
+
+    private function list(self: &mut Emitter, body: &Body, id: u32, first: str): String {
+        let text = String.from(first);
+        for (const i of 0..body.count(id)) {
+            if (text.length > 0) { text.push(", "); }
+            text.push(self.operand(body, body.item(id, i)));
+        }
+        return text;
+    }
+
+    private function releasedList(self: &mut Emitter, body: &Body, id: u32): void {
+        for (const i of 0..body.count(id)) { self.released(body, body.item(id, i)); }
+    }
+
+    // Function pointer type for a call with an extra first argument.
+    private function callType(self: &mut Emitter, body: &Body, result: u32, id: u32): String {
+        let text = `${self.typeName(result)}(*)(void*`;
+        for (const i of 0..body.count(id)) { text.push(`, ${self.typeName(body.operand(body.item(id, i)).type)}`); }
+        text.push(")");
+        return text;
+    }
+
+    private function instruction(self: &mut Emitter, body: &Body, i: Instruction): void {
+        const dest = i.dest == 0 ? String.new() : self.place(body, i.dest);
+        const type = body.place(i.dest).type;
+        const store = i.dest == 0 ? String.new() : `${dest} = `;
+        match (i.op) {
+            Assign => {
+                self.line(`${store}${self.operand(body, i.a)};`);
+                self.released(body, i.a);
+                const place = body.place(i.dest);
+                if (place.count > 0 && self.isOwned(body, place)) { self.restored(body, place); }
+            },
+            Unary => {
+                const value = self.operand(body, i.a);
+                if (i.kind == Tok.Bang as u32) {
+                    self.line(`${store}!${value};`);
+                } else if (i.kind == Tok.Tilde as u32) {
+                    self.line(`${store}(${self.typeName(type)})~${value};`);
+                } else if (self.compiler.types.isFloat(type)) {
+                    self.line(`${store}-${value};`);
+                } else {
+                    self.checked("sub", `((${self.typeName(type)})0)`, value, &dest, i.node);
+                }
+            },
+            Binary => { self.binary(body, i, &dest, type); },
+            Cast => { self.cast(body, i, &dest, type); },
+            Borrow => {
+                const place = body.place(i.a);
+                const text = self.place(body, i.a);
+                const isDynamic = self.compiler.types.kind(place.type) == TypeKind.Dyn;
+                self.line(isDynamic ? `${store}${text};` : `${store}(${self.typeName(type)})&${text};`);
+            },
+            Aggregate => { self.aggregate(body, i, &dest, type); },
+            Slice => {
+                const base = self.operand(body, i.a);
+                const from = self.operand(body, i.b);
+                const to = self.operand(body, i.c);
+                const place = self.location(i.node);
+                if (type == STR) {
+                    self.line(`${store}doom_rt_str_range(${base}, ${from}, ${to}, ${place});`);
+                } else {
+                    const element = self.typeName(self.compiler.types.argument(type, 0));
+                    self.line(`${store}doom_rt_slice_range(${base}, ${from}, ${to}, sizeof(${element}), ${place});`);
+                }
+            },
+            Tag => { self.line(`${store}${self.place(body, i.a)}.tag;`); },
+            Call => {
+                self.line(`${store}${self.functionName(i.a)}(${self.list(body, i.b, "")});`);
+                self.releasedList(body, i.b);
+            },
+            CallValue => {
+                const callee = self.operand(body, i.a);
+                const foreign = self.compiler.types.kind(body.operand(i.a).type) == TypeKind.ForeignFunction;
+                if (foreign) {
+                    self.line(`${store}${callee}(${self.list(body, i.b, "")});`);
+                } else {
+                    const arguments = self.list(body, i.b, `${callee}.env`);
+                    self.line(`${store}((${self.callType(body, type, i.b)})${callee}.code)(${arguments});`);
+                }
+                self.releasedList(body, i.b);
+            },
+            CallMethod => {
+                const callee = self.operand(body, i.a);
+                const arguments = self.list(body, i.b, `${callee}.data`);
+                self.line(`${store}((${self.callType(body, type, i.b)})${callee}.table[${i.c}])(${arguments});`);
+                self.releasedList(body, i.b);
+            },
+            Intrinsic => {
+                self.intrinsic(body, i, &dest, type);
+                self.releasedList(body, i.b);
+            },
+            MakeClosure => {
+                const kind = self.compiler.instances[i.a as usize].kind;
+                const name = self.functionName(i.a);
+                if (self.compiler.types.kind(type) == TypeKind.ForeignFunction) {
+                    self.line(`${store}(T${type})${name};`);
+                } else if (kind == InstanceKind.Closure) {
+                    const environment = i.b == 0 ? String.from("0") : self.operand(body, i.b);
+                    self.line(`${store}(doom_closure){(void*)${name}, ${environment}};`);
+                } else {
+                    if (!self.wraps.has(i.a)) {
+                        self.wraps.set(i.a, true);
+                        self.wrapped.push(i.a);
+                    }
+                    self.line(`${store}(doom_closure){(void*)w${i.a}, 0};`);
+                }
+            },
+            MakeDyn => { self.line(`${store}(doom_dyn){(void*)${self.operand(body, i.a)}, table${i.b}};`); },
+            CheckIndex => {
+                self.line(`doom_rt_index(${self.operand(body, i.a)}, ${self.operand(body, i.b)}, ${self.location(i.node)});`);
+            },
+            Trap => { self.line(`doom_rt_trap(${quoted(self.compiler.text(i.a))}, ${self.location(i.node)});`); },
+            TrapUnless => {
+                const test = self.operand(body, i.a);
+                self.line(`if (!${test}) doom_rt_trap(${quoted(self.compiler.text(i.b))}, ${self.location(i.node)});`);
+            },
+            Live => {
+                const place = body.place(i.dest);
+                self.line(`v${place.local} = 1;`);
+                self.restored(body, place);
+            },
+            Drop => {
+                const place = body.place(i.dest);
+                self.line(`if (v${place.local}) {`);
+                self.line(`v${place.local} = 0;`);
+                self.destroy(body, place, 0, &dest, type);
+                self.line("}");
+            },
+            DropValue => {
+                const place = body.place(i.dest);
+                if (self.isOwned(body, place)) {
+                    self.destroy(body, place, place.count, &dest, type);
+                } else {
+                    const name = self.destructor(type);
+                    self.line(`${name}(&${dest});`);
+                }
+            },
+            End => {},
+            Label => { if (body.labels[i.a as usize]) { self.out.push(`L${i.a}:;\n`); } },
+            Jump => { self.line(`goto L${i.a};`); },
+            Branch => { self.line(`if (!${self.operand(body, i.a)}) goto L${i.b};`); },
+            Return => { self.line(body.result == VOID || body.result == NEVER ? "return;" : "return l0;"); },
+            Unreachable => { self.line("__builtin_unreachable();"); },
+        }
+    }
+
+    // Arithmetic that traps on overflow.
+    private function checked(self: &mut Emitter, name: str, left: str, right: str, dest: str, node: u32): void {
+        const place = self.location(node);
+        self.line(`if (DOOM_UNLIKELY(__builtin_${name}_overflow(${left}, ${right}, &${dest}))) doom_rt_trap("integer overflow", ${place});`);
+    }
+
+    private function binary(self: &mut Emitter, body: &Body, i: Instruction, dest: str, type: u32): void {
+        const operator = operatorOf(i.kind);
+        const a = self.operand(body, i.a);
+        const b = self.operand(body, i.b);
+        const inner = body.operand(i.a).type;
+        const symbol = operator.text();
+        const name = self.typeName(type);
+        const comparison = type == BOOL && inner != BOOL || operator == Tok.EqualEqual || operator == Tok.BangEqual;
+        if (comparison) {
+            if (inner != STR) {
+                self.line(`${dest} = ${a} ${symbol} ${b};`);
+            } else if (operator == Tok.EqualEqual || operator == Tok.BangEqual) {
+                self.line(`${dest} = ${operator == Tok.BangEqual ? "!" : ""}doom_rt_str_equal(${a}, ${b});`);
+            } else {
+                self.line(`${dest} = doom_rt_str_compare(${a}, ${b}) ${symbol} 0;`);
+            }
+            return;
+        }
+        if (self.compiler.types.isFloat(type)) {
+            if (operator == Tok.Percent) {
+                self.line(`${dest} = __builtin_fmod${type == F32 ? "f" : ""}(${a}, ${b});`);
+            } else {
+                self.line(`${dest} = ${a} ${symbol} ${b};`);
+            }
+            return;
+        }
+        const place = self.location(i.node);
+        match (operator) {
+            Plus => { self.checked("add", &a, &b, dest, i.node); },
+            Minus => { self.checked("sub", &a, &b, dest, i.node); },
+            Star => { self.checked("mul", &a, &b, dest, i.node); },
+            Slash | Percent => {
+                self.line(`if (DOOM_UNLIKELY(${b} == 0)) doom_rt_trap("division by zero", ${place});`);
+                if (!self.compiler.types.isSigned(type)) {
+                    self.line(`${dest} = (${name})(${a} ${symbol} ${b});`);
+                } else if (operator == Tok.Slash) {
+                    self.line(`if (${b} == -1) {`);
+                    self.checked("sub", `((${name})0)`, &a, dest, i.node);
+                    self.line(`} else ${dest} = (${name})(${a} / ${b});`);
+                } else {
+                    self.line(`${dest} = ${b} == -1 ? 0 : (${name})(${a} % ${b});`);
+                }
+            },
+            LessLess => {
+                self.line(`${dest} = (${name})((uint64_t)${a} << doom_rt_shift((uint64_t)${b}, 8 * sizeof(${name}), ${place}));`);
+            },
+            GreaterGreater => {
+                self.line(`${dest} = (${name})(${a} >> doom_rt_shift((uint64_t)${b}, 8 * sizeof(${name}), ${place}));`);
+            },
+            _ => { self.line(`${dest} = (${name})(${a} ${symbol} ${b});`); },
+        }
+    }
+
+    // Whether every value of one integer type fits another on all targets.
+    private function widens(self: &Emitter, from: u32, to: u32): bool {
+        const types = &self.compiler.types;
+        if (from == to) { return true; }
+        const least = pointerSized(types.kind(to)) ? 32 : types.bits(to);
+        const most = types.bits(from);
+        if (types.isSigned(from) != types.isSigned(to)) { return !types.isSigned(from) && most < least; }
+        return most <= least;
+    }
+
+    private function cast(self: &mut Emitter, body: &Body, i: Instruction, dest: str, to: u32): void {
+        const value = self.operand(body, i.a);
+        const from = body.operand(i.a).type;
+        const name = self.typeName(to);
+        const place = self.location(i.node);
+        const isInteger = self.compiler.types.isInteger(to);
+        if (isInteger && self.compiler.types.isInteger(from)) {
+            if (self.widens(from, to)) {
+                self.line(`${dest} = (${name})${value};`);
+            } else {
+                self.line(`if (DOOM_UNLIKELY(__builtin_add_overflow(${value}, 0, &${dest}))) doom_rt_trap("integer cast out of range", ${place});`);
+            }
+            return;
+        }
+        if (isInteger && self.compiler.types.isFloat(from)) {
+            const signed = self.compiler.types.isSigned(to);
+            const wide = `(sizeof(${name}) == 8 ? ${signed ? "9223372036854775808.0" : "18446744073709551616.0"} : ${signed ? "2147483648.0" : "4294967296.0"})`;
+            const (low, high) = match (self.compiler.types.kind(to)) {
+                I8 => ("-129.0", "128.0"),
+                U8 => ("-1.0", "256.0"),
+                I16 => ("-32769.0", "32768.0"),
+                U16 => ("-1.0", "65536.0"),
+                I32 => ("-2147483649.0", "2147483648.0"),
+                U32 => ("-1.0", "4294967296.0"),
+                I64 => ("-9223372036854777856.0", "9223372036854775808.0"),
+                U64 => ("-1.0", "18446744073709551616.0"),
+                Isize => ("(sizeof(intptr_t) == 8 ? -9223372036854777856.0 : -2147483649.0)", wide.asStr()),
+                _ => ("-1.0", wide.asStr()),
+            };
+            self.line(`${dest} = DOOM_FLOAT_TO_INT(${name}, ${value}, ${low}, ${high}, ${place});`);
+            return;
+        }
+        const plain = match (self.compiler.types.kind(to)) { Slice | Str | Function | Struct | Enum => true, _ => false };
+        const isPointer = self.compiler.types.kind(to) == TypeKind.Pointer && self.compiler.types.isInteger(from);
+        const isDynamic = name == "doom_dyn";
+        self.line(`${dest} = ${plain || isDynamic ? "" : `(${name})`.asStr()}${isPointer ? "(uintptr_t)" : ""}${value};`);
+    }
+
+    private function aggregate(self: &mut Emitter, body: &Body, i: Instruction, dest: str, type: u32): void {
+        const kind = self.compiler.types.kind(type);
+        const name = self.typeName(type);
+        const count = body.count(i.a);
+        if (i.c == 1) {
+            const item = body.item(i.a, 0);
+            const operand = body.operand(item);
+            const isZero = operand.kind == OperandKind.Integer && operand.value == 0 || operand.kind == OperandKind.Zero;
+            if (isZero) {
+                self.line(`${dest} = (${name}){0};`);
+            } else {
+                const text = self.operand(body, item);
+                const length = self.compiler.types.get(type).data;
+                self.line(`for (uintptr_t i = 0; i < ${length}; i++) ${dest}.at[i] = ${text};`);
+            }
+            self.released(body, item);
+            return;
+        }
+        let text = String.new();
+        if (kind == TypeKind.Slice) {
+            text = `{(void*)${self.list(body, i.a, "")}}`;
+        } else if (kind == TypeKind.Enum) {
+            const declaration = self.compiler.types.get(type).data;
+            const variant = i.kind - 1;
+            text = `{.tag = ${self.compiler.discriminant(declaration, variant)}`;
+            if (count > 0) { text.push(`, .u.v${variant} = {${self.list(body, i.a, "")}}`); }
+            text.push("}");
+        } else if (kind == TypeKind.Array && count > 0) {
+            text = `{{${self.list(body, i.a, "")}}}`;
+        } else {
+            text = `{${self.list(body, i.a, "")}}`;
+        }
+        self.line(`${dest} = (${name})${text};`);
+        self.releasedList(body, i.a);
+    }
+
+    private function intrinsic(self: &mut Emitter, body: &Body, i: Instruction, dest: str, type: u32): void {
+        const name = self.compiler.text(i.a);
+        let args = Vector<String>.new();
+        for (const n of 0..body.count(i.b)) { args.push(self.operand(body, body.item(i.b, n))); }
+        const inner = body.count(i.c) > 0 ? body.item(i.c, 0) : VOID;
+        const element = self.typeName(inner);
+        const target = self.typeName(type);
+        const place = self.location(i.node);
+        const text = match (name) {
+            "panic" => {
+                self.line(`doom_rt_panic(${args[0]}, ${place});`);
+                return;
+            },
+            "forget" => { return; },
+            "sizeOf" => `sizeof(${element})`,
+            "alignOf" => `_Alignof(${element})`,
+            "minValue" => {
+                if (self.compiler.types.isFloat(inner)) {
+                    `-(${element})${inner == F32 ? "__FLT_MAX__" : "__DBL_MAX__"}`
+                } else if (self.compiler.types.isSigned(inner)) {
+                    `(${element})(-(${element})((uint64_t)-1 >> (65 - 8 * sizeof(${element}))) - 1)`
+                } else {
+                    String.from("0")
+                }
+            },
+            "maxValue" => {
+                if (self.compiler.types.isFloat(inner)) {
+                    String.from(inner == F32 ? "__FLT_MAX__" : "__DBL_MAX__")
+                } else if (self.compiler.types.isSigned(inner)) {
+                    `(${element})((uint64_t)-1 >> (65 - 8 * sizeof(${element})))`
+                } else {
+                    `(${element})-1`
+                }
+            },
+            "pointerAdd" => `${args[0]} + ${args[1]}`,
+            "volatileRead" => `*(volatile ${element}*)${args[0]}`,
+            "volatileWrite" => {
+                self.line(`*(volatile ${element}*)${args[0]} = ${args[1]};`);
+                return;
+            },
+            "sliceFrom" | "mutSliceFrom" => `(doom_slice){(void*)${args[0]}, ${args[1]}}`,
+            "strFrom" => `(doom_str){${args[0]}, ${args[1]}}`,
+            "bitCast" => {
+                self.line(`{ ${element} from = ${args[0]}; _Static_assert(sizeof(from) == sizeof(${dest}), "bitCast needs types of one size"); __builtin_memcpy(&${dest}, &from, sizeof(from)); }`);
+                return;
+            },
+            "truncate" => `(${target})${args[0]}`,
+            "wrappingAdd" => `(${target})((uint64_t)${args[0]} + (uint64_t)${args[1]})`,
+            "wrappingSub" => `(${target})((uint64_t)${args[0]} - (uint64_t)${args[1]})`,
+            "wrappingMul" => `(${target})((uint64_t)${args[0]} * (uint64_t)${args[1]})`,
+            "addOverflow" => `__builtin_add_overflow(${args[0]}, ${args[1]}, ${args[2]})`,
+            "subOverflow" => `__builtin_sub_overflow(${args[0]}, ${args[1]}, ${args[2]})`,
+            "mulOverflow" => `__builtin_mul_overflow(${args[0]}, ${args[1]}, ${args[2]})`,
+            "countOnes" => `__builtin_popcountll(${self.widened(inner, &args[0])})`,
+            "leadingZeros" => {
+                `${args[0]} == 0 ? 8 * sizeof(${element}) : __builtin_clzll(${self.widened(inner, &args[0])}) - (64 - 8 * sizeof(${element}))`
+            },
+            "trailingZeros" => `${args[0]} == 0 ? 8 * sizeof(${element}) : __builtin_ctzll(${self.widened(inner, &args[0])})`,
+            "atomicLoad" => `__atomic_load_n(${args[0]}, __ATOMIC_SEQ_CST)`,
+            "atomicStore" => {
+                self.line(`__atomic_store_n(${args[0]}, ${args[1]}, __ATOMIC_SEQ_CST);`);
+                return;
+            },
+            "atomicSwap" => `__atomic_exchange_n(${args[0]}, ${args[1]}, __ATOMIC_SEQ_CST)`,
+            "atomicAdd" => `__atomic_fetch_add(${args[0]}, ${args[1]}, __ATOMIC_SEQ_CST)`,
+            "atomicSub" => `__atomic_fetch_sub(${args[0]}, ${args[1]}, __ATOMIC_SEQ_CST)`,
+            "atomicAnd" => `__atomic_fetch_and(${args[0]}, ${args[1]}, __ATOMIC_SEQ_CST)`,
+            "atomicOr" => `__atomic_fetch_or(${args[0]}, ${args[1]}, __ATOMIC_SEQ_CST)`,
+            "atomicCompareSwap" => {
+                self.line(`{ ${element} expected = ${args[1]}; __atomic_compare_exchange_n(${args[0]}, &expected, ${args[2]}, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); ${dest} = expected; }`);
+                return;
+            },
+            "atomicFence" => {
+                self.line("__atomic_thread_fence(__ATOMIC_SEQ_CST);");
+                return;
+            },
+            _ => {
+                self.compiler.errorAt(i.node, `unknown intrinsic '${name}'`);
+                return;
+            },
+        };
+        self.line(`${dest} = ${text};`);
+    }
+
+    // Zero-extend an integer to 64 bits.
+    private function widened(self: &mut Emitter, type: u32, value: str): String {
+        return `((uint64_t)${value} & ((uint64_t)-1 >> (64 - 8 * sizeof(${self.typeName(type)}))))`;
+    }
+
+    // Program
+
+    function program(self: &mut Emitter, main: u32 | null): void {
+        // Bodies first, because they request types, wrappers, and destructors.
+        let bodies = Vector<String>.new();
+        for (const id of 0..self.compiler.instances.length) {
+            const body = self.compiler.instances[id].body.take();
+            if (body == null) { continue; }
+            self.function(id as u32, &body!);
+            self.compiler.instances[id].body = body;
+            bodies.push(self.take());
+        }
+        let destructors = Vector<String>.new();
+        let at: usize = 0;
+        while (at < self.destroyed.length) {
+            self.destructorBody(self.destroyed[at]);
+            destructors.push(self.take());
+            at += 1;
+        }
+        const text = self.declarations();
+        self.out = String.from("// Generated by the DOOM compiler.\n#include \"doom_rt.h\"\n\n");
+        self.out.push(&text);
+        for (const id of &self.destroyed) { self.out.push(`static void d${id}(${self.typeName(*id)} *p);\n`); }
+        self.out.push("\n");
+        for (const id of 0..self.compiler.tables.length) { self.methodTable(id); }
+        for (const id of 0..self.wrapped.length) { self.wrapper(self.wrapped[id]); }
+        for (const part of &destructors) { self.out.push(part); }
+        for (const part of &bodies) { self.out.push(part); }
+        self.entry(main);
+    }
+
+    private function take(self: &mut Emitter): String {
+        return replace(&mut self.out, String.new());
+    }
+
+    // Types, globals, and prototypes.
+    private function declarations(self: &mut Emitter): String {
+        self.out = String.new();
+        let id: u32 = 0;
+        // Defining one type can create others.
+        while ((id as usize) < self.compiler.types.list.length) {
+            if (self.isComplete(id)) { self.define(id); }
+            id += 1;
+        }
+        const definitions = self.take();
+        for (const id of 0..self.compiler.types.list.length) {
+            const kind = self.compiler.types.kind(id as u32);
+            if (kind == TypeKind.Array || kind == TypeKind.Tuple || kind == TypeKind.Struct || kind == TypeKind.Enum) {
+                self.out.push(`typedef struct T${id} T${id};\n`);
+            }
+        }
+        self.out.push(&definitions);
+        for (const id of 0..self.compiler.instances.length) {
+            if (self.compiler.instances[id].kind == InstanceKind.Global) {
+                const type = self.compiler.instances[id].result;
+                self.out.push(`static ${self.typeName(type)} g${id};\n`);
+            }
+            const text = self.prototype(id as u32);
+            self.out.push(`${text};\n`);
+        }
+        return self.take();
+    }
+
+    // Types with errors or without values have no C definition.
+    private function isComplete(self: &Emitter, id: u32): bool {
+        const ty = self.compiler.types.get(id);
+        const isFunction = ty.kind == TypeKind.ForeignFunction;
+        for (const i of 0..ty.count) {
+            const inner = self.compiler.types.argument(id, i);
+            const kind = self.compiler.types.kind(inner);
+            const isVoid = kind == TypeKind.Void || kind == TypeKind.Never;
+            if (kind == TypeKind.Error || kind == TypeKind.Null) { return false; }
+            if (isVoid && ty.kind != TypeKind.Enum && ty.kind != TypeKind.Struct && !isFunction) { return false; }
+        }
+        return true;
+    }
+
+    private function methodTable(self: &mut Emitter, id: usize): void {
+        let text = `static const void *const table${id}[] = {`;
+        for (const method of &self.compiler.tables[id].methods) { text.push(`(void*)${self.functionName(*method)}, `); }
+        text.push("0};\n");
+        self.out.push(&text);
+    }
+
+    // A named function used as a closure ignores its environment.
+    private function wrapper(self: &mut Emitter, id: u32): void {
+        const text = self.signature(id, `w${id}`, true);
+        const count = self.compiler.instances[id as usize].parameters.length;
+        let arguments = String.new();
+        for (const i of 0..count) { arguments.push(`${i > 0 ? ", " : ""}l${i + 1}`); }
+        const result = self.compiler.instances[id as usize].result;
+        const keyword = result == VOID || result == NEVER ? "" : "return ";
+        self.out.push(`static ${text} { ${keyword}${self.functionName(id)}(${arguments}); }\n`);
+    }
+
+    private function destructorBody(self: &mut Emitter, type: u32): void {
+        self.out.push(`static void d${type}(${self.typeName(type)} *p) {\n`);
+        const method = self.compiler.dropMethod(type);
+        if (method != null) {
+            const found = method!;
+            const instance = self.compiler.instance(found.node, found.module, found.env);
+            self.line(`${self.functionName(instance)}(p);`);
+        }
+        const ty = self.compiler.types.get(type);
+        match (ty.kind) {
+            Array => {
+                const inner = self.destructor(self.compiler.types.argument(type, 0));
+                self.line(`for (uintptr_t i = 0; i < ${ty.data}; i++) ${inner}(&p->at[i]);`);
+            },
+            Enum => {
+                for (const v of 0..self.compiler.fieldCount(type)) {
+                    const payload = self.compiler.payload(type, v);
+                    let text = String.new();
+                    for (const i of 0..payload.length) {
+                        if (!self.compiler.needsDrop(payload[i])) { continue; }
+                        text.push(` ${self.destructor(payload[i])}(&p->u.v${v}.f${i});`);
+                    }
+                    if (text.length == 0) { continue; }
+                    self.line(`if (p->tag == ${self.compiler.discriminant(ty.data, v)}) {${text} }`);
+                }
+            },
+            Tuple | Struct => {
+                const isTuple = ty.kind == TypeKind.Tuple;
+                for (const i of 0..(isTuple ? ty.count : self.compiler.fieldCount(type))) {
+                    const inner = isTuple ? self.compiler.types.argument(type, i) : self.compiler.fieldType(type, i);
+                    if (self.compiler.needsDrop(inner)) { self.line(`${self.destructor(inner)}(&p->f${i});`); }
+                }
+            },
+            _ => {},
+        }
+        self.out.push("}\n");
+    }
+
+    private function entry(self: &mut Emitter, main: u32 | null): void {
+        self.out.push("\nstatic void doom_globals(void) {\n");
+        for (const id of self.globalOrder().intoIterator()) { self.line(`${self.functionName(id)}();`); }
+        self.out.push("}\n");
+        if (main == null) {
+            self.out.push("\nvoid doom_initialize(void) { doom_globals(); }\n");
+            return;
+        }
+        const result = self.compiler.instances[main! as usize].result;
+        const name = self.functionName(main!);
+        self.out.push("\nint main(int argc, char **argv) {\n");
+        self.line("doom_rt_start(argc, argv);");
+        self.line("doom_globals();");
+        if (result == I32) {
+            self.line(`return doom_rt_finish(${name}());`);
+        } else {
+            self.line(`${name}();`);
+            self.line("return doom_rt_finish(0);");
+        }
+        self.out.push("}\n");
+    }
+
+    // Globals ordered so that each one follows those it uses.
+    private function globalOrder(self: &Emitter): Vector<u32> {
+        let order = Vector<u32>.new();
+        let seen = Vector<bool>.new();
+        seen.resize(self.compiler.instances.length, false);
+        for (const id of &self.compiler.initializers) { self.visitGlobal(*id, &mut seen, &mut order); }
+        return order;
+    }
+
+    private function visitGlobal(self: &Emitter, id: u32, seen: &mut Vector<bool>, order: &mut Vector<u32>): void {
+        if (seen[id as usize]) { return; }
+        seen[id as usize] = true;
+        const instance = &self.compiler.instances[id as usize];
+        match (&instance.body) {
+            Some(body) => {
+                for (const place of &body.places) {
+                    if (place.isGlobal) { self.visitGlobal(place.local, seen, order); }
+                }
+                for (const instruction of &body.code) {
+                    if (instruction.op == Op.Call || instruction.op == Op.MakeClosure) {
+                        self.visitGlobal(instruction.a, seen, order);
+                    }
+                }
+            },
+            None => {},
+        }
+        if (instance.kind == InstanceKind.Global) { order.push(id); }
+    }
+}
+
+function pointerSized(kind: TypeKind): bool {
+    return kind == TypeKind.Isize || kind == TypeKind.Usize;
+}
+
+function operatorOf(value: u32): Tok {
+    const all = [
+        Tok.Plus, Tok.Minus, Tok.Star, Tok.Slash, Tok.Percent, Tok.LessLess, Tok.GreaterGreater, Tok.Amp, Tok.Pipe,
+        Tok.Caret, Tok.EqualEqual, Tok.BangEqual, Tok.Less, Tok.LessEqual, Tok.Greater, Tok.GreaterEqual,
+    ];
+    for (const item of all) {
+        if (*item as u32 == value) { return *item; }
+    }
+    return Tok.None;
+}
+
+// A C string literal. Octal escapes cannot absorb the characters after them.
+function quoted(text: str): String {
+    let out = String.from("\"");
+    for (const item of text.bytes()) {
+        const byte = *item;
+        if (byte >= ' ' && byte < 127 && byte != '"' && byte != '\\' && byte != '?') {
+            out.pushAscii(byte);
+            continue;
+        }
+        out.push("\\");
+        out.pushAscii('0' + (byte >> 6));
+        out.pushAscii('0' + ((byte >> 3) & 7));
+        out.pushAscii('0' + (byte & 7));
+    }
+    out.push("\"");
+    return out;
+}
+
+// Translate every lowered function to C.
+export function emitC(compiler: &mut Compiler, main: u32 | null): String {
+    let emitter = Emitter {
+        compiler: compiler,
+        out: String.new(),
+        defined: Vector.new(),
+        destroyed: Vector.new(),
+        destroys: Map.new(),
+        wrapped: Vector.new(),
+        wraps: Map.new(),
+        moved: Vector.new(),
+    };
+    emitter.program(main);
+    return emitter.out;
+}
