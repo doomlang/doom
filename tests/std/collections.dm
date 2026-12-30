@@ -212,3 +212,16 @@ test "values that are inserted when they are missing" {
     *counts.getOrSet(String.from("b"), 5) += 1;
     assert(counts.length == 2 && *counts.get("a")! == 2 && counts.set(String.from("b"), 0) == Some(6));
 }
+
+test "maps compare and print" {
+    let map = Map<str, i32>.new();
+    map.set("a", 1);
+    map.set("b", 2);
+    let other = Map<str, i32>.new();
+    other.set("b", 2);
+    assert(map != other && `${map} ${Map<i32, i32>.new()}` == "{a: 1, b: 2} {}");
+    other.set("a", 1);
+    assert(map == other);
+    other.set("a", 3);
+    assert(map != other);
+}

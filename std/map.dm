@@ -171,6 +171,33 @@ export struct Map<K, V> implements Clone {
     }
 }
 
+// Maps are equal when they have the same entries in any order.
+extend<K, V extends Equal> Map<K, V> implements Equal {
+    function equals(self: &Map<K, V>, other: &Map<K, V>): bool {
+        if (self.length != other.length) { return false; }
+        for (const (key, value) of self) {
+            match (other.get(key)) {
+                Some(found) => { if (*found != *value) { return false; } },
+                None => { return false; },
+            }
+        }
+        return true;
+    }
+}
+
+extend<K extends Display, V extends Display> Map<K, V> implements Display {
+    function format(self: &Map<K, V>, out: &mut String): void {
+        out.push("{");
+        let count = 0;
+        for (const (key, value) of self) {
+            if (count > 0) { out.push(", "); }
+            count += 1;
+            out.push(`${key}: ${value}`);
+        }
+        out.push("}");
+    }
+}
+
 export struct MapIterator<K, V> implements Iterator<(&K, &V)> {
     private entries: [](Entry<K, V> | null);
     private next: usize;

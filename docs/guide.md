@@ -234,6 +234,19 @@ function main(): void {
 The compiler writes the methods of `Clone`, `Display`, `Equal`, `Ordered`,
 and `Hashable` for a type that declares them without a body.
 
+Types with `Equal` and `Hashable` can be keys of a `Map`, which remembers the
+order of insertion:
+
+```typescript
+import { Map } from "std/map";
+
+function main(): void {
+    let counts = Map<str, i32>.new();
+    for (const word of "to be or not to be".split(" ")) { *counts.getOrSet(word, 0) += 1; }
+    println(counts);
+}
+```
+
 ## Missing values and errors
 
 There is no null pointer. `T | null` is a different type than `T`, and the
@@ -314,6 +327,9 @@ Lifetimes are inferred, including those between the parameters and the result
 of a function, so there is no syntax for them. A borrow ends after its last
 use. Numbers, `bool`, `str`, shared references, and other small values
 without resources are copied instead of moved.
+
+Functions that take `&T` for any type, such as `println`, borrow what you pass
+on their own. Others show it at the call: `area(&square)`.
 
 A type can release a resource with a `drop` method.
 

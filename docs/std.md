@@ -2170,17 +2170,17 @@ export function readSome(file: i64, limit: usize, out: &mut Vector<u8>): Result<
 Append up to `limit` bytes and return the count. Zero means end of input.
 
 ```doom
-export function print<T extends Display>(value: T): void
+export function print<T extends Display>(value: &T): void
 ```
 
 Standard output helpers ignore write errors, such as a closed pipe.
 
 ```doom
-export function println<T extends Display>(value: T): void
+export function println<T extends Display>(value: &T): void
 ```
 
 ```doom
-export function printError<T extends Display>(value: T): void
+export function printError<T extends Display>(value: &T): void
 ```
 
 ```doom
@@ -2427,6 +2427,14 @@ same way, so a `Map<String, T>` can be searched with a `str`.
   Iterate over (key, value) reference pairs in insertion order.
 - `function keys(self: &Map<K, V>): MapKeys<K, V>`
 - `function values(self: &Map<K, V>): MapValues<K, V>`
+
+### `extend<K, V extends Equal> Map<K, V> implements Equal`
+
+- `function equals(self: &Map<K, V>, other: &Map<K, V>): bool`
+
+### `extend<K extends Display, V extends Display> Map<K, V> implements Display`
+
+- `function format(self: &Map<K, V>, out: &mut String): void`
 
 ### MapIterator
 
@@ -3278,6 +3286,10 @@ export struct SortedMap<K, V> {}
   All entries in the order of their keys.
 - `function from(self: &SortedMap<K, V>, key: &K): SortedEntries<K, V>`  
   The entries from a key on. Use `takeWhile` for an upper end.
+
+### `extend<K extends Display, V extends Display> SortedMap<K, V> implements Display`
+
+- `function format(self: &SortedMap<K, V>, out: &mut String): void`
 
 ### SortedEntries
 

@@ -138,6 +138,19 @@ export struct SortedMap<K, V> {
     }
 }
 
+extend<K extends Display, V extends Display> SortedMap<K, V> implements Display {
+    function format(self: &SortedMap<K, V>, out: &mut String): void {
+        out.push("{");
+        let count = 0;
+        for (const (key, value) of self) {
+            if (count > 0) { out.push(", "); }
+            count += 1;
+            out.push(`${key}: ${value}`);
+        }
+        out.push("}");
+    }
+}
+
 export struct SortedEntries<K, V> implements Iterator<(&K, &V)> {
     private map: &SortedMap<K, V>;
     private block: usize;
