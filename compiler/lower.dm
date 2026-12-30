@@ -4,7 +4,7 @@ import { Kind, MUTABLE, READONLY } from "./ast.dm";
 import { Binding, Cleanup, CleanupKind, Compiler } from "./compiler.dm";
 import { Body, Instruction, Local, Op, OperandKind, Place, Projection } from "./mir.dm";
 import { AS_MUT_SLICE, AS_SLICE, AS_STR, EMPTY } from "./symbols.dm";
-import { ANY, ERROR, NEVER, NULL, STR, TypeKind, USIZE, VOID } from "./types.dm";
+import { ANY, ERROR, NEVER, NULL, OWNED, SHAREABLE, STR, TypeKind, USIZE, VOID } from "./types.dm";
 
 // The result of lowering an expression. A place can be read later, while an
 // operand is a constant. Both are 0 for void and diverging expressions.
@@ -329,6 +329,18 @@ extend Compiler {
                 if (slice!.type == want) { return slice!; }
                 if (target.data == 0) { return self.retype(slice!, want, node); }
             }
+        }
+        if (target.kind == TypeKind.Function && from != want) {
+            // A function can give up its ownership or its thread safety.
+            const whole = self.types.stripReferences(from);
+            const given = self.types.get(whole);
+            const extra = given.kind == TypeKind.Function ? target.data & ~given.data : 1;
+            const same = extra == 0 && self.types.argumentList(whole) == self.types.argumentList(want);
+            const gives = (given.data & OWNED) != 0 && (target.data & OWNED) == 0;
+            if (same && gives && (target.data & SHAREABLE) == 0) {
+                return self.borrowFunction(self.follow(value, node), node);
+            }
+            if (same && !gives && kind == TypeKind.Function) { return self.retype(value, want, node); }
         }
         if (target.kind == TypeKind.Pointer && (kind == TypeKind.Pointer || kind == TypeKind.Reference)) {
             const inner = self.types.argument(from, 0);

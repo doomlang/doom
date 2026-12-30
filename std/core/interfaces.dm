@@ -30,6 +30,10 @@ export interface Iterator<T> {
     function next(self: &mut Self): T | null;
 }
 
+// Other threads can use the value. The compiler derives this from the parts
+// of a type. Types with raw pointers assert it with `unsafe extend`.
+export interface ThreadSafe {}
+
 // Satisfied by built-in types only.
 export interface Integer {}
 export interface Float {}

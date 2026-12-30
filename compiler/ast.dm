@@ -27,7 +27,7 @@ export enum Kind {
     TypeSlice,     // inner, 1 for mut
     TypeArray,     // inner, length expression
     TypeTuple,     // elements
-    TypeFunction,  // parameter types, result, 1 for the C ABI
+    TypeFunction,  // parameter types, result, 1 for the C ABI, OWNED and SHAREABLE flags
     TypeOption,    // inner
     TypeDyn,       // interface
 
@@ -75,7 +75,7 @@ export enum Kind {
     Try,        // operand
     Unwrap,     // operand
     Template,   // alternating text and expressions
-    Closure,    // parameters, result type, body
+    Closure,    // parameters, result type, body, 1 for move
     TypeValue,  // type used as the receiver of a call or variant
     Comptime,   // block or expression
     Await,      // operand

@@ -114,6 +114,7 @@ export struct Compiler {
     tables: Vector<MethodTable>;
     // Memoized answers per type: 0 unknown, 1 yes, 2 no.
     copyable: Vector<u8>;
+    shareable: Vector<u8>;
     droppable: Vector<u8>;
     borrowing: Vector<u8>;
     // Types whose destructors have been requested.
@@ -138,6 +139,7 @@ export struct Compiler {
             initializers: Vector.new(),
             tables: Vector.new(),
             copyable: Vector.new(),
+            shareable: Vector.new(),
             droppable: Vector.new(),
             borrowing: Vector.new(),
             dropped: Map.new(),

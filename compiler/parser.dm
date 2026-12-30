@@ -1,6 +1,7 @@
 import { Failure, Tok, Token, isContextual, lex } from "./lexer.dm";
 import { Sources } from "./source.dm";
-import { Symbols, UNDERSCORE } from "./symbols.dm";
+import { MOVE, Symbols, THREAD_SAFE, UNDERSCORE } from "./symbols.dm";
+import { OWNED, SHAREABLE } from "./types.dm";
 import {
     ASYNC, Ast, COMPTIME, EXPORTED, EXTERN_C, INTRINSIC, KERNEL, Kind, MUTABLE, Node, PRIVATE, READONLY, UNSAFE,
 } from "./ast.dm";
@@ -262,6 +263,12 @@ struct Parser {
                 const params = self.typeParams()?;
                 const target = self.type()?;
                 const interfaces = self.implements()?;
+                for (const i of 0..self.ast.count(interfaces)) {
+                    const promise = self.ast.get(self.ast.item(interfaces, i)).b == THREAD_SAFE;
+                    if (promise && (flags & UNSAFE) == 0) {
+                        return Err(self.fail("write 'unsafe extend' to promise that a type is ThreadSafe"));
+                    }
+                }
                 const methods = self.methods()?;
                 self.add(Kind.Extend, start, target, params, methods, interfaces)
             },
@@ -473,6 +480,15 @@ struct Parser {
             self.at += 2;
             node = self.add(Kind.TypeOption, start, node, 0, 0, 0);
         }
+        const item = self.ast.get(node);
+        if (item.kind == Kind.TypeFunction && item.c == 0 && self.kind() == Tok.Amp) {
+            self.at += 1;
+            if (self.ident()? != THREAD_SAFE) {
+                self.at -= 1;
+                return Err(self.fail("only ThreadSafe can be required of a function"));
+            }
+            self.ast.nodes[node as usize].d |= SHAREABLE;
+        }
         return Ok(node);
     }
 
@@ -513,6 +529,8 @@ struct Parser {
             return Ok(self.add(Kind.TypeDyn, start, inner, 0, 0, 0));
         }
         let foreign: u32 = 0;
+        const owned = self.atMove();
+        if (owned) { self.at += 1; }
         if (self.take(Tok.Extern)) {
             const abi = self.expect(Tok.Str)?;
             if (self.symbols.text(abi.symbol) != "C") {
@@ -532,7 +550,7 @@ struct Parser {
             if (foreign == 1 || self.kind() == Tok.Arrow) {
                 self.expect(Tok.Arrow)?;
                 const result = self.type()?;
-                return Ok(self.add(Kind.TypeFunction, start, self.ast.addList(&items), result, foreign, 0));
+                return Ok(self.add(Kind.TypeFunction, start, self.ast.addList(&items), result, foreign, owned ? OWNED : 0));
             }
             if (items.length == 1) { return Ok(items[0]); }
             return Ok(self.add(Kind.TypeTuple, start, self.ast.addList(&items), 0, 0, 0));
@@ -780,7 +798,26 @@ struct Parser {
         return ahead;
     }
 
+    // `move` is only special before parentheses that start a function.
+    function atMove(self: &Parser): bool {
+        if (self.kind() != Tok.Ident || self.tokens[self.at].symbol != MOVE || self.ahead(1) != Tok.LeftParen) { return false; }
+        let depth = 0;
+        let ahead: usize = 1;
+        while (self.ahead(ahead) != Tok.Eof) {
+            const kind = self.ahead(ahead);
+            ahead += 1;
+            if (kind == Tok.LeftParen) { depth += 1; }
+            if (kind == Tok.RightParen) {
+                depth -= 1;
+                if (depth == 0) { break; }
+            }
+        }
+        const next = self.ahead(ahead);
+        return next == Tok.Arrow || next == Tok.Colon && (self.ahead(2) == Tok.RightParen || self.ahead(3) == Tok.Colon);
+    }
+
     function atClosure(self: &Parser): bool {
+        if (self.atMove()) { return true; }
         if (self.isName(0) && self.ahead(1) == Tok.Arrow) { return true; }
         if (self.kind() != Tok.LeftParen) { return false; }
         if (self.isName(1) && self.ahead(2) == Tok.Colon) { return true; }
@@ -789,6 +826,8 @@ struct Parser {
     }
 
     function closure(self: &mut Parser, start: u32): Parsed {
+        const owned: u32 = self.atMove() ? 1 : 0;
+        if (owned == 1) { self.at += 1; }
         let params: u32 = 0;
         if (self.take(Tok.LeftParen)) {
             params = self.parameters()?;
@@ -799,7 +838,7 @@ struct Parser {
         const result = self.take(Tok.Colon) ? self.type()? : 0;
         self.expect(Tok.Arrow)?;
         const body = self.kind() == Tok.LeftBrace ? self.block()? : self.expression()?;
-        return Ok(self.add(Kind.Closure, start, params, result, body, 0));
+        return Ok(self.add(Kind.Closure, start, params, result, body, owned));
     }
 
     function binary(self: &mut Parser, minimum: u32): Parsed {

@@ -149,3 +149,18 @@ function staleCursor(start: &mut Chain): void {
     at.value = 3; //! while it is mutably borrowed
     *second = 4;
 }
+
+function borrowedClosure(amount: i32): (i32) => i32 {
+    return (x) => x + amount; //! does not live long enough
+}
+function movedCapture(): void {
+    const text = String.from("a");
+    const show = move () => println(&text);
+    show();
+    println(text); //! was moved
+}
+function ownedBorrow(): move () => i32 {
+    const x = 1;
+    const r = &x; //! does not live long enough
+    return move () => *r;
+}

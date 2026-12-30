@@ -18,6 +18,9 @@ struct Emitter {
     // Functions that need a wrapper with an environment parameter.
     wrapped: Vector<u32>;
     wraps: Map<u32, bool>;
+    // Definitions and destructors of the heap blocks of closures.
+    blocks: Vector<String>;
+    releases: Vector<String>;
     // Places moved out of a local of the current function.
     moved: Vector<u32>;
     // Names of the locals of the current function.
@@ -558,6 +561,8 @@ struct Emitter {
                 const name = self.functionName(i.a);
                 if (self.compiler.types.kind(type) == TypeKind.ForeignFunction) {
                     self.line(`${store}(T${type})${name};`);
+                } else if (kind == InstanceKind.Closure && i.kind == 1) {
+                    self.ownedClosure(body, i, &dest, &name);
                 } else if (kind == InstanceKind.Closure) {
                     const environment = i.b == 0 ? String.from("0") : self.operand(body, i.b);
                     self.line(`${store}(doom_closure){(void*)${name}, ${environment}};`);
@@ -606,6 +611,34 @@ struct Emitter {
             Return => { self.line(body.result == VOID || body.result == NEVER ? "return;" : "return l0;"); },
             Unreachable => { self.line("__builtin_unreachable();"); },
         }
+    }
+
+    // Move captures into a block on the heap. Its slots point to the values,
+    // so the body does not depend on how they were captured.
+    private function ownedClosure(self: &mut Emitter, body: &Body, i: Instruction, dest: str, name: str): void {
+        const count = body.count(i.c);
+        if (count == 0) {
+            self.line(`${dest} = (doom_closure){(void*)${name}, 0};`);
+            return;
+        }
+        let fields = String.new();
+        let drops = String.new();
+        for (const n of 0..count) {
+            const type = body.operand(body.item(i.c, n)).type;
+            fields.push(`${self.typeName(type)} f${n}; `);
+            if (self.compiler.needsDrop(type)) { drops.push(` ${self.destructor(type)}(&p->f${n});`); }
+        }
+        const block = `E${i.a}`;
+        self.blocks.push(`typedef struct { doom_block head; void *slots[${count}]; ${fields}} ${block};\n`);
+        self.releases.push(`static void x${i.a}(void *env) { ${block} *p = env;${drops} doom_rt_release(p, sizeof *p, _Alignof(${block})); }\n`);
+        self.line(`{ ${block} *block = doom_rt_allocate(sizeof(${block}), _Alignof(${block}));`);
+        self.line(`if (!block) doom_rt_trap("out of memory", ${self.location(i.node)});`);
+        self.line(`block->head.destroy = x${i.a};`);
+        for (const n of 0..count) {
+            self.line(`block->f${n} = ${self.operand(body, body.item(i.c, n))}; block->slots[${n}] = &block->f${n};`);
+        }
+        self.line(`${dest} = (doom_closure){(void*)${name}, block->slots}; }`);
+        self.releasedList(body, i.c);
     }
 
     // Arithmetic that traps on overflow.
@@ -712,6 +745,10 @@ struct Emitter {
         const plain = match (self.compiler.types.kind(to)) { Slice | Str | Function | Struct | Enum => true, _ => false };
         const isPointer = self.compiler.types.kind(to) == TypeKind.Pointer && self.compiler.types.isInteger(from);
         const isDynamic = name == "doom_dyn";
+        if (self.compiler.types.kind(to) == TypeKind.Function && self.compiler.types.kind(from) == TypeKind.Reference) {
+            self.line(`${dest} = *${value};`);
+            return;
+        }
         self.line(`${dest} = ${plain || isDynamic ? "" : `(${name})`.asStr()}${isPointer ? "(uintptr_t)" : ""}${value};`);
     }
 
@@ -866,6 +903,8 @@ struct Emitter {
         self.out.push(&text);
         for (const id of &self.destroyed) { self.out.push(`static void d${id}(${self.typeName(*id)} *p);\n`); }
         self.out.push("\n");
+        for (const part of &self.blocks) { self.out.push(part); }
+        for (const part of &self.releases) { self.out.push(part); }
         for (const id of 0..self.compiler.tables.length) { self.methodTable(id); }
         for (const id of 0..self.wrapped.length) { self.wrapper(self.wrapped[id]); }
         for (const part of &destructors) { self.out.push(part); }
@@ -948,6 +987,7 @@ struct Emitter {
         }
         const ty = self.compiler.types.get(type);
         match (ty.kind) {
+            Function => { self.line("doom_rt_destroy_closure(*p);"); },
             Array => {
                 const inner = self.destructor(self.compiler.types.argument(type, 0));
                 self.line(`for (uintptr_t i = 0; i < ${ty.data}; i++) ${inner}(&p->at[i]);`);
@@ -1115,6 +1155,8 @@ export function emitC(compiler: &mut Compiler, main: u32 | null, tests: bool, de
         destroys: Map.new(),
         wrapped: Vector.new(),
         wraps: Map.new(),
+        blocks: Vector.new(),
+        releases: Vector.new(),
         moved: Vector.new(),
         names: Vector.new(),
         debug: debug,

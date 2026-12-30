@@ -97,7 +97,7 @@ extend Compiler {
                     params = self.types.argumentList(type);
                     result = params.pop()!;
                 }
-                return self.closure(node, n, &params, result);
+                return self.closure(node, n, &params, result, type == ANY ? 0 : self.types.get(type).data);
             },
             Block => { return self.block(node, want); },
             Unsafe => {

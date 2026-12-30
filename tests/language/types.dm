@@ -221,3 +221,34 @@ test "inference through aliases" {
     };
     assert(parse("").isErr() && parse("x").isOk(), "result");
 }
+
+function adder(amount: i32): move (i32) => i32 {
+    return move (x) => x + amount;
+}
+
+function twice(change: (i32) => i32, value: i32): i32 {
+    return change(change(value));
+}
+
+struct Button {
+    label: String;
+    handlers: Vector<move (str) => String>;
+}
+
+test "closures that own their captures" {
+    const add = adder(5);
+    assert(add(1) == 6 && twice(add, 0) == 10 && twice(&add, 1) == 11, "returned");
+    let count = 0;
+    let next = move (): i32 => {
+        count += 1;
+        return count;
+    };
+    assert(next() == 1 && next() == 2 && count == 0, "own state");
+    let button = Button { label: String.from("ok"), handlers: Vector.new() };
+    const greeting = String.from("hi");
+    button.handlers.push(move (name) => `${greeting} ${name}`);
+    button.handlers.push((name) => String.from(name));
+    let text = String.new();
+    for (const handler of &button.handlers) { text.push(handler(&button.label)); }
+    assert(text == "hi okok", text.asStr());
+}

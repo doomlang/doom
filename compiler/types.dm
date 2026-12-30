@@ -23,6 +23,11 @@ export const F32 = 15 as u32;
 export const F64 = 16 as u32;
 export const STR = 17 as u32;
 
+// The function owns the values it captures.
+export const OWNED = 1 as u32;
+// Other threads can call the function.
+export const SHAREABLE = 2 as u32;
+
 // Requests no particular type from an expression.
 export const ANY = 0 as u32;
 
@@ -38,6 +43,7 @@ export struct Type {
     kind: TypeKind;
     // 1 for mutable references, pointers, and slices. Array length.
     // Declaration node of structs, enums, and dynamic interfaces.
+    // OWNED and SHAREABLE flags of functions.
     data: u32;
     // Range in the argument buffer. Functions store their result last.
     first: u32;
@@ -110,6 +116,12 @@ export struct Types {
 
     function slice(self: &mut Types, inner: u32, exclusive: bool): u32 {
         return self.add(TypeKind.Slice, exclusive ? 1 : 0, [inner]);
+    }
+
+    // Whether a type is a function that owns its captures.
+    function isOwnedFunction(self: &Types, id: u32): bool {
+        const ty = self.list[id as usize];
+        return ty.kind == TypeKind.Function && (ty.data & OWNED) != 0;
     }
 
     function isInteger(self: &Types, id: u32): bool {

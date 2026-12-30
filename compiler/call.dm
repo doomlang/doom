@@ -4,7 +4,7 @@ import { Binding, Compiler, EntityKind, Env, Frame, Instance, InstanceKind, Meth
 import { Value, nothing } from "./lower.dm";
 import { Op, OperandKind, Projection } from "./mir.dm";
 import { AS_SLICE, EMPTY, SELF_TYPE } from "./symbols.dm";
-import { ANY, BOOL, ERROR, NEVER, STR, TypeKind, VOID } from "./types.dm";
+import { ANY, BOOL, ERROR, NEVER, OWNED, SHAREABLE, STR, TypeKind, VOID } from "./types.dm";
 import { replace } from "std/memory";
 
 extend Compiler {
@@ -253,9 +253,19 @@ extend Compiler {
             self.errorAt(node, `this function expects ${plural(params.length as u32, "argument")}, found ${items.length}`);
             return nothing(ERROR);
         }
-        const operand = self.hold(value, items.length > 0, node);
+        // Calling an owned function borrows it.
+        const target = self.types.isOwnedFunction(value.type) ? self.borrowFunction(value, node) : value;
+        const operand = self.hold(target, items.length > 0, node);
         const list = self.arguments(items, &params);
         return self.finishCall(Op.CallValue, node, operand, list, 0, result);
+    }
+
+    // View an owned function without its ownership.
+    function borrowFunction(self: &mut Compiler, value: Value, node: u32): Value {
+        const place = self.materialize(value, node);
+        const reference = self.borrow(place, false, node);
+        const type = self.types.add(TypeKind.Function, 0, &self.types.argumentList(value.type));
+        return self.retype(reference, type, node);
     }
 
     // Generic calls
@@ -427,7 +437,7 @@ extend Compiler {
             }
             const result = self.isResolvable(shape.b, params, env) ? self.resolve(shape.b) : ANY;
             self.leave(saved);
-            value = self.closure(item, n, &known, result);
+            value = self.closure(item, n, &known, result, shape.d);
         } else {
             // Pass on the known shape, such as `&T` for `&value`.
             value = self.raw(item, ANY);
@@ -656,13 +666,15 @@ extend Compiler {
         let types = Vector<u32>.new();
         types.append(&self.instances[instance as usize].parameters);
         types.push(self.instances[instance as usize].result);
-        const type = self.types.add(foreign ? TypeKind.ForeignFunction : TypeKind.Function, 0, &types);
+        // Without captures, a function can take any form.
+        const flags = kind == TypeKind.Function ? self.types.get(want).data : 0;
+        const type = self.types.add(foreign ? TypeKind.ForeignFunction : TypeKind.Function, flags, &types);
         return self.compute(Op.MakeClosure, 0, type, instance, 0, 0, node);
     }
 
     // Lower a closure. Unknown parameter types are ANY, and an unknown result
-    // is taken from the body.
-    function closure(self: &mut Compiler, node: u32, n: Node, known: []u32, wanted: u32): Value {
+    // is taken from the body. The flags are those of the wanted type.
+    function closure(self: &mut Compiler, node: u32, n: Node, known: []u32, wanted: u32, flags: u32): Value {
         const count = self.ast.count(n.a);
         if (known.length > 0 && known.length != count as usize) {
             self.errorAt(node, `this function takes ${count} parameters, expected ${known.length}`);
@@ -715,7 +727,32 @@ extend Compiler {
         });
         const instance = self.instances.length as u32 - 1;
         params.push(final_);
-        const type = self.types.add(TypeKind.Function, 0, &params);
+        const owned = n.d == 1 || (flags & OWNED) != 0;
+        if (owned && n.d == 0 && captures.length > 0) {
+            const name = self.text(captures[0].name);
+            self.errorAt(node, `this function must own '${name}', write 'move' before its parameters`);
+            return nothing(ERROR);
+        }
+        if ((flags & SHAREABLE) != 0) {
+            for (const capture of &captures) {
+                const name = self.text(capture.name).toString();
+                if (!self.isThreadSafe(capture.type)) {
+                    self.errorAt(node, `'${name}' cannot be used by other threads because ${self.describe(capture.type)} is not ThreadSafe`);
+                    return nothing(ERROR);
+                }
+                if (capture.changed && !owned) {
+                    self.errorAt(node, `threads cannot change '${name}' together, use a Mutex or an atomic`);
+                    return nothing(ERROR);
+                }
+            }
+        }
+        const type = self.types.add(TypeKind.Function, (owned ? OWNED : 0) | flags & SHAREABLE, &params);
+        if (owned) {
+            let values = Vector<u32>.new();
+            for (const capture of &captures) { values.push(self.use(self.placeValue(capture.place), node)); }
+            const list = self.frame.body.addList(&values);
+            return self.compute(Op.MakeClosure, 1, type, instance, 0, list, node);
+        }
         let environment: u32 = 0;
         let references = Vector<u32>.new();
         if (captures.length > 0) {

@@ -1,7 +1,7 @@
 // Names available in every module without an import.
 export { Option, Result } from "./core/option.dm";
 export {
-    Display, Equal, Ordered, Hashable, Iterator, Integer, Float, Copy, Drop,
+    Display, Equal, Ordered, Hashable, Iterator, Integer, Float, Copy, Drop, ThreadSafe,
 } from "./core/interfaces.dm";
 export { panic, assert, sizeOf, alignOf, truncate } from "./core/intrinsics.dm";
 export { String } from "./string.dm";

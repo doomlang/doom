@@ -10,7 +10,7 @@ import { Compiler, InstanceKind } from "./compiler.dm";
 import { Body, Instruction, Op, OperandKind, Projection } from "./mir.dm";
 import { Severity } from "./source.dm";
 import { EMPTY, SELF } from "./symbols.dm";
-import { TypeKind } from "./types.dm";
+import { OWNED, SHAREABLE, TypeKind } from "./types.dm";
 
 enum Part {
     Field,
@@ -730,6 +730,14 @@ extend Checker {
                 }
             },
         }
+        if (i.op == Op.MakeClosure && self.compiler.types.get(body.place(i.dest).type).data == (OWNED | SHAREABLE)) {
+            // Another thread can run the function after this one returns.
+            const loans = held.all();
+            self.outlive(&loans);
+            let symbols = Vector<u32>.new();
+            for (const loan of &loans) { if (*loan < self.symbols()) { symbols.push(*loan); } }
+            merge(&mut self.result.escapes, &symbols);
+        }
         self.kill(dying, i.dest);
         if (i.dest != 0) { self.store(body, i.dest, held, i.node); }
         self.kill(dying, 0);
@@ -858,6 +866,7 @@ extend Checker {
     // Whether destroying a value runs code that can use its references.
     private function dropUses(self: &mut Checker, type: u32): bool {
         if (!self.compiler.needsDrop(type) || !self.compiler.holdsBorrow(type)) { return false; }
+        if (self.compiler.types.isOwnedFunction(type)) { return true; }
         const method = self.compiler.dropMethod(type);
         if (method != null) {
             const module = method!.module;

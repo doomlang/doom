@@ -2,9 +2,9 @@
 import { ASYNC, EXPORTED, EXTERN_C, INTRINSIC, KERNEL, Kind, MUTABLE, Node, UNSAFE } from "./ast.dm";
 import { Compiler, EntityKind, Env, Method, Constant, plural } from "./compiler.dm";
 import { OperandKind, Operand } from "./mir.dm";
-import { COPY, DROP, FLOAT, INTEGER, OPTION, SELF_TYPE, STRING } from "./symbols.dm";
+import { COPY, DROP, FLOAT, INTEGER, OPTION, SELF_TYPE, STRING, THREAD_SAFE } from "./symbols.dm";
 import { Tok } from "./lexer.dm";
-import { BOOL, ERROR, I32, I64, NEVER, NULL, PRIMITIVES, STR, Type, TypeKind, U32, U64, U8, USIZE, VOID } from "./types.dm";
+import { BOOL, ERROR, I32, I64, NEVER, NULL, OWNED, PRIMITIVES, SHAREABLE, STR, Type, TypeKind, U32, U64, U8, USIZE, VOID } from "./types.dm";
 
 export struct FieldInfo {
     index: u32;
@@ -60,7 +60,7 @@ extend Compiler {
                 let items = Vector<u32>.new();
                 for (const i of 0..self.ast.count(n.a)) { items.push(self.resolveValue(self.ast.item(n.a, i))); }
                 items.push(self.resolve(n.b));
-                return self.types.add(n.c == 1 ? TypeKind.ForeignFunction : TypeKind.Function, 0, &items);
+                return self.types.add(n.c == 1 ? TypeKind.ForeignFunction : TypeKind.Function, n.d, &items);
             },
             TypeDyn => {
                 const inner = self.ast.get(n.a);
@@ -253,6 +253,9 @@ extend Compiler {
             Tuple | Function | ForeignFunction => {
                 const isTuple = ty.kind == TypeKind.Tuple;
                 if (ty.kind == TypeKind.ForeignFunction) { out.push("extern \"C\" "); }
+                const shareable = !isTuple && (ty.data & SHAREABLE) != 0;
+                if (shareable) { out.push("("); }
+                if (!isTuple && (ty.data & OWNED) != 0) { out.push("move "); }
                 out.push("(");
                 for (const i of 0..(isTuple ? ty.count : ty.count - 1)) {
                     if (i > 0) { out.push(", "); }
@@ -260,6 +263,7 @@ extend Compiler {
                 }
                 out.push(")");
                 if (!isTuple) { out.push(` => ${self.describe(self.types.argument(id, ty.count - 1))}`); }
+                if (shareable) { out.push(") & ThreadSafe"); }
             },
             Struct | Enum | Dyn => {
                 if (ty.kind == TypeKind.Dyn) { out.push("dyn "); }
@@ -379,6 +383,7 @@ extend Compiler {
         const ty = self.types.get(id);
         const answer = match (ty.kind) {
             Reference | Slice => ty.data == 0,
+            Function => (ty.data & OWNED) == 0,
             Array | Tuple | Struct | Enum => {
                 self.dropMethod(id) == null && self.eachPart(id, 0)
             },
@@ -396,6 +401,7 @@ extend Compiler {
         self.droppable[id as usize] = NO;
         const answer = match (self.types.kind(id)) {
             Array | Tuple | Struct | Enum => self.dropMethod(id) != null || self.eachPart(id, 1),
+            Function => self.types.isOwnedFunction(id),
             _ => false,
         };
         self.droppable.resize(self.types.list.length, UNKNOWN);
@@ -410,7 +416,9 @@ extend Compiler {
         if (known != UNKNOWN) { return known == YES; }
         self.borrowing[id as usize] = NO;
         const answer = match (self.types.kind(id)) {
-            Reference | Slice | Str | Function | Dyn => true,
+            Reference | Slice | Str | Dyn => true,
+            // Functions for other threads cannot capture borrows.
+            Function => self.types.get(id).data != (OWNED | SHAREABLE),
             Array | Tuple | Struct | Enum => {
                 // Containers hide their elements behind raw pointers.
                 let any = false;
@@ -607,7 +615,39 @@ extend Compiler {
             if (name == INTEGER) { return self.types.isInteger(id); }
             if (name == FLOAT) { return self.types.isFloat(id); }
             if (name == COPY) { return self.isCopyable(id); }
+            if (name == THREAD_SAFE) { return self.isThreadSafe(id); }
         }
+        return self.declares(id, contract, items);
+    }
+
+    // Whether other threads can use a value. Raw pointers cannot vouch for
+    // their target, so types that hold them need an `unsafe extend`.
+    function isThreadSafe(self: &mut Compiler, id: u32): bool {
+        self.shareable.resize(self.types.list.length, UNKNOWN);
+        const known = self.shareable[id as usize];
+        if (known != UNKNOWN) { return known == YES; }
+        self.shareable[id as usize] = YES;
+        const ty = self.types.get(id);
+        let answer = true;
+        match (ty.kind) {
+            Pointer | Dyn => { answer = false; },
+            Function => { answer = (ty.data & SHAREABLE) != 0; },
+            Struct | Enum | Array | Tuple | Reference | Slice => {
+                const isNamed = ty.kind == TypeKind.Struct || ty.kind == TypeKind.Enum;
+                if (!isNamed || !self.declares(id, self.preludeType(THREAD_SAFE), [])) {
+                    const isView = ty.kind == TypeKind.Reference || ty.kind == TypeKind.Slice;
+                    const inner = isView ? self.types.argumentList(id) : self.parts(id);
+                    for (const part of &inner) { if (!self.isThreadSafe(*part)) { answer = false; } }
+                }
+            },
+            _ => {},
+        }
+        self.shareable.resize(self.types.list.length, UNKNOWN);
+        self.shareable[id as usize] = answer ? YES : NO;
+        return answer;
+    }
+
+    private function declares(self: &mut Compiler, id: u32, contract: u32, items: []u32): bool {
         const ty = self.types.get(id);
         if (ty.kind == TypeKind.Reference) {
             return self.implementsInterface(self.types.argument(id, 0), contract, items);

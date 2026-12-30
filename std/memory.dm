@@ -2,9 +2,9 @@
 import { alignOf, needsDrop, panic, pointerAdd, pointerRead, pointerWrite, sizeOf } from "./core/intrinsics.dm";
 
 extern "C" {
-    function doom_rt_allocate(size: usize, align: usize): *mut u8;
-    function doom_rt_reallocate(place: *mut u8, oldSize: usize, size: usize, align: usize): *mut u8;
-    function doom_rt_release(place: *mut u8, size: usize, align: usize): void;
+    function doom_rt_allocate(size: usize, align: usize): *mut void;
+    function doom_rt_reallocate(place: *mut void, oldSize: usize, size: usize, align: usize): *mut void;
+    function doom_rt_release(place: *mut void, size: usize, align: usize): void;
     function memmove(to: *mut u8, from: *const u8, count: usize): *mut u8;
 }
 
@@ -26,14 +26,14 @@ export function allocate<T>(count: usize): *mut T {
 export unsafe function reallocate<T>(place: *mut T, oldCount: usize, count: usize): *mut T {
     const size = sizeOf<T>();
     if (size != 0 && count > 9223372036854775807 / size) { panic("allocation size overflow"); }
-    const grown = doom_rt_reallocate(place as *mut u8, oldCount * size, count * size, alignOf<T>());
+    const grown = doom_rt_reallocate(place as *mut void, oldCount * size, count * size, alignOf<T>());
     if (grown as usize == 0) { panic("out of memory"); }
     return grown as *mut T;
 }
 
 // The count must match the allocation. Elements are not destroyed.
 export unsafe function release<T>(place: *mut T, count: usize): void {
-    doom_rt_release(place as *mut u8, count * sizeOf<T>(), alignOf<T>());
+    doom_rt_release(place as *mut void, count * sizeOf<T>(), alignOf<T>());
 }
 
 // Move possibly overlapping elements without destroying the destination.

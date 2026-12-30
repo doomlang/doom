@@ -56,3 +56,14 @@ function displays(square: &Square): void {
 function structFields(): Square {
     return Square { }; //! missing fields: side
 }
+
+function start(run: (move () => void) & ThreadSafe): void { }
+function share(run: (() => void) & ThreadSafe): void { }
+function threads(p: *mut i32): void {
+    let n = 1;
+    start(() => println(n)); //! write 'move' before its parameters
+    start(move () => { p as usize; }); //! *mut i32 is not ThreadSafe
+    share(() => { n += 1; }); //! threads cannot change 'n' together
+    const plain = () => {};
+    share(plain); //! expected (() => void) & ThreadSafe, found () => void
+}
