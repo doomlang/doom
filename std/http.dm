@@ -358,7 +358,8 @@ struct Reader {
             at += 2;
         }
         const headers = Headers { text: text, items: items };
-        self.framing = framing(&headers, isResponse, noBody)?;
+        const status = isResponse ? parseStatus(&headers.text[..startLength]) ?? 0 : 200;
+        self.framing = framing(&headers, isResponse, noBody || status < 200 || status == 204 || status == 304)?;
         match (&self.framing) {
             Length(count) => {
                 self.isTooLarge = *count > self.limit;

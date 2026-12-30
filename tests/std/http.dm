@@ -191,6 +191,24 @@ test "a client gives up" {
     assert(start.elapsed() < Duration.fromSeconds(5));
 }
 
+test "answers without a body" {
+    if (system() == System.Wasi) { return; }
+    const listener = TcpListener.bind("127.0.0.1", 0)!;
+    const port = listener.port()!;
+    const _thread = Thread.start(move () => {
+        let stream = listener.accept()!;
+        for (const head of ["304 Not Modified\r\nContent-Length: 5", "204 No Content", "200 OK\r\nContent-Length: 2"]) {
+            let request = Vector<u8>.new();
+            while (!String.fromUtf8Lossy(&request).endsWith("\r\n\r\n")) { stream.read(1024, &mut request)!; }
+            stream.writeText(`HTTP/1.1 ${*head}\r\n\r\n`)!;
+        }
+        stream.writeText("ok")!;
+    })!;
+    let client = Client.new();
+    client.timeout = Duration.fromSeconds(5);
+    for (const status of [304, 204, 200]) { assert(client.get(`http://127.0.0.1:${port}/`)!.status == *status as u16); }
+}
+
 test "references to other documents" {
     const base = "http://a/b/c/d;p?q";
     const cases = [
