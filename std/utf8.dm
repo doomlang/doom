@@ -49,15 +49,24 @@ export function nextScalar(bytes: &ByteBuffer, offset: i32): Utf8Scalar {
     return Utf8Scalar { valid: true, value: value, next: offset + size };
 }
 
-export function validUtf8Bytes(bytes: &ByteBuffer): bool {
+// Return the first malformed sequence's leading byte, or -1 on success.
+export function firstInvalidOffset(bytes: &ByteBuffer): i32 {
     const length = byteLength(bytes);
     let offset = 0;
     while (offset < length) {
-        const decoded = nextScalar(&bytes, offset);
-        if (!decoded.valid) { return false; }
-        offset = decoded.next;
+        if (byteAt(bytes, offset) < 128) {
+            offset = offset + 1;
+        } else {
+            const decoded = nextScalar(&bytes, offset);
+            if (!decoded.valid) { return offset; }
+            offset = decoded.next;
+        }
     }
-    return true;
+    return -1;
+}
+
+export function validUtf8Bytes(bytes: &ByteBuffer): bool {
+    return firstInvalidOffset(&bytes) == -1;
 }
 
 // Append the shortest UTF-8 encoding of a scalar, or leave output unchanged.

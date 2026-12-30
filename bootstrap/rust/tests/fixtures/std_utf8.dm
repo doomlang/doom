@@ -1,6 +1,6 @@
 import { argBytes, byteLength, newBuffer, pushByte } from "std/bytes";
 import { bytesEqual } from "std/buffer";
-import { appendScalar, nextScalar, validUtf8Bytes } from "std/utf8";
+import { appendScalar, firstInvalidOffset, nextScalar, validUtf8Bytes } from "std/utf8";
 
 function main(): i32 {
     const expected = argBytes(0);
@@ -36,5 +36,11 @@ function main(): i32 {
     if (validUtf8Bytes(&overlong) || validUtf8Bytes(&surrogate) ||
         validUtf8Bytes(&aboveLimit) || validUtf8Bytes(&truncated) ||
         nextScalar(&output, 2).valid || nextScalar(&output, -1).valid) { return 6; }
+    if (firstInvalidOffset(&output) != -1 || firstInvalidOffset(&truncated) != 0) { return 7; }
+    const tail = byteLength(output);
+    pushByte(output, 0);
+    pushByte(output, 194);
+    pushByte(output, 65);
+    if (firstInvalidOffset(&output) != tail + 1) { return 8; }
     return 42;
 }
