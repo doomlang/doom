@@ -1,9 +1,11 @@
+import { replace } from "std/memory";
 import { Failure, Tok, Token, isContextual, lex } from "./lexer.dm";
 import { Sources } from "./source.dm";
 import { FUTURE, MOVE, Symbols, THREAD_SAFE, UNDERSCORE, VOID_NAME } from "./symbols.dm";
 import { OWNED, SHAREABLE } from "./types.dm";
 import {
-    ASYNC, Ast, COMPTIME, EXPORTED, EXTERN_C, INTRINSIC, KERNEL, Kind, MUTABLE, Node, PRIVATE, READONLY, UNSAFE,
+    ASYNC, Ast, COMPTIME, EXPORTED, EXTERN_C, INTRINSIC, KERNEL, Kind, MUTABLE, Node, PRIVATE, READONLY, UNION,
+    UNSAFE, VARIADIC,
 } from "./ast.dm";
 
 type Parsed = Result<u32, Failure>;
@@ -51,6 +53,8 @@ struct Parser {
     tokens: Vector<Token>;
     at: usize;
     depth: u32;
+    // Whether the last parameter list ended with "...".
+    variadic: bool;
 
     function kind(self: &Parser): Tok {
         return self.tokens[self.at].kind;
@@ -184,7 +188,8 @@ struct Parser {
             items.push(self.import(start, 0)?);
             return Ok();
         }
-        let flags: u32 = 0;
+        let flags = self.attributes()?;
+        const isLayout = flags != 0;
         if (self.take(Tok.Export)) {
             flags |= EXPORTED;
             if (self.kind() == Tok.LeftBrace) {
@@ -224,6 +229,10 @@ struct Parser {
                 self.at -= 1;
                 return Err(self.fail("only the C ABI is supported"));
             }
+            if (text == "C" && self.isWord("union") && self.ahead(1) == Tok.Ident) {
+                items.push(self.structure(start, flags | UNION)?);
+                return Ok();
+            }
             if (self.take(Tok.LeftBrace)) {
                 while (!self.take(Tok.RightBrace)) {
                     const start = self.start();
@@ -240,6 +249,7 @@ struct Parser {
             flags |= ASYNC;
         }
         if (self.take(Tok.Unsafe)) { flags |= UNSAFE; }
+        if (isLayout && self.kind() != Tok.Struct) { return Err(self.fail("'@repr' describes structs only")); }
         const node = match (self.kind()) {
             Function => {
                 self.at += 1;
@@ -285,6 +295,30 @@ struct Parser {
         };
         items.push(node);
         return Ok();
+    }
+
+    // `@repr("C")` guarantees the field order and padding of C, which is also
+    // what `extern "C" struct` means.
+    private function attributes(self: &mut Parser): Parsed {
+        let flags: u32 = 0;
+        while (self.take(Tok.At)) {
+            if (!self.isWord("repr")) { return Err(self.fail("unknown attribute, only '@repr' is supported")); }
+            self.at += 1;
+            self.expect(Tok.LeftParen)?;
+            const layout = self.expect(Tok.Str)?;
+            if (self.symbols.text(layout.symbol) != "C") {
+                self.at -= 1;
+                return Err(self.fail("only the C layout is supported"));
+            }
+            self.expect(Tok.RightParen)?;
+            flags |= EXTERN_C;
+        }
+        return Ok(flags);
+    }
+
+    private function isWord(self: &Parser, word: str): bool {
+        const token = self.tokens[self.at];
+        return token.kind == Tok.Ident && self.symbols.text(token.symbol) == word;
     }
 
     function import(self: &mut Parser, start: u32, reexport: u32): Parsed {
@@ -436,6 +470,11 @@ struct Parser {
     function parameters(self: &mut Parser): Parsed {
         let items = Vector<u32>.new();
         while (self.kind() != Tok.RightParen) {
+            if (self.kind() == Tok.DotDot && self.ahead(1) == Tok.Dot) {
+                self.at += 2;
+                self.variadic = true;
+                break;
+            }
             items.push(self.parameter()?);
             if (!self.take(Tok.Comma)) { break; }
         }
@@ -455,7 +494,13 @@ struct Parser {
         const name = self.memberName()?;
         const params = self.typeParams()?;
         self.expect(Tok.LeftParen)?;
+        self.variadic = false;
         const list = self.parameters()?;
+        const variadic: u32 = replace(&mut self.variadic, false) ? VARIADIC : 0;
+        if (variadic != 0 && ((flags & EXTERN_C) == 0 || hasBody)) {
+            self.at -= 1;
+            return Err(self.fail("only C functions from an extern block take variable arguments"));
+        }
         let result = self.take(Tok.Colon) ? self.type()? : 0;
         if ((flags & ASYNC) != 0) {
             // Callers of `async function f(): T` receive a `Future<T>`.
@@ -470,7 +515,7 @@ struct Parser {
         } else {
             self.expect(Tok.Semicolon)?;
         }
-        const record = self.ast.addRecord(result, body, flags);
+        const record = self.ast.addRecord(result, body, flags | variadic);
         const node = self.add(Kind.Function, position, name, params, list, record);
         // Point diagnostics at the signature instead of the whole body.
         self.ast.nodes[node as usize].end = self.tokens[end - 1].end;
@@ -649,8 +694,17 @@ struct Parser {
             },
             Break | Continue => {
                 const kind = self.bump().kind == Tok.Break ? Kind.Break : Kind.Continue;
+                const label = self.kind() == Tok.Ident ? self.ident()? : 0;
                 self.expect(Tok.Semicolon)?;
-                return Ok(self.add(kind, start, 0, 0, 0, 0));
+                return Ok(self.add(kind, start, label, 0, 0, 0));
+            },
+            Ident => {
+                if (self.ahead(1) == Tok.Colon && (self.ahead(2) == Tok.For || self.ahead(2) == Tok.While)) {
+                    const label = self.ident()?;
+                    self.at += 1;
+                    const loop = self.statement(false)?;
+                    return Ok(self.add(Kind.Labeled, start, label, loop, 0, 0));
+                }
             },
             Defer => {
                 self.at += 1;
@@ -1278,7 +1332,7 @@ export function parse(ast: &mut Ast, sources: &mut Sources, symbols: &mut Symbol
     const tokens = lex(sources, symbols, file);
     return match (tokens) {
         Ok(tokens) => {
-            let parser = Parser { ast: ast, sources: sources, symbols: symbols, tokens: tokens, at: 0, depth: 0 };
+            let parser = Parser { ast: ast, sources: sources, symbols: symbols, tokens: tokens, at: 0, depth: 0, variadic: false };
             parser.module()
         },
         Err(_) => Vector.new(),
@@ -1290,7 +1344,7 @@ export function parseMethods(ast: &mut Ast, sources: &mut Sources, symbols: &mut
     let methods = Vector<u32>.new();
     const tokens = lex(sources, symbols, file).ok() ?? Vector<Token>.new();
     if (tokens.length == 0) { return methods; }
-    let parser = Parser { ast: ast, sources: sources, symbols: symbols, tokens: tokens, at: 0, depth: 0 };
+    let parser = Parser { ast: ast, sources: sources, symbols: symbols, tokens: tokens, at: 0, depth: 0, variadic: false };
     while (parser.take(Tok.Function)) {
         const method = parser.function(parser.start(), 0, true).ok();
         if (method == null) { break; }

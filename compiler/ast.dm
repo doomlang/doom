@@ -37,8 +37,9 @@ export enum Kind {
     While,      // condition, block
     For,        // initializer, condition, update, block
     ForOf,      // pattern, iterated expression, block
-    Break,
-    Continue,
+    Break,      // label or 0
+    Continue,   // label or 0
+    Labeled,    // label, loop
     Defer,      // statement
     Evaluate,   // expression, 1 when it ends its block without a semicolon
     Assign,     // target, value, operator token or 0
@@ -107,6 +108,8 @@ export const PRIVATE = 64 as u32;
 export const READONLY = 128 as u32;
 export const ASYNC = 256 as u32;
 export const KERNEL = 512 as u32;
+export const UNION = 1024 as u32;
+export const VARIADIC = 2048 as u32;
 
 // Fixed records stored in the list buffer.
 export struct FunctionInfo {

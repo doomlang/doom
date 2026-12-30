@@ -28,6 +28,35 @@ export function formatUnsigned(value: u64, base: u64, out: &mut String): void {
     }
 }
 
+// Append 128 bits as decimal digits.
+function formatWide(value: u128, out: &mut String): void {
+    // The largest power of ten that fits into 64 bits.
+    const chunk: u128 = 10000000000000000000;
+    if (value < chunk) {
+        formatUnsigned(value as u64, 10, out);
+        return;
+    }
+    formatWide(value / chunk, out);
+    const low = `${(value % chunk) as u64}`;
+    for (const _ of low.length..19) { out.pushAscii('0'); }
+    out.push(&low);
+}
+
+// These come before the methods of all integers and replace them.
+extend u128 implements Display {
+    function format(self: &u128, out: &mut String): void {
+        formatWide(*self, out);
+    }
+}
+
+extend i128 implements Display {
+    function format(self: &i128, out: &mut String): void {
+        if (*self < 0) { out.pushAscii('-'); }
+        const bits = truncate<u128, i128>(*self);
+        formatWide(*self < 0 ? wrappingSub(0, bits) : bits, out);
+    }
+}
+
 extend<T extends Integer> T implements Clone, Display, Ordered, Hashable, Equal {
     function clone(self: &T): T {
         return *self;

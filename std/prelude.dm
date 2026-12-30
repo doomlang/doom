@@ -1,5 +1,5 @@
 // Names available in every module without an import.
-export { Option, Result } from "./core/option.dm";
+export { finishMain, Option, Result } from "./core/option.dm";
 export {
     Clone, Display, Equal, Ordered, Hashable, Iterator, Integer, Float, Copy, Drop, ThreadSafe,
 } from "./core/interfaces.dm";

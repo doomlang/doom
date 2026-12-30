@@ -1,11 +1,12 @@
 // Lowering of expressions.
-import { COMPTIME, Kind, MUTABLE, Node, PRIVATE } from "./ast.dm";
+import { COMPTIME, Kind, MUTABLE, Node, PRIVATE, UNION } from "./ast.dm";
 import { Binding, Compiler, Constant, EntityKind, Env, Frame, Method } from "./compiler.dm";
 import { Tok } from "./lexer.dm";
 import { Value, nothing } from "./lower.dm";
 import { Op, OperandKind, Place, Projection } from "./mir.dm";
 import {
-    AT, AT_MUT, COMPARE, EMPTY, EQUALS, ERR, FORMAT, LENGTH, NEW, NONE, OK, OPTION, POINTER, RESULT, SOME, STRING,
+    AT, AT_MUT, COMPARE, EMPTY, EQUALS, ERR, FAIL, FORMAT, LENGTH, NEW, NONE, OK, OPTION, POINTER, RESULT, SOME,
+    STRING,
 } from "./symbols.dm";
 import { ANY, BOOL, ERROR, F64, I32, I64, NEVER, NULL, STR, TypeKind, U8, USIZE, VOID } from "./types.dm";
 import { wrappingSub } from "std/core/intrinsics";
@@ -173,7 +174,8 @@ extend Compiler {
     }
 
     private function fits(self: &Compiler, bits: u64, negative: bool, type: u32): bool {
-        const width = self.types.bits(type);
+        // Literals have at most 64 bits, and i128 literals fit into i64.
+        const width = self.types.bits(type).min(64);
         if (self.types.isSigned(type)) {
             const limit = 1 as u64 << (width - 1);
             return negative ? bits <= limit : bits < limit;
@@ -365,7 +367,7 @@ extend Compiler {
         if (constant.instance == null) {
             return self.constant(constant.inlined.kind, constant.type, constant.inlined.value);
         }
-        if (id != 0 && (self.ast.get(id).d & MUTABLE) != 0) { self.requireUnsafe(node, "using a mutable global"); }
+        if (id != 0 && id != node && (self.ast.get(id).d & MUTABLE) != 0) { self.requireUnsafe(node, "using a mutable global"); }
         self.frame.body.places.push(globalPlace(constant.instance!, constant.type));
         return self.placeValue(self.frame.body.places.length as u32 - 1);
     }
@@ -723,7 +725,7 @@ extend Compiler {
             return nothing(ERROR);
         }
         const kind = self.types.kind(left.type);
-        if (kind >= TypeKind.I8 && kind <= TypeKind.Str || kind == TypeKind.Pointer) {
+        if (kind >= TypeKind.I8 && kind <= TypeKind.U128 || kind == TypeKind.Pointer) {
             const a = self.use(left, node);
             const b = self.use(right, node);
             return self.compute(Op.Binary, n.c, BOOL, a, b, 0, node);
@@ -822,6 +824,7 @@ extend Compiler {
                 const raw = self.placeOf(n.a, exclusive, ANY);
                 const value = self.follow(raw, n.a);
                 if (value.type == ERROR || value.type == NEVER) { return value; }
+                if (self.isDeclared(value.type, RESULT)) { return self.unwrapResult(value, node); }
                 if (!self.isOption(value.type)) {
                     // A null check may already have narrowed the name.
                     if (self.ast.get(n.a).kind == Kind.Name) { return raw; }
@@ -837,6 +840,31 @@ extend Compiler {
             },
             _ => { return self.raw(node, want); },
         }
+    }
+
+    // The value of a Result, or a panic that shows the error if it can be printed.
+    private function unwrapResult(self: &mut Compiler, value: Value, node: u32): Value {
+        const place = self.materialize(value, node);
+        const present = self.isPresent(place, node);
+        const (good, bad) = (self.label(), self.label());
+        // Err follows Ok, so its tag is not zero.
+        self.branch(present, good, node);
+        self.jump(bad, node);
+        self.place(bad, node);
+        const report = self.findMethod(value.type, FAIL);
+        if (report != null) {
+            const message = self.callMethod(node, report!, self.placeValue(place));
+            const text = self.use(self.textOf(message, node)!, node);
+            self.emit(Op.Intrinsic, 0, 0, self.symbols.add("panic"), self.frame.body.addList([text]), 0, node);
+            self.emit(Op.Unreachable, 0, 0, 0, 0, 0, node);
+        } else {
+            self.emit(Op.Trap, 0, 0, self.symbols.add("unexpected error"), 0, 0, node);
+        }
+        self.frame.live = false;
+        self.place(good, node);
+        const inner = self.types.argument(value.type, 0);
+        if (inner == VOID) { return nothing(VOID); }
+        return self.placeValue(self.project(place, Projection.Payload, 0, 0, inner));
     }
 
     // Whether a place expression goes through an index that has a mutable form.
@@ -941,6 +969,7 @@ extend Compiler {
                 if ((info!.flags & PRIVATE) != 0 && self.owner(ty.data) != self.frame.module) {
                     self.errorAt(node, `field '${self.text(name)}' is private`);
                 }
+                if (self.isUnion(value.type)) { self.requireUnsafe(node, "using a field of a union"); }
                 const place = self.materialize(value, node);
                 return self.placeValue(self.project(place, Projection.Field, info!.index, 0, info!.type));
             }
@@ -1048,6 +1077,16 @@ extend Compiler {
             }
             const value = self.expr(init.b, field!.type);
             operands[field!.index as usize] = self.hold(value, i + 1 < given, init.b);
+        }
+        if (self.isUnion(type)) {
+            if (given != 1) {
+                self.errorAt(node, "a union value sets exactly one field");
+                return nothing(ERROR);
+            }
+            const index = self.findField(type, self.ast.get(self.ast.item(n.b, 0)).a);
+            if (index == null) { return nothing(ERROR); }
+            const list = self.frame.body.addList([operands[index!.index as usize]]);
+            return self.compute(Op.Aggregate, UNION, type, list, index!.index, 0, node);
         }
         let missing = String.new();
         const fields = self.ast.get(self.types.get(type).data).c;

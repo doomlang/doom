@@ -102,6 +102,18 @@ static inline int32_t doom_rt_str_compare(doom_str left, doom_str right) {
     return left.len < right.len ? -1 : left.len > right.len;
 }
 
+#if defined(__SIZEOF_INT128__)
+// Multiply and return whether the result overflows.
+static inline bool doom_rt_mul_i128(__int128 left, __int128 right, __int128 *out) {
+    unsigned __int128 a = left < 0 ? -(unsigned __int128)left : (unsigned __int128)left;
+    unsigned __int128 b = right < 0 ? -(unsigned __int128)right : (unsigned __int128)right;
+    bool negative = (left < 0) != (right < 0);
+    unsigned __int128 size = a * b, limit = (unsigned __int128)1 << 127;
+    *out = (__int128)(negative ? -size : size);
+    return (a && size / a != b) || size > limit - !negative;
+}
+#endif
+
 // Convert a float to an integer. The bounds are exact powers of two.
 #define DOOM_FLOAT_TO_INT(type, value, low, high, place) \
     __extension__({                                      \

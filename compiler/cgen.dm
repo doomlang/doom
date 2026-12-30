@@ -1,11 +1,12 @@
 // C11 output. The text does not depend on the target, because everything
 // that differs between systems lives in the C runtime.
+import { Kind, UNION, VARIADIC } from "./ast.dm";
 import { Compiler, InstanceKind, NO_METHOD } from "./compiler.dm";
 import { floatOf } from "./comptime.dm";
 import { Tok } from "./lexer.dm";
 import { Body, Instruction, Op, OperandKind, Place, Projection } from "./mir.dm";
 import { EMPTY } from "./symbols.dm";
-import { BOOL, ERROR, F32, I32, NEVER, STR, TypeKind, U8, VOID } from "./types.dm";
+import { BOOL, ERROR, F32, I128, I32, NEVER, STR, TypeKind, U128, U8, VOID } from "./types.dm";
 import { replace } from "std/memory";
 
 struct Emitter {
@@ -62,6 +63,8 @@ struct Emitter {
             F32 => "float",
             F64 => "double",
             Str => "doom_str",
+            I128 => "__int128",
+            U128 => "unsigned __int128",
             Slice => "doom_slice",
             Function => "doom_closure",
             Dyn => "doom_dyn",
@@ -132,7 +135,8 @@ struct Emitter {
                 } else {
                     for (const i of 0..self.compiler.fieldCount(id)) { items.push(self.compiler.fieldType(id, i)); }
                 }
-                text = `struct T${id} { ${self.fields(&items)}};\n`;
+                text = self.compiler.isUnion(id)
+                    ? `struct T${id} { union { ${self.fields(&items)}}; };\n` : `struct T${id} { ${self.fields(&items)}};\n`;
             },
         }
         self.out.push(&text);
@@ -194,6 +198,10 @@ struct Emitter {
             }
         }
         if (text.length == 0) { text.push("void"); }
+        const declaration = self.compiler.ast.get(self.compiler.instances[id as usize].node);
+        if (declaration.kind == Kind.Function && (self.compiler.ast.functionInfo(declaration).flags & VARIADIC) != 0) {
+            text.push(", ...");
+        }
         return `${self.typeName(result)} ${name}(${text})`;
     }
 
@@ -263,6 +271,7 @@ struct Emitter {
             None => String.from("0"),
             Copy | Move => self.place(body, operand.value as u32),
             Integer => {
+                if (operand.type == I128) { return `((__int128)(int64_t)${operand.value}u)`; }
                 if (operand.type == BOOL) { return String.from(operand.value == 0 ? "false" : "true"); }
                 `((${name})${operand.value}${operand.value > 0xFFFFFFFF ? "ull" : "u"})`
             },
@@ -550,7 +559,7 @@ struct Emitter {
                 } else if (self.compiler.types.isFloat(type)) {
                     self.line(`${store}-${value};`);
                 } else {
-                    self.checked("sub", `((${self.typeName(type)})0)`, value, &dest, i.node);
+                    self.checked("sub", `((${self.typeName(type)})0)`, value, &dest, type, i.node);
                 }
             },
             Binary => { self.binary(body, i, &dest, type); },
@@ -704,8 +713,13 @@ struct Emitter {
     }
 
     // Arithmetic that traps on overflow.
-    private function checked(self: &mut Emitter, name: str, left: str, right: str, dest: str, node: u32): void {
+    private function checked(self: &mut Emitter, name: str, left: str, right: str, dest: str, type: u32, node: u32): void {
         const place = self.location(node);
+        if (name == "mul" && type == I128) {
+            // Clang calls a helper that GCC's runtime library lacks.
+            self.line(`if (DOOM_UNLIKELY(doom_rt_mul_i128(${left}, ${right}, &${dest}))) doom_rt_trap("integer overflow", ${place});`);
+            return;
+        }
         self.line(`if (DOOM_UNLIKELY(__builtin_${name}_overflow(${left}, ${right}, &${dest}))) doom_rt_trap("integer overflow", ${place});`);
     }
 
@@ -737,23 +751,23 @@ struct Emitter {
         }
         const place = self.location(i.node);
         match (operator) {
-            Plus => { self.checked("add", &a, &b, dest, i.node); },
-            Minus => { self.checked("sub", &a, &b, dest, i.node); },
-            Star => { self.checked("mul", &a, &b, dest, i.node); },
+            Plus => { self.checked("add", &a, &b, dest, type, i.node); },
+            Minus => { self.checked("sub", &a, &b, dest, type, i.node); },
+            Star => { self.checked("mul", &a, &b, dest, type, i.node); },
             Slash | Percent => {
                 self.line(`if (DOOM_UNLIKELY(${b} == 0)) doom_rt_trap("division by zero", ${place});`);
                 if (!self.compiler.types.isSigned(type)) {
                     self.line(`${dest} = (${name})(${a} ${symbol} ${b});`);
                 } else if (operator == Tok.Slash) {
                     self.line(`if (${b} == -1) {`);
-                    self.checked("sub", `((${name})0)`, &a, dest, i.node);
+                    self.checked("sub", `((${name})0)`, &a, dest, type, i.node);
                     self.line(`} else ${dest} = (${name})(${a} / ${b});`);
                 } else {
                     self.line(`${dest} = ${b} == -1 ? 0 : (${name})(${a} % ${b});`);
                 }
             },
             LessLess => {
-                self.line(`${dest} = (${name})((uint64_t)${a} << doom_rt_shift((uint64_t)${b}, 8 * sizeof(${name}), ${place}));`);
+                self.line(`${dest} = (${name})((${type == I128 || type == U128 ? "unsigned __int128" : "uint64_t"})${a} << doom_rt_shift((uint64_t)${b}, 8 * sizeof(${name}), ${place}));`);
             },
             GreaterGreater => {
                 self.line(`${dest} = (${name})(${a} >> doom_rt_shift((uint64_t)${b}, 8 * sizeof(${name}), ${place}));`);
@@ -798,6 +812,8 @@ struct Emitter {
                 U32 => ("-1.0", "4294967296.0"),
                 I64 => ("-9223372036854777856.0", "9223372036854775808.0"),
                 U64 => ("-1.0", "18446744073709551616.0"),
+                I128 => ("-170141183460469269510619166673045815296.0", "170141183460469231731687303715884105728.0"),
+                U128 => ("-1.0", "340282366920938463463374607431768211456.0"),
                 Isize => ("(sizeof(intptr_t) == 8 ? -9223372036854777856.0 : -2147483649.0)", wide.asStr()),
                 _ => ("-1.0", wide.asStr()),
             };
@@ -833,7 +849,9 @@ struct Emitter {
             return;
         }
         let text = String.new();
-        if (kind == TypeKind.Slice) {
+        if (i.kind == UNION) {
+            text = `{.f${i.b} = ${self.list(body, i.a, "")}}`;
+        } else if (kind == TypeKind.Slice) {
             text = `{(void*)${self.list(body, i.a, "")}}`;
         } else if (kind == TypeKind.Enum) {
             const declaration = self.compiler.types.get(type).data;
@@ -858,6 +876,8 @@ struct Emitter {
         const element = self.typeName(inner);
         const target = self.typeName(type);
         const place = self.location(i.node);
+        const isWide = inner == I128 || inner == U128;
+        const bits = isWide ? "unsigned __int128" : "uint64_t";
         const text = match (name.asStr()) {
             "panic" => {
                 self.line(`doom_rt_panic(${args[0]}, ${place});`);
@@ -870,7 +890,7 @@ struct Emitter {
                 if (self.compiler.types.isFloat(inner)) {
                     `-(${element})${inner == F32 ? "__FLT_MAX__" : "__DBL_MAX__"}`
                 } else if (self.compiler.types.isSigned(inner)) {
-                    `(${element})(-(${element})((uint64_t)-1 >> (65 - 8 * sizeof(${element}))) - 1)`
+                    `(${element})(-(${element})((${inner == I128 ? "unsigned __int128" : "uint64_t"})-1 >> (${inner == I128 ? 129 : 65} - 8 * sizeof(${element}))) - 1)`
                 } else {
                     String.from("0")
                 }
@@ -879,7 +899,7 @@ struct Emitter {
                 if (self.compiler.types.isFloat(inner)) {
                     String.from(inner == F32 ? "__FLT_MAX__" : "__DBL_MAX__")
                 } else if (self.compiler.types.isSigned(inner)) {
-                    `(${element})((uint64_t)-1 >> (65 - 8 * sizeof(${element})))`
+                    `(${element})((${inner == I128 ? "unsigned __int128" : "uint64_t"})-1 >> (${inner == I128 ? 129 : 65} - 8 * sizeof(${element})))`
                 } else {
                     `(${element})-1`
                 }
@@ -897,12 +917,21 @@ struct Emitter {
                 return;
             },
             "truncate" => `(${target})${args[0]}`,
-            "wrappingAdd" => `(${target})((uint64_t)${args[0]} + (uint64_t)${args[1]})`,
-            "wrappingSub" => `(${target})((uint64_t)${args[0]} - (uint64_t)${args[1]})`,
-            "wrappingMul" => `(${target})((uint64_t)${args[0]} * (uint64_t)${args[1]})`,
+            "wrappingAdd" => `(${target})((${bits})${args[0]} + (${bits})${args[1]})`,
+            "wrappingSub" => `(${target})((${bits})${args[0]} - (${bits})${args[1]})`,
+            "wrappingMul" => `(${target})((${bits})${args[0]} * (${bits})${args[1]})`,
             "addOverflow" => `__builtin_add_overflow(${args[0]}, ${args[1]}, ${args[2]})`,
             "subOverflow" => `__builtin_sub_overflow(${args[0]}, ${args[1]}, ${args[2]})`,
-            "mulOverflow" => `__builtin_mul_overflow(${args[0]}, ${args[1]}, ${args[2]})`,
+            "mulOverflow" => `${inner == I128 ? "doom_rt_mul_i128" : "__builtin_mul_overflow"}(${args[0]}, ${args[1]}, ${args[2]})`,
+            "countOnes" | "leadingZeros" | "trailingZeros" if (isWide) => {
+                const high = `(uint64_t)((unsigned __int128)${args[0]} >> 64)`;
+                const low = `(uint64_t)${args[0]}`;
+                match (name.asStr()) {
+                    "countOnes" => `__builtin_popcountll(${high}) + __builtin_popcountll(${low})`,
+                    "leadingZeros" => `${high} ? __builtin_clzll(${high}) : ${low} ? 64 + __builtin_clzll(${low}) : 128`,
+                    _ => `${low} ? __builtin_ctzll(${low}) : ${high} ? 64 + __builtin_ctzll(${high}) : 128`,
+                }
+            },
             "countOnes" => `__builtin_popcountll(${self.widened(inner, &args[0])})`,
             "leadingZeros" => {
                 `${args[0]} == 0 ? 8 * sizeof(${element}) : __builtin_clzll(${self.widened(inner, &args[0])}) - (64 - 8 * sizeof(${element}))`
@@ -1248,7 +1277,9 @@ struct Emitter {
         self.out.push("\nint main(int argc, char **argv) {\n");
         self.line("doom_rt_start(argc, argv);");
         self.line("doom_globals();");
-        if (result == I32) {
+        if (self.compiler.finisher != 0) {
+            self.line(`return doom_rt_finish(${self.functionName(self.compiler.finisher)}(${name}()));`);
+        } else if (result == I32) {
             self.line(`return doom_rt_finish(${name}());`);
         } else {
             self.line(`${name}();`);

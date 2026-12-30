@@ -139,3 +139,42 @@ test "iterating over collections" {
     for (const (key, _) of map) { text.push(key); }
     assert(text == "a1b2ab", &text);
 }
+
+test "labeled loops" {
+    let seen = String.new();
+    outer: for (const i of 0..4) {
+        let j = 0;
+        while (true) {
+            if (j == i) { continue outer; }
+            if (i == 3) { break outer; }
+            seen.push(`${i}${j} `);
+            j += 1;
+        }
+    }
+    assert(seen == "10 20 21 ");
+}
+
+let counter = 0;
+
+function count(): i32 {
+    unsafe {
+        counter += 1;
+        return counter;
+    }
+}
+
+test "mutable globals" {
+    const before = count();
+    assert(count() == before + 1);
+}
+
+function half(value: i32): Result<i32, String> {
+    if (value % 2 != 0) { return Err(`${value} is odd`); }
+    return Ok(value / 2);
+}
+
+test "unwrapping results" {
+    assert(half(6)! + 1 == 4);
+    const half_ = half(8);
+    assert(half_! == 4);
+}

@@ -120,6 +120,10 @@ export struct Compiler {
     initializers: Vector<u32>;
     // Method tables of dynamic interface values: (type, interface type, first instance).
     tables: Vector<MethodTable>;
+    // Number of instances whose bodies were lowered in order.
+    lowered: usize;
+    // Function that reports the Result of `main`, or zero.
+    finisher: u32;
     // Global instances whose values must be computed at compile time.
     comptimes: Vector<u32>;
     machine: Machine;
@@ -155,6 +159,8 @@ export struct Compiler {
             constants: Map.new(),
             initializers: Vector.new(),
             tables: Vector.new(),
+            lowered: 0,
+            finisher: 0,
             comptimes: Vector.new(),
             machine: Machine.new(),
             copyable: Vector.new(),
@@ -460,6 +466,7 @@ export struct Cleanup {
 }
 
 export struct Loop {
+    label: u32;
     exit: u32;
     next: u32;
     cleanups: usize;
@@ -482,6 +489,8 @@ export struct Frame {
     bindings: Vector<Binding>;
     cleanups: Vector<Cleanup>;
     loops: Vector<Loop>;
+    // Label of the loop that starts next.
+    label: u32;
     captures: Vector<Capture>;
     // Whether the current position can execute.
     live: bool;
@@ -501,6 +510,7 @@ export struct Frame {
             bindings: Vector.new(),
             cleanups: Vector.new(),
             loops: Vector.new(),
+            label: 0,
             captures: Vector.new(),
             live: true,
             unsafeDepth: 0,

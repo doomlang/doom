@@ -93,4 +93,27 @@ export enum Result<T, E> implements Clone, Equal {
     }
 }
 
+extend<T, E extends Display> Result<T, E> {
+    // The message of the panic that `!` causes.
+    function fail(self: &Result<T, E>): String {
+        return match (self) {
+            Ok(_) => String.new(),
+            Err(error) => `unexpected error: ${error}`,
+        };
+    }
+}
+
+// Report the error of a `main` function that returns a Result.
+export function finishMain<T, E extends Display>(result: Result<T, E>): i32 {
+    match (result) {
+        Ok(_) => { return 0; },
+        Err(error) => {
+            printError(`error: ${error}`);
+            return 1;
+        },
+    }
+}
+
+import { Display } from "./interfaces.dm";
+import { printError } from "../io.dm";
 import { replace } from "../memory.dm";

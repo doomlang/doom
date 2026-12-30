@@ -1,5 +1,5 @@
 // Lowering of calls, closures, and dynamic dispatch.
-import { ASYNC, EXTERN_C, INTRINSIC, KERNEL, Kind, Node, PRIVATE, UNSAFE } from "./ast.dm";
+import { ASYNC, EXTERN_C, INTRINSIC, KERNEL, Kind, Node, PRIVATE, UNSAFE, VARIADIC } from "./ast.dm";
 import {
     Binding, Compiler, EntityKind, Env, Frame, Instance, InstanceKind, Method, MethodTable, NO_METHOD, plural,
 } from "./compiler.dm";
@@ -356,7 +356,8 @@ extend Compiler {
         }
         // The message of an assertion defaults to its source.
         const isShort = (info.flags & INTRINSIC) != 0 && self.text(n.a) == "assert" && items.length == 1;
-        if ((total - skip) as usize != items.length && !isShort) {
+        const extra = (info.flags & VARIADIC) != 0 && items.length > total as usize;
+        if ((total - skip) as usize != items.length && !isShort && !extra) {
             self.errorAt(node, `'${self.text(n.a)}' expects ${plural(total - skip, "argument")}, found ${items.length}`);
             return nothing(ERROR);
         }
@@ -365,13 +366,19 @@ extend Compiler {
         }
 
         let operands = Vector<u32>.new();
-        operands.resize(total as usize, 0);
+        operands.resize((total as usize).max(items.length + skip as usize), 0);
         // Literals and closures wait for types inferred from other arguments.
         for (const round of 0 as u32..3) {
             for (const i of 0..items.length) {
                 const item = items[i];
                 const kind = self.isLiteral(item) ? 1 as u32 : self.ast.get(item).kind == Kind.Closure ? 2 : 0;
                 if (kind != round) { continue; }
+                if (i >= total as usize) {
+                    const operand = self.variadicArgument(item);
+                    if (operand == null) { return nothing(ERROR); }
+                    operands[i] = operand!;
+                    continue;
+                }
                 const param = self.ast.get(self.ast.item(n.c, i as u32 + skip));
                 const value = self.argument(item, param.b, params, method.module, &mut env);
                 if (value.type == ERROR) { return nothing(ERROR); }
@@ -416,6 +423,21 @@ extend Compiler {
         const instance = self.instance(method.node, method.module, env);
         const list = self.frame.body.addList(&operands);
         return self.finishCall(Op.Call, node, instance, list, 0, result);
+    }
+
+    // C passes extra arguments by their own type and widens small ones.
+    private function variadicArgument(self: &mut Compiler, item: u32): u32 | null {
+        const raw = self.raw(item, ANY);
+        const value = self.follow(raw, item);
+        if (value.type == ERROR) { return null; }
+        const kind = self.types.kind(value.type);
+        const plain = self.types.isInteger(value.type) || self.types.isFloat(value.type) || kind == TypeKind.Bool;
+        if (!plain && kind != TypeKind.Pointer && kind != TypeKind.ForeignFunction) {
+            const hint = value.type == STR ? ", pass a C string such as c\"text\"" : "";
+            self.errorAt(item, `C functions cannot take ${self.describe(value.type)} here${hint}`);
+            return null;
+        }
+        return self.hold(value, true, item);
     }
 
     private function inferResult(self: &mut Compiler, method: &Method, result: u32, params: u32, want: u32, env: &mut Env): void {
@@ -904,6 +926,10 @@ extend Compiler {
     // Call `visitor.field(name, &value)` for every public field, or for the
     // payload of the active variant. Each call has the type of its field.
     private function visitFields(self: &mut Compiler, node: u32, types: []u32, operands: []u32): Value {
+        if (self.isUnion(types[0])) {
+            self.errorAt(node, `the active field of ${self.describe(types[0])} is unknown`);
+            return nothing(ERROR);
+        }
         const target = self.types.get(types[0]);
         const value = self.project(self.operandPlace(operands[0], node), Projection.Dereference, 0, 0, types[0]);
         const visitor = self.placeValue(self.project(self.operandPlace(operands[1], node), Projection.Dereference, 0, 0, types[1]));

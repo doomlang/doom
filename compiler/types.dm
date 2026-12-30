@@ -4,7 +4,7 @@ import { mixHash } from "std/core/numbers";
 export enum TypeKind {
     Error, Void, Never, Null, Bool,
     I8, I16, I32, I64, Isize, U8, U16, U32, U64, Usize,
-    F32, F64, Str,
+    F32, F64, Str, I128, U128,
     Reference, Pointer, Slice, Array, Tuple, Function, ForeignFunction, Dyn, Struct, Enum,
 }
 
@@ -22,6 +22,8 @@ export const USIZE = 14 as u32;
 export const F32 = 15 as u32;
 export const F64 = 16 as u32;
 export const STR = 17 as u32;
+export const I128 = 18 as u32;
+export const U128 = 19 as u32;
 
 // The function owns the values it captures.
 export const OWNED = 1 as u32;
@@ -36,7 +38,7 @@ export const PRIMITIVES = [
     ("bool", TypeKind.Bool), ("i8", TypeKind.I8), ("i16", TypeKind.I16), ("i32", TypeKind.I32),
     ("i64", TypeKind.I64), ("isize", TypeKind.Isize), ("u8", TypeKind.U8), ("u16", TypeKind.U16),
     ("u32", TypeKind.U32), ("u64", TypeKind.U64), ("usize", TypeKind.Usize), ("f32", TypeKind.F32),
-    ("f64", TypeKind.F64), ("str", TypeKind.Str),
+    ("f64", TypeKind.F64), ("str", TypeKind.Str), ("i128", TypeKind.I128), ("u128", TypeKind.U128),
 ];
 
 export struct Type {
@@ -126,12 +128,12 @@ export struct Types {
 
     function isInteger(self: &Types, id: u32): bool {
         const kind = self.kind(id);
-        return kind >= TypeKind.I8 && kind <= TypeKind.Usize;
+        return kind >= TypeKind.I8 && kind <= TypeKind.Usize || id == I128 || id == U128;
     }
 
     function isSigned(self: &Types, id: u32): bool {
         const kind = self.kind(id);
-        return kind >= TypeKind.I8 && kind <= TypeKind.Isize;
+        return kind >= TypeKind.I8 && kind <= TypeKind.Isize || id == I128;
     }
 
     function isFloat(self: &Types, id: u32): bool {
@@ -146,6 +148,7 @@ export struct Types {
             I8 | U8 => 8,
             I16 | U16 => 16,
             I32 | U32 => 32,
+            I128 | U128 => 128,
             _ => 64,
         };
     }

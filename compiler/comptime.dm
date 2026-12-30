@@ -1,7 +1,7 @@
 // Runs lowered code inside the compiler. Values live in blocks of bytes, and
 // an address holds a block number and an offset, so every access is checked.
 // Nothing here reads files, clocks, or other state outside the program.
-import { Kind } from "./ast.dm";
+import { Kind, UNION } from "./ast.dm";
 import { Compiler, Constant, Env, Frame, InstanceKind } from "./compiler.dm";
 import { Tok } from "./lexer.dm";
 import { Value } from "./lower.dm";
@@ -131,6 +131,7 @@ export struct Machine {
 
     // Read up to eight bytes as an unsigned number.
     function read(self: &mut Machine, address: u64, size: usize): Step<u64> {
+        if (size > 8) { return Err(self.fail("128-bit integers cannot be computed at compile time")); }
         const (block, offset) = self.locate(address, size)?;
         const data = &self.blocks[block].data;
         let value: u64 = 0;
@@ -298,6 +299,7 @@ extend Compiler {
             I16 | U16 => plain(2),
             I32 | U32 | F32 => plain(4),
             I64 | U64 | Isize | Usize | F64 | Pointer | ForeignFunction => plain(8),
+            I128 | U128 => plain(16),
             Str | Slice | Function => Layout { size: 16, align: 8 },
             Reference => {
                 const isDynamic = self.types.kind(self.types.argument(type, 0)) == TypeKind.Dyn;
@@ -685,6 +687,7 @@ extend Compiler {
                 }
             },
             Aggregate => {
+                if (i.kind == UNION) { return Err(self.machine.fail("unions cannot be used at compile time")); }
                 self.aggregateValue(call, i, type, dest)?;
                 self.releasedList(call, i.a);
             },

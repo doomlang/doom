@@ -207,6 +207,8 @@ function render(text: str, pieces: []Piece): String {
     let before = Tok.None;
     let last = Tok.None;
     let lastKind = PieceKind.Token;
+    // Whether an attribute such as `@repr("C")` is open. A declaration follows it.
+    let isAttribute = false;
     let baseOpen = false;
     // Where the trailing comment of the previous line starts, here and in the source.
     let column: usize = 0;
@@ -250,7 +252,10 @@ function render(text: str, pieces: []Piece): String {
         lastKind = piece.kind;
         if (isComment) { continue; }
         if (closes(piece.tok)) { closed = brackets.pop().map((bracket) => bracket.indent) ?? 0; }
-        const open = !finishes(piece.tok);
+        if (piece.tok == Tok.At && brackets.length == 0) { isAttribute = true; }
+        const ended = isAttribute && brackets.length == 0 && piece.tok == Tok.RightParen;
+        if (ended) { isAttribute = false; }
+        const open = !finishes(piece.tok) && !ended;
         if (brackets.length == 0) {
             baseOpen = open;
         } else {

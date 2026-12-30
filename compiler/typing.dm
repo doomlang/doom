@@ -1,5 +1,5 @@
 // Type expressions, layout properties, method lookup, and conformance.
-import { Kind, MUTABLE, Node } from "./ast.dm";
+import { Kind, MUTABLE, Node, UNION } from "./ast.dm";
 import { Compiler, EntityKind, Env, Method, plural } from "./compiler.dm";
 import { CLONE, COPY, DROP, FLOAT, INTEGER, OPTION, SELF_TYPE, THREAD_SAFE } from "./symbols.dm";
 import { Tok } from "./lexer.dm";
@@ -139,9 +139,19 @@ extend Compiler {
         for (const i of 0..PRIMITIVES.length) {
             if (PRIMITIVES[i].0 == name) { return i as u32; }
         }
-        if (name == "c_int") { return I32; }
-        if (name == "c_uint") { return U32; }
-        return name == "c_long" ? Some(self.primitive(TypeKind.Isize)) : null;
+        return match (name) {
+            "c_char" => Some(self.primitive(TypeKind.I8)),
+            "c_uchar" => Some(self.primitive(TypeKind.U8)),
+            "c_short" => Some(self.primitive(TypeKind.I16)),
+            "c_ushort" => Some(self.primitive(TypeKind.U16)),
+            "c_int" => Some(I32),
+            "c_uint" => Some(U32),
+            "c_long" => Some(self.primitive(TypeKind.Isize)),
+            "c_ulong" => Some(self.primitive(TypeKind.Usize)),
+            "c_longlong" => Some(self.primitive(TypeKind.I64)),
+            "c_ulonglong" => Some(self.primitive(TypeKind.U64)),
+            _ => null,
+        };
     }
 
     function primitive(self: &Compiler, kind: TypeKind): u32 {
@@ -364,6 +374,11 @@ extend Compiler {
     }
 
     // Whether no variant carries a payload.
+    function isUnion(self: &Compiler, id: u32): bool {
+        const ty = self.types.get(id);
+        return ty.kind == TypeKind.Struct && (self.ast.typeInfo(self.ast.get(ty.data)).flags & UNION) != 0;
+    }
+
     function isPlainEnum(self: &Compiler, id: u32): bool {
         const ty = self.types.get(id);
         if (ty.kind != TypeKind.Enum) { return false; }
@@ -562,7 +577,7 @@ extend Compiler {
                 if (entity != null) {
                     ty.data == entity! && (ty.kind == TypeKind.Struct || ty.kind == TypeKind.Enum)
                 } else {
-                    target.c == 0 && ty.count == 0 && self.text(target.b) == PRIMITIVES[(id as usize).min(17)].0
+                    target.c == 0 && ty.count == 0 && self.text(target.b) == PRIMITIVES[(id as usize).min(PRIMITIVES.length - 1)].0
                 }
             },
             TypeReference => ty.kind == TypeKind.Reference && ty.data == target.b,

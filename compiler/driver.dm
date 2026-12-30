@@ -1,5 +1,5 @@
 // Compile a program from its root file to C.
-import { EXTERN_C, INTRINSIC, Kind } from "./ast.dm";
+import { EXTERN_C, INTRINSIC, Kind, Node, UNION } from "./ast.dm";
 import { emitC } from "./cgen.dm";
 import { Compiler, Env, Frame, Instance, InstanceKind } from "./compiler.dm";
 import * as interpreter from "./comptime.dm";
@@ -10,8 +10,9 @@ import * as lower from "./lower.dm";
 import * as expr from "./expr.dm";
 import * as call from "./call.dm";
 import * as pattern from "./pattern.dm";
+import { Severity } from "./source.dm";
 import * as statement from "./statement.dm";
-import { MAIN, SELF_TYPE } from "./symbols.dm";
+import { DISPLAY, FINISH_MAIN, MAIN, RESULT, SELF_TYPE } from "./symbols.dm";
 import { ERROR, I32, TypeKind, VOID } from "./types.dm";
 
 // What the finished program starts with.
@@ -29,25 +30,48 @@ extend Compiler {
                 if (instance != null && self.ast.get(item).a == MAIN && module == 1) { main = instance; }
             }
         }
-        let index: usize = 0;
-        while (index < self.instances.length) {
-            const kind = self.instances[index].kind;
-            const lowered = self.instances[index].body != null;
-            if (!lowered && (kind == InstanceKind.Function || kind == InstanceKind.Test)) { self.lowerInstance(index as u32); }
-            index += 1;
-        }
+        self.lowerInstances();
         if (entry != Entry.Main) { return null; }
         if (main != null) {
             const instance = &self.instances[main! as usize];
-            if (instance.parameters.length != 0 || instance.result != I32 && instance.result != VOID) {
-                const node = instance.node;
-                self.errorAt(node, "'main' takes no parameters and returns i32 or nothing");
+            const (node, result, count) = (instance.node, instance.result, instance.parameters.length);
+            const reports = self.isDeclared(result, RESULT);
+            if (count != 0 || result != I32 && result != VOID && !reports) {
+                self.errorAt(node, "'main' takes no parameters and returns i32, a Result, or nothing");
             }
+            if (reports) { self.finisher = self.finishMain(node, result); }
         } else if (self.sources.errors == 0) {
             const base = self.sources.files[1].base;
             self.sources.error(base, base + 1, String.from("this program has no 'main' function"));
         }
         return main;
+    }
+
+    // Lower functions until no new ones are needed.
+    private function lowerInstances(self: &mut Compiler): void {
+        while (self.lowered < self.instances.length) {
+            const kind = self.instances[self.lowered].kind;
+            const lowered = self.instances[self.lowered].body != null;
+            if (!lowered && (kind == InstanceKind.Function || kind == InstanceKind.Test)) {
+                self.lowerInstance(self.lowered as u32);
+            }
+            self.lowered += 1;
+        }
+    }
+
+    // The function that turns the Result of `main` into an exit code.
+    private function finishMain(self: &mut Compiler, node: u32, result: u32): u32 {
+        const error = self.types.argument(result, 1);
+        if (!self.implementsInterface(error, self.preludeType(DISPLAY), [])) {
+            self.errorAt(node, `the error of 'main' must implement Display, found ${self.describe(error)}`);
+            return 0;
+        }
+        const id = self.preludeType(FINISH_MAIN);
+        const params = self.ast.get(id).b;
+        const env = self.bindParams(params, &self.types.argumentList(result));
+        const instance = self.instance(id, self.owner(id), env);
+        self.lowerInstances();
+        return instance;
     }
 
     // Functions of the program itself are checked even when nothing calls
@@ -115,6 +139,7 @@ extend Compiler {
                 match (node.kind) {
                     Struct | Enum => {
                         const info = self.ast.typeInfo(node);
+                        if ((info.flags & UNION) != 0) { self.checkUnion(item, node.b); }
                         if (info.interfaces == 0) { continue; }
                         const type = node.b == 0 ? self.apply(item, item, []) : ERROR;
                         self.checkImplements(item, module as u32, info.interfaces, info.methods, type);
@@ -132,6 +157,72 @@ extend Compiler {
                     _ => {},
                 }
             }
+        }
+    }
+
+    // Methods of a type that hide each other. Extensions of generic types
+    // count when they apply to every form of the type.
+    private function checkMethods(self: &mut Compiler): void {
+        let seen = Map<u64, u32>.new();
+        for (const module of 0..self.modules.length) {
+            for (const i of 0..self.modules[module].items.length) {
+                const item = self.modules[module].items[i];
+                const node = self.ast.get(item);
+                let owner: u64 = 0;
+                let methods: u32 = 0;
+                if (node.kind == Kind.Struct || node.kind == Kind.Enum) {
+                    owner = item as u64;
+                    methods = self.ast.typeInfo(node).methods;
+                } else if (node.kind == Kind.Extend) {
+                    self.begin(Frame.new(module as u32, Env.new(), VOID));
+                    owner = self.extendedType(node);
+                    self.finish();
+                    methods = node.c;
+                }
+                if (owner == 0) { continue; }
+                for (const m of 0..self.ast.count(methods)) {
+                    const method = self.ast.item(methods, m);
+                    const name = self.ast.get(method).a;
+                    const known = seen.set(owner << 32 | name as u64, method);
+                    if (known == null) { continue; }
+                    self.errorAt(method, `this type already has a method '${self.text(name)}'`);
+                    const other = self.ast.get(known!);
+                    self.sources.report(Severity.Note, other.start, other.end, String.from("it is declared here"));
+                }
+            }
+        }
+    }
+
+    // The declaration an extension applies to, or zero when it depends on
+    // type arguments. Types without a declaration are marked by a high bit.
+    private function extendedType(self: &mut Compiler, node: Node): u64 {
+        if (node.b == 0) {
+            const type = self.resolve(node.a);
+            const ty = self.types.get(type);
+            const isNamed = ty.kind == TypeKind.Struct || ty.kind == TypeKind.Enum;
+            return isNamed && ty.count == 0 ? ty.data as u64 : 1 << 31 | type as u64;
+        }
+        const target = self.ast.get(node.a);
+        if (target.kind != Kind.TypeName || self.ast.count(target.c) != self.ast.count(node.b)) { return 0; }
+        for (const i of 0..self.ast.count(node.b)) {
+            const param = self.ast.get(self.ast.item(node.b, i));
+            const argument = self.ast.get(self.ast.item(target.c, i));
+            if (param.b != 0 && self.ast.count(param.b) > 0 || argument.kind != Kind.TypeName || argument.b != param.a) { return 0; }
+        }
+        return self.namedEntity(target).map((id) => id as u64) ?? 0;
+    }
+
+    // Nothing knows which field of a union to destroy or to look for borrows.
+    private function checkUnion(self: &mut Compiler, item: u32, params: u32): void {
+        if (params != 0) {
+            self.errorAt(item, "a union cannot have type parameters");
+            return;
+        }
+        const type = self.apply(item, item, []);
+        for (const i of 0..self.fieldCount(type)) {
+            const inner = self.fieldType(type, i);
+            if (self.isCopyable(inner) && !self.holdsBorrow(inner)) { continue; }
+            self.errorAt(self.ast.item(self.ast.get(item).c, i), "union fields must be plain values or pointers");
         }
     }
 
@@ -195,6 +286,7 @@ extend Compiler {
 
     // Find every error and return the main function.
     function analyze(self: &mut Compiler, entry: Entry): u32 | null {
+        self.checkMethods();
         self.checkInterfaces();
         const main = self.lowerProgram(entry);
         if (self.sources.errors == 0) { checkOwnership(self); }

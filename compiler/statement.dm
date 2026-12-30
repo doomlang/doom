@@ -6,6 +6,7 @@ import { Value, nothing } from "./lower.dm";
 import { Op, OperandKind, Projection } from "./mir.dm";
 import { EMPTY, FUTURE, ITERATE, NEXT, RESULT } from "./symbols.dm";
 import { ANY, BOOL, ERROR, NEVER, TypeKind, USIZE, VOID } from "./types.dm";
+import { replace } from "std/memory";
 
 extend Compiler {
     // Lower a block. A block that wants no value discards its last expression.
@@ -129,9 +130,21 @@ extend Compiler {
                     self.errorAt(node, `'${word}' is only allowed inside a loop`);
                     return;
                 }
-                const loop = self.frame.loops[self.frame.loops.length - 1];
+                let at = self.frame.loops.length - 1;
+                while (n.a != 0 && self.frame.loops[at].label != n.a) {
+                    if (at == 0) {
+                        self.errorAt(node, `no loop around this statement is labeled '${self.text(n.a)}'`);
+                        return;
+                    }
+                    at -= 1;
+                }
+                const loop = self.frame.loops[at];
                 self.unwind(loop.cleanups, node);
                 self.jump(n.kind == Kind.Break ? loop.exit : loop.next, node);
+            },
+            Labeled => {
+                self.frame.label = n.a;
+                self.statement(n.b);
             },
             Defer => {
                 const bindings = self.frame.bindings.length;
@@ -357,7 +370,7 @@ extend Compiler {
 
     // Lower a loop body between its labels.
     private function body(self: &mut Compiler, node: u32, exit: u32, next: u32): void {
-        self.frame.loops.push(Loop { exit: exit, next: next, cleanups: self.frame.cleanups.length });
+        self.frame.loops.push(Loop { label: replace(&mut self.frame.label, 0), exit: exit, next: next, cleanups: self.frame.cleanups.length });
         self.block(node, VOID);
         self.frame.loops.pop();
         self.jump(next, node);
@@ -542,7 +555,7 @@ extend Compiler {
         } else {
             self.destructure(n.a, payload, 0, false);
         }
-        self.frame.loops.push(Loop { exit: exit, next: next, cleanups: mark });
+        self.frame.loops.push(Loop { label: replace(&mut self.frame.label, 0), exit: exit, next: next, cleanups: mark });
         self.block(n.c, VOID);
         self.frame.loops.pop();
         self.unwind(mark, node);
