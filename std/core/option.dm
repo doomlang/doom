@@ -1,8 +1,8 @@
-import { Equal } from "./interfaces.dm";
+import { Clone, Equal } from "./interfaces.dm";
 import { panic } from "./intrinsics.dm";
 
 // `T | null` is another spelling of `Option<T>`, and `null` of `None`.
-export enum Option<T> {
+export enum Option<T> implements Clone {
     None,
     Some(value: T),
 
@@ -52,7 +52,7 @@ extend<T extends Equal> Option<T> implements Equal {
     }
 }
 
-export enum Result<T, E> {
+export enum Result<T, E> implements Clone, Equal {
     Ok(value: T),
     Err(error: E),
 

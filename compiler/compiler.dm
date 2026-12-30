@@ -2,6 +2,7 @@
 import { Ast, EXPORTED, Kind } from "./ast.dm";
 import { Machine } from "./comptime.dm";
 import { Graph } from "./package.dm";
+import { derive } from "./derive.dm";
 import { parse } from "./parser.dm";
 import { Sources } from "./source.dm";
 import { Symbols } from "./symbols.dm";
@@ -36,7 +37,7 @@ export struct Bound {
 }
 
 // Type parameter bindings of one instance.
-export struct Env {
+export struct Env implements Clone {
     items: Vector<Bound>;
 
     function new(): Env {
@@ -58,10 +59,6 @@ export struct Env {
 
     function add(self: &mut Env, name: u32, type: u32): void {
         self.items.push(Bound { name: name, type: type });
-    }
-
-    function clone(self: &Env): Env {
-        return Env { items: Vector.from(&self.items) };
     }
 }
 
@@ -88,14 +85,10 @@ export struct Constant {
     inlined: Operand;
 }
 
-export struct Method {
+export struct Method implements Clone {
     node: u32;
     module: u32;
     env: Env;
-
-    function clone(self: &Method): Method {
-        return Method { node: self.node, module: self.module, env: self.env.clone() };
-    }
 }
 
 // What the compiler learned about a piece of source text, kept for editors.
@@ -229,6 +222,7 @@ export struct Compiler {
         const label = library == null ? path.clone() : `std${library!}`;
         const file = self.sources.add(path.clone(), label, text.expect("read"));
         const items = parse(&mut self.ast, &mut self.sources, &mut self.symbols, file);
+        for (const item of &items) { derive(&mut self.ast, &mut self.sources, &mut self.symbols, &path, *item); }
         self.modules.push(Module {
             path: path,
             items: items,

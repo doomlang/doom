@@ -5,6 +5,13 @@ export interface Display {
     function format(self: &Self, out: &mut String): void;
 }
 
+// Creates an independent copy. The compiler writes the methods of Clone,
+// Display, Equal, Ordered, and Hashable for types that declare them without
+// a body, by combining the fields.
+export interface Clone {
+    function clone(self: &Self): Self;
+}
+
 // Enables `==` and `!=` on structs and enums with payloads.
 export interface Equal {
     function equals(self: &Self, other: &Self): bool;

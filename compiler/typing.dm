@@ -1,7 +1,7 @@
 // Type expressions, layout properties, method lookup, and conformance.
 import { Kind, MUTABLE, Node } from "./ast.dm";
 import { Compiler, EntityKind, Env, Method, plural } from "./compiler.dm";
-import { COPY, DROP, FLOAT, INTEGER, OPTION, SELF_TYPE, THREAD_SAFE } from "./symbols.dm";
+import { CLONE, COPY, DROP, FLOAT, INTEGER, OPTION, SELF_TYPE, THREAD_SAFE } from "./symbols.dm";
 import { Tok } from "./lexer.dm";
 import { ERROR, I32, NEVER, NULL, OWNED, PRIMITIVES, SHAREABLE, Type, TypeKind, U32, VOID } from "./types.dm";
 
@@ -617,6 +617,7 @@ extend Compiler {
             if (name == INTEGER) { return self.types.isInteger(id); }
             if (name == FLOAT) { return self.types.isFloat(id); }
             if (name == COPY) { return self.isCopyable(id); }
+            if (name == CLONE && self.isCopyable(id)) { return true; }
             if (name == THREAD_SAFE) { return self.isThreadSafe(id); }
         }
         return self.declares(id, contract, items);

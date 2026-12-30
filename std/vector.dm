@@ -1,11 +1,13 @@
-import { alignOf, dropInPlace, mutSliceFrom, needsDrop, panic, pointerAdd, pointerRead, pointerWrite, sliceFrom } from "./core/intrinsics.dm";
+import {
+    alignOf, copyOf, dropInPlace, mutSliceFrom, needsDrop, panic, pointerAdd, pointerRead, pointerWrite, sliceFrom,
+} from "./core/intrinsics.dm";
 import { moveElements, reallocate, release } from "./memory.dm";
-import { Display, Equal, Hashable, Iterator, Ordered } from "./core/interfaces.dm";
+import { Clone, Display, Equal, Hashable, Iterator, Ordered } from "./core/interfaces.dm";
 import { String } from "./string.dm";
 import { mixHash } from "./core/numbers.dm";
 
 // A growable array that owns its elements.
-export struct Vector<T> {
+export struct Vector<T> implements Clone {
     private data: *mut T;
     readonly length: usize;
     readonly capacity: usize;
@@ -32,9 +34,10 @@ export struct Vector<T> {
         return Vector<T> { data: data, length: length, capacity: length };
     }
 
-    // Copy a vector of copyable elements.
     function clone(self: &Vector<T>): Vector<T> {
-        return Vector<T>.from(self.asSlice());
+        let out = Vector<T>.withCapacity(self.length);
+        for (const i of 0..self.length) { out.push(copyOf(&self[i])); }
+        return out;
     }
 
     function isEmpty(self: &Vector<T>): bool {

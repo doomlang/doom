@@ -4,7 +4,7 @@ import { Iterator } from "./core/interfaces.dm";
 
 const EMPTY: u32 = 0xFFFFFFFF;
 
-struct Entry<K, V> {
+struct Entry<K, V> implements Clone {
     hash: u64;
     key: K;
     value: V;
@@ -14,7 +14,7 @@ struct Entry<K, V> {
 //
 // Lookups accept any type that can be compared with the key and hashes the
 // same way, so a `Map<String, T>` can be searched with a `str`.
-export struct Map<K, V> {
+export struct Map<K, V> implements Clone {
     private entries: Vector<Entry<K, V> | null>;
     private slots: Vector<u32>;
     readonly length: usize;

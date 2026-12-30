@@ -1,4 +1,4 @@
-import { Display, Equal, Float, Hashable, Integer, Ordered } from "./interfaces.dm";
+import { Clone, Display, Equal, Float, Hashable, Integer, Ordered } from "./interfaces.dm";
 import { maxValue, minValue, sizeOf, strFrom, truncate, wrappingAdd, wrappingMul, wrappingSub, bitCast, addOverflow, subOverflow, mulOverflow } from "./intrinsics.dm";
 import { String } from "../string.dm";
 
@@ -28,7 +28,11 @@ export function formatUnsigned(value: u64, base: u64, out: &mut String): void {
     }
 }
 
-extend<T extends Integer> T implements Display, Ordered, Hashable, Equal {
+extend<T extends Integer> T implements Clone, Display, Ordered, Hashable, Equal {
+    function clone(self: &T): T {
+        return *self;
+    }
+
     function format(self: &T, out: &mut String): void {
         const value = *self;
         if (value < 0) {
@@ -172,7 +176,11 @@ function appendFixed(value: f64, places: u32, out: &mut String): void {
     out.push(unsafe { strFrom(&bytes[0], count as usize) });
 }
 
-extend f64 implements Display, Ordered, Equal {
+extend f64 implements Clone, Display, Ordered, Equal {
+    function clone(self: &f64): f64 {
+        return *self;
+    }
+
     function format(self: &f64, out: &mut String): void {
         formatFloat(*self, false, out);
     }
@@ -272,7 +280,11 @@ extend f64 implements Display, Ordered, Equal {
     }
 }
 
-extend f32 implements Display, Ordered, Equal {
+extend f32 implements Clone, Display, Ordered, Equal {
+    function clone(self: &f32): f32 {
+        return *self;
+    }
+
     function format(self: &f32, out: &mut String): void {
         formatFloat(*self as f64, true, out);
     }
@@ -293,7 +305,11 @@ extend f32 implements Display, Ordered, Equal {
     }
 }
 
-extend bool implements Display, Ordered, Hashable, Equal {
+extend bool implements Clone, Display, Ordered, Hashable, Equal {
+    function clone(self: &bool): bool {
+        return *self;
+    }
+
     function format(self: &bool, out: &mut String): void {
         out.push(*self ? "true" : "false");
     }

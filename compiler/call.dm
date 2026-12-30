@@ -3,7 +3,7 @@ import { ASYNC, EXTERN_C, INTRINSIC, KERNEL, Kind, Node, PRIVATE, UNSAFE } from 
 import { Binding, Compiler, EntityKind, Env, Frame, Instance, InstanceKind, Method, MethodTable, plural } from "./compiler.dm";
 import { Value, nothing } from "./lower.dm";
 import { Op, OperandKind, Projection } from "./mir.dm";
-import { AS_SLICE, EMPTY, SELF_TYPE } from "./symbols.dm";
+import { AS_SLICE, CLONE, EMPTY, SELF_TYPE } from "./symbols.dm";
 import { ANY, BOOL, ERROR, NEVER, OWNED, SHAREABLE, STR, TypeKind, VOID } from "./types.dm";
 import { replace } from "std/memory";
 
@@ -847,6 +847,31 @@ extend Compiler {
         return self.tables.length as u32 - 1;
     }
 
+    // Copy a value, or clone it when it owns something.
+    private function duplicate(self: &mut Compiler, value: Value, node: u32): Value {
+        if (self.isCopyable(value.type)) {
+            const operand = self.frame.body.addOperand(OperandKind.Copy, value.type, value.place as u64);
+            return self.compute(Op.Assign, 0, value.type, operand, 0, 0, node);
+        }
+        if (self.types.kind(value.type) == TypeKind.Tuple) {
+            let operands = Vector<u32>.new();
+            for (const i of 0..self.types.get(value.type).count) {
+                const type = self.types.argument(value.type, i);
+                const part = self.placeValue(self.project(value.place, Projection.Field, i, 0, type));
+                const copy = self.duplicate(part, node);
+                if (copy.type == ERROR) { return copy; }
+                operands.push(self.hold(copy, true, node));
+            }
+            return self.compute(Op.Aggregate, 0, value.type, self.frame.body.addList(&operands), 0, 0, node);
+        }
+        const method = self.findMethod(value.type, CLONE);
+        if (method == null) {
+            self.errorAt(node, `${self.describe(value.type)} does not implement Clone`);
+            return nothing(ERROR);
+        }
+        return self.callMethod(node, method!, value);
+    }
+
     // Intrinsics
 
     private function intrinsic(self: &mut Compiler, node: u32, name: u32, types: []u32, operands: []u32, result: u32): Value {
@@ -867,6 +892,11 @@ extend Compiler {
         if (text == "typeName") {
             const symbol = self.symbols.add(&self.describe(types[0]));
             return self.constant(OperandKind.Text, STR, symbol as u64);
+        }
+        if (text == "copyOf") {
+            const pointer = self.operandPlace(operands[0], node);
+            const place = self.project(pointer, Projection.Dereference, 0, 0, types[0]);
+            return self.duplicate(self.placeValue(place), node);
         }
         if (text == "pointerRead" || text == "pointerWrite" || text == "dropInPlace") {
             const pointer = self.operandPlace(operands[0], node);

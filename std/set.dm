@@ -1,7 +1,7 @@
 import { Map, MapKeys } from "./map.dm";
 
 // A hash set that iterates in insertion order.
-export struct Set<T> {
+export struct Set<T> implements Clone {
     private items: Map<T, bool>;
 
     function new(): Set<T> {

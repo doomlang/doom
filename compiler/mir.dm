@@ -96,7 +96,7 @@ export struct Local {
     needsDrop: bool;
 }
 
-export struct Body {
+export struct Body implements Clone {
     locals: Vector<Local>;
     places: Vector<Place>;
     steps: Vector<Step>;
@@ -165,20 +165,6 @@ export struct Body {
             if (kind != Projection.Field && kind != Projection.Payload) { return false; }
         }
         return true;
-    }
-
-    function clone(self: &Body): Body {
-        return Body {
-            locals: Vector.from(&self.locals),
-            places: Vector.from(&self.places),
-            steps: Vector.from(&self.steps),
-            operands: Vector.from(&self.operands),
-            lists: Vector.from(&self.lists),
-            code: Vector.from(&self.code),
-            labels: Vector.from(&self.labels),
-            parameters: self.parameters,
-            result: self.result,
-        };
     }
 
     function addList(self: &mut Body, items: []u32): u32 {

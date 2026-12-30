@@ -13,29 +13,21 @@ import * as toml from "std/toml";
 
 type Step<T> = Result<T, String>;
 
-export enum Source {
+export enum Source implements Clone {
     // The package being built, or one in a directory that can change.
     Local,
     // An immutable snapshot with the checksum of its files.
     Git(url: String, commit: String),
     Registry,
-
-    function clone(self: &Source): Source {
-        return match (self) {
-            Local => Source.Local,
-            Git(url, commit) => Source.Git(url.clone(), commit.clone()),
-            Registry => Source.Registry,
-        };
-    }
 }
 
-export struct Alias {
+export struct Alias implements Clone {
     name: String;
     // Index in the graph.
     package: u32;
 }
 
-export struct Package {
+export struct Package implements Clone {
     name: String;
     version: Version | null;
     // Absolute directory of the manifest.
@@ -51,40 +43,9 @@ export struct Package {
     flags: Vector<String>;
 }
 
-extend Package {
-    function clone(self: &Package): Package {
-        let aliases = Vector<Alias>.new();
-        for (const item of &self.aliases) { aliases.push(Alias { name: item.name.clone(), package: item.package }); }
-        return Package {
-            name: self.name.clone(),
-            version: self.version == null ? null : Some(self.version!.clone()),
-            root: self.root.clone(),
-            main: self.main.clone(),
-            library: self.library.clone(),
-            source: self.source.clone(),
-            aliases: aliases,
-            native: copyList(&self.native),
-            links: copyList(&self.links),
-            flags: copyList(&self.flags),
-        };
-    }
-}
-
-function copyList(items: []String): Vector<String> {
-    let out = Vector<String>.new();
-    for (const item of items) { out.push(item.clone()); }
-    return out;
-}
-
-export struct Graph {
+export struct Graph implements Clone {
     // The package being built comes first.
     packages: Vector<Package>;
-
-    function clone(self: &Graph): Graph {
-        let copies = Vector<Package>.new();
-        for (const item of &self.packages) { copies.push(item.clone()); }
-        return Graph { packages: copies };
-    }
 
     function new(): Graph {
         return Graph { packages: Vector.new() };

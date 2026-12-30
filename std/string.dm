@@ -5,7 +5,7 @@ import { isUtf8 } from "./core/text.dm";
 import { Vector } from "./vector.dm";
 
 // Owned, growable UTF-8 text. Every `str` method is available on a String.
-export struct String {
+export struct String implements Clone {
     private data: *mut u8;
     readonly length: usize;
     readonly capacity: usize;

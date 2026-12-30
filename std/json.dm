@@ -1,11 +1,11 @@
 // JSON from RFC 8259.
-import { Display, Equal } from "./core/interfaces.dm";
+import { Clone, Display, Equal } from "./core/interfaces.dm";
 
 const MAX_DEPTH: u32 = 128;
 
 // A JSON document. Integers keep full 64-bit precision, and objects keep
 // the order of their keys.
-export enum Json implements Display, Equal {
+export enum Json implements Clone, Display, Equal {
     Null,
     Bool(value: bool),
     Int(value: i64),
@@ -32,26 +32,6 @@ export enum Json implements Display, Equal {
         parser.space();
         if (parser.at != text.length) { return Err(parser.error("unexpected text after the document")); }
         return Ok(value);
-    }
-
-    function clone(self: &Json): Json {
-        return match (self) {
-            Null => Json.Null,
-            Bool(value) => Json.Bool(*value),
-            Int(value) => Json.Int(*value),
-            Number(value) => Json.Number(*value),
-            Text(value) => Json.Text(value.clone()),
-            Array(items) => {
-                let copies = Vector<Json>.new();
-                for (const item of items) { copies.push(item.clone()); }
-                Json.Array(copies)
-            },
-            Object(fields) => {
-                let copies = Map<String, Json>.new();
-                for (const (key, value) of fields) { copies.set(key.clone(), value.clone()); }
-                Json.Object(copies)
-            },
-        };
     }
 
     // Look up an object field.

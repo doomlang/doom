@@ -1,4 +1,4 @@
-import { Display, Equal, Hashable, Iterator, Ordered } from "./interfaces.dm";
+import { Clone, Display, Equal, Hashable, Iterator, Ordered } from "./interfaces.dm";
 import { sliceFrom, strFrom, wrappingMul } from "./intrinsics.dm";
 import { mixHash } from "./numbers.dm";
 import { String } from "../string.dm";
@@ -50,7 +50,11 @@ function isSpace(byte: u8): bool {
     return byte == ' ' || byte >= 9 && byte <= 13;
 }
 
-extend str implements Display, Equal, Ordered, Hashable {
+extend str implements Clone, Display, Equal, Ordered, Hashable {
+    function clone(self: &str): str {
+        return *self;
+    }
+
     function format(self: &str, out: &mut String): void {
         out.push(*self);
     }

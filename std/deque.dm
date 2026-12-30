@@ -2,7 +2,7 @@ import { dropInPlace, panic, pointerAdd, pointerRead, pointerWrite } from "./cor
 import { allocate, moveElements, release } from "./memory.dm";
 
 // A queue with constant-time access to both ends, stored in a ring buffer.
-export struct Deque<T> {
+export struct Deque<T> implements Clone {
     private data: *mut T;
     private capacity: usize;
     private head: usize;
@@ -10,6 +10,12 @@ export struct Deque<T> {
 
     function new(): Deque<T> {
         return Deque<T> { data: allocate<T>(0), capacity: 0, head: 0, length: 0 };
+    }
+
+    function clone(self: &Deque<T>): Deque<T> {
+        let out = Deque<T>.new();
+        for (const i of 0..self.length) { out.pushBack(copyOf(&self[i])); }
+        return out;
     }
 
     function isEmpty(self: &Deque<T>): bool {

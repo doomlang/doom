@@ -1278,3 +1278,17 @@ export function parse(ast: &mut Ast, sources: &mut Sources, symbols: &mut Symbol
         Err(_) => Vector.new(),
     };
 }
+
+// Parse a registered file that contains only functions.
+export function parseMethods(ast: &mut Ast, sources: &mut Sources, symbols: &mut Symbols, file: usize): Vector<u32> {
+    let methods = Vector<u32>.new();
+    const tokens = lex(sources, symbols, file).ok() ?? Vector<Token>.new();
+    if (tokens.length == 0) { return methods; }
+    let parser = Parser { ast: ast, sources: sources, symbols: symbols, tokens: tokens, at: 0, depth: 0 };
+    while (parser.take(Tok.Function)) {
+        const method = parser.function(parser.start(), 0, true).ok();
+        if (method == null) { break; }
+        methods.push(method!);
+    }
+    return methods;
+}

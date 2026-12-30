@@ -3,13 +3,17 @@ import { dropInPlace, forget, panic, pointerRead, pointerWrite } from "./core/in
 import { allocate, release } from "./memory.dm";
 
 // Owns one value on the heap. Useful for recursive types.
-export struct Box<T> {
+export struct Box<T> implements Clone {
     private place: *mut T;
 
     function new(value: T): Box<T> {
         const place = allocate<T>(1);
         unsafe { pointerWrite(place, value); }
         return Box<T> { place: place };
+    }
+
+    function clone(self: &Box<T>): Box<T> {
+        return Box.new(copyOf(self.get()));
     }
 
     function get(self: &Box<T>): &T {

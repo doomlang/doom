@@ -10,6 +10,9 @@ export extern "intrinsic" {
     // Stop the program unless a condition holds.
     function assert(condition: bool, message: str): void;
 
+    // A copy of a copyable value, or the result of its `clone` method.
+    function copyOf<T>(value: &T): T;
+
     // Destruction
     function forget<T>(value: T): void;
     unsafe function dropInPlace<T>(place: *mut T): void;

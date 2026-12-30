@@ -1,5 +1,5 @@
 // Semantic versions and requirements, following semver.org 2.0.0.
-export struct Version implements Display, Equal, Ordered {
+export struct Version implements Clone, Display, Equal, Ordered {
     major: u64;
     minor: u64;
     patch: u64;
@@ -30,16 +30,6 @@ export struct Version implements Display, Equal, Ordered {
         const patch = component(parts[2]);
         if (major == null || minor == null || patch == null) { return null; }
         return Version { major, minor, patch, prerelease: String.from(prerelease), build: String.from(build) };
-    }
-
-    function clone(self: &Version): Version {
-        return Version {
-            major: self.major,
-            minor: self.minor,
-            patch: self.patch,
-            prerelease: self.prerelease.clone(),
-            build: self.build.clone(),
-        };
     }
 
     function format(self: &Version, out: &mut String): void {
