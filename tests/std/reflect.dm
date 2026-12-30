@@ -1,3 +1,4 @@
+import { inspect } from "std/debug";
 import { ToJson } from "std/json";
 import { typeName, variantName, visitFields } from "std/reflect";
 
@@ -58,4 +59,25 @@ test "json from values" {
     const wanted = "{\"name\":\"Ada\",\"admin\":true,\"score\":1.5,\"home\":{\"street\":\"Main\",\"number\":5},\"tags\":[\"a\"],\"status\":{\"Suspended\":{\"reason\":\"spam\",\"days\":3}}}";
     assert(text == wanted, &text);
     assert(`${Status.Active.toJson()}` == "\"Active\"", "plain variants");
+}
+
+enum Shape { Dot, Circle(radius: f64), Line(from: (i32, i32), to: (i32, i32)) }
+
+struct Drawing {
+    title: str;
+    shapes: Vector<Shape>;
+    index: Map<String, usize>;
+    parent: (&Drawing) | null;
+    grid: [u8; 3];
+}
+
+test "values of any type have a debug form" {
+    let index = Map<String, usize>.new();
+    index.set(String.from("a\n"), 0);
+    const shapes = Vector.from([Shape.Dot, Shape.Circle(1.5), Shape.Line((0, 1), (2, 3))]);
+    const empty = Drawing { title: "empty", shapes: Vector.new(), index: Map.new(), parent: null, grid: [0; 3] };
+    const drawing = Drawing { title: "a \"b\"", shapes: shapes, index: index, parent: &empty, grid: [1, 2, 3] };
+    const outside = "Drawing { title: \"empty\", shapes: [], index: {}, parent: null, grid: [0, 0, 0] }";
+    assert(inspect(&drawing) == `Drawing { title: "a \\"b\\"", shapes: [Dot, Circle(1.5), Line((0, 1), (2, 3))], index: { "a\\n": 0 }, parent: ${outside}, grid: [1, 2, 3] }`, inspect(&drawing).asStr());
+    assert(inspect(&"x") == "\"x\"" && inspect(&[true]) == "[true]" && inspect(&(1, 'a')) == "(1, 97)");
 }

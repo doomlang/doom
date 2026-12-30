@@ -1244,6 +1244,79 @@ export function writeRecord(fields: []String, out: &mut String): void
 
 Append one record with a CRLF ending. Fields are quoted when needed.
 
+## std/debug
+
+Text for values of any type, for debugging. Structs show their fields, and
+containers show what they hold.
+
+### Debug
+
+Everything has a debug form, so no type has to declare this interface.
+
+- `function debug(self: &Self, out: &mut String): void`
+
+### `extend<T extends Integer> T implements Debug`
+
+- `extend<T extends Integer> T implements Debug { function debug(self: &T, out: &mut String): void`
+
+### `extend<T extends Float> T implements Debug`
+
+- `extend<T extends Float> T implements Debug { function debug(self: &T, out: &mut String): void`
+
+### `extend bool implements Debug`
+
+- `extend bool implements Debug { function debug(self: &bool, out: &mut String): void`
+
+### `extend str implements Debug`
+
+- `function debug(self: &str, out: &mut String): void`
+
+### `extend String implements Debug`
+
+- `extend String implements Debug { function debug(self: &String, out: &mut String): void`
+
+### `extend<T> []T implements Debug`
+
+- `extend<T> []T implements Debug { function debug(self: &[]T, out: &mut String): void`
+
+### `extend<T> Vector<T> implements Debug`
+
+- `extend<T> Vector<T> implements Debug { function debug(self: &Vector<T>, out: &mut String): void`
+
+### `extend<T> Deque<T> implements Debug`
+
+- `function debug(self: &Deque<T>, out: &mut String): void`
+
+### `extend<K, V> Map<K, V> implements Debug`
+
+- `function debug(self: &Map<K, V>, out: &mut String): void`
+
+### `extend<T> Set<T> implements Debug`
+
+- `function debug(self: &Set<T>, out: &mut String): void`
+
+### `extend<T> &T implements Debug`
+
+- `extend<T> &T implements Debug { function debug(self: &(&T), out: &mut String): void`
+
+### `extend<T> &mut T implements Debug`
+
+- `extend<T> &mut T implements Debug { function debug(self: &(&mut T), out: &mut String): void`
+
+### `extend<T> Option<T> implements Debug`
+
+- `function debug(self: &Option<T>, out: &mut String): void`
+
+### `extend<T> T implements Debug`
+
+- `function debug(self: &T, out: &mut String): void`
+
+```doom
+export function inspect<T>(value: &T): String
+```
+
+Describe a value.
+
 ## std/deque
 
 ### Deque
@@ -1641,6 +1714,25 @@ export function readInput(): Result<Vector<u8>, IoError>
 ```
 
 Read everything from standard input.
+
+```doom
+export function isTerminal(file: i64): bool
+```
+
+Whether an open file descriptor is a terminal.
+
+### LineReader
+
+```doom
+export struct LineReader {}
+```
+
+Reads lines in large pieces. Use only one reader for a file.
+
+- `function new(file: i64): LineReader`
+- `function stdin(): LineReader`
+- `function read(self: &mut LineReader): Result<String | null, IoError>`  
+  The next line without its ending, or null at the end.
 
 ### BufferedWriter
 
@@ -2229,6 +2321,18 @@ export struct Output {
 }
 ```
 
+### Capture
+
+```doom
+export struct Capture {
+    status: i32 | null;
+    stdout: Vector<u8>;
+    stderr: Vector<u8>;
+}
+```
+
+Everything a program left behind.
+
 ### Command
 
 ```doom
@@ -2251,6 +2355,12 @@ Describes a program to start. Arguments are passed without a shell.
 - `function output(self: &mut Command): Result<Output, IoError>`  
   Run to completion and collect standard output.
 
+### `extend Command`
+
+- `function capture(self: &mut Command, input: []u8, limit: Duration): Result<Capture, IoError>`  
+  Run with the given input, collect both outputs, and stop the program
+  when it takes longer than the limit.
+
 ### Child
 
 ```doom
@@ -2270,6 +2380,8 @@ A running program. Destruction closes its pipes and does not stop it.
 - `function closeInput(self: &mut Child): void`
 - `function wait(self: &mut Child): Result<i32, IoError>`  
   Close standard input and wait. Signals report 128 plus their number.
+- `function waitFor(self: &mut Child, limit: Duration): Result<i32 | null, IoError>`  
+  Wait for a limited time and return null when the program still runs.
 - `function kill(self: &mut Child): Result<void, IoError>`
 - `function drop(self: &mut Child): void`
 
@@ -2317,6 +2429,8 @@ function visitFields<T, V>(value: &T, visitor: &mut V): void
 Call `visitor.field<F>(name: str, value: &F)` for every public field of
 a struct, every element of a tuple, or the payload of the active variant
 of an enum. The visitor's method is compiled for the type of each field.
+An array is visited once as a slice without a name, and other types
+have nothing to visit.
 
 ```doom
 function variantName<T>(value: &T): str
@@ -2506,6 +2620,8 @@ Owned, growable UTF-8 text. Every `str` method is available on a String.
 - `function from(text: str): String`
 - `function fromUtf8(bytes: []u8): String | null`  
   Copy bytes that contain valid UTF-8.
+- `function fromUtf8Lossy(bytes: []u8): String`  
+  Copy bytes and put a replacement character where they are not UTF-8.
 - `function asStr(self: &String): str`
 - `function reserve(self: &mut String, additional: usize): void`
 - `function push(self: &mut String, text: str): void`

@@ -967,9 +967,10 @@ extend Compiler {
                 self.place(next, node);
             }
             self.place(end, node);
-        } else {
-            self.errorAt(node, `${self.describe(types[0])} has no fields`);
-            return nothing(ERROR);
+        } else if (target.kind == TypeKind.Array) {
+            const view = self.sliceOf(self.placeValue(value), false, node);
+            const place = self.materialize(view!, node);
+            self.visitField(node, visitor, self.symbols.add(""), place, view!.type);
         }
         return nothing(VOID);
     }
