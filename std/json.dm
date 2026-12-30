@@ -1,5 +1,6 @@
 // JSON from RFC 8259.
-import { Clone, Display, Equal } from "./core/interfaces.dm";
+import { Clone, Display, Equal, Integer } from "./core/interfaces.dm";
+import { variantName, visitFields } from "./reflect.dm";
 
 const MAX_DEPTH: u32 = 128;
 
@@ -403,5 +404,75 @@ struct Parser {
             start = self.at;
         }
         return Err(self.error("unterminated string"));
+    }
+}
+
+// Converts values to JSON. Types that declare the interface without a method
+// become objects with their public fields. An enum becomes the name of its
+// variant, or an object from that name to the payload.
+export interface ToJson {
+    function toJson(self: &Self): Json {
+        return fieldsToJson(self);
+    }
+}
+
+struct FieldWriter {
+    out: Json;
+
+    function field<T>(self: &mut FieldWriter, name: str, value: &T): void {
+        self.out.set(name, value.toJson());
+    }
+}
+
+function fieldsToJson<T>(value: &T): Json {
+    const variant = variantName(value);
+    let writer = FieldWriter { out: Json.object() };
+    visitFields(value, &mut writer);
+    if (variant.length == 0) { return writer.out; }
+    if (writer.out.size() == 0) { return Json.from(variant); }
+    let outer = Json.object();
+    outer.set(variant, writer.out);
+    return outer;
+}
+
+extend<T extends Integer> T implements ToJson {
+    // Numbers beyond 64-bit signed integers lose precision.
+    function toJson(self: &T): Json {
+        const text = `${*self}`;
+        const exact = text.parseI64();
+        return exact != null ? Json.Int(exact!) : Json.Number(text.parseF64() ?? 0.0);
+    }
+}
+
+extend f64 implements ToJson { function toJson(self: &f64): Json { return Json.Number(*self); } }
+extend f32 implements ToJson { function toJson(self: &f32): Json { return Json.Number(*self as f64); } }
+extend bool implements ToJson { function toJson(self: &bool): Json { return Json.Bool(*self); } }
+extend str implements ToJson { function toJson(self: &str): Json { return Json.from(*self); } }
+extend String implements ToJson { function toJson(self: &String): Json { return Json.from(self); } }
+extend Json implements ToJson { function toJson(self: &Json): Json { return self.clone(); } }
+
+extend<T extends ToJson> []T implements ToJson {
+    function toJson(self: &[]T): Json {
+        let out = Json.array();
+        for (const item of *self) { out.push(item.toJson()); }
+        return out;
+    }
+}
+
+extend<T extends ToJson> Vector<T> implements ToJson {
+    function toJson(self: &Vector<T>): Json { return self.asSlice().toJson(); }
+}
+
+extend<T extends ToJson> Option<T> implements ToJson {
+    function toJson(self: &Option<T>): Json {
+        return match (self) { Some(value) => value.toJson(), None => Json.Null };
+    }
+}
+
+extend<V extends ToJson> Map<String, V> implements ToJson {
+    function toJson(self: &Map<String, V>): Json {
+        let out = Json.object();
+        for (const (key, value) of self) { out.set(key, value.toJson()); }
+        return out;
     }
 }

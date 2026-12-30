@@ -2,9 +2,11 @@
 import { ASYNC, EXTERN_C, INTRINSIC, KERNEL, Kind, Node, PRIVATE, UNSAFE } from "./ast.dm";
 import { Binding, Compiler, EntityKind, Env, Frame, Instance, InstanceKind, Method, MethodTable, plural } from "./compiler.dm";
 import { Value, nothing } from "./lower.dm";
+import { Tok } from "./lexer.dm";
 import { Op, OperandKind, Projection } from "./mir.dm";
-import { AS_SLICE, CLONE, EMPTY, SELF_TYPE } from "./symbols.dm";
-import { ANY, BOOL, ERROR, NEVER, OWNED, SHAREABLE, STR, TypeKind, VOID } from "./types.dm";
+import { AS_SLICE, CLONE, EMPTY, FIELD, SELF_TYPE } from "./symbols.dm";
+import { ANY, BOOL, ERROR, I64, NEVER, OWNED, SHAREABLE, STR, TypeKind, VOID } from "./types.dm";
+import { bitCast } from "std/core/intrinsics";
 import { replace } from "std/memory";
 
 extend Compiler {
@@ -483,7 +485,7 @@ extend Compiler {
         let params = Vector<u32>.new();
         for (const i of 0..self.ast.count(n.c)) { params.push(self.resolveValue(self.ast.get(self.ast.item(n.c, i)).b)); }
         self.leave(saved);
-        if (params.length != rest.length + 1 || n.b != 0) {
+        if (params.length != rest.length + 1 || !self.allBound(n.b, &method.env)) {
             self.errorAt(node, `'${self.text(n.a)}' does not have the expected signature`);
             return nothing(ERROR);
         }
@@ -872,6 +874,92 @@ extend Compiler {
         return self.callMethod(node, method!, value);
     }
 
+    // Reflection
+
+    // Call `visitor.field(name, &value)` for every public field, or for the
+    // payload of the active variant. Each call has the type of its field.
+    private function visitFields(self: &mut Compiler, node: u32, types: []u32, operands: []u32): Value {
+        const target = self.types.get(types[0]);
+        const value = self.project(self.operandPlace(operands[0], node), Projection.Dereference, 0, 0, types[0]);
+        const visitor = self.placeValue(self.project(self.operandPlace(operands[1], node), Projection.Dereference, 0, 0, types[1]));
+        if (target.kind == TypeKind.Struct) {
+            const fields = self.ast.get(target.data).c;
+            for (const i of 0..self.ast.count(fields)) {
+                const field = self.ast.get(self.ast.item(fields, i));
+                if ((field.c & PRIVATE) != 0) { continue; }
+                const type = self.fieldType(types[0], i);
+                self.visitField(node, visitor, field.a, self.project(value, Projection.Field, i, 0, type), type);
+            }
+        } else if (target.kind == TypeKind.Tuple) {
+            for (const i of 0..target.count) {
+                const type = self.types.argument(types[0], i);
+                const name = self.symbols.add(`${i}`);
+                self.visitField(node, visitor, name, self.project(value, Projection.Field, i, 0, type), type);
+            }
+        } else if (target.kind == TypeKind.Enum) {
+            const end = self.label();
+            for (const v of 0..self.fieldCount(types[0])) {
+                const payload = self.payload(types[0], v);
+                const next = self.label();
+                self.branch(self.hasVariant(node, value, target.data, v), next, node);
+                const names = self.variantNode(types[0], v).b;
+                for (const i of 0..payload.length) {
+                    const name = self.ast.get(self.ast.item(names, i as u32)).a;
+                    const place = self.project(value, Projection.Payload, i as u32, v, payload[i]);
+                    self.visitField(node, visitor, name, place, payload[i]);
+                }
+                self.jump(end, node);
+                self.place(next, node);
+            }
+            self.place(end, node);
+        } else {
+            self.errorAt(node, `${self.describe(types[0])} has no fields`);
+            return nothing(ERROR);
+        }
+        return nothing(VOID);
+    }
+
+    private function hasVariant(self: &mut Compiler, node: u32, value: u32, declaration: u32, variant: u32): u32 {
+        const tag = self.use(self.compute(Op.Tag, 0, I64, value, 0, 0, node), node);
+        const wanted = self.integer(I64, unsafe { bitCast<i64, u64>(self.discriminant(declaration, variant)) }).operand;
+        return self.use(self.compute(Op.Binary, Tok.EqualEqual as u32, BOOL, tag, wanted, 0, node), node);
+    }
+
+    private function visitField(self: &mut Compiler, node: u32, visitor: Value, name: u32, place: u32, type: u32): void {
+        const found = self.findMethod(visitor.type, FIELD);
+        const declared = found == null ? 0 as u32 : self.ast.get(found!.node).b;
+        if (found == null || self.ast.count(declared) != 1) {
+            self.errorAt(node, `${self.describe(visitor.type)} needs a method 'field<T>(self: &mut Self, name: str, value: &T): void'`);
+            return;
+        }
+        let method = found!;
+        method.env.add(self.ast.get(self.ast.item(declared, 0)).a, type);
+        const reference = self.borrow(place, false, node);
+        self.callWith(node, method, visitor, [self.constant(OperandKind.Text, STR, name as u64), reference]);
+    }
+
+    private function variantName(self: &mut Compiler, node: u32, type: u32, operand: u32): Value {
+        const declaration = self.types.get(type).data;
+        if (self.types.kind(type) != TypeKind.Enum) {
+            return self.constant(OperandKind.Text, STR, self.symbols.add("") as u64);
+        }
+        const value = self.project(self.operandPlace(operand, node), Projection.Dereference, 0, 0, type);
+        const result = self.local(EMPTY, STR, true, node);
+        const end = self.label();
+        for (const v of 0..self.fieldCount(type)) {
+            const next = self.label();
+            self.branch(self.hasVariant(node, value, declaration, v), next, node);
+            const name = self.constant(OperandKind.Text, STR, self.variantNode(type, v).a as u64).operand;
+            self.emit(Op.Assign, 0, result, name, 0, 0, node);
+            self.jump(end, node);
+            self.place(next, node);
+        }
+        self.emit(Op.Unreachable, 0, 0, 0, 0, 0, node);
+        self.frame.live = false;
+        self.place(end, node);
+        return self.placeValue(result);
+    }
+
     // Intrinsics
 
     private function intrinsic(self: &mut Compiler, node: u32, name: u32, types: []u32, operands: []u32, result: u32): Value {
@@ -898,6 +986,8 @@ extend Compiler {
             const place = self.project(pointer, Projection.Dereference, 0, 0, types[0]);
             return self.duplicate(self.placeValue(place), node);
         }
+        if (text == "visitFields") { return self.visitFields(node, types, operands); }
+        if (text == "variantName") { return self.variantName(node, types[0], operands[0]); }
         if (text == "pointerRead" || text == "pointerWrite" || text == "dropInPlace") {
             const pointer = self.operandPlace(operands[0], node);
             const place = self.project(pointer, Projection.Dereference, 0, 0, types[0]);
