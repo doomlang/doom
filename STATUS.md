@@ -71,5 +71,5 @@ and `tests/tools` runs the command line tool, including every example in the
 guide.
 
 `tools/fuzz.py` feeds damaged programs to the compiler and the formatter. The
-last runs, about 200000 programs, found and fixed five defects and ended
+last runs, about 200000 programs, found four defects, which are fixed, and ended
 without new ones.
