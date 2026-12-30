@@ -1331,6 +1331,18 @@ export function finishMain<T, E extends Display>(result: Result<T, E>): i32
 
 Report the error of a `main` function that returns a Result.
 
+### `extend<T extends Display> Option<T> implements Display`
+
+- `function format(self: &Option<T>, out: &mut String): void`
+
+### `extend<T extends Hashable> Option<T> implements Hashable`
+
+- `function hash(self: &Option<T>, seed: u64): u64`
+
+### `extend<T extends Ordered> Option<T> implements Ordered`
+
+- `function compare(self: &Option<T>, other: &Option<T>): i32`
+
 ## std/core/slices
 
 ```doom
@@ -1352,7 +1364,6 @@ export const sliceMarker = 0
   Iterate lazily over references to the items.
 - `function forEach(self: []T, visit: (&T) => void): void`
 - `function map<U>(self: []T, change: (&T) => U): Vector<U>`
-- `function filter(self: []T, keep: (&T) => bool): Vector<T>`
 - `function reduce<U>(self: []T, start: U, combine: (U, &T) => U): U`
 - `function some(self: []T, test: (&T) => bool): bool`
 - `function every(self: []T, test: (&T) => bool): bool`
@@ -1377,6 +1388,12 @@ export const sliceMarker = 0
   Index of a match in a slice ordered by the same comparison.
 - `function join(self: []T, separator: str): String`  
   Join displayed elements with a separator.
+
+### `extend<T extends Clone> []T`
+
+- `function filter(self: []T, keep: (&T) => bool): Vector<T>`  
+  Clones of the items that pass a test. `iterate().filter(...)` visits
+  them without cloning.
 
 ### `extend<T extends Display> []T implements Display`
 

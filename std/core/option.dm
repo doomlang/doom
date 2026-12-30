@@ -1,4 +1,4 @@
-import { Clone, Equal } from "./interfaces.dm";
+import { Clone, Display, Equal, Hashable, Ordered } from "./interfaces.dm";
 import { panic } from "./intrinsics.dm";
 
 // `T | null` is another spelling of `Option<T>`, and `null` of `None`.
@@ -145,6 +145,30 @@ export function finishMain<T, E extends Display>(result: Result<T, E>): i32 {
     }
 }
 
-import { Display } from "./interfaces.dm";
 import { printError } from "../io.dm";
 import { replace } from "../memory.dm";
+
+// An optional value prints like the value, or as `null`.
+extend<T extends Display> Option<T> implements Display {
+    function format(self: &Option<T>, out: &mut String): void {
+        match (self) { Some(value) => value.format(out), None => out.push("null") }
+    }
+}
+
+extend<T extends Hashable> Option<T> implements Hashable {
+    function hash(self: &Option<T>, seed: u64): u64 {
+        return match (self) { Some(value) => value.hash(true.hash(seed)), None => false.hash(seed) };
+    }
+}
+
+// Nothing comes before any value.
+extend<T extends Ordered> Option<T> implements Ordered {
+    function compare(self: &Option<T>, other: &Option<T>): i32 {
+        return match ((self, other)) {
+            (Some(left), Some(right)) => left.compare(right),
+            (Some(_), None) => 1,
+            (None, Some(_)) => -1,
+            (None, None) => 0,
+        };
+    }
+}

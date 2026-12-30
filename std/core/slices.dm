@@ -57,14 +57,6 @@ extend<T> []T {
         return out;
     }
 
-    function filter(self: []T, keep: (&T) => bool): Vector<T> {
-        let out = Vector<T>.new();
-        for (const i of 0..self.length) {
-            if (keep(&self[i])) { out.push(self[i]); }
-        }
-        return out;
-    }
-
     function reduce<U>(self: []T, start: U, combine: (U, &T) => U): U {
         let value = start;
         for (const i of 0..self.length) { value = combine(value, &self[i]); }
@@ -167,6 +159,18 @@ extend<T> []T {
         for (const i of 0..self.length) {
             if (i != 0) { out.push(separator); }
             self[i].format(&mut out);
+        }
+        return out;
+    }
+}
+
+extend<T extends Clone> []T {
+    // Clones of the items that pass a test. `iterate().filter(...)` visits
+    // them without cloning.
+    function filter(self: []T, keep: (&T) => bool): Vector<T> {
+        let out = Vector<T>.new();
+        for (const i of 0..self.length) {
+            if (keep(&self[i])) { out.push(self[i].clone()); }
         }
         return out;
     }
