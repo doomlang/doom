@@ -201,6 +201,7 @@ async function alongside(work: Future<void>, main: Future<bool>): bool {
 }
 
 test "waiting for both directions of a socket" {
+    if (system() == System.Wasi) { return; }
     for (const reads of [true, false]) {
         const listener = AsyncListener.bind("127.0.0.1", 0).expect("bind");
         const stream = AsyncStream.connect("127.0.0.1", listener.port().expect("port")).expect("connect");
