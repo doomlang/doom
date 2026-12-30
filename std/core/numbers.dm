@@ -1,5 +1,5 @@
 import { Display, Equal, Float, Hashable, Integer, Ordered } from "./interfaces.dm";
-import { maxValue, minValue, strFrom, truncate, wrappingAdd, wrappingMul, wrappingSub, bitCast, addOverflow, subOverflow, mulOverflow } from "./intrinsics.dm";
+import { maxValue, minValue, sizeOf, strFrom, truncate, wrappingAdd, wrappingMul, wrappingSub, bitCast, addOverflow, subOverflow, mulOverflow } from "./intrinsics.dm";
 import { String } from "../string.dm";
 
 // Finalizer from SplitMix64.
@@ -59,6 +59,42 @@ extend<T extends Integer> T implements Display, Ordered, Hashable, Equal {
         return self > other ? self : other;
     }
 
+    function clamp(self: T, low: T, high: T): T {
+        return self < low ? low : self > high ? high : self;
+    }
+
+    // The distance from zero. Traps for the smallest signed value.
+    function abs(self: T): T {
+        return self < 0 ? 0 - self : self;
+    }
+
+    // Integer power by repeated squaring. Traps on overflow.
+    function pow(self: T, exponent: u32): T {
+        let result: T = 1;
+        let base = self;
+        let rest = exponent;
+        while (rest > 0) {
+            if ((rest & 1) == 1) { result *= base; }
+            rest >>= 1;
+            if (rest > 0) { base *= base; }
+        }
+        return result;
+    }
+
+    // Move bits past one end back in at the other.
+    function rotateLeft(self: T, count: u32): T {
+        const bits = sizeOf<T>() as u32 * 8;
+        const shift = count % bits;
+        if (shift == 0) { return self; }
+        const value = truncate<u64, T>(self) & (maxValue<u64>() >> (64 - bits));
+        return truncate<T, u64>((value << shift) | (value >> (bits - shift)));
+    }
+
+    function rotateRight(self: T, count: u32): T {
+        const bits = sizeOf<T>() as u32 * 8;
+        return self.rotateLeft(bits - count % bits);
+    }
+
     // Text in a base from 2 to 36.
     function toBase(self: T, base: u32): String {
         assert(base >= 2 && base <= 36, "base must be from 2 to 36");
@@ -99,6 +135,26 @@ extend<T extends Integer> T implements Display, Ordered, Hashable, Equal {
 }
 
 extern "C" {
+    function sqrt(value: f64): f64;
+    function pow(value: f64, exponent: f64): f64;
+    function floor(value: f64): f64;
+    function ceil(value: f64): f64;
+    function round(value: f64): f64;
+    function trunc(value: f64): f64;
+    function fabs(value: f64): f64;
+    function sin(value: f64): f64;
+    function cos(value: f64): f64;
+    function tan(value: f64): f64;
+    function asin(value: f64): f64;
+    function acos(value: f64): f64;
+    function atan(value: f64): f64;
+    function atan2(y: f64, x: f64): f64;
+    function exp(value: f64): f64;
+    function log(value: f64): f64;
+    function log2(value: f64): f64;
+    function log10(value: f64): f64;
+    function hypot(x: f64, y: f64): f64;
+    function cbrt(value: f64): f64;
     function doom_rt_format_f64(value: f64, to: *mut u8, single: bool): i32;
     function doom_rt_format_fixed(value: f64, places: i32, to: *mut u8, limit: usize): i32;
 }
@@ -137,6 +193,82 @@ extend f64 implements Display, Ordered, Equal {
     }
     function toBits(self: f64): u64 {
         return unsafe { bitCast<f64, u64>(self) };
+    }
+    function sqrt(self: f64): f64 {
+        return unsafe { sqrt(self) };
+    }
+    function floor(self: f64): f64 {
+        return unsafe { floor(self) };
+    }
+    function ceil(self: f64): f64 {
+        return unsafe { ceil(self) };
+    }
+    // Halfway cases round away from zero.
+    function round(self: f64): f64 {
+        return unsafe { round(self) };
+    }
+    function trunc(self: f64): f64 {
+        return unsafe { trunc(self) };
+    }
+    // Angles are in radians.
+    function sin(self: f64): f64 {
+        return unsafe { sin(self) };
+    }
+    function cos(self: f64): f64 {
+        return unsafe { cos(self) };
+    }
+    function tan(self: f64): f64 {
+        return unsafe { tan(self) };
+    }
+    function asin(self: f64): f64 {
+        return unsafe { asin(self) };
+    }
+    function acos(self: f64): f64 {
+        return unsafe { acos(self) };
+    }
+    function atan(self: f64): f64 {
+        return unsafe { atan(self) };
+    }
+    function exp(self: f64): f64 {
+        return unsafe { exp(self) };
+    }
+    // Natural logarithm.
+    function log(self: f64): f64 {
+        return unsafe { log(self) };
+    }
+    function log2(self: f64): f64 {
+        return unsafe { log2(self) };
+    }
+    function log10(self: f64): f64 {
+        return unsafe { log10(self) };
+    }
+    function cbrt(self: f64): f64 {
+        return unsafe { cbrt(self) };
+    }
+    function abs(self: f64): f64 {
+        return unsafe { fabs(self) };
+    }
+    function pow(self: f64, exponent: f64): f64 {
+        return unsafe { pow(self, exponent) };
+    }
+    // The angle of the point (x, self).
+    function atan2(self: f64, x: f64): f64 {
+        return unsafe { atan2(self, x) };
+    }
+    function hypot(self: f64, other: f64): f64 {
+        return unsafe { hypot(self, other) };
+    }
+    function isFinite(self: f64): bool {
+        return self - self == 0.0;
+    }
+    function min(self: f64, other: f64): f64 {
+        return self < other || other != other ? self : other;
+    }
+    function max(self: f64, other: f64): f64 {
+        return self > other || other != other ? self : other;
+    }
+    function clamp(self: f64, low: f64, high: f64): f64 {
+        return self.max(low).min(high);
     }
 }
 
