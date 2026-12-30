@@ -240,6 +240,15 @@ remain open.
 - `std/path` provides lexical parent ranges and directory-prefix lengths.
   The DOOM module loader uses the prefix helper and reports a resolved
   standard-library path over 4096 bytes at the import site.
+- `std/utf8.firstInvalidOffset` locates malformed sequences. The DOOM
+  compiler uses it across root and imported sources and distinguishes
+  encoding errors from grammar errors. A native C11 test matched an
+  independent decoder on 10,003 cases.
+- Release staging builds the driver and DOOM compiler from an archived
+  Git revision and packages sources from that same snapshot. The
+  destination is created after the candidate passes smoke tests. The
+  macOS ARM64 and Debian 12 ARM64 bundles built at `2ff5366` passed smoke
+  tests and produced identical portable compiler bytecode.
 - Rust formatting, Clippy, Rust 1.88.0 compatibility, and C11 runtime
   syntax checks passed.
 - The default VM budget is 10 million instructions. Compiler regeneration
