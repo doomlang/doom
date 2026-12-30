@@ -33,7 +33,7 @@ unset DOOM_HOME
     cd "$work"
     export DOOM_CACHE="$work/cache"
     "$name/bin/doom" version
-    "$name/bin/doom" run "$name/examples/fibonacci.dm"
+    "$name/bin/doom" run "$name/examples/shapes.dm"
     "$name/bin/doom" init sample
     cd sample
     "../$name/bin/doom" build --release
