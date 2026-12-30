@@ -103,7 +103,7 @@ export struct File {
     }
 }
 
-import { forget, pointerWrite } from "./core/intrinsics.dm";
+import { forget } from "./core/intrinsics.dm";
 
 export function readBytes(path: str): Result<Vector<u8>, IoError> {
     let file = File.open(path)?;

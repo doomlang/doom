@@ -3,7 +3,6 @@
 //
 // For connections use `std/tls`, and for random keys `secureBytes` from
 // `std/random`.
-import { truncate, wrappingAdd } from "./core/intrinsics.dm";
 import { Sha256 } from "./hash.dm";
 
 // Whether two texts are equal, in a time that does not tell where they differ.

@@ -1,6 +1,6 @@
 import { Chunks, SliceIterator, Windows } from "./iterators.dm";
-import { Display, Equal, Hashable, Ordered } from "./interfaces.dm";
-import { mutSliceFrom, panic, pointerAdd, pointerRead, pointerWrite, sliceFrom } from "./intrinsics.dm";
+import { Display, Equal, Hashable } from "./interfaces.dm";
+import { mutSliceFrom, panic, pointerAdd, pointerRead, pointerWrite } from "./intrinsics.dm";
 import { allocate, moveElements, release } from "../memory.dm";
 import { String } from "../string.dm";
 import { Vector } from "../vector.dm";

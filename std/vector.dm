@@ -3,7 +3,7 @@ import {
     alignOf, copyOf, dropInPlace, mutSliceFrom, needsDrop, panic, pointerAdd, pointerRead, pointerWrite, sliceFrom,
 } from "./core/intrinsics.dm";
 import { moveElements, reallocate, release } from "./memory.dm";
-import { Clone, Display, Equal, Hashable, Iterator, Ordered } from "./core/interfaces.dm";
+import { Clone, Display, Equal, Hashable, Iterator } from "./core/interfaces.dm";
 import { String } from "./string.dm";
 
 // A growable array that owns its elements.

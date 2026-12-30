@@ -1,9 +1,8 @@
 // Owned text.
-import { alignOf, mutSliceFrom, panic, pointerAdd, pointerWrite, strFrom } from "./core/intrinsics.dm";
+import { panic, pointerAdd, pointerWrite, strFrom } from "./core/intrinsics.dm";
 import { moveElements, reallocate, release } from "./memory.dm";
 import { Display, Equal, Hashable, Ordered } from "./core/interfaces.dm";
 import { invalidUtf8Offset, isUtf8 } from "./core/text.dm";
-import { Vector } from "./vector.dm";
 
 // Owned, growable UTF-8 text. Every `str` method is available on a String.
 export struct String implements Clone {

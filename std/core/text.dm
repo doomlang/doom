@@ -1,8 +1,7 @@
 import { Clone, Display, Equal, Hashable, Iterator, Ordered } from "./interfaces.dm";
-import { bitCast, pointerRead, sliceFrom, strFrom } from "./intrinsics.dm";
+import { bitCast, pointerRead, sliceFrom } from "./intrinsics.dm";
 import { hashWords } from "./numbers.dm";
 import { String } from "../string.dm";
-import { Vector } from "../vector.dm";
 
 // A fast hash for maps, which depends on a seed. `std/hash` has hashes that
 // other programs know.
