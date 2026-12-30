@@ -1,7 +1,7 @@
 import { alignOf, mutSliceFrom, panic, pointerAdd, pointerWrite, strFrom } from "./core/intrinsics.dm";
 import { moveElements, reallocate, release } from "./memory.dm";
 import { Display, Equal, Hashable, Ordered } from "./core/interfaces.dm";
-import { isUtf8 } from "./core/text.dm";
+import { invalidUtf8Offset, isUtf8 } from "./core/text.dm";
 import { Vector } from "./vector.dm";
 
 // Owned, growable UTF-8 text. Every `str` method is available on a String.
@@ -30,6 +30,21 @@ export struct String implements Clone {
     function fromUtf8(bytes: []u8): String | null {
         if (!isUtf8(bytes)) { return null; }
         return String.from(unsafe { strFrom(bytes.pointer, bytes.length) });
+    }
+
+    // Copy bytes and put a replacement character where they are not UTF-8.
+    function fromUtf8Lossy(bytes: []u8): String {
+        let out = String.withCapacity(bytes.length);
+        let start: usize = 0;
+        while (start < bytes.length) {
+            const bad = invalidUtf8Offset(&bytes[start..]);
+            const end = bad == null ? bytes.length : start + bad!;
+            out.push(unsafe { strFrom(pointerAdd(bytes.pointer as *mut u8, start), end - start) });
+            if (bad == null) { break; }
+            out.push("\u{FFFD}");
+            start = end + 1;
+        }
+        return out;
     }
 
     function asStr(self: &String): str {

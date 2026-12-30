@@ -114,3 +114,9 @@ test "paths" {
     assert(path.normalize("C:\\a\\..\\b") == "C:/b" && path.isAbsolute("C:/x"), "Windows paths");
     assert(path.relative("/a/b/c", "/a/d") == "../../d" && path.relative("a", "a") == ".", "relative");
 }
+
+test "invalid UTF-8 is replaced" {
+    assert(String.fromUtf8Lossy("héllo".bytes()) == "héllo");
+    assert(String.fromUtf8Lossy([65, 255, 66, 195]) == "A\u{FFFD}B\u{FFFD}");
+    assert(String.fromUtf8Lossy([]).isEmpty());
+}
