@@ -1,5 +1,6 @@
 // Checksums and cryptographic digests.
-import { wrappingAdd } from "./core/intrinsics.dm";
+import { truncate, wrappingAdd, wrappingMul } from "./core/intrinsics.dm";
+import { wordAt } from "./core/text.dm";
 
 // CRC-32 with the polynomial used by zip and png.
 export function crc32(bytes: []u8): u32 {
@@ -9,6 +10,48 @@ export function crc32(bytes: []u8): u32 {
         for (const _ of 0..8) { value = (value & 1) == 1 ? value >> 1 ^ 0xEDB88320 : value >> 1; }
     }
     return ~value;
+}
+
+// A fast 128-bit hash that recognizes contents, such as files in a cache. It
+// offers no protection against data that somebody chose to collide, and the
+// result depends on the byte order of the machine.
+export struct Fingerprint implements Clone {
+    private low: u64;
+    private high: u64;
+
+    function new(): Fingerprint {
+        return Fingerprint { low: 0x243F6A8885A308D3, high: 0x13198A2E03707344 };
+    }
+
+    // Add a sequence of bytes. How they are divided into calls matters.
+    function update(self: &mut Fingerprint, bytes: []u8): void {
+        self.add(bytes.length as u64, 0xA4093822299F31D0);
+        let at: usize = 0;
+        while (bytes.length - at >= 16) {
+            self.add(wordAt(bytes, at), wordAt(bytes, at + 8));
+            at += 16;
+        }
+        if (at == bytes.length) { return; }
+        let rest: [u8; 16] = [0; 16];
+        for (const i of at..bytes.length) { rest[i - at] = bytes[i]; }
+        self.add(wordAt(&rest, 0), wordAt(&rest, 8));
+    }
+
+    private function add(self: &mut Fingerprint, first: u64, second: u64): void {
+        const low = fold(self.low ^ first, second ^ 0x082EFA98EC4E6C89);
+        self.high = wrappingAdd(fold(self.high ^ second, first ^ 0x452821E638D01377), self.low);
+        self.low = low;
+    }
+
+    function finish(self: &Fingerprint): [u64; 2] {
+        return [fold(self.low ^ 0xBE5466CF34E90C6C, self.high ^ 0xC0AC29B7C97C50DD), fold(self.high, 0x9E3779B97F4A7C15) ^ self.low];
+    }
+}
+
+// Both halves of the product.
+function fold(left: u64, right: u64): u64 {
+    const product = wrappingMul(left as u128, right as u128);
+    return truncate<u64, u128>(product) ^ (product >> 64) as u64;
 }
 
 const ROUNDS: [u32; 64] = [

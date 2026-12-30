@@ -7,6 +7,7 @@ import { Tok } from "./lexer.dm";
 import { Body, Instruction, Op, OperandKind, Place, Projection } from "./mir.dm";
 import { EMPTY } from "./symbols.dm";
 import { BOOL, ERROR, F32, I128, I32, NEVER, STR, TypeKind, U128, U8, VOID } from "./types.dm";
+import { Piece, splitProgram, Symbol, symbolKey } from "./units.dm";
 import { replace } from "std/memory";
 
 struct Emitter {
@@ -22,26 +23,25 @@ struct Emitter {
     wraps: Map<u32, bool>;
     // Methods with a wrapper for dynamic calls.
     receivers: Map<u32, bool>;
-    // Definitions and destructors of the heap blocks of closures.
-    blocks: Vector<String>;
+    // Types and prototypes in an order that C accepts.
+    declarations: Vector<Piece>;
     // Definitions of values computed at compile time, and the element types
     // of the memory blocks they use.
     constants: Vector<String>;
     blockTypes: Map<u64, u32>;
-    releases: Vector<String>;
+    releases: Vector<Piece>;
     // Places moved out of a local of the current function.
     moved: Vector<u32>;
     // Prefix of the flags that track ownership in the current function.
     flags: str;
     // Resume points of the current async function.
     resumes: u32;
-    // Frames of async functions.
-    frames: Vector<String>;
     // Names of the locals of the current function.
     names: Vector<String>;
     // Whether to describe source lines for debuggers.
     debug: bool;
     lastLine: u32;
+    lastFile: u32;
     // Whether the program consists of several C files.
     split: bool;
     // Linkage of names that other programs cannot see.
@@ -166,7 +166,7 @@ struct Emitter {
                     ? `struct ${self.definedName(id)} { union { ${self.fields(&items, id)}}; };\n` : `struct ${self.definedName(id)} { ${self.fields(&items, id)}};\n`;
             },
         }
-        self.out.push(&text);
+        self.declare(Symbol.Type, id, text);
         self.defined.resize(self.compiler.types.list.length, 0);
         self.defined[id as usize] = 2;
     }
@@ -302,7 +302,7 @@ struct Emitter {
     }
 
     private function line(self: &mut Emitter, text: str): void {
-        self.out.push("    ");
+        if (!self.debug) { self.out.push("    "); }
         self.out.push(text);
         // A new line in C would count as the next source line.
         self.out.push(self.debug ? " " : "\n");
@@ -436,7 +436,7 @@ struct Emitter {
             self.resumableFunction(id, body, &text);
             return;
         }
-        self.lastLine = 0;
+        self.lastFile = NO_FILE;
         self.mark(self.compiler.instances[id as usize].node);
         self.line(`${text} {`);
         for (const i of 0..body.locals.length) {
@@ -467,11 +467,11 @@ struct Emitter {
             self.names[i] = `F->${self.names[i]}`;
         }
         for (const i of 0..self.moved.length) { fields.push(`bool m${i}; `); }
-        self.frames.push(`typedef struct { ${fields}uint32_t state; } R${id};\n${self.scope}void y${id}(R${id} *F);\n`);
+        self.declare(Symbol.Frame, id, `typedef struct { ${fields}uint32_t state; } R${id};\n${self.scope}void y${id}(R${id} *F);\n`);
 
         self.flags = "F->";
         self.resumes = 0;
-        self.lastLine = 0;
+        self.lastFile = NO_FILE;
         const before = self.take();
         for (const instruction of &body.code) {
             self.mark(instruction.node);
@@ -488,7 +488,7 @@ struct Emitter {
             self.line("}");
         }
         const drops = self.take();
-        self.releases.push(`${self.scope}void y${id}(R${id} *F) {\n${drops}}\n`);
+        self.release(Symbol.Frame, id, `${self.scope}void y${id}(R${id} *F) {\n${drops}}\n`);
         self.flags = "";
 
         self.out = before;
@@ -507,9 +507,14 @@ struct Emitter {
     private function mark(self: &mut Emitter, node: u32): void {
         if (!self.debug || node == 0) { return; }
         const at = self.compiler.sources.locate(self.compiler.ast.get(node).start);
-        if (at.line == self.lastLine) { return; }
+        if (at.line == self.lastLine && at.file as u32 == self.lastFile) { return; }
         self.lastLine = at.line;
-        self.out.push(`\n#line ${at.line} ${quoted(&self.compiler.sources.files[at.file].path)}\n`);
+        self.out.push(`\n#line ${at.line}`);
+        if (at.file as u32 != self.lastFile) {
+            self.lastFile = at.file as u32;
+            self.out.push(` ${quoted(&self.compiler.sources.files[at.file].path)}`);
+        }
+        self.out.push("\n");
     }
 
     // Keep source names in debug builds when they are unique and safe in C.
@@ -708,10 +713,10 @@ struct Emitter {
             if (self.compiler.needsDrop(type)) { drops.push(` ${self.destructor(type)}(&p->f${n});`); }
         }
         const block = `E${i.a}`;
-        self.blocks.push(`typedef struct { doom_block head; void *slots[${count.max(1)}]; ${fields}${resumable ? `R${i.a} frame; ` : String.new()}} ${block};\n${self.scope}void x${i.a}(void *env);\n`);
+        self.declare(Symbol.Block, i.a, `typedef struct { doom_block head; void *slots[${count.max(1)}]; ${fields}${resumable ? `R${i.a} frame; ` : String.new()}} ${block};\n${self.scope}void x${i.a}(void *env);\n`);
         // The first call moves the captures into the frame.
         const release = resumable ? ` if (p->frame.state) y${i.a}(&p->frame); else {${drops} }` : drops;
-        self.releases.push(`${self.scope}void x${i.a}(void *env) { ${block} *p = env;${release} doom_rt_release(p, sizeof *p, _Alignof(${block})); }\n`);
+        self.release(Symbol.Block, i.a, `${self.scope}void x${i.a}(void *env) { ${block} *p = env;${release} doom_rt_release(p, sizeof *p, _Alignof(${block})); }\n`);
         self.line(`{ ${block} *block = doom_rt_allocate(sizeof(${block}), _Alignof(${block}));`);
         self.line(`if (!block) doom_rt_trap("out of memory", ${self.location(i.node)});`);
         self.line(`block->head.destroy = x${i.a};`);
@@ -1007,55 +1012,100 @@ struct Emitter {
 
     function program(self: &mut Emitter, main: u32 | null, tests: bool): Vector<String> {
         // Bodies first, because they request types, wrappers, and destructors.
-        let bodies = Vector<String>.new();
+        let pieces = Vector<Piece>.new();
         for (const id of 0..self.compiler.instances.length) {
             if (self.isComputed(id as u32)) { continue; }
             const body = self.compiler.instances[id].body.take();
             if (body == null) { continue; }
             self.function(id as u32, &body!);
+            const types = self.split ? self.usedTypes(&body!) : Vector<u32>.new();
             self.compiler.instances[id].body = body;
-            bodies.push(self.take());
+            pieces.push(self.piece(Symbol.Function, id as u32, self.compiler.instances[id].module, types));
         }
-        let destructors = Vector<String>.new();
+        let destructors = Vector<Piece>.new();
         let at: usize = 0;
         while (at < self.destroyed.length) {
             const type = self.destroyed[at];
             self.destructorBody(type);
-            destructors.push(self.take());
+            const ty = self.compiler.types.get(type);
+            const isNominal = ty.kind == TypeKind.Struct || ty.kind == TypeKind.Enum;
+            const module = isNominal ? self.compiler.owner(ty.data) : 0;
+            destructors.push(self.piece(Symbol.Destructor, type, module, Vector.from([type])));
             at += 1;
         }
-        let shared = String.from("// Generated by the DOOM compiler.\n#include \"doom_rt.h\"\n\n");
-        shared.push(&self.declarations());
-        for (const id of &self.destroyed) { shared.push(`${self.scope}void d${id}(${self.typeName(*id)} *p);\n`); }
-        shared.push("\n");
-        for (const part of &self.frames) { shared.push(part); }
-        for (const part of &self.blocks) { shared.push(part); }
+        self.declareAll();
+        for (const id of 0..self.destroyed.length) {
+            const type = self.destroyed[id];
+            self.declare(Symbol.Destructor, type, `${self.scope}void d${type}(${self.typeName(type)} *p);\n`);
+        }
+        if (self.split) {
+            for (const id of 0..self.compiler.tables.length) {
+                self.declare(Symbol.Table, id as u32, `extern ${self.scope}const void *const table${id}[];\n`);
+            }
+            for (const n of 0..self.wrapped.length) {
+                const id = self.wrapped[n];
+                self.declare(Symbol.Wrapper, id, `${self.scope}${self.signature(id, `w${id}`, true, [])};\n`);
+            }
+        }
 
         for (const text of &self.constants) { self.out.push(text); }
-        for (const part of &self.releases) { self.out.push(part); }
+        if (!self.split) { for (const piece of &self.releases) { self.out.push(&piece.text); } }
         for (const id of 0..self.compiler.tables.length) { self.methodTable(id); }
         for (const id of 0..self.wrapped.length) { self.wrapper(self.wrapped[id]); }
-        for (const part of &destructors) { self.out.push(part); }
-        let units = Vector<String>.new();
-        if (self.split) {
-            for (const id of 0..self.compiler.tables.length) { self.declareTable(&mut shared, id); }
-            for (const id of &self.wrapped) { shared.push(`${self.scope}${self.signature(*id, `w${id}`, true, [])};\n`); }
-            // A function stays in its unit while the number of functions does.
-            const count = unitCount(&bodies);
-            for (const _ of 0..count) { units.push(shared.clone()); }
-            for (const i of 0..bodies.length) { units[i * count / bodies.length].push(&bodies[i]); }
-        } else {
-            for (const part of &bodies) { self.out.push(part); }
+        if (!self.split) {
+            for (const piece of &destructors) { self.out.push(&piece.text); }
+            for (const piece of &pieces) { self.out.push(&piece.text); }
         }
         if (self.debug) { self.out.push("\n#line 1 \"generated\"\n"); }
         if (tests) { self.testEntry(); } else { self.entry(main); }
-        shared.push(&self.take());
-        units.push(shared);
-        return units;
+        const tail = self.take();
+        if (self.split) {
+            for (const piece of destructors.intoIterator()) { pieces.push(piece); }
+            for (const piece of replace(&mut self.releases, Vector.new()).intoIterator()) { pieces.push(piece); }
+            return splitProgram(self.compiler, &self.declarations, &pieces, &tail);
+        }
+        let shared = String.from("// Generated by the DOOM compiler.\n#include \"doom_rt.h\"\n\n");
+        for (const item of &self.declarations) {
+            if (item.key >> 32 != Symbol.Frame as u64 && item.key >> 32 != Symbol.Block as u64) { shared.push(&item.text); }
+        }
+        shared.push("\n");
+        for (const kind of [Symbol.Frame, Symbol.Block]) {
+            for (const item of &self.declarations) { if (item.key >> 32 == *kind as u64) { shared.push(&item.text); } }
+        }
+        shared.push(&tail);
+        return Vector.from([shared]);
     }
 
-    private function declareTable(self: &Emitter, out: &mut String, id: usize): void {
-        out.push(`extern ${self.scope}const void *const table${id}[];\n`);
+    private function piece(self: &mut Emitter, kind: Symbol, id: u32, module: u32, types: Vector<u32>): Piece {
+        return Piece { key: symbolKey(kind, id), text: self.take(), module: module, types: types };
+    }
+
+    private function declare(self: &mut Emitter, kind: Symbol, id: u32, text: String): void {
+        self.declarations.push(Piece { key: symbolKey(kind, id), text: text, module: 0, types: Vector.new() });
+    }
+
+    // Types whose fields a function uses. They need a definition even when
+    // the text only names a pointer to them.
+    private function usedTypes(self: &Emitter, body: &Body): Vector<u32> {
+        let seen = Vector<bool>.new();
+        seen.resize(self.compiler.types.list.length, false);
+        let out = Vector<u32>.new();
+        for (const step of &body.steps) {
+            if (!seen[step.type]) {
+                seen[step.type] = true;
+                out.push(step.type);
+            }
+        }
+        for (const operand of &body.operands) {
+            // Pointer arithmetic depends on the size of the elements.
+            if (self.compiler.types.kind(operand.type) != TypeKind.Pointer) { continue; }
+            const inner = self.compiler.types.argument(operand.type, 0);
+            if (!seen[inner]) {
+                seen[inner] = true;
+                out.push(inner);
+            }
+        }
+        return out;
     }
 
     private function take(self: &mut Emitter): String {
@@ -1063,47 +1113,50 @@ struct Emitter {
     }
 
     // Types, globals, and prototypes.
-    private function declarations(self: &mut Emitter): String {
-        self.out = String.new();
+    private function declareAll(self: &mut Emitter): void {
         let id: u32 = 0;
         // Defining one type can create others.
+        const functions = replace(&mut self.declarations, Vector.new());
         while ((id as usize) < self.compiler.types.list.length) {
             if (self.isComplete(id)) { self.define(id); }
             id += 1;
         }
-        const definitions = self.take();
-        for (const id of 0..self.compiler.types.list.length) {
-            const kind = self.compiler.types.kind(id as u32);
+        const definitions = replace(&mut self.declarations, functions);
+        for (const id of 0..self.compiler.types.list.length as u32) {
+            const kind = self.compiler.types.kind(id);
             if (kind == TypeKind.Array || kind == TypeKind.Tuple || kind == TypeKind.Struct || kind == TypeKind.Enum) {
-                const name = self.definedName(id as u32);
-                self.out.push(`typedef struct ${name} ${name};\n`);
+                const name = self.definedName(id);
+                self.declare(Symbol.TypeName, id, `typedef struct ${name} ${name};\n`);
             }
         }
-        self.out.push(&definitions);
-        for (const id of 0..self.compiler.instances.length) {
+        for (const item of definitions.intoIterator()) { self.declarations.push(item); }
+        for (const id of 0..self.compiler.instances.length as u32) {
             if (self.compiler.instances[id].kind == InstanceKind.Global) {
                 const type = self.compiler.instances[id].result;
-                const address = self.isComputed(id as u32) ? *self.compiler.machine.computed.get(id as u32)! : 0;
+                const address = self.isComputed(id) ? *self.compiler.machine.computed.get(id)! : 0;
                 if (address != 0) {
-                    const value = self.constantText(id as u32, type, address);
+                    const value = self.constantText(id, type, address);
                     self.constants.push(`${self.dataScope()}${self.typeName(type)} g${id} = ${value};\n`);
                 } else if (self.split) {
                     self.constants.push(`${self.typeName(type)} g${id};\n`);
                 }
-                if (self.split || address == 0) { self.declareData(`${self.typeName(type)} g${id}`); }
+                if (self.split || address == 0) { self.declareData(Symbol.Global, id, `${self.typeName(type)} g${id}`); }
             }
-            const text = self.prototype(id as u32, []);
-            self.out.push(`${text};\n`);
+            self.declare(Symbol.Function, id, `${self.prototype(id, [])};\n`);
         }
-        return self.take();
     }
 
     private function dataScope(self: &Emitter): str {
         return self.split ? "" : "static ";
     }
 
-    private function declareData(self: &mut Emitter, text: str): void {
-        self.out.push(`${self.split ? `extern ${self.scope}` : String.from("static ")}${text};\n`);
+    private function release(self: &mut Emitter, kind: Symbol, id: u32, text: String): void {
+        const module = self.compiler.instances[id].module;
+        self.releases.push(Piece { key: symbolKey(kind, id), text: text, module: module, types: Vector.new() });
+    }
+
+    private function declareData(self: &mut Emitter, kind: Symbol, id: u32, text: str): void {
+        self.declare(kind, id, `${self.split ? `extern ${self.scope}` : String.from("static ")}${text};\n`);
     }
 
     // Values computed at compile time
@@ -1194,7 +1247,7 @@ struct Emitter {
             self.blockTypes.set(start, type);
             const count = extent / size;
             // Values can refer to each other, so every block is declared first.
-            self.declareData(`${self.typeName(type)} ${name}[${count}]`);
+            self.declareData(Symbol.Constant, (start >> 32) as u32, `${self.typeName(type)} ${name}[${count}]`);
             let items = String.new();
             if (type == U8) {
                 const bytes = self.compiler.machine.bytes(start, extent).ok() ?? Vector<u8>.new();
@@ -1392,6 +1445,8 @@ function pointerSized(kind: TypeKind): bool {
     return kind == TypeKind.Isize || kind == TypeKind.Usize;
 }
 
+const NO_FILE: u32 = 0xFFFFFFFF;
+
 // Words that C or the runtime header use.
 const TAKEN = [
     "auto", "break", "case", "char", "const", "continue", "default", "do", "double", "else", "enum", "extern", "float",
@@ -1447,15 +1502,6 @@ function quotedBytes(bytes: []u8): String {
     return out;
 }
 
-// Number of C files to compile at the same time.
-function unitCount(bodies: []String): usize {
-    let size: usize = 0;
-    for (const body of bodies) { size += body.length; }
-    let count: usize = 1;
-    while (count < 16 && size / count > 300000) { count *= 2; }
-    return count;
-}
-
 // Translate every lowered function to C. A split program consists of
 // several files, and otherwise of one.
 export function emitC(compiler: &mut Compiler, main: u32 | null, tests: bool, debug: bool, split: bool): Vector<String> {
@@ -1468,7 +1514,7 @@ export function emitC(compiler: &mut Compiler, main: u32 | null, tests: bool, de
         wrapped: Vector.new(),
         wraps: Map.new(),
         receivers: Map.new(),
-        blocks: Vector.new(),
+        declarations: Vector.new(),
         constants: Vector.new(),
         blockTypes: Map.new(),
         releases: Vector.new(),
@@ -1476,11 +1522,11 @@ export function emitC(compiler: &mut Compiler, main: u32 | null, tests: bool, de
         names: Vector.new(),
         flags: "",
         resumes: 0,
-        frames: Vector.new(),
         debug: debug,
         lastLine: 0,
+        lastFile: NO_FILE,
         split: split,
-        scope: split ? "__attribute__((visibility(\"hidden\"))) " : "static ",
+        scope: split ? "DOOM_HIDDEN " : "static ",
     };
     return emitter.program(main, tests);
 }

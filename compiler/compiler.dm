@@ -7,6 +7,7 @@ import { derive } from "./derive.dm";
 import { parse } from "./parser.dm";
 import { Sources } from "./source.dm";
 import { Symbols } from "./symbols.dm";
+import { Timings } from "./timings.dm";
 import { Types } from "./types.dm";
 import { Body, Operand, Projection } from "./mir.dm";
 import { readText } from "std/fs";
@@ -114,6 +115,8 @@ export struct Compiler {
     // Declaring module of methods and declarations.
     owners: Map<u32, u32>;
     extensions: Vector<u32>;
+    // Results of earlier searches for a type and a name.
+    methods: Map<u64, Method | null>;
     instances: Vector<Instance>;
     instanceKeys: Map<String, u32>;
     foreign: Map<u32, u32>;
@@ -144,6 +147,7 @@ export struct Compiler {
     overlays: Map<String, String>;
     // Whether to collect facts.
     observing: bool;
+    timings: Timings;
     facts: Vector<Fact>;
 
     function new(standard: String): Compiler {
@@ -158,6 +162,7 @@ export struct Compiler {
             headers: HeaderReader.new(),
             owners: Map.new(),
             extensions: Vector.new(),
+            methods: Map.new(),
             instances: Vector.new(),
             instanceKeys: Map.new(),
             foreign: Map.new(),
@@ -178,6 +183,7 @@ export struct Compiler {
             outer: Vector.new(),
             overlays: Map.new(),
             observing: false,
+            timings: Timings.new(false),
             facts: Vector.new(),
         };
     }
@@ -214,6 +220,7 @@ export struct Compiler {
             self.loadImports(index);
             index += 1;
         }
+        self.timings.mark("read and parse");
         if (self.sources.errors > 0) { return false; }
         self.collect();
         return self.sources.errors == 0;

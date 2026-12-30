@@ -1,13 +1,30 @@
 import { Clone, Display, Equal, Hashable, Iterator, Ordered } from "./interfaces.dm";
-import { sliceFrom, strFrom, wrappingMul } from "./intrinsics.dm";
+import { bitCast, pointerRead, sliceFrom, strFrom, wrappingMul } from "./intrinsics.dm";
 import { mixHash } from "./numbers.dm";
 import { String } from "../string.dm";
 import { Vector } from "../vector.dm";
 
+// A fast hash for maps. The result can change between versions.
 export function hashBytes(bytes: []u8): u64 {
-    let hash: u64 = 0xCBF29CE484222325;
-    for (const byte of bytes) { hash = wrappingMul(hash ^ (byte as u64), 0x100000001B3); }
-    return mixHash(hash);
+    const factor: u64 = 0x9E3779B97F4A7C15;
+    let hash = bytes.length as u64;
+    let at: usize = 0;
+    while (bytes.length - at >= 8) {
+        hash = wrappingMul(hash.rotateLeft(23) ^ wordAt(bytes, at), factor);
+        at += 8;
+    }
+    let rest: u64 = 0;
+    while (at < bytes.length) {
+        rest = rest << 8 | bytes[at] as u64;
+        at += 1;
+    }
+    return mixHash(wrappingMul(hash.rotateLeft(23) ^ rest, factor));
+}
+
+// Eight bytes in the order of the machine.
+export function wordAt(bytes: []u8, at: usize): u64 {
+    const part = &bytes[at..at + 8];
+    return unsafe { bitCast<[u8; 8], u64>(pointerRead(part.pointer as *const [u8; 8])) };
 }
 
 function continuation(bytes: []u8, index: usize): bool {

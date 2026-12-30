@@ -312,9 +312,13 @@ extend Compiler {
         self.checkMethods();
         self.checkInterfaces();
         self.checkDiscriminants();
+        self.timings.mark("check declarations");
         const main = self.lowerProgram(entry);
+        self.timings.mark("check types");
         if (self.sources.errors == 0) { checkOwnership(self); }
+        self.timings.mark("check borrows");
         self.evaluateConstants();
+        self.timings.mark("evaluate constants");
         return main;
     }
 
@@ -331,6 +335,7 @@ extend Compiler {
         const main = self.analyze(entry);
         if (self.sources.errors > 0) { return null; }
         const text = emitC(self, main, entry == Entry.Tests, debug, split);
+        self.timings.mark("generate C");
         if (self.sources.errors > 0) { return null; }
         return text;
     }

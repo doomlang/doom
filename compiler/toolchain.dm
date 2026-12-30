@@ -1,12 +1,12 @@
 // Runs the C compiler, archiver, and linker.
+import { Timings } from "./timings.dm";
 import { HeaderReader } from "./cimport.dm";
 import { Options } from "./options.dm";
 import * as packages from "./package.dm";
 import {
     copyFile, createDirectories, exists, metadata, readBytes, readDirectory, readText, removeFile, rename, writeText,
 } from "std/fs";
-import { Sha256 } from "std/hash";
-import { encode } from "std/hex";
+import { Fingerprint } from "std/hash";
 import { printError } from "std/io";
 import { System, system } from "std/os";
 import { Child, Command, environment, id } from "std/process";
@@ -105,14 +105,14 @@ struct Objects {
     cache: String;
     flags: Vector<String>;
     // Everything that affects an object apart from its source.
-    context: Sha256;
+    context: Fingerprint;
     pending: Vector<Unit>;
     // Object files in the order they were added.
     files: Vector<String>;
 
     function new(options: &Options, home: str, directory: str): Objects {
         const flags = compileFlags(options, home);
-        let context = Sha256.new();
+        let context = Fingerprint.new();
         const command = options.cc.split(" ").next() ?? "";
         context.update(`${options.cc}\0${options.target}\0${options.freestanding}\0${describeFile(command)}\0`.bytes());
         for (const flag of &flags) { context.update(`${flag}\0`.bytes()); }
@@ -133,7 +133,7 @@ struct Objects {
         state.update((optimize ? "+" : "-").bytes());
         state.update(text.bytes());
         const digest = state.finish();
-        const target = self.cache.isEmpty() ? String.new() : `${self.cache}/${encode(digest[0..16])}.o`;
+        const target = self.cache.isEmpty() ? String.new() : `${self.cache}/${digest[0].toBase(16)}-${digest[1].toBase(16)}.o`;
         if (!target.isEmpty() && exists(&target)) {
             self.files.push(target);
             return Ok();
@@ -223,6 +223,7 @@ function prune(cache: str): void {
 
 // Compile generated C into the requested artifact.
 export function compileC(options: &Options, home: str, units: []String, directory: str, output: str): Result<void, String> {
+    let timings = Timings.new(options.timings);
     let objects = Objects.new(options, home, directory);
     const name = stem(&options.input);
     for (const i of 0..units.length) {
@@ -238,6 +239,7 @@ export function compileC(options: &Options, home: str, units: []String, director
     objects.addText("runtime", &readText(&runtime).mapErr((_) => `cannot read '${runtime}'`)?, true)?;
     for (const item of &options.native) { objects.addFile(item); }
     objects.compile()?;
+    timings.mark("compile C");
 
     if (options.emit == "lib") {
         // A static library also carries the runtime and the C parts of packages.
@@ -263,7 +265,9 @@ export function compileC(options: &Options, home: str, units: []String, director
         _ => ["-lm", "-pthread"],
     };
     for (const flag of flags) { link.arg(*flag); }
-    return runCommand(&link, &options.cc) ? Ok() : Err(String.from("cannot link the program"));
+    const linked = runCommand(&link, &options.cc);
+    timings.mark("link");
+    return linked ? Ok() : Err(String.from("cannot link the program"));
 }
 
 export function temporaryDirectory(): String {

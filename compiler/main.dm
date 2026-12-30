@@ -8,6 +8,7 @@ import { Options, parseOptions } from "./options.dm";
 import * as lint from "./lint.dm";
 import * as packages from "./package.dm";
 import { Graph } from "./package.dm";
+import { Timings } from "./timings.dm";
 import * as server from "./server.dm";
 import { Severity, Sources } from "./source.dm";
 import { compileC, headerReader, programCommand, stem, targetSystem, temporaryDirectory } from "./toolchain.dm";
@@ -56,6 +57,7 @@ build options:
   --link FILE           add an object file, library, or linker flag
   --freestanding        build without an operating system or C library
   --jobs COUNT          run at most COUNT C compilers at the same time
+  --timings             report how long each step takes
   --locked              fail instead of changing doom.lock
 `;
 }
@@ -103,6 +105,7 @@ function prepare(options: &Options, home: str): Compiler {
     let compiler = Compiler.new(`${home}/std`);
     compiler.packages = options.graph.clone();
     compiler.headers = headerReader(options);
+    compiler.timings = Timings.new(options.timings);
     return compiler;
 }
 
@@ -230,6 +233,7 @@ function testFile(options: &Options, home: str, path: str): (u32, u32) {
         jobs: options.jobs,
         freestanding: false,
         library: false,
+        timings: options.timings,
         origin: Map.new(),
         native: Vector.new(),
         graph: Graph.new(),

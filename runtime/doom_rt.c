@@ -313,10 +313,29 @@ DOOM_COLD void doom_rt_exit(int32_t status) {
     exit(status);
 }
 
-// Memory. Sizes and alignments travel with every call.
+// Memory. Sizes and alignments travel with every call, so blocks need no
+// header.
+//
+// Small blocks come from lists of free blocks, one for each class of sizes.
+// Every thread has lists of its own and does not lock anything to use them.
+// Lists are divided into batches. A thread keeps up to two batches of a class
+// and exchanges whole ones with the other threads, so that a thread that only
+// releases what another one allocates does not collect memory without end.
+// Free blocks are reused and stay with the process until it ends.
+//
+// Sanitizers and tools that observe allocations need the system allocator,
+// which -DDOOM_SYSTEM_MALLOC selects.
 
-void *doom_rt_allocate(uintptr_t size, uintptr_t align) {
-    if (size == 0) return (void *)align;
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) || __has_feature(memory_sanitizer)
+#define DOOM_SYSTEM_MALLOC 1
+#endif
+#endif
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define DOOM_SYSTEM_MALLOC 1
+#endif
+
+static void *system_allocate(uintptr_t size, uintptr_t align) {
     if (align <= 16) return malloc(size);
 #if defined(_WIN32)
     return _aligned_malloc(size, align);
@@ -325,8 +344,7 @@ void *doom_rt_allocate(uintptr_t size, uintptr_t align) {
 #endif
 }
 
-void doom_rt_release(void *pointer, uintptr_t size, uintptr_t align) {
-    if (size == 0) return;
+static void system_release(void *pointer, uintptr_t align) {
 #if defined(_WIN32)
     if (align > 16) {
         _aligned_free(pointer);
@@ -338,13 +356,232 @@ void doom_rt_release(void *pointer, uintptr_t size, uintptr_t align) {
     free(pointer);
 }
 
+#if defined(DOOM_SYSTEM_MALLOC)
+static inline bool is_small(uintptr_t size, uintptr_t align) {
+    (void)size;
+    (void)align;
+    return false;
+}
+static inline uint32_t class_of(uintptr_t size) { (void)size; return 0; }
+static void *small_allocate(uintptr_t size) { (void)size; return NULL; }
+static void small_release(void *pointer, uintptr_t size) { (void)pointer; (void)size; }
+#else
+
+enum {
+    SMALL_SIZE = 2048,
+    // Steps of 16 bytes up to 128, then four steps for each doubling.
+    CLASS_COUNT = 24,
+    BATCH_BYTES = 16384,
+    FIRST_CHUNK = 32768,
+    LAST_CHUNK = 1048576,
+};
+
+typedef struct block {
+    struct block *next;
+    // Set in the first block of a batch that waits in the shared pool.
+    struct block *next_batch;
+} block;
+
+typedef struct {
+    block *free;
+    // A complete batch, or NULL.
+    block *spare;
+    uint32_t count;
+} size_class;
+
+typedef struct {
+    size_class classes[CLASS_COUNT];
+    // Memory that was never used.
+    char *fresh;
+    char *end;
+    uintptr_t chunk;
+    bool watched;
+} heap;
+
+static _Thread_local heap local_heap;
+static block *shared_batches[CLASS_COUNT];
+
+#if defined(__wasi__)
+static void lock_shared(void) {}
+static void unlock_shared(void) {}
+static void watch_thread(void) {}
+#else
+static void leave_heap(void);
+#if defined(_WIN32)
+static SRWLOCK shared_lock = SRWLOCK_INIT;
+static INIT_ONCE shared_once = INIT_ONCE_STATIC_INIT;
+static DWORD shared_key;
+static void lock_shared(void) { AcquireSRWLockExclusive(&shared_lock); }
+static void unlock_shared(void) { ReleaseSRWLockExclusive(&shared_lock); }
+static void NTAPI thread_ends(void *state) {
+    if (state) leave_heap();
+}
+static BOOL CALLBACK create_key(PINIT_ONCE once, void *parameter, void **context) {
+    (void)once;
+    (void)parameter;
+    (void)context;
+    shared_key = FlsAlloc(thread_ends);
+    return TRUE;
+}
+static void watch_thread(void) {
+    InitOnceExecuteOnce(&shared_once, create_key, NULL, NULL);
+    FlsSetValue(shared_key, &shared_key);
+}
+#else
+static pthread_mutex_t shared_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_once_t shared_once = PTHREAD_ONCE_INIT;
+static pthread_key_t shared_key;
+static void lock_shared(void) { pthread_mutex_lock(&shared_lock); }
+static void unlock_shared(void) { pthread_mutex_unlock(&shared_lock); }
+static void thread_ends(void *state) {
+    (void)state;
+    leave_heap();
+}
+static void create_key(void) { pthread_key_create(&shared_key, thread_ends); }
+static void watch_thread(void) {
+    pthread_once(&shared_once, create_key);
+    pthread_setspecific(shared_key, &shared_key);
+}
+#endif
+
+// Leave the free blocks of a thread that ends to the others.
+static void leave_heap(void) {
+    heap *own = &local_heap;
+    lock_shared();
+    for (uint32_t class = 0; class < CLASS_COUNT; class++) {
+        block *lists[] = {own->classes[class].free, own->classes[class].spare};
+        for (int i = 0; i < 2; i++) {
+            if (!lists[i]) continue;
+            lists[i]->next_batch = shared_batches[class];
+            __atomic_store_n(&shared_batches[class], lists[i], __ATOMIC_RELAXED);
+        }
+    }
+    unlock_shared();
+    char *fresh = own->fresh;
+    uintptr_t rest = (uintptr_t)(own->end - fresh);
+    memset(own, 0, sizeof *own);
+    // The unused end of the chunk becomes blocks of the largest class.
+    block *first = NULL;
+    for (; rest >= SMALL_SIZE; rest -= SMALL_SIZE, fresh += SMALL_SIZE) {
+        ((block *)fresh)->next = first;
+        first = (block *)fresh;
+    }
+    if (!first) return;
+    lock_shared();
+    first->next_batch = shared_batches[CLASS_COUNT - 1];
+    __atomic_store_n(&shared_batches[CLASS_COUNT - 1], first, __ATOMIC_RELAXED);
+    unlock_shared();
+}
+#endif
+
+static inline bool is_small(uintptr_t size, uintptr_t align) { return size <= SMALL_SIZE && align <= 16; }
+
+static inline uint32_t class_of(uintptr_t size) {
+    if (size <= 128) return (uint32_t)((size - 1) >> 4);
+    uint32_t last = (uint32_t)(size - 1);
+    uint32_t shift = 29 - (uint32_t)__builtin_clz(last);
+    return (shift - 5) * 4 + 8 + ((last >> shift) & 3);
+}
+
+static inline uintptr_t class_size(uint32_t class) {
+    if (class < 8) return (class + 1) * 16;
+    uint32_t shift = (class - 8) / 4 + 5;
+    return (uintptr_t)(class % 4 + 5) << shift;
+}
+
+static __attribute__((noinline)) void *refill(uint32_t class) {
+    heap *own = &local_heap;
+    size_class *list = &own->classes[class];
+    if (!own->watched) {
+        own->watched = true;
+        watch_thread();
+    }
+    block *found = list->spare;
+    list->spare = NULL;
+    if (!found && __atomic_load_n(&shared_batches[class], __ATOMIC_RELAXED)) {
+        lock_shared();
+        found = shared_batches[class];
+        if (found) __atomic_store_n(&shared_batches[class], found->next_batch, __ATOMIC_RELAXED);
+        unlock_shared();
+    }
+    if (found) {
+        list->free = found->next;
+        list->count = 0;
+        return found;
+    }
+    uintptr_t size = class_size(class);
+    if ((uintptr_t)(own->end - own->fresh) < size) {
+        own->chunk = own->chunk ? own->chunk * 2 : FIRST_CHUNK;
+        if (own->chunk > LAST_CHUNK) own->chunk = LAST_CHUNK;
+        char *chunk = malloc(own->chunk);
+        if (!chunk) return NULL;
+        own->fresh = chunk;
+        own->end = chunk + own->chunk;
+    }
+    void *result = own->fresh;
+    own->fresh += size;
+    return result;
+}
+
+static inline void *small_allocate(uintptr_t size) {
+    uint32_t class = class_of(size);
+    size_class *list = &local_heap.classes[class];
+    block *found = list->free;
+    if (__builtin_expect(!found, 0)) return refill(class);
+    list->free = found->next;
+    if (list->count) list->count--;
+    return found;
+}
+
+// Put a complete batch aside, and the one before it into the shared pool.
+static __attribute__((noinline)) void retire(uint32_t class) {
+    heap *own = &local_heap;
+    size_class *list = &own->classes[class];
+    if (!own->watched) {
+        own->watched = true;
+        watch_thread();
+    }
+    if (list->spare) {
+        lock_shared();
+        list->spare->next_batch = shared_batches[class];
+        __atomic_store_n(&shared_batches[class], list->spare, __ATOMIC_RELAXED);
+        unlock_shared();
+    }
+    list->spare = list->free;
+    list->free = NULL;
+    list->count = 0;
+}
+
+static inline void small_release(void *pointer, uintptr_t size) {
+    uint32_t class = class_of(size);
+    size_class *list = &local_heap.classes[class];
+    ((block *)pointer)->next = list->free;
+    list->free = pointer;
+    if (__builtin_expect(++list->count * class_size(class) >= BATCH_BYTES, 0)) retire(class);
+}
+#endif
+
+void *doom_rt_allocate(uintptr_t size, uintptr_t align) {
+    if (size == 0) return (void *)align;
+    return is_small(size, align) ? small_allocate(size) : system_allocate(size, align);
+}
+
+void doom_rt_release(void *pointer, uintptr_t size, uintptr_t align) {
+    if (size == 0) return;
+    if (is_small(size, align)) small_release(pointer, size);
+    else system_release(pointer, align);
+}
+
 void *doom_rt_reallocate(void *pointer, uintptr_t old_size, uintptr_t size, uintptr_t align) {
     if (old_size == 0) return doom_rt_allocate(size, align);
     if (size == 0) {
         doom_rt_release(pointer, old_size, align);
         return (void *)align;
     }
-    if (align <= 16) return realloc(pointer, size);
+    bool was_small = is_small(old_size, align);
+    bool small = is_small(size, align);
+    if (was_small && small && class_of(old_size) == class_of(size)) return pointer;
+    if (!was_small && !small && align <= 16) return realloc(pointer, size);
     void *grown = doom_rt_allocate(size, align);
     if (!grown) return NULL;
     memcpy(grown, pointer, old_size < size ? old_size : size);

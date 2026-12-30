@@ -24,6 +24,8 @@ export struct Options {
     // Build without an operating system.
     freestanding: bool;
     library: bool;
+    // Report how long each step takes.
+    timings: bool;
     // Where a new dependency comes from.
     origin: Map<String, String>;
     // C sources of packages.
@@ -50,6 +52,7 @@ export function parseOptions(all: []String): Result<Options, String> {
         jobs: 0,
         freestanding: false,
         library: false,
+        timings: false,
         origin: Map.new(),
         native: Vector.new(),
         graph: Graph.new(),
@@ -68,6 +71,10 @@ export function parseOptions(all: []String): Result<Options, String> {
         }
         if (item == "--freestanding") {
             options.freestanding = true;
+            continue;
+        }
+        if (item == "--timings") {
+            options.timings = true;
             continue;
         }
         if (item == "--locked") {

@@ -519,6 +519,18 @@ extend Compiler {
     // Methods
 
     function findMethod(self: &mut Compiler, id: u32, name: u32): Method | null {
+        const key = (id as u64) << 32 | name as u64;
+        match (self.methods.get(key)) {
+            Some(known) => { return known.clone(); },
+            None => {},
+        }
+        const found = self.searchMethod(id, name);
+        // Answers can be incomplete while a search for a type is running.
+        if (self.searching.isEmpty()) { self.methods.set(key, found.clone()); }
+        return found;
+    }
+
+    private function searchMethod(self: &mut Compiler, id: u32, name: u32): Method | null {
         const ty = self.types.get(id);
         if (ty.kind == TypeKind.Struct || ty.kind == TypeKind.Enum) {
             const info = self.ast.typeInfo(self.ast.get(ty.data));
