@@ -77,7 +77,24 @@ struct Emitter {
             const name = self.typeName(inner);
             return `${name}*`;
         }
-        return `T${id}`;
+        return self.definedName(id);
+    }
+
+    // Name of a type with a C definition. Debuggers show the source name.
+    private function definedName(self: &Emitter, id: u32): String {
+        const kind = self.compiler.types.kind(id);
+        let name = `T${id}`;
+        if (!self.debug || kind != TypeKind.Struct && kind != TypeKind.Enum) { return name; }
+        name.push("_");
+        pushPlain(&mut name, &self.compiler.describe(id));
+        return name;
+    }
+
+    private function fieldName(self: &Emitter, type: u32, index: u32): String {
+        if (!self.debug || self.compiler.types.kind(type) != TypeKind.Struct) { return `f${index}`; }
+        const fields = self.compiler.ast.get(self.compiler.types.get(type).data).c;
+        const name = self.compiler.text(self.compiler.ast.get(self.compiler.ast.item(fields, index)).a);
+        return isSafeName(name) ? String.from(name) : `${name}_`;
     }
 
     // Define the types a type contains by value, then the type itself.
@@ -104,7 +121,7 @@ struct Emitter {
             Array => {
                 const element = self.compiler.types.argument(id, 0);
                 self.define(element);
-                text = `struct T${id} { ${self.typeName(element)} at[${ty.data}]; };\n`;
+                text = `struct ${self.definedName(id)} { ${self.typeName(element)} at[${ty.data}]; };\n`;
             },
             ForeignFunction => {
                 const list = self.compiler.types.argumentList(id);
@@ -123,10 +140,10 @@ struct Emitter {
                 for (const v of 0..self.compiler.fieldCount(id)) {
                     const payload = self.compiler.payload(id, v);
                     if (payload.length == 0) { continue; }
-                    variants.push(`struct { ${self.fields(&payload)}} v${v}; `);
+                    variants.push(`struct { ${self.fields(&payload, ERROR)}} v${v}; `);
                 }
                 const union_ = variants.length == 0 ? String.new() : `union { ${variants}} u; `;
-                text = `struct T${id} { ${self.compiler.tagType(id)} tag; ${union_}};\n`;
+                text = `struct ${self.definedName(id)} { ${self.compiler.tagType(id)} tag; ${union_}};\n`;
             },
             _ => {
                 let items = Vector<u32>.new();
@@ -136,7 +153,7 @@ struct Emitter {
                     for (const i of 0..self.compiler.fieldCount(id)) { items.push(self.compiler.fieldType(id, i)); }
                 }
                 text = self.compiler.isUnion(id)
-                    ? `struct T${id} { union { ${self.fields(&items)}}; };\n` : `struct T${id} { ${self.fields(&items)}};\n`;
+                    ? `struct ${self.definedName(id)} { union { ${self.fields(&items, id)}}; };\n` : `struct ${self.definedName(id)} { ${self.fields(&items, id)}};\n`;
             },
         }
         self.out.push(&text);
@@ -144,11 +161,11 @@ struct Emitter {
         self.defined[id as usize] = 2;
     }
 
-    private function fields(self: &mut Emitter, items: []u32): String {
+    private function fields(self: &mut Emitter, items: []u32, owner: u32): String {
         let text = String.new();
         for (const i of 0..items.length) {
             self.define(items[i]);
-            text.push(`${self.typeName(items[i])} f${i}; `);
+            text.push(`${self.typeName(items[i])} ${self.fieldName(owner, i as u32)}; `);
         }
         return text;
     }
@@ -160,10 +177,7 @@ struct Emitter {
         const node = self.compiler.ast.get(instance.node);
         if (instance.exported) { return self.compiler.text(node.a).toString(); }
         let name = `f${id}_`;
-        for (const byte of instance.name.bytes()) {
-            const plain = byte >= '0' && byte <= '9' || byte >= 'a' && byte <= 'z' || byte >= 'A' && byte <= 'Z';
-            if (plain) { name.pushAscii(*byte); } else if (!name.endsWith("_")) { name.push("_"); }
-        }
+        pushPlain(&mut name, &instance.name);
         return name;
     }
 
@@ -227,7 +241,7 @@ struct Emitter {
                     if (kind == TypeKind.Slice || kind == TypeKind.Str) {
                         step.index == 1 ? `${text}.len` : `((${self.typeName(step.type)})${text}.ptr)`
                     } else {
-                        `${text}.f${step.index}`
+                        `${text}.${self.fieldName(type, step.index)}`
                     }
                 },
                 Payload => `${text}.u.v${step.variant}.f${step.index}`,
@@ -280,7 +294,8 @@ struct Emitter {
     private function line(self: &mut Emitter, text: str): void {
         self.out.push("    ");
         self.out.push(text);
-        self.out.push("\n");
+        // A new line in C would count as the next source line.
+        self.out.push(self.debug ? " " : "\n");
     }
 
     // Destruction
@@ -334,7 +349,7 @@ struct Emitter {
         }
         const total = kind == TypeKind.Tuple ? self.compiler.types.get(type).count : self.compiler.fieldCount(type);
         for (const i of 0..total) {
-            const part = `${text}.f${i}`;
+            const part = `${text}.${self.fieldName(type, i)}`;
             const inner = kind == TypeKind.Tuple ? self.compiler.types.argument(type, i) : self.compiler.fieldType(type, i);
             self.destroyPart(body, place, count, Projection.Field, i, 0, &part, inner);
         }
@@ -413,7 +428,7 @@ struct Emitter {
         }
         self.lastLine = 0;
         self.mark(self.compiler.instances[id as usize].node);
-        self.out.push(`${text} {\n`);
+        self.line(`${text} {`);
         for (const i of 0..body.locals.length) {
             const local = body.locals[i];
             const isParameter = i > 0 && i <= body.parameters as usize;
@@ -468,7 +483,7 @@ struct Emitter {
 
         self.out = before;
         self.mark(self.compiler.instances[id as usize].node);
-        self.out.push(`${prototype} {\n`);
+        self.line(`${prototype} {`);
         self.line(`R${id} *F = &((E${id} *)((doom_block *)env - 1))->frame;`);
         self.line("switch (F->state) {");
         for (const i of 1..self.resumes + 1) { self.line(`case ${i}: goto S${i};`); }
@@ -484,7 +499,7 @@ struct Emitter {
         const at = self.compiler.sources.locate(self.compiler.ast.get(node).start);
         if (at.line == self.lastLine) { return; }
         self.lastLine = at.line;
-        self.out.push(`#line ${at.line} ${quoted(&self.compiler.sources.files[at.file].path)}\n`);
+        self.out.push(`\n#line ${at.line} ${quoted(&self.compiler.sources.files[at.file].path)}\n`);
     }
 
     // Keep source names in debug builds when they are unique and safe in C.
@@ -598,7 +613,7 @@ struct Emitter {
                 const kind = self.compiler.instances[i.a as usize].kind;
                 const name = self.functionName(i.a);
                 if (self.compiler.types.kind(type) == TypeKind.ForeignFunction) {
-                    self.line(`${store}(T${type})${name};`);
+                    self.line(`${store}(${self.definedName(type)})${name};`);
                 } else if (kind == InstanceKind.Closure && i.kind == 1) {
                     self.ownedClosure(body, i, &dest, &name);
                 } else if (kind == InstanceKind.Closure) {
@@ -835,7 +850,7 @@ struct Emitter {
         }
         let text = String.new();
         if (i.kind == UNION) {
-            text = `{.f${i.b} = ${self.list(body, i.a, "")}}`;
+            text = `{.${self.fieldName(type, i.b)} = ${self.list(body, i.a, "")}}`;
         } else if (kind == TypeKind.Slice) {
             text = `{(void*)${self.list(body, i.a, "")}}`;
         } else if (kind == TypeKind.Enum) {
@@ -1008,7 +1023,8 @@ struct Emitter {
         for (const id of 0..self.compiler.types.list.length) {
             const kind = self.compiler.types.kind(id as u32);
             if (kind == TypeKind.Array || kind == TypeKind.Tuple || kind == TypeKind.Struct || kind == TypeKind.Enum) {
-                self.out.push(`typedef struct T${id} T${id};\n`);
+                const name = self.definedName(id as u32);
+                self.out.push(`typedef struct ${name} ${name};\n`);
             }
         }
         self.out.push(&definitions);
@@ -1217,7 +1233,7 @@ struct Emitter {
                 const isTuple = ty.kind == TypeKind.Tuple;
                 for (const i of 0..(isTuple ? ty.count : self.compiler.fieldCount(type))) {
                     const inner = isTuple ? self.compiler.types.argument(type, i) : self.compiler.fieldType(type, i);
-                    if (self.compiler.needsDrop(inner)) { self.line(`${self.destructor(inner)}(&p->f${i});`); }
+                    if (self.compiler.needsDrop(inner)) { self.line(`${self.destructor(inner)}(&p->${self.fieldName(type, i)});`); }
                 }
             },
             _ => {},
@@ -1300,6 +1316,15 @@ struct Emitter {
             None => {},
         }
         if (instance.kind == InstanceKind.Global) { order.push(id); }
+    }
+}
+
+// Append a source name with other characters than letters and digits reduced
+// to single underscores.
+function pushPlain(out: &mut String, text: str): void {
+    for (const byte of text.bytes()) {
+        const plain = byte >= '0' && byte <= '9' || byte >= 'a' && byte <= 'z' || byte >= 'A' && byte <= 'Z';
+        if (plain) { out.pushAscii(*byte); } else if (!out.endsWith("_")) { out.push("_"); }
     }
 }
 

@@ -298,6 +298,7 @@ function compileC(options: &Options, home: str, source: str, output: str): bool 
     } else {
         command.arg("-O0");
         command.arg("-g");
+        command.arg("-gno-column-info");
     }
     for (const flag of &options.flags) { command.arg(flag); }
     const object = options.emit == "obj" || options.emit == "lib";
