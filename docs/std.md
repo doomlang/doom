@@ -2684,6 +2684,87 @@ function variantName<T>(value: &T): str
 
 Name of the active variant of an enum. Empty for other types.
 
+## std/regex
+
+Regular expressions.
+
+The time to search grows with the length of the text times the length of
+the pattern, whatever the pattern is, so patterns from others are safe.
+Therefore there are no back references and no look-around.
+
+Supported are `.`, `[a-z]`, `[^a-z]`, `\d \D \w \W \s \S`, `^ $ \b \B`,
+groups `(a)`, `(?:a)`, and `(?<name>a)`, `a|b`, and the repetitions `* + ?
+{2} {2,} {2,5}`, which take as little as possible with a `?` behind them.
+`(?i)` at the start ignores the case of ASCII letters, `(?m)` lets `^` and
+`$` match at line breaks, and `(?s)` lets `.` match line breaks.
+
+### RegexError
+
+```doom
+export struct RegexError implements Display {
+    offset: usize;
+    message: str;
+}
+```
+
+Where a pattern is wrong.
+
+- `function format(self: &RegexError, out: &mut String): void`
+
+### Match
+
+```doom
+export struct Match {}
+```
+
+A part of a text that a pattern matched.
+
+- `function start(self: &Match): usize`
+- `function end(self: &Match): usize`
+- `function value(self: &Match): str`
+- `function group(self: &Match, index: usize): str | null`  
+  The text of a group, counted from 1 by opening parentheses. Null when
+  the match did not need the group.
+
+### Regex
+
+```doom
+export struct Regex {}
+```
+
+A compiled pattern. Threads can share it.
+
+- `function parse(pattern: str): Result<Regex, RegexError>`
+- `function escape(text: str): String`  
+  Text that matches itself inside of a pattern.
+- `function matches(self: &Regex, text: str): bool`  
+  Whether the pattern matches somewhere in a text.
+- `function find(self: &Regex, text: str): Match | null`  
+  The first match.
+- `function findFrom(self: &Regex, text: str, start: usize): Match | null`  
+  The first match that begins at an offset or later.
+- `function findAll(self: &Regex, text: str): Matches`  
+  All matches that do not overlap.
+- `function groupCount(self: &Regex): usize`  
+  Number of groups, without the whole match.
+- `function groupIndex(self: &Regex, name: str): usize | null`  
+  Number of a named group, for `Match.group`.
+- `function replaceAll(self: &Regex, text: str, replacement: str): String`  
+  Replace every match. In the replacement, `$1` and `${name}` stand for
+  groups, `$0` for the match, and `$$` for a dollar sign.
+- `function replaceWith(self: &Regex, text: str, change: (&Match) => String): String`  
+  Replace every match by the result of a function.
+- `function split(self: &Regex, text: str): Vector<str>`  
+  The pieces between matches.
+
+### Matches
+
+```doom
+export struct Matches implements Iterator<Match> {}
+```
+
+- `function next(self: &mut Matches): Match | null`
+
 ## std/semver
 
 Semantic versions and requirements, following semver.org 2.0.0.
