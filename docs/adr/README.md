@@ -22,6 +22,8 @@ which 0028 replaced. They are kept as history.
 - [0042 A registry server in DOOM](0042-registry-server.md)
 - [0043 Compile with threads instead of a GPU](0043-threads-instead-of-a-gpu.md)
 - [0044 Release builds of several files](0044-release-builds-of-several-files.md)
+- [0045 Leave GPU kernels out of the first release](0045-no-gpu-kernels-yet.md)
+- [0046 Support Linux with glibc 2.35 or musl](0046-oldest-linux.md)
 
 ## History
 
