@@ -33,7 +33,7 @@ between versions.
 | macOS, ARM64 | all tests, `--release`, address, undefined behavior, and thread sanitizers |
 | Linux, ARM64 (Alpine, Ubuntu 22.04 and 24.04) | bootstrap and all tests with Clang, language and library with GCC, library with `--release`, kernels with OpenCL on the processor (PoCL) |
 | Linux, x86-64 (Alpine) | bootstrap, language, and library with Clang, in an emulator |
-| Windows, x86-64 | cross-compiled language and library tests with Wine. The compiler itself runs and produces the same output. Not tested on Windows itself |
+| Windows, x86-64 | language and library tests on Windows Server 2022, where the compiler also reproduces itself |
 | WebAssembly (WASI) | language and library tests with Wasmtime, without threads, processes, and sockets |
 | RISC-V without an operating system | the program in `examples/bare-metal` in an emulator |
 
@@ -46,8 +46,7 @@ pushed since they were written.
 - Checking starts from the beginning for every build, and types are checked on
   one thread.
 - `std/tls` ends at TLS 1.2 on macOS, where servers also cannot offer HTTP/2 on
-  encrypted connections. It does not work on WASI. The code for Windows has
-  never run, because Wine lacks what it needs.
+  encrypted connections. It does not work on WASI.
 - Kernels need OpenCL to use a graphics card. They were tested with the one of
   an Apple M5 only. The compiler does not find two calls that change the same
   element.

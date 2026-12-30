@@ -87,8 +87,6 @@ jobs:
   windows:
     runs-on: windows-2022
     timeout-minutes: 45
-    # The tests pass with Wine. This job has not run on Windows itself yet.
-    continue-on-error: true
     defaults:
       run:
         shell: msys2 {0}
