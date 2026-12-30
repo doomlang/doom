@@ -1,3 +1,4 @@
+import { FromJson, ToJson } from "std/json";
 import { AsyncListener, run } from "std/async";
 import { gzip } from "std/compress";
 import { Client, get, post, Request, Response, send, serve } from "std/http";
@@ -7,6 +8,8 @@ import { Duration, Instant } from "std/time";
 import { resolveUri } from "std/uri";
 import { Thread } from "std/thread";
 import { channel, Receiver } from "std/sync";
+
+struct Sum implements FromJson, ToJson { total: i32; note: String | null; }
 
 function handle(request: Request): Response {
     if (request.target == "/hello?x=1") { return Response.text(200, `${request.method} hello`); }
@@ -27,6 +30,12 @@ function handle(request: Request): Response {
         let response = Response.new(request.target == "/go/keep" ? 307 : 302);
         response.headers.set("Location", request.target == "/go/around" ? "around" : "../echo");
         return response;
+    }
+    if (request.path() == "/sum") {
+        return match (request.decode<Vector<i32>>()) {
+            Ok(numbers) => Response.json(200, Sum { total: numbers.sum(), note: request.query("note") }),
+            Err(error) => Response.text(400, &error),
+        };
     }
     if (request.target == "/secret") { return Response.text(200, request.headers.get("Authorization") ?? "none"); }
     if (request.target == "/away") {
@@ -76,6 +85,19 @@ test "client and server" {
     assert(echo.status == 201 && echo.body == body && echo.headers.get("X-Type") == "text/plain");
     const head = send(`http://${address}/hello?x=1`, Request.new("HEAD", "/hello?x=1"))!;
     assert(head.status == 200 && head.body.isEmpty() && head.headers.get("Content-Length") == "10");
+}
+
+test "typed bodies" {
+    if (system() == System.Wasi) { return; }
+    const url = `http://${start()}/sum?other=1&note=a%20b+c`;
+    let request = Request.new("POST", "/sum?other=1&note=a%20b+c");
+    request.setJson(Vector.from([1, 2, 3]));
+    const answer = send(&url, request)!;
+    assert(answer.headers.get("Content-Type") == "application/json");
+    const sum = answer.decode<Sum>()!;
+    assert(sum.total == 6 && sum.note! == "a b c");
+    const wrong = post(&url, "application/json", "[1, true]".bytes())!;
+    assert(wrong.status == 400 && wrong.asText()! == "[1]: expected a whole number, found true");
 }
 
 test "messages on the wire" {

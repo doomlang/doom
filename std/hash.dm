@@ -1,5 +1,5 @@
 // Checksums and cryptographic digests.
-import { truncate, wrappingAdd, wrappingMul } from "./core/intrinsics.dm";
+import { wrappingAdd } from "./core/intrinsics.dm";
 import { foldedProduct } from "./core/numbers.dm";
 import { wordAt } from "./core/text.dm";
 

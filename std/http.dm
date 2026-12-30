@@ -5,6 +5,7 @@
 import { AsyncListener, AsyncStream, spawn } from "./async.dm";
 import { Rc } from "./box.dm";
 import { gunzip } from "./compress.dm";
+import { FromJson, Json, ToJson } from "./json.dm";
 import { TcpStream } from "./net.dm";
 import { IoError } from "./os.dm";
 import { SliceIterator } from "./core/iterators.dm";
@@ -91,6 +92,30 @@ export struct Request implements Clone {
         return Request { method: String.from(method), target: String.from(target), headers: Headers.new(), body: Vector.new() };
     }
 
+    // The target without its query.
+    function path(self: &Request): str {
+        return self.target[..self.target.indexOf("?") ?? self.target.length];
+    }
+
+    // The decoded value of a parameter in the query.
+    function query(self: &Request, name: str): String | null {
+        const uri = Uri.parse(&self.target);
+        if (uri == null) { return null; }
+        for (const (key, value) of uri!.parameters().intoIterator()) { if (key == name) { return value; } }
+        return null;
+    }
+
+    // Set the body to the JSON of a value.
+    function setJson<T extends ToJson>(self: &mut Request, value: &T): void {
+        self.headers.set("Content-Type", "application/json");
+        self.body = Vector.from(value.toJson().toString().bytes());
+    }
+
+    // Read the body as JSON of a type.
+    function decode<T extends FromJson>(self: &Request): Result<T, String> {
+        return decodeBody(&self.body);
+    }
+
     function encode(self: &Request): Result<Vector<u8>, IoError> {
         const clean = isName(&self.method) && self.target.length > 0 && self.target.bytes().every((byte) => *byte > 32 && *byte != 127);
         if (!clean) { return Err(IoError.InvalidInput); }
@@ -114,6 +139,19 @@ export struct Response implements Clone {
         return response;
     }
 
+    // A response with the JSON of a value.
+    function json<T extends ToJson>(status: u16, value: &T): Response {
+        let response = Response.new(status);
+        response.headers.set("Content-Type", "application/json");
+        response.body.append(value.toJson().toString().bytes());
+        return response;
+    }
+
+    // Read the body as JSON of a type.
+    function decode<T extends FromJson>(self: &Response): Result<T, String> {
+        return decodeBody(&self.body);
+    }
+
     // The body as text, or null when it is not valid UTF-8.
     function asText(self: &Response): String | null {
         return String.fromUtf8(&self.body);
@@ -123,6 +161,11 @@ export struct Response implements Clone {
         const hasBody = self.status >= 200 && self.status != 204 && self.status != 304;
         return encode(`HTTP/1.1 ${self.status} ${reason(self.status)}\r\n`, &self.headers, &self.body, hasBody);
     }
+}
+
+function decodeBody<T extends FromJson>(body: &Vector<u8>): Result<T, String> {
+    const text = String.fromUtf8(body).okOr("the body is not valid text")?;
+    return Json.parse(&text)?.decode<T>();
 }
 
 // The usual phrase of a status code.

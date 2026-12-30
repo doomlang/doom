@@ -2120,6 +2120,14 @@ export struct Request implements Clone {
 ```
 
 - `function new(method: str, target: str): Request`
+- `function path(self: &Request): str`  
+  The target without its query.
+- `function query(self: &Request, name: str): String | null`  
+  The decoded value of a parameter in the query.
+- `function setJson<T extends ToJson>(self: &mut Request, value: &T): void`  
+  Set the body to the JSON of a value.
+- `function decode<T extends FromJson>(self: &Request): Result<T, String>`  
+  Read the body as JSON of a type.
 - `function encode(self: &Request): Result<Vector<u8>, IoError>`
 
 ### Response
@@ -2134,6 +2142,10 @@ export struct Response implements Clone {
 
 - `function new(status: u16): Response`
 - `function text(status: u16, content: str): Response`
+- `function json<T extends ToJson>(status: u16, value: &T): Response`  
+  A response with the JSON of a value.
+- `function decode<T extends FromJson>(self: &Response): Result<T, String>`  
+  Read the body as JSON of a type.
 - `function asText(self: &Response): String | null`  
   The body as text, or null when it is not valid UTF-8.
 - `function encode(self: &Response): Result<Vector<u8>, IoError>`
