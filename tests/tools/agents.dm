@@ -46,7 +46,8 @@ test "failures point to the caller" {
     const own = "function first(items: []i32): i32 {\n    return items.first().map((x) => *x).expect(\"empty\");\n}\nfirst([]);\n";
     const marked = `@caller ${own}`;
     // Inside the compiler, and as a program.
-    for (const flags of [[] as []str, ["--release"]]) {
+    const none: []str = [];
+    for (const flags of [none, ["--release"]]) {
         let command = Vector<str>.from(["eval"]);
         command.append(*flags);
         command.push(&own);
