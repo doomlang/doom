@@ -181,6 +181,13 @@ void doom_rt_start(int argc, char **argv) {
         SetConsoleOutputCP(CP_UTF8);
         atexit(restore_console);
     }
+    // Old consoles only understand the codes for colors when asked.
+    const DWORD outputs[] = {STD_OUTPUT_HANDLE, STD_ERROR_HANDLE};
+    for (int index = 0; index < 2; index++) {
+        DWORD mode = 0;
+        HANDLE console = GetStdHandle(outputs[index]);
+        if (GetConsoleMode(console, &mode)) SetConsoleMode(console, mode | 4);
+    }
     // The arguments of main use the encoding of the system.
     typedef wchar_t **(WINAPI * split)(const wchar_t *, int *);
     split parse = (split)(void *)GetProcAddress(LoadLibraryA("shell32.dll"), "CommandLineToArgvW");
