@@ -126,7 +126,7 @@ struct Emitter {
                     variants.push(`struct { ${self.fields(&payload)}} v${v}; `);
                 }
                 const union_ = variants.length == 0 ? String.new() : `union { ${variants}} u; `;
-                text = `struct T${id} { ${self.tagType(id)} tag; ${union_}};\n`;
+                text = `struct T${id} { ${self.compiler.tagType(id)} tag; ${union_}};\n`;
             },
             _ => {
                 let items = Vector<u32>.new();
@@ -151,21 +151,6 @@ struct Emitter {
             text.push(`${self.typeName(items[i])} f${i}; `);
         }
         return text;
-    }
-
-    // The smallest tag for implicit values. Explicit values use a C int.
-    private function tagType(self: &Emitter, id: u32): str {
-        const declaration = self.compiler.types.get(id).data;
-        const count = self.compiler.fieldCount(id);
-        let isExplicit = false;
-        let wide = false;
-        for (const v of 0..count) {
-            if (self.compiler.variantNode(id, v).c != 0) { isExplicit = true; }
-            const value = self.compiler.discriminant(declaration, v);
-            if (value > 2147483647 || value < -2147483648) { wide = true; }
-        }
-        if (wide) { return "int64_t"; }
-        return isExplicit ? "int32_t" : count <= 256 ? "uint8_t" : "uint16_t";
     }
 
     // Functions

@@ -41,7 +41,7 @@ directory, which is described by its doom.toml.
 
 build options:
   -o PATH               output path
-  --emit KIND           exe, obj, lib, shared, or c
+  --emit KIND           exe, obj, lib, shared, c, or header
   --release             optimize
   --target TRIPLE       build for another system, such as x86_64-linux-gnu
   --cc COMMAND          C compiler, clang by default. Try "zig cc" for other systems
@@ -230,6 +230,7 @@ function outputPath(options: &Options): String {
     const os = targetSystem(options);
     const file = match (options.emit.asStr()) {
         "c" => `${name}.c`,
+        "header" => `${name}.h`,
         "obj" => `${name}.o`,
         "lib" => `lib${name}.a`,
         "shared" => os == System.Windows ? `${name}.dll` : os == System.MacOs ? `lib${name}.dylib` : `lib${name}.so`,
@@ -358,6 +359,19 @@ function build(options: &Options, home: str, entry: Entry, output: str): bool {
     const ok = compileC(options, home, &source, output);
     const _ = removeTree(&directory);
     return ok;
+}
+
+function writeHeader(options: &Options, home: str): bool {
+    let compiler = Compiler.new(`${home}/std`);
+    compiler.packages = options.graph.clone();
+    const text = compiler.load(&options.input) ? compiler.describeLibrary() : null;
+    if (!report(&mut compiler) || text == null) { return false; }
+    const output = outputPath(options);
+    if (writeText(&output, &text!).isErr()) {
+        printError(`error: cannot write '${output}'`);
+        return false;
+    }
+    return true;
 }
 
 function run(options: &Options, home: str): i32 {
@@ -668,11 +682,12 @@ function main(): i32 {
     }
     if (command == "run") { return run(&options, &home); }
     if (command == "test") { return test(&options, &home); }
-    const kinds = ["exe", "obj", "lib", "shared", "c"];
+    const kinds = ["exe", "obj", "lib", "shared", "c", "header"];
     if (!kinds.contains(&options.emit.asStr())) {
         printError(`error: unknown output kind '${options.emit}'`);
         return 2;
     }
+    if (options.emit == "header") { return writeHeader(&options, &home) ? 0 : 1; }
     const isLibrary = options.emit == "obj" || options.emit == "lib" || options.emit == "shared";
     const output = outputPath(&options);
     return build(&options, &home, isLibrary ? Entry.Library : Entry.Main, &output) ? 0 : 1;

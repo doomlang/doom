@@ -379,6 +379,21 @@ extend Compiler {
         return ty.kind == TypeKind.Struct && (self.ast.typeInfo(self.ast.get(ty.data)).flags & UNION) != 0;
     }
 
+    // The C type of the tag of an enum.
+    function tagType(self: &mut Compiler, id: u32): str {
+        const declaration = self.types.get(id).data;
+        const count = self.fieldCount(id);
+        let isExplicit = false;
+        let wide = false;
+        for (const v of 0..count) {
+            if (self.variantNode(id, v).c != 0) { isExplicit = true; }
+            const value = self.discriminant(declaration, v);
+            if (value > 2147483647 || value < -2147483648) { wide = true; }
+        }
+        if (wide) { return "int64_t"; }
+        return isExplicit ? "int32_t" : count <= 256 ? "uint8_t" : "uint16_t";
+    }
+
     function isPlainEnum(self: &Compiler, id: u32): bool {
         const ty = self.types.get(id);
         if (ty.kind != TypeKind.Enum) { return false; }

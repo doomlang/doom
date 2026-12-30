@@ -4,6 +4,7 @@ import { emitC } from "./cgen.dm";
 import { Compiler, Env, Frame, Instance, InstanceKind } from "./compiler.dm";
 import * as interpreter from "./comptime.dm";
 import * as async_ from "./async.dm";
+import { emitHeader } from "./header.dm";
 import { checkOwnership } from "./ownership.dm";
 import * as typing from "./typing.dm";
 import * as lower from "./lower.dm";
@@ -295,6 +296,14 @@ extend Compiler {
     }
 
     // Produce C, or null when there are errors.
+    // Describe the exported functions of a library for C programs.
+    function describeLibrary(self: &mut Compiler): String | null {
+        const _ = self.analyze(Entry.Library);
+        if (self.sources.errors > 0) { return null; }
+        const text = emitHeader(self);
+        return self.sources.errors > 0 ? null : Some(text);
+    }
+
     function translate(self: &mut Compiler, entry: Entry, debug: bool): String | null {
         const main = self.analyze(entry);
         if (self.sources.errors > 0) { return null; }
