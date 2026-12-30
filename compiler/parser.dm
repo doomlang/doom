@@ -689,6 +689,7 @@ struct Parser {
                 const inner = self.typePrimary()?;
                 return Ok(self.add(Kind.TypeSlice, start, inner, exclusive, 0, 0));
             }
+            if (self.kind() == Tok.Int) { return Err(self.fail("write the length after the type, as in '[u8; 4]'")); }
             const inner = self.type()?;
             self.expect(Tok.Semicolon)?;
             const length = self.expression()?;
@@ -1440,7 +1441,8 @@ struct Parser {
             const items = self.patterns()?;
             return Ok(self.add(Kind.TuplePattern, start, items, 0, 0, 0));
         }
-        if (!self.isName(0)) {
+        const isRange = self.ahead(1) == Tok.DotDot || self.ahead(1) == Tok.DotDotEqual;
+        if (!self.isName(0) || isRange) {
             let value = self.unary()?;
             if (self.kind() == Tok.DotDot || self.kind() == Tok.DotDotEqual) {
                 const inclusive: u32 = self.bump().kind == Tok.DotDotEqual ? 1 : 0;

@@ -126,7 +126,8 @@ Ranges are iterators outside of `for`, such as in `(0..10).reverse()` or
 `(1..=5).map((n) => n * n)`.
 
 `match` picks the first pattern that fits and must cover every case. A guard
-follows the pattern in parentheses.
+follows the pattern in parentheses. The name of a constant compares with its
+value, and any other name is a new variable for the value.
 
 ```typescript
 function describe(value: i32): str {

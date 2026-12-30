@@ -230,3 +230,27 @@ test "loop variables that change" {
     }
     assert(total == 10);
 }
+
+const LOW: u8 = 3;
+const HIGH: u8 = 9;
+const PLAIN: u8 = 40;
+const STOP = "stop";
+
+function classify(value: u8): str {
+    return match (value) {
+        LOW => "low",
+        HIGH | PLAIN => "high",
+        LOW..HIGH => "between",
+        other if (other > 100) => "large",
+        _ => "other",
+    };
+}
+
+test "patterns that name constants" {
+    const words: [str; 6] = [classify(3), classify(9), classify(40), classify(5), classify(200), classify(50)];
+    assert(words == ["low", "high", "high", "between", "large", "other"]);
+    const inside = match (Some(HIGH)) { Some(LOW) => 1, Some(HIGH) => 2, Some(_) => 3, None => 4 };
+    const text = String.from("stop");
+    const command = match (&text) { STOP => 1, _ => 2 };
+    assert(inside == 2 && command == 1);
+}

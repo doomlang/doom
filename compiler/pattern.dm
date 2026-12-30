@@ -1,6 +1,6 @@
 // Lowering of `match` expressions and patterns.
-import { Kind, Node } from "./ast.dm";
-import { Binding, Compiler } from "./compiler.dm";
+import { Kind, MUTABLE, Node } from "./ast.dm";
+import { Binding, Compiler, EntityKind } from "./compiler.dm";
 import { Tok } from "./lexer.dm";
 import { Value, nothing } from "./lower.dm";
 import { Op, Projection } from "./mir.dm";
@@ -96,7 +96,7 @@ extend Compiler {
     private function patternMoves(self: &mut Compiler, pattern: u32, type: u32): bool {
         const p = self.ast.get(pattern);
         match (p.kind) {
-            BindPattern => { return self.findVariant(type, p.a) == null && !self.isCopyable(type); },
+            BindPattern => { return self.introducesName(p, type) && !self.isCopyable(type); },
             OrPattern => {
                 for (const i of 0..self.ast.count(p.a)) {
                     if (self.patternMoves(self.ast.item(p.a, i), type)) { return true; }
@@ -128,6 +128,26 @@ extend Compiler {
         return null;
     }
 
+    // The constant of a module a pattern names, if it is one. Its value is
+    // compared, so a name of a constant never turns into a new variable.
+    private function patternConstant(self: &Compiler, p: Node, type: u32): u32 | null {
+        if (p.kind != Kind.BindPattern || self.findVariant(type, p.a) != null) { return null; }
+        const entity = self.lookup(p.a);
+        if (entity == null || entity!.kind != EntityKind.Global) { return null; }
+        return (self.ast.get(entity!.id).d & MUTABLE) == 0 ? Some(entity!.id) : null;
+    }
+
+    private function introducesName(self: &Compiler, p: Node, type: u32): bool {
+        return p.kind == Kind.BindPattern
+            && self.findVariant(type, p.a) == null
+            && self.patternConstant(p, type) == null;
+    }
+
+    // Whether a pattern only matches some values of a type without parts.
+    private function comparesValue(self: &Compiler, p: Node, type: u32): bool {
+        return p.kind == Kind.LiteralPattern || self.patternConstant(p, type) != null;
+    }
+
     // Go to `otherwise` unless the value in a place matches.
     private function test(self: &mut Compiler, pattern: u32, start: u32, otherwise: u32): void {
         const p = self.ast.get(pattern);
@@ -139,6 +159,18 @@ extend Compiler {
             BindPattern | VariantPattern => {
                 const variant = self.patternVariant(p, type);
                 if (variant == null) {
+                    const constant = self.patternConstant(p, type);
+                    if (constant != null) {
+                        self.observe(pattern, 0, 0, constant!);
+                        const name = self.text(p.a);
+                        const subject = self.comparable(pattern, value, `the constant '${name}'`);
+                        if (subject.type == ERROR) { return; }
+                        const known = self.global(constant!, pattern);
+                        const expected = self.coerce(pattern, known, subject.type);
+                        if (expected.type == ERROR) { return; }
+                        self.require(pattern, subject, Tok.EqualEqual, self.use(expected, pattern), otherwise);
+                        return;
+                    }
                     if (p.kind == Kind.BindPattern) { return; }
                     self.errorAt(pattern, `${self.describe(type)} has no variant '${self.text(p.b)}'`);
                     return;
@@ -197,18 +229,13 @@ extend Compiler {
                     self.require(pattern, value, literal.c == 1 ? Tok.LessEqual : Tok.Less, last, otherwise);
                     return;
                 }
-                const isScalar = self.types.isInteger(type) || self.types.isFloat(type) || type == BOOL || type == STR;
                 if (literal.kind == Kind.Null && self.isOption(type)) {
                     const tag = self.compute(Op.Tag, 0, I64, place, 0, 0, pattern);
                     self.require(pattern, tag, Tok.EqualEqual, self.integer(I64, 0).operand, otherwise);
                     return;
                 }
-                const text = isScalar ? null : self.textOf(value, pattern);
-                if (!isScalar && text == null) {
-                    self.errorAt(pattern, `${self.describe(type)} cannot be matched with a literal`);
-                    return;
-                }
-                const subject = isScalar ? value : text!;
+                const subject = self.comparable(pattern, value, "a literal");
+                if (subject.type == ERROR) { return; }
                 const expected = self.expr(p.a, subject.type);
                 if (expected.type == ERROR) { return; }
                 self.require(pattern, subject, Tok.EqualEqual, self.use(expected, pattern), otherwise);
@@ -237,6 +264,16 @@ extend Compiler {
         }
     }
 
+    // The form of a value that patterns compare with `==`.
+    private function comparable(self: &mut Compiler, node: u32, value: Value, what: str): Value {
+        const type = value.type;
+        if (self.types.isInteger(type) || self.types.isFloat(type) || type == BOOL || type == STR) { return value; }
+        const text = self.textOf(value, node);
+        if (text != null) { return text!; }
+        self.errorAt(node, `${self.describe(type)} cannot be matched with ${what}`);
+        return nothing(ERROR);
+    }
+
     private function require(self: &mut Compiler, node: u32, value: Value, operator: Tok, expected: u32, otherwise: u32): void {
         const operand = self.use(value, node);
         const test = self.compute(Op.Binary, operator as u32, BOOL, operand, expected, 0, node);
@@ -247,7 +284,7 @@ extend Compiler {
         const p = self.ast.get(pattern);
         const inner = self.types.stripReferences(type);
         match (p.kind) {
-            BindPattern => { return self.findVariant(inner, p.a) == null; },
+            BindPattern => { return self.introducesName(p, inner); },
             VariantPattern => {
                 const variant = self.findVariant(inner, p.b);
                 if (variant == null) { return false; }
@@ -277,6 +314,7 @@ extend Compiler {
         const type = value.type;
         const variant = self.patternVariant(p, type);
         if (kind == Kind.BindPattern && variant == null) {
+            if (!self.introducesName(p, type)) { return; }
             self.bindName(pattern, p.a, start, mode);
             return;
         }
@@ -330,7 +368,15 @@ extend Compiler {
         let rows = Vector<Vector<u32>>.new();
         for (const i of 0..self.ast.count(n.b)) {
             const arm = self.ast.get(self.ast.item(n.b, i));
-            if (arm.b == 0) { rows.push(Vector.from([arm.a])); }
+            if (arm.b != 0) { continue; }
+            rows.push(Vector.from([arm.a]));
+            const p = self.ast.get(arm.a);
+            const takesAll = p.kind == Kind.AnyPattern || self.introducesName(p, self.types.stripReferences(type));
+            if (takesAll && i + 1 < self.ast.count(n.b)) {
+                const next = self.ast.get(self.ast.item(n.b, i + 1)).a;
+                self.errorAt(next, "this pattern is never reached, the one before it matches every value");
+                break;
+            }
         }
         const missing = self.uncovered(&rows, &Vector.from([type]));
         if (missing != null) { self.errorAt(n.a, `this match does not cover ${missing!}`); }
@@ -390,6 +436,7 @@ extend Compiler {
                 let matching = Vector<Vector<u32>>.new();
                 for (const row of &flat) {
                     const p = self.ast.get(row[0]);
+                    if (self.patternConstant(p, type) != null) { continue; }
                     if (p.kind == Kind.LiteralPattern && self.ast.get(p.a).a != answer) { continue; }
                     matching.push(Vector<u32>.from(row[1..]));
                 }
@@ -401,7 +448,7 @@ extend Compiler {
         }
         let matching = Vector<Vector<u32>>.new();
         for (const row of &flat) {
-            if (self.ast.get(row[0]).kind != Kind.LiteralPattern) { matching.push(Vector<u32>.from(row[1..])); }
+            if (!self.comparesValue(self.ast.get(row[0]), type)) { matching.push(Vector<u32>.from(row[1..])); }
         }
         if (self.uncovered(&matching, &rest) != null) { return String.from("every value, add a '_' arm"); }
         return null;
