@@ -1,3 +1,4 @@
+// Hash maps that keep the order of insertion.
 import { replace } from "./memory.dm";
 import { Vector } from "./vector.dm";
 import { Iterator } from "./core/interfaces.dm";

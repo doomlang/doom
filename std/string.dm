@@ -1,3 +1,4 @@
+// Owned text.
 import { alignOf, mutSliceFrom, panic, pointerAdd, pointerWrite, strFrom } from "./core/intrinsics.dm";
 import { moveElements, reallocate, release } from "./memory.dm";
 import { Display, Equal, Hashable, Ordered } from "./core/interfaces.dm";

@@ -1,3 +1,4 @@
+// Hash sets that keep the order of insertion.
 import { Map, MapKeys } from "./map.dm";
 
 // A hash set that iterates in insertion order.

@@ -60,4 +60,5 @@ test "examples in the documentation" {
     if (!supported()) { return; }
     examine("docs/guide.md", 20);
     examine("README.md", 1);
+    examine("docs/agents.md", 1);
 }

@@ -1,3 +1,4 @@
+// Standard input and output, and buffers for files and sockets.
 import { Display } from "./core/interfaces.dm";
 import { String } from "./string.dm";
 import { Vector } from "./vector.dm";

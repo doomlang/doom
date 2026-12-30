@@ -1319,6 +1319,8 @@ Describe a value.
 
 ## std/deque
 
+Queues with two ends.
+
 ### Deque
 
 ```doom
@@ -1345,6 +1347,8 @@ A queue with constant-time access to both ends, stored in a ring buffer.
 - `function drop(self: &mut Deque<T>): void`
 
 ## std/fs
+
+Files and directories. Paths are UTF-8 text, and every failure is an IoError.
 
 ### SeekFrom
 
@@ -1677,6 +1681,8 @@ own task, and `handle` runs on the thread of the executor.
 
 ## std/io
 
+Standard input and output, and buffers for files and sockets.
+
 ```doom
 export function writeAll(file: i64, bytes: []u8): Result<void, IoError>
 ```
@@ -1865,6 +1871,8 @@ variant, or an object from that name to the payload.
 - `function toJson(self: &Map<String, V>): Json`
 
 ## std/map
+
+Hash maps that keep the order of insertion.
 
 ### Map
 
@@ -2270,6 +2278,8 @@ both relative to the same place.
 
 ## std/process
 
+Other programs, and the arguments and environment of this one.
+
 ```doom
 export function args(): Vector<String>
 ```
@@ -2478,6 +2488,8 @@ or "*". A plain version means the same as with `^`.
 
 ## std/set
 
+Hash sets that keep the order of insertion.
+
 ### Set
 
 ```doom
@@ -2603,6 +2615,8 @@ Lanes chosen by a comparison.
   Sum of the products of matching lanes.
 
 ## std/string
+
+Owned text.
 
 ### String
 
@@ -2961,6 +2975,8 @@ The parts of a URI, still encoded. Absent parts are null.
   Decoded pairs of a query such as "a=1&b=2". Plus signs mean spaces.
 
 ## std/vector
+
+Growable arrays.
 
 ### Vector
 

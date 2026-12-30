@@ -1,3 +1,4 @@
+// Growable arrays.
 import {
     alignOf, copyOf, dropInPlace, mutSliceFrom, needsDrop, panic, pointerAdd, pointerRead, pointerWrite, sliceFrom,
 } from "./core/intrinsics.dm";

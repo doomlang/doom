@@ -1,3 +1,4 @@
+// Files and directories. Paths are UTF-8 text, and every failure is an IoError.
 import { IoError, checkStatus } from "./os.dm";
 import { readSome, writeAll } from "./io.dm";
 

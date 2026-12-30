@@ -1,3 +1,4 @@
+// Other programs, and the arguments and environment of this one.
 import { IoError, checkStatus } from "./os.dm";
 import { readSome, writeAll } from "./io.dm";
 import { fromC } from "./c.dm";

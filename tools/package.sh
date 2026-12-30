@@ -34,6 +34,8 @@ unset DOOM_HOME
     export DOOM_CACHE="$work/cache"
     "$name/bin/doom" version
     "$name/bin/doom" run "$name/examples/shapes.dm"
+    "$name/bin/doom" docs agents >/dev/null
+    [ "$("$name/bin/doom" eval '6 * 7')" = 42 ]
     "$name/bin/doom" init sample
     cd sample
     "../$name/bin/doom" build --release

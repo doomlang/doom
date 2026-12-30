@@ -1,5 +1,7 @@
 # Editors and debuggers
 
+How to use DOOM with an editor, and how to step through programs.
+
 ## Language server
 
 `doom lsp` speaks the Language Server Protocol over standard input and output.

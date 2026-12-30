@@ -1,0 +1,167 @@
+# DOOM for AI agents
+
+A short summary for writing correct DOOM code, and the tools to check it.
+DOOM looks like TypeScript and manages memory like Rust, without lifetimes to
+write. Do not guess: `doom eval` answers in milliseconds.
+
+## Tools
+
+| Command | |
+|---|---|
+| `doom eval 'CODE'` | run a piece of code and print the value of its last expression |
+| `doom check --json [FILE]` | errors with positions, and fixes when there are any |
+| `doom fix [FILE]` | apply these fixes, such as missing imports |
+| `doom test --json [FILE]` | result and output of every test |
+| `doom docs QUERY` | this page, `guide`, `spec`, `std/json`, `Vector.push`, or any words |
+| `doom fmt [FILE]` | format |
+
+Pieces of code need no `main` and no imports from the standard library. Write
+`-` instead of the code to read it from standard input, which avoids quoting.
+Most pieces run inside the compiler in about ten milliseconds. Those that
+use files, threads, or much time are compiled first. Exit codes are 0 for
+success, 1 for errors, and 101 for a panic.
+
+```sh
+doom eval 'const v = Vector.from([3, 1, 2]); v.iterate().map((x) => *x * 2).collect()'
+doom eval --json - < piece.dm
+doom test --json - < piece_with_tests.dm
+```
+
+`doom mcp` serves the same over the Model Context Protocol, with the tools
+`doom_check`, `doom_run`, `doom_test`, `doom_format`, and `doom_docs`:
+
+```json
+{ "mcpServers": { "doom": { "command": "doom", "args": ["mcp"] } } }
+```
+
+With `--json`, results are one object. `ok` tells whether everything worked.
+
+| Field | |
+|---|---|
+| `diagnostics` | list of `severity`, `message`, `file`, `line`, `column`, and `fix` |
+| `status` `stdout` `stderr` | after `run` and `eval` |
+| `timedOut` | the program ran longer than `--timeout SECONDS`, 10 by default |
+| `passed` `failed` `tests` | after `test`, with `name`, `ok`, and `output` of each test |
+
+## The language on one page
+
+```typescript
+import { readText } from "std/fs";
+
+// Derived methods need no body.
+struct User implements Clone, Display, Equal {
+    name: String;
+    age: i32;
+
+    function new(name: str, age: i32): User { return User { name: String.from(name), age: age }; }
+    function greet(self: &User): String { return `Hi ${self.name}`; }
+    function birthday(self: &mut User): void { self.age += 1; }
+}
+
+enum Shape {
+    Dot,
+    Circle(radius: f64),
+    Box(width: f64, height: f64),
+}
+
+function area(shape: &Shape): f64 {
+    return match (shape) {
+        Dot => 0.0,
+        Circle(radius) => 3.14159 * *radius * *radius,
+        Box(width, height) => *width * *height,
+    };
+}
+
+function parse(text: str): Result<i32, String> {
+    const value = text.trim().parseI32().okOr(`not a number: ${text}`)?;
+    return Ok(value * 2);
+}
+
+function largest<T extends Ordered>(items: []T): &T | null {
+    let best = items.first();
+    for (const item of items) { if (best == null || item > best!) { best = item; } }
+    return best;
+}
+
+function main(): Result<void, String> {
+    let user = User.new("Ada", 36);
+    user.birthday();
+    println(`${user.greet()}, ${user.age}`);
+
+    let counts = Map<String, i32>.new();
+    for (const word of "a b a".split(" ")) {
+        const old = counts.get(word).map((count) => *count) ?? 0;
+        counts.set(word.toString(), old + 1);
+    }
+    for (const (word, count) of &counts) { println(`${word}: ${count}`); }
+
+    println(area(&Shape.Circle(1.0)) > area(&Shape.Dot));
+    println(parse("21")?);
+    println(*largest([3, 9, 4])!);
+    const text = readText("missing.txt").ok() ?? String.from("no file");
+    println(text);
+    return Ok();
+}
+
+test "parse" {
+    assert(parse(" 4 ").ok() == 8);
+    assert(parse("x").isErr(), "letters are not numbers");
+}
+```
+
+## Differences that cause most mistakes
+
+- Statements need semicolons, blocks need braces, conditions must be `bool`.
+- Parameters and results need types. There are no default or optional
+  parameters, no overloads, no classes, no exceptions, and no `undefined`.
+- Fields of structs end with `;`, cases of enums and `match` with `,`. The
+  payload of an enum case has names: `Circle(radius: f64)`.
+- Numbers never convert on their own: write `count as i64`. Integer literals
+  are `i32` unless the context decides. Indexes and lengths are `usize`.
+  Overflow, wrong casts, and wrong indexes stop the program.
+- `'a'` is a `u8`. `"text"` is a `str`, a view. `String.from("text")` and
+  `` `template` `` are a `String`, which owns its text. A `&String` can be
+  passed as `str`.
+- `length` is a field of text, arrays, slices, `Vector`, and `Map`. `Set` has
+  `size()`.
+- `for (const x of items)` gives references, so use `*x`. `for (const x of
+  0..n)` gives numbers. `for (const x of vector)` takes the elements out, use
+  `&vector` to keep it.
+- Closures of `map`, `filter`, and `some` get references as well:
+  `items.map((x) => *x + 1)`.
+- `==` compares values. Comparing a reference with a value needs `*`.
+- Errors are values: `Result<T, E>` with `?`, `match`, `.ok()`, or
+  `.expect("why")`. An unused `Result` is an error, `const _ = f();` ignores it.
+- `T | null` must be checked: `?? other`, `!`, or `if (x != null)`, after which
+  a `const` can be used directly. There is no `?.`, use `.map(...)`.
+- `match` must cover every case. Its arms are expressions or blocks, guards
+  need parentheses: `n if (n < 0) => ...`.
+- Values that own memory move when they are assigned or passed. Pass `&x` to
+  read, `&mut x` to change, and `x.clone()` to copy. A method that changes
+  its receiver needs a `let` variable.
+- A name can have one `&mut` or many `&` at a time, until their last use. When
+  the compiler reports a conflict, copy the needed value first or shorten the
+  borrow.
+- Structs that hold references work without any annotation. A function cannot
+  return a reference to its own locals.
+- Imports name files, `import { a } from "./other.dm";`, or modules of the
+  library, `import { Json } from "std/json";`. `String`, `Vector`, `Map`,
+  `print`, `println`, `assert`, and `panic` are always there.
+
+## Where to find things
+
+| Need | Module |
+|---|---|
+| files and directories | `std/fs`, `std/path` |
+| standard input and output, buffers | `std/io` |
+| programs, arguments, environment | `std/process`, `std/args` |
+| JSON, TOML, CSV | `std/json`, `std/toml`, `std/csv` |
+| HTTP, sockets | `std/http`, `std/net` |
+| threads, locks, channels | `std/thread`, `std/sync` |
+| `async` and `await` | `std/async` |
+| time, random numbers, hashes | `std/time`, `std/random`, `std/hash` |
+| sets, queues, heaps | `std/set`, `std/deque`, `std/heap` |
+| shared ownership | `std/box` |
+| text for any value | `std/debug` |
+
+`doom docs std/fs` shows every declaration of a module as it is installed.

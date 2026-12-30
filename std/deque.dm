@@ -1,3 +1,4 @@
+// Queues with two ends.
 import { dropInPlace, panic, pointerAdd, pointerRead, pointerWrite } from "./core/intrinsics.dm";
 import { allocate, moveElements, release } from "./memory.dm";
 
