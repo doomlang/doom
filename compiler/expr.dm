@@ -986,13 +986,17 @@ extend Compiler {
         if (base.type == ERROR || base.type == NEVER) { return base; }
         const outer = self.types.kind(base.type);
         if (outer == TypeKind.Struct || outer == TypeKind.Enum) {
+            // Containers that are slices underneath report failures here
+            // instead of inside of their methods.
+            const view = self.viewSlice(node, base, exclusive);
             const mutable = exclusive ? self.findMethod(base.type, AT_MUT) : null;
-            const method = mutable != null ? mutable : self.findMethod(base.type, AT);
+            const method = view != null ? null : mutable != null ? mutable : self.findMethod(base.type, AT);
+            if (view != null) { base = view!; }
             if (method != null) {
                 const found = self.invoke(node, method!, Some(base), [n.b], [], ANY);
                 return self.follow(found, node);
             }
-            const text = self.textOf(base, n.a);
+            const text = view != null ? null : self.textOf(base, n.a);
             if (text != null) { base = text!; }
         }
         const kind = self.types.kind(base.type);
