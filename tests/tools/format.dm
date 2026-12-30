@@ -1,0 +1,46 @@
+import { format } from "../../compiler/format.dm";
+import { Sources } from "../../compiler/source.dm";
+
+function formatted(text: str): String {
+    let sources = Sources.new();
+    return format(&mut sources, "test.dm", text) ?? String.from("failed");
+}
+
+function check(text: str, wanted: str): void {
+    const once = formatted(text);
+    if (once != wanted) { println(`\n${once}`); }
+    assert(once == wanted, "unexpected layout");
+    assert(formatted(&once) == once, "formatting twice changes the result");
+}
+
+test "spacing" {
+    check("const a=1+2;", "const a = 1 + 2;\n");
+    check("const a=b==c&&!d;", "const a = b == c && !d;\n");
+    check("function f( a:&mut T ,b:[ ]u8 ):void{}", "function f(a: &mut T, b: []u8): void {}\n");
+    check("import {a,b} from \"x\";", "import { a, b } from \"x\";\n");
+    check("import * as x from \"x\";", "import * as x from \"x\";\n");
+    check("const a = -b * -c - d;", "const a = -b * -c - d;\n");
+    check("const a: Vector<Box<T>> = c ? x : y;", "const a: Vector<Box<T>> = c ? x : y;\n");
+    check("const a = `x ${ b+1 } y`;", "const a = `x ${ b+1 } y`;\n");
+}
+
+test "indentation" {
+    check("function f(): void {\nif (a) {\nb();\n}\n}", "function f(): void {\n    if (a) {\n        b();\n    }\n}\n");
+    check("const a = b\n+ c;", "const a = b\n    + c;\n");
+    check("f([\n1,\n2,\n]);", "f([\n    1,\n    2,\n]);\n");
+    check(
+        "function f(): void {\n  if (a\n && b) {\n c();\n }\n}",
+        "function f(): void {\n    if (a\n        && b) {\n        c();\n    }\n}\n",
+    );
+}
+
+test "comments and blank lines" {
+    check("// a\n\n\n\nconst b = 1; // c  \n\n", "// a\n\nconst b = 1; // c\n");
+    check("function f(): void {\n\n/* x */ a();\n\n}", "function f(): void {\n    /* x */ a();\n}\n");
+    check("a();  // one\n      // two\nb();", "a();  // one\n      // two\nb();\n");
+    check("", "");
+}
+
+test "invalid input is left alone" {
+    assert(formatted("const a = \"x") == "failed", "syntax errors must be reported");
+}

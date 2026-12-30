@@ -414,7 +414,7 @@ extend Checker {
         const root = &self.held[path.root as usize];
         const held = path.count == 0
             ? Held { outer: root.outer.clone(), inner: root.inner.clone() }
-            : Held { outer: root.inner.clone(), inner: root.inner.clone() };
+        : Held { outer: root.inner.clone(), inner: root.inner.clone() };
         return self.fit(type, held);
     }
 

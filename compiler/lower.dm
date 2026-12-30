@@ -506,4 +506,3 @@ extend Compiler {
         return type;
     }
 }
-

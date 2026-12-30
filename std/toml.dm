@@ -252,7 +252,7 @@ struct Parser {
             const used = byte >= '0' && byte <= '9' || byte >= 'a' && byte <= 'z' || byte >= 'A' && byte <= 'Z'
                 || byte == '+' || byte == '-' || byte == '.' || byte == '_' || byte == ':'
                 || byte == ' ' && self.at == start + 10 && self.text[start + 4] == '-' && self.at + 1 < self.text.length
-                    && self.text[self.at + 1] >= '0' && self.text[self.at + 1] <= '9';
+                && self.text[self.at + 1] >= '0' && self.text[self.at + 1] <= '9';
             if (!used) { break; }
             self.at += 1;
         }

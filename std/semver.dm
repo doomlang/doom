@@ -142,7 +142,7 @@ function release(major: u64, minor: u64, patch: u64): Version {
 
 // The first version after every prerelease and build of a version.
 function after(version: &Version): Version {
-    if (version.prerelease.isEmpty()) { 
+    if (version.prerelease.isEmpty()) {
         let next = release(version.major, version.minor, version.patch + 1);
         next.prerelease.push("0");
         return next;

@@ -2,8 +2,11 @@
 import { Compiler } from "./compiler.dm";
 import * as driver from "./driver.dm";
 import { Entry } from "./driver.dm";
-import { printError } from "std/io";
+import { format } from "./format.dm";
+import { Sources } from "./source.dm";
+import { printError, readInput } from "std/io";
 import { args, Command, environment, executablePath, id } from "std/process";
+import { IoError } from "std/os";
 import { canonicalPath, createDirectories, exists, isDirectory, readBytes, readDirectory, readText, removeFile, removeTree, writeText } from "std/fs";
 
 export const VERSION = "0.3.0";
@@ -16,6 +19,7 @@ commands:
   build FILE            build a program or library
   run FILE [ARGS]       build and run a program
   test [FILE | DIR]     run the tests in a file or directory
+  fmt [FILE | DIR]      format source files, or report them with --check
   version               print the version
   help                  print this text
 
@@ -42,7 +46,11 @@ struct Options {
     flags: Vector<String>;
     links: Vector<String>;
     rest: Vector<String>;
+    // Every path that was given. `input` is the last one.
+    paths: Vector<String>;
     release: bool;
+    // Report instead of writing.
+    checkOnly: bool;
 }
 
 function parseOptions(all: []String): Result<Options, String> {
@@ -57,7 +65,9 @@ function parseOptions(all: []String): Result<Options, String> {
         flags: Vector.new(),
         links: Vector.new(),
         rest: Vector.new(),
+        paths: Vector.new(),
         release: false,
+        checkOnly: false,
     };
     let i: usize = 1;
     while (i < all.length) {
@@ -67,8 +77,13 @@ function parseOptions(all: []String): Result<Options, String> {
             options.release = true;
             continue;
         }
-        if (!item.startsWith("-")) {
+        if (item == "--check") {
+            options.checkOnly = true;
+            continue;
+        }
+        if (!item.startsWith("-") || item == "-") {
             options.input = String.from(item);
+            options.paths.push(String.from(item));
             if (options.command == "run") {
                 while (i < all.length) {
                     options.rest.push(all[i].clone());
@@ -272,7 +287,8 @@ function run(options: &Options, home: str): i32 {
     return status;
 }
 
-function collectSources(path: str, out: &mut Vector<String>): void {
+// List the source files below a path, or only those with tests.
+function collectSources(path: str, tests: bool, out: &mut Vector<String>): void {
     if (!isDirectory(path)) {
         out.push(String.from(path));
         return;
@@ -282,8 +298,12 @@ function collectSources(path: str, out: &mut Vector<String>): void {
     for (const name of &names) {
         const child = `${path}/${name}`;
         if (isDirectory(&child)) {
-            if (!name.startsWith(".") && name != "target" && name != "build") { collectSources(&child, out); }
+            if (!name.startsWith(".") && name != "target" && name != "build") { collectSources(&child, tests, out); }
         } else if (name.endsWith(".dm")) {
+            if (!tests) {
+                out.push(child);
+                continue;
+            }
             const text = readText(&child).ok();
             if (text != null && (text!.startsWith("test \"") || text!.contains("\ntest \""))) { out.push(child); }
         }
@@ -303,7 +323,9 @@ function testFile(options: &Options, home: str, path: str): (u32, u32) {
         flags: Vector.new(),
         links: Vector.new(),
         rest: Vector.new(),
+        paths: Vector.new(),
         release: options.release,
+        checkOnly: false,
     };
     for (const flag of &options.flags) { own.flags.push(flag.clone()); }
     for (const item of &options.links) { own.links.push(item.clone()); }
@@ -337,7 +359,8 @@ function testFile(options: &Options, home: str, path: str): (u32, u32) {
 
 function test(options: &Options, home: str): i32 {
     let files = Vector<String>.new();
-    collectSources(options.input.length == 0 ? "." : options.input.asStr(), &mut files);
+    for (const path of &options.paths) { collectSources(path, true, &mut files); }
+    if (options.paths.length == 0) { collectSources(".", true, &mut files); }
     let passed: u32 = 0;
     let failed: u32 = 0;
     for (const path of &files) {
@@ -347,6 +370,50 @@ function test(options: &Options, home: str): i32 {
     }
     println(`${passed} passed, ${failed} failed`);
     return failed == 0 ? 0 : 1;
+}
+
+function readStandardInput(): Result<String, IoError> {
+    const bytes = readInput()?;
+    const text = String.fromUtf8(&bytes);
+    return text == null ? Err(IoError.InvalidData) : Ok(text!);
+}
+
+// Format files in place, or standard input to standard output.
+function formatFiles(options: &Options): i32 {
+    let files = Vector<String>.new();
+    for (const path of &options.paths) { collectSources(path, false, &mut files); }
+    if (options.paths.length == 0) { collectSources(".", false, &mut files); }
+    let status: i32 = 0;
+    for (const path of &files) {
+        const input = path == "-" ? readStandardInput() : readText(path);
+        const text = match (input) {
+            Ok(text) => text,
+            Err(error) => {
+                printError(`error: cannot read '${path}': ${error}`);
+                status = 1;
+                continue;
+            },
+        };
+        let sources = Sources.new();
+        const result = format(&mut sources, path, &text);
+        if (result == null) {
+            for (const item of &sources.diagnostics) { printError(sources.render(item).trimEnd()); }
+            status = 1;
+            continue;
+        }
+        if (path == "-") {
+            print(result!);
+        } else if (result! != text) {
+            println(path);
+            if (options.checkOnly) {
+                status = 1;
+            } else if (writeText(path, &result!).isErr()) {
+                printError(`error: cannot write '${path}'`);
+                status = 1;
+            }
+        }
+    }
+    return status;
 }
 
 function main(): i32 {
@@ -367,6 +434,7 @@ function main(): i32 {
         print(usage());
         return 0;
     }
+    if (command == "fmt") { return formatFiles(&options); }
     const known = ["check", "build", "run", "test"];
     if (!known.contains(&command)) {
         printError(`error: unknown command '${command}', see 'doom help'`);
