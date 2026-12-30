@@ -1305,6 +1305,45 @@ int64_t doom_rt_kill(int64_t process) {
     return kill((pid_t)process, SIGKILL) < 0 ? status_of(errno) : 0;
 #endif
 }
+int64_t doom_rt_stop(int64_t process) {
+#if defined(__wasi__) || defined(_WIN32)
+    (void)process;
+    return -RT_UNSUPPORTED;
+#else
+    return kill((pid_t)process, SIGTERM) < 0 ? status_of(errno) : 0;
+#endif
+}
+
+// Requests to stop. The first one is noted, and the second one ends the
+// program as usual.
+#if defined(_WIN32)
+static volatile LONG interrupted;
+static BOOL WINAPI on_interrupt(DWORD kind) {
+    (void)kind;
+    return InterlockedExchange(&interrupted, 1) == 0;
+}
+#elif !defined(__wasi__)
+static volatile sig_atomic_t interrupted;
+static void on_interrupt(int number) {
+    interrupted = 1;
+    signal(number, SIG_DFL);
+}
+#endif
+void doom_rt_catch_interrupts(void) {
+#if defined(_WIN32)
+    SetConsoleCtrlHandler(on_interrupt, TRUE);
+#elif !defined(__wasi__)
+    signal(SIGINT, on_interrupt);
+    signal(SIGTERM, on_interrupt);
+#endif
+}
+bool doom_rt_interrupted(void) {
+#if defined(__wasi__)
+    return false;
+#else
+    return interrupted != 0;
+#endif
+}
 int64_t doom_rt_process_id(void) {
 #if defined(__wasi__)
     return 1;

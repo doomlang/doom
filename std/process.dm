@@ -15,6 +15,9 @@ extern "C" {
     function doom_rt_wait(process: i64): i64;
     function doom_rt_wait_for(process: i64, nanoseconds: i64): i64;
     function doom_rt_kill(process: i64): i64;
+    function doom_rt_stop(process: i64): i64;
+    function doom_rt_catch_interrupts(): void;
+    function doom_rt_interrupted(): bool;
     function doom_rt_process_id(): i64;
     function doom_rt_close(file: i64): i64;
 }
@@ -59,6 +62,18 @@ export function exit(status: i32): never {
 
 export function id(): i64 {
     return unsafe { doom_rt_process_id() };
+}
+
+// Let the program finish its work when someone asks it to stop, with Ctrl-C or
+// from the system. After this call `interrupted` tells about the first
+// request, and a second one ends the program at once.
+export function catchInterrupts(): void {
+    unsafe { doom_rt_catch_interrupts(); }
+}
+
+// Whether the program should stop. Needs `catchInterrupts`.
+export function interrupted(): bool {
+    return unsafe { doom_rt_interrupted() };
 }
 
 export enum Stream { Inherit, Discard, Pipe }
@@ -238,6 +253,13 @@ export struct Child {
             Err(TimedOut) => Ok(null),
             Err(error) => Err(error),
         };
+    }
+
+    // Ask the process to finish. Unsupported on Windows, where only `kill`
+    // works.
+    function stop(self: &mut Child): Result<void, IoError> {
+        checkStatus(unsafe { doom_rt_stop(self.process) })?;
+        return Ok();
     }
 
     function kill(self: &mut Child): Result<void, IoError> {

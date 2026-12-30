@@ -1,9 +1,9 @@
 import { cBytes, CString, fromC } from "std/c";
 import * as fs from "std/fs";
-import { Command, Stream, environment, id } from "std/process";
+import { catchInterrupts, Command, Stream, environment, id, interrupted } from "std/process";
 import { IoError, System, system } from "std/os";
 import { Interest, TcpListener, TcpStream, poll } from "std/net";
-import { Thread } from "std/thread";
+import { Thread, yieldNow } from "std/thread";
 import { Duration, Instant } from "std/time";
 import { BufferedWriter } from "std/io";
 
@@ -175,4 +175,20 @@ test "output with a time limit" {
     const stopped = slow.capture([], Duration.fromMilliseconds(300)).expect("start");
     assert(stopped.status == null && String.fromUtf8(&stopped.stdout)! == "early\n");
     assert(String.fromUtf8(&stopped.stderr)! == "wrong\n" && start.elapsed().milliseconds() < 10000);
+}
+
+test "requests to stop" {
+    if (system() == System.Windows || system() == System.Wasi) { return; }
+    let sleeper = Command.new("sleep");
+    sleeper.arg("30");
+    let child = sleeper.spawn()!;
+    child.stop()!;
+    assert(child.wait()! == 128 + 15);
+    catchInterrupts();
+    assert(!interrupted());
+    let sender = Command.new("sh");
+    sender.arg("-c");
+    sender.arg(&`kill -INT ${id()}`);
+    assert(sender.run()! == 0);
+    while (!interrupted()) { yieldNow(); }
 }
