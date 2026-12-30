@@ -1,5 +1,3 @@
-import { Tok } from "./lexer.dm";
-
 // Node kinds. Comments list the payload in slots a, b, c, and d. Slots that
 // hold nodes or lists use 0 for "none".
 export enum Kind {

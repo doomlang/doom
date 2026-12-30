@@ -3,7 +3,8 @@ import { Compiler } from "./compiler.dm";
 import * as driver from "./driver.dm";
 import { Entry } from "./driver.dm";
 import { format } from "./format.dm";
-import { Sources } from "./source.dm";
+import * as lint from "./lint.dm";
+import { Severity, Sources } from "./source.dm";
 import { printError, readInput } from "std/io";
 import { args, Command, environment, executablePath, id } from "std/process";
 import { IoError } from "std/os";
@@ -140,13 +141,25 @@ function stem(path: str): String {
     return String.from(name.stripSuffix(".dm") ?? name);
 }
 
+// Print diagnostics and return whether there were no errors.
+function report(compiler: &mut Compiler): bool {
+    if (compiler.sources.errors == 0) { compiler.lint(); }
+    let warnings: u32 = 0;
+    for (const item of &compiler.sources.diagnostics) {
+        if (item.severity == Severity.Warning) { warnings += 1; }
+        printError(compiler.sources.render(item).trimEnd());
+    }
+    const errors = compiler.sources.errors;
+    if (warnings > 0) { printError(`${warnings} ${warnings == 1 ? "warning" : "warnings"}`); }
+    if (errors > 0) { printError(`${errors} ${errors == 1 ? "error" : "errors"}`); }
+    return errors == 0;
+}
+
 // Translate a program, reporting diagnostics. Returns null on errors.
 function translate(home: str, input: str, entry: Entry, debug: bool): String | null {
     let compiler = Compiler.new(`${home}/std`);
     const text = compiler.load(input) ? compiler.translate(entry, debug) : null;
-    for (const item of &compiler.sources.diagnostics) { printError(compiler.sources.render(item).trimEnd()); }
-    const errors = compiler.sources.errors;
-    if (errors > 0) { printError(`${errors} ${errors == 1 ? "error" : "errors"}`); }
+    const _ = report(&mut compiler);
     return text;
 }
 
@@ -454,8 +467,7 @@ function main(): i32 {
     if (command == "check") {
         let compiler = Compiler.new(`${home}/std`);
         const ok = compiler.load(&options.input) && compiler.translate(Entry.Library, false) != null;
-        for (const item of &compiler.sources.diagnostics) { printError(compiler.sources.render(item).trimEnd()); }
-        return ok ? 0 : 1;
+        return report(&mut compiler) && ok ? 0 : 1;
     }
     if (command == "run") { return run(&options, &home); }
     if (command == "test") { return test(&options, &home); }

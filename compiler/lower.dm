@@ -1,6 +1,6 @@
 // Building blocks for lowering: locals, places, operands, coercions, and
 // scope cleanup.
-import { Kind, MUTABLE, READONLY } from "./ast.dm";
+import { MUTABLE, READONLY } from "./ast.dm";
 import { Binding, Cleanup, CleanupKind, Compiler } from "./compiler.dm";
 import { Body, Instruction, Local, Op, OperandKind, Place, Projection } from "./mir.dm";
 import { AS_MUT_SLICE, AS_SLICE, AS_STR, EMPTY } from "./symbols.dm";

@@ -1,5 +1,5 @@
 // Typed allocation and moves through raw pointers.
-import { alignOf, needsDrop, panic, pointerAdd, pointerRead, pointerWrite, sizeOf } from "./core/intrinsics.dm";
+import { alignOf, panic, pointerRead, pointerWrite, sizeOf } from "./core/intrinsics.dm";
 
 extern "C" {
     function doom_rt_allocate(size: usize, align: usize): *mut void;

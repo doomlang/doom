@@ -5,7 +5,7 @@ import { Sources } from "./source.dm";
 import { Symbols } from "./symbols.dm";
 import { Types } from "./types.dm";
 import { Body, Operand, Projection } from "./mir.dm";
-import { canonicalPath, exists, readText } from "std/fs";
+import { readText } from "std/fs";
 
 export enum EntityKind { Function, Type, Global, Module }
 

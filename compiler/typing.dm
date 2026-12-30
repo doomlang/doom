@@ -1,10 +1,9 @@
 // Type expressions, layout properties, method lookup, and conformance.
-import { ASYNC, EXPORTED, EXTERN_C, INTRINSIC, KERNEL, Kind, MUTABLE, Node, UNSAFE } from "./ast.dm";
-import { Compiler, EntityKind, Env, Method, Constant, plural } from "./compiler.dm";
-import { OperandKind, Operand } from "./mir.dm";
-import { COPY, DROP, FLOAT, INTEGER, OPTION, SELF_TYPE, STRING, THREAD_SAFE } from "./symbols.dm";
+import { Kind, MUTABLE, Node } from "./ast.dm";
+import { Compiler, EntityKind, Env, Method, plural } from "./compiler.dm";
+import { COPY, DROP, FLOAT, INTEGER, OPTION, SELF_TYPE, THREAD_SAFE } from "./symbols.dm";
 import { Tok } from "./lexer.dm";
-import { BOOL, ERROR, I32, I64, NEVER, NULL, OWNED, PRIMITIVES, SHAREABLE, STR, Type, TypeKind, U32, U64, U8, USIZE, VOID } from "./types.dm";
+import { ERROR, I32, NEVER, NULL, OWNED, PRIMITIVES, SHAREABLE, Type, TypeKind, U32, VOID } from "./types.dm";
 
 export struct FieldInfo {
     index: u32;

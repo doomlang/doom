@@ -1,5 +1,3 @@
-import { Tok } from "./lexer.dm";
-
 // A function body as a linear list of instructions over typed places.
 //
 // Operands and places are numbered per body, and 0 means "none". Labels mark
