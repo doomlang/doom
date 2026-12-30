@@ -97,7 +97,7 @@ struct Emitter {
     }
 
     private function fieldName(self: &Emitter, type: u32, index: u32): String {
-        if (!self.debug || self.compiler.types.kind(type) != TypeKind.Struct) { return `f${index}`; }
+        if (!self.debug || self.compiler.types.kind(type) != TypeKind.Struct) { return `p${index}`; }
         const fields = self.compiler.ast.get(self.compiler.types.get(type).data).c;
         const name = self.compiler.text(self.compiler.ast.get(self.compiler.ast.item(fields, index)).a);
         return isSafeName(name) ? String.from(name) : `${name}_`;
@@ -267,7 +267,7 @@ struct Emitter {
                         `${text}.${self.fieldName(type, step.index)}`
                     }
                 },
-                Payload => `${text}.u.v${step.variant}.f${step.index}`,
+                Payload => `${text}.u.v${step.variant}.p${step.index}`,
                 Index => {
                     const at = self.operand(body, step.index);
                     if (kind == TypeKind.Slice) {
@@ -363,7 +363,7 @@ struct Emitter {
                 if (payload.length == 0) { continue; }
                 self.line(`if (${text}.tag == ${self.compiler.discriminant(declaration, v)}) {`);
                 for (const i of 0..payload.length) {
-                    const part = `${text}.u.v${v}.f${i}`;
+                    const part = `${text}.u.v${v}.p${i}`;
                     self.destroyPart(body, place, count, Projection.Payload, i as u32, v, &part, payload[i]);
                 }
                 self.line("}");
@@ -725,8 +725,8 @@ struct Emitter {
         let drops = String.new();
         for (const n of 0..count) {
             const type = body.operand(body.item(i.c, n)).type;
-            fields.push(`${self.typeName(type)} f${n}; `);
-            if (self.compiler.needsDrop(type)) { drops.push(` ${self.destructor(type)}(&p->f${n});`); }
+            fields.push(`${self.typeName(type)} p${n}; `);
+            if (self.compiler.needsDrop(type)) { drops.push(` ${self.destructor(type)}(&p->p${n});`); }
         }
         const block = `E${i.a}`;
         self.declare(Symbol.Block, i.a, `typedef struct { doom_block head; void *slots[${count.max(1)}]; ${fields}${resumable ? `R${i.a} frame; ` : String.new()}} ${block};\n${self.scope}void x${i.a}(void *env);\n`);
@@ -738,7 +738,7 @@ struct Emitter {
         self.line(`block->head.destroy = x${i.a};`);
         if (resumable) { self.line("__builtin_memset(&block->frame, 0, sizeof block->frame);"); }
         for (const n of 0..count) {
-            self.line(`block->f${n} = ${self.operand(body, body.item(i.c, n))}; block->slots[${n}] = &block->f${n};`);
+            self.line(`block->p${n} = ${self.operand(body, body.item(i.c, n))}; block->slots[${n}] = &block->p${n};`);
         }
         self.line(`${dest} = (doom_closure){(void*)${name}, block->slots}; }`);
         self.releasedList(body, i.c);
@@ -1353,7 +1353,7 @@ struct Emitter {
                     let text = String.new();
                     for (const i of 0..payload.length) {
                         if (!self.compiler.needsDrop(payload[i])) { continue; }
-                        text.push(` ${self.destructor(payload[i])}(&p->u.v${v}.f${i});`);
+                        text.push(` ${self.destructor(payload[i])}(&p->u.v${v}.p${i});`);
                     }
                     if (text.length == 0) { continue; }
                     self.line(`if (p->tag == ${self.compiler.discriminant(ty.data, v)}) {${text} }`);
