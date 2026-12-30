@@ -71,9 +71,9 @@ data races, forgotten errors, and missing cases are compile errors. Overflow
 and bad indexes stop the program instead of corrupting it, in release builds
 too.
 
-**The answer is there when you look up.** Checking a small program takes 6
+**The answer is there when you look up.** Checking a small program takes 4
 milliseconds, and checking 252,000 lines takes 0.2 seconds. A program that did
-not change starts in 4.
+not change starts in 5.
 
 **One command is the whole toolchain.** `doom` builds, tests, benchmarks,
 formats, lints, documents, publishes packages, cross-compiles, and speaks to
@@ -109,16 +109,19 @@ wrong. [How to connect an agent](docs/agents.md)
 
 ## Fast where it counts
 
-Processor time in seconds on an Apple M5, the median of 7 runs. Less is
+Processor time in seconds on an Apple M5, the median of 5 runs. Less is
 better.
 
 | | DOOM | C | Rust | Go |
 |---|---:|---:|---:|---:|
-| Many small allocations | **0.26** | 0.55 | 0.55 | 1.02 |
+| Many small allocations | **0.26** | 0.55 | 0.56 | 1.01 |
+| Sorting 10 million numbers | **0.05** | | 0.11 | 0.63 |
+| Reading and writing JSON | **0.60** | | | 2.38 |
+| Writing and splitting text | **0.23** | | 0.25 | 0.39 |
 | Floating point numbers | **0.09** | 0.13 | 0.09 | 0.14 |
-| Array accesses | 0.15 | 0.16 | 0.15 | **0.14** |
+| Array accesses | 0.15 | 0.15 | 0.15 | **0.14** |
 | Text and hash maps | 0.15 | | **0.13** | 0.16 |
-| Recursive calls | 0.62 | **0.38** | 0.38 | 0.56 |
+| Recursive calls | 0.61 | **0.37** | 0.37 | 0.56 |
 
 The last row is the price of checking every addition for overflow, and Rust
 takes 0.64 with the same checks. We publish the rows we lose, too.

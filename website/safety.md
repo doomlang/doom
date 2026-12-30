@@ -39,6 +39,8 @@ block. The other rules stay active inside.
 - The borrow checker and the `unsafe` code in the standard library are tested,
   also with sanitizers and damaged programs, but nobody independent has
   reviewed them.
+- Two calls of a kernel can change the same element at the same time. The
+  result is then a wrong number, never damaged memory. `Atomic` avoids it.
 - Memory can leak through cycles of shared values. This is safe, but not
   nice.
 - Deep recursion ends with a stack overflow.

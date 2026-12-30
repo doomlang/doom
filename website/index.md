@@ -36,7 +36,7 @@ knows who owns a value.
 ## Safe
 
 There is no null pointer, no use after free, no unchecked index, and no data
-race in safe code. You never write a lifetime. [How it works](safety.md)
+race between threads in safe code. You never write a lifetime. [How it works](safety.md)
 
 ## Fast
 

@@ -26,13 +26,13 @@ version. The compiler is written in DOOM and open source under the MIT license.
 | | |
 |---|---|
 | License | MIT |
-| Compiler written in | DOOM, about 20,000 lines |
+| Compiler written in | DOOM, about 21,600 lines |
 | Needs | a C compiler, such as Clang or GCC |
 | Systems | Linux, macOS, Windows, WebAssembly, programs without an operating system |
 | Size of the download | about 1 MB |
 | Size of a program that prints one line | 54 KB |
-| Start to end of that program | 2.1 ms |
-| Check of a small program | 6 ms |
+| Start to end of that program | 2.0 ms |
+| Check of a small program | 4 ms |
 | Check of 252,000 lines | 198 ms |
 
 The numbers of size and speed are from an Apple M5 with macOS 27, in December

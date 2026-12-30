@@ -31,13 +31,13 @@ between versions.
 | Platform | How it was tested |
 |---|---|
 | macOS, ARM64 | all tests, `--release`, address, undefined behavior, and thread sanitizers |
-| Linux, ARM64 (Alpine) | bootstrap and all tests with Clang, language and library with GCC, library with `--release` |
+| Linux, ARM64 (Alpine, Ubuntu 22.04 and 24.04) | bootstrap and all tests with Clang, language and library with GCC, library with `--release`, kernels with OpenCL on the processor (PoCL) |
 | Linux, x86-64 (Alpine) | bootstrap, language, and library with Clang, in an emulator |
 | Windows, x86-64 | cross-compiled language and library tests with Wine. The compiler itself runs and produces the same output. Not tested on Windows itself |
 | WebAssembly (WASI) | language and library tests with Node.js, without threads, processes, and sockets |
 | RISC-V without an operating system | the program in `examples/bare-metal` in an emulator |
 
-Tested C compilers are Apple Clang 21, Clang 23, and GCC 15. The workflows in
+Tested C compilers are Apple Clang 21, Clang 14, 18, and 23, and GCC 11, 13, and 15. The workflows in
 `.github` cover the same ground but have not run yet, because nothing has been
 pushed since they were written.
 
