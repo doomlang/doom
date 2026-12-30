@@ -121,6 +121,15 @@ impl Parser<'_> {
         }
         fail(token.start, "expected an identifier")
     }
+    /// Member names may reuse keywords.
+    fn member_name(&mut self) -> Res {
+        let token = self.tok();
+        if token.tok == Tok::Ident {
+            self.at += 1;
+            return Ok(token.sym);
+        }
+        fail(token.start, "expected a member name")
+    }
     fn add(&mut self, kind: K, start: u32, a: u32, b: u32, c: u32, d: u32) -> u32 {
         let id = self.ast.nodes.len() as u32;
         let end = if self.at == 0 {
@@ -422,7 +431,7 @@ impl Parser<'_> {
     }
 
     fn function(&mut self, start: u32, flags: u32, body: bool) -> Res {
-        let name = self.ident()?;
+        let name = self.member_name()?;
         let params = self.type_params()?;
         self.expect("(")?;
         let args = self.list(")", |p| p.param())?;
@@ -533,11 +542,25 @@ impl Parser<'_> {
                 tail = inner.a;
                 break;
             }
+            if self.is("}") && self.yields(node) {
+                tail = node;
+                break;
+            }
             items.push(node);
         }
         self.expect("}")?;
         let items = self.ast.add_list(&items);
         Ok(self.add(K::Block, start, items, tail, 0, 0))
+    }
+
+    /// Whether an `if` with an `else` ends in a value.
+    fn yields(&self, node: u32) -> bool {
+        let n = self.ast.get(node);
+        match n.kind {
+            K::If => n.c != 0 && (self.yields(n.b) || self.yields(n.c)),
+            K::Block => n.b != 0,
+            _ => false,
+        }
     }
 
     fn statement(&mut self, in_block: bool) -> Res {
@@ -802,10 +825,25 @@ impl Parser<'_> {
         let start = self.tok().start;
         let mut node = self.unary()?;
         while self.take("as") {
-            let ty = self.ty_primary()?;
+            let ty = self.cast_type()?;
             node = self.add(K::Cast, start, node, ty, 0, 0);
         }
         Ok(node)
+    }
+
+    /// In `value as usize < limit` the operator does not start type arguments.
+    fn cast_type(&mut self) -> Res {
+        if self.tok().tok == Tok::Ident && self.symbols.text(self.ahead(1).sym) == "<" {
+            let start = self.tok().start;
+            self.at += 1;
+            let generic = self.generic_end() != 0;
+            self.at -= 1;
+            if !generic {
+                let name = self.ident()?;
+                return Ok(self.add(K::TyName, start, 0, name, 0, 0));
+            }
+        }
+        self.ty_primary()
     }
 
     fn unary(&mut self) -> Res {

@@ -821,10 +821,16 @@ impl Emitter<'_> {
                 });
             }
             K::PatTuple => {
+                let borrowed = self.kind(value.ty) == T::Ref;
                 let value = self.temp(value.ty, &value.c);
+                let value = self.deref(value);
                 for (index, item) in self.ast.list(n.a).into_iter().enumerate() {
-                    let ty = self.arg(value.ty, index);
-                    let c = format!("{}.f{index}", value.c);
+                    let mut ty = self.arg(value.ty, index);
+                    let mut c = format!("{}.f{index}", value.c);
+                    if borrowed {
+                        ty = self.reference(ty, false);
+                        c = format!("&{c}");
+                    }
                     self.bind(item, Val { c, ty, place: true })?;
                 }
             }
@@ -990,19 +996,11 @@ impl Emitter<'_> {
                 self.loops.push((exit, next));
                 let c = self.c_type(element);
                 let place = format!("(({c}*){}.ptr)[{}]", slice.c, index.c);
-                let bound = if !exclusive && self.copyable(element)? {
-                    Val {
-                        c: place,
-                        ty: element,
-                        place: true,
-                    }
-                } else {
-                    let ty = self.reference(element, exclusive);
-                    Val {
-                        c: format!("&{place}"),
-                        ty,
-                        place: false,
-                    }
+                let ty = self.reference(element, exclusive);
+                let bound = Val {
+                    c: format!("&{place}"),
+                    ty,
+                    place: false,
                 };
                 self.bind(n.a, bound)?;
             } else {
@@ -1115,7 +1113,7 @@ impl Emitter<'_> {
                 place: false,
             });
         }
-        if to == T::Str && from == T::Ref {
+        if to == T::Str && matches!(from, T::Ref | T::Struct) {
             let base = self.deref(value.clone());
             if base.ty == STR {
                 return Ok(base);
@@ -1143,8 +1141,16 @@ impl Emitter<'_> {
                 ..value
             });
         }
-        if from == T::Ref && self.arg(value.ty, 0) == want {
-            return Ok(self.deref(value));
+        if from == T::Ref {
+            let inner = self.arg(value.ty, 0);
+            if inner == want || self.kind(inner) == T::Ref {
+                let value = Val {
+                    c: format!("(*{})", value.c),
+                    ty: inner,
+                    place: true,
+                };
+                return self.coerce(node, value, Some(want));
+            }
         }
         if self.is_option(want) {
             let inner = self.arg(want, 0);
@@ -1257,10 +1263,12 @@ impl Emitter<'_> {
             K::Bool => rvalue(if n.a == 1 { "true" } else { "false" }.into(), BOOL),
             K::Null => rvalue("0".into(), NULL),
             K::Name => self.name(node, n, whole),
-            K::Unsafe => match self.block_with(n.a, whole)? {
-                Some(value) => Ok(value),
-                None => rvalue(String::new(), VOID),
-            },
+            K::Unsafe | K::Block => {
+                match self.block_with(if n.kind == K::Block { node } else { n.a }, whole)? {
+                    Some(value) => Ok(value),
+                    None => rvalue(String::new(), VOID),
+                }
+            }
             K::Unary => {
                 let op = self.text(n.a).to_string();
                 let value = self.expr(n.b, want)?;
@@ -1333,18 +1341,26 @@ impl Emitter<'_> {
                 }
                 rvalue(format!("(({c}){})", value.c), to)
             }
-            K::Ternary => {
+            K::Ternary | K::If => {
                 let test = self.expr(n.a, Some(BOOL))?;
                 let saved = std::mem::take(&mut self.out);
-                let yes = self.expr(n.b, whole)?;
-                let yes_text = std::mem::take(&mut self.out);
-                let ty = if yes.ty == NEVER { whole } else { Some(yes.ty) };
-                let no = self.expr(n.c, ty)?;
-                let no_text = std::mem::replace(&mut self.out, saved);
+                // A literal branch adopts the type of the other one.
+                let swap = whole.is_none() && self.literal(n.b) && !self.literal(n.c);
+                let (first, second) = if swap { (n.c, n.b) } else { (n.b, n.c) };
+                let one = self.expr(first, whole)?;
+                let one_text = std::mem::take(&mut self.out);
+                let ty = if one.ty == NEVER { whole } else { Some(one.ty) };
+                let two = self.expr(second, ty)?;
+                let two_text = std::mem::replace(&mut self.out, saved);
+                let (yes, yes_text, no, no_text) = if swap {
+                    (two, two_text, one, one_text)
+                } else {
+                    (one, one_text, two, two_text)
+                };
                 let ty = if yes.ty == NEVER { no.ty } else { yes.ty };
                 let out = self.declare(ty);
                 let store = |value: &Val, out: &Val| {
-                    if value.ty == NEVER {
+                    if matches!(value.ty, NEVER | VOID) {
                         String::new()
                     } else {
                         format!("{} = {};\n", out.c, value.c)
@@ -1793,6 +1809,9 @@ impl Emitter<'_> {
                         BOOL,
                     );
                 }
+                if self.kind(left.ty) == T::Enum {
+                    return rvalue(format!("({}.tag {op} {}.tag)", left.c, right.c), BOOL);
+                }
                 if left.ty != right.ty {
                     let message = format!(
                         "cannot compare {} with {}",
@@ -2041,6 +2060,19 @@ impl Emitter<'_> {
                 })
             }
             _ => {
+                let as_str = self.symbol("asStr");
+                if self.method(base.ty, as_str)?.is_some() {
+                    let text = self.method_call(node, base, as_str, &[], &[], None)?;
+                    let index = self.expr(n.b, Some(USIZE))?;
+                    return Ok(Val {
+                        c: format!(
+                            "{0}.ptr[doom_rt_index({1}, {0}.len, {place})]",
+                            text.c, index.c
+                        ),
+                        ty: U8,
+                        place: true,
+                    });
+                }
                 let mut name = self.symbol("atMut");
                 if self.method(base.ty, name)?.is_none() {
                     name = self.symbol("at");
@@ -2679,7 +2711,7 @@ impl Emitter<'_> {
                 );
                 return fail(n.start, message);
             }
-            let bound = if borrowed && !self.copyable(value.ty)? {
+            let bound = if borrowed {
                 let ty = self.reference(value.ty, false);
                 Val {
                     c: format!("&{}", value.c),
