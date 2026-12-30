@@ -12,7 +12,7 @@ import { Symbols } from "./symbols.dm";
 import { Timings } from "./timings.dm";
 import { Types } from "./types.dm";
 import { Body, Operand, Projection } from "./mir.dm";
-import { readDirectory, readText } from "std/fs";
+import { canonicalPath, readDirectory, readText } from "std/fs";
 import { replace } from "std/memory";
 import { IoError } from "std/os";
 
@@ -299,7 +299,13 @@ export struct Compiler {
     // Load the prelude, a root file, and everything they import.
     function load(self: &mut Compiler, path: str): bool {
         const prelude = `${self.standard}/prelude.dm`;
-        if (!self.addModule(prelude, 0, false, 0) || !self.addModule(String.from(path), 0, true, 0)) { return false; }
+        if (!self.addModule(prelude.clone(), 0, false, 0)) { return false; }
+        const own = self.standardPath(path) ?? String.from(path);
+        if (own == prelude) {
+            self.modules[0].root = true;
+        } else if (!self.addModule(own, 0, true, 0)) {
+            return false;
+        }
         let first: usize = 0;
         while (first < self.modules.length) {
             const end = self.modules.length;
@@ -311,6 +317,15 @@ export struct Compiler {
         if (self.sources.errors > 0) { return false; }
         self.collect();
         return self.sources.errors == 0;
+    }
+
+    // The path by which imports find a file of the standard library, because a
+    // file under two names would define its types twice.
+    private function standardPath(self: &Compiler, path: str): String | null {
+        if (self.overlays.has(path)) { return null; }
+        const full = canonicalPath(path).ok()?;
+        const inside = full.stripPrefix(&`${canonicalPath(&self.standard).ok()?}/`)?;
+        return Some(`${self.standard}/${inside}`);
     }
 
     private function addModule(self: &mut Compiler, path: String, position: u32, root: bool, package: u32): bool {

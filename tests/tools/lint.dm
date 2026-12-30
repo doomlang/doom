@@ -42,3 +42,12 @@ unused variable 'a', write '_' to ignore the value
 unused variable 'c', write '_' to ignore the value
 `, &found);
 }
+
+test "files of the standard library" {
+    // Imports reach the same file by another path.
+    const standard = `${environment("DOOM_HOME") ?? String.from(".")}/std`;
+    for (const name of ["args.dm", "prelude.dm", "core/text.dm"]) {
+        let compiler = Compiler.new(standard.clone());
+        assert(compiler.load(&`${standard}/../std/${name}`) && compiler.translate(Entry.Library, false, false) != null, *name);
+    }
+}
