@@ -6,6 +6,10 @@ import { hashSeed } from "./core/numbers.dm";
 
 const EMPTY: u32 = 0xFFFFFFFF;
 
+// Up to this many entries are searched one after the other, without hashes or
+// a table of slots. This is faster, and small maps take a single allocation.
+const SMALL: usize = 8;
+
 struct Entry<K, V> implements Clone {
     hash: u64;
     key: K;
@@ -49,17 +53,40 @@ export struct Map<K, V> implements Clone {
         return 0;
     }
 
+    private function scan<Q>(self: &Map<K, V>, key: &Q): u32 {
+        for (const i of 0..self.entries.length) {
+            match (&self.entries[i]) {
+                Some(entry) => { if (entry.key == *key) { return i as u32; } },
+                None => {},
+            }
+        }
+        return EMPTY;
+    }
+
     private function find<Q>(self: &Map<K, V>, key: &Q): u32 {
+        if (self.slots.length == 0) { return self.scan(key); }
         if (self.length == 0) { return EMPTY; }
         return self.slots[self.locate(key.hash(self.seed), key)];
     }
 
+    // Drop the places of removed entries.
+    private function compact(self: &mut Map<K, V>): void {
+        if (self.length == self.entries.length) { return; }
+        const old = replace(&mut self.entries, Vector.withCapacity(self.length + 1));
+        for (const entry of old.intoIterator()) {
+            match (entry) {
+                Some(live) => { self.entries.push(Some(live)); },
+                None => {},
+            }
+        }
+    }
+
     private function rebuild(self: &mut Map<K, V>, count: usize): void {
-        if (self.length != self.entries.length) {
-            const old = replace(&mut self.entries, Vector.withCapacity(self.length));
-            for (const entry of old.intoIterator()) {
-                match (entry) {
-                    Some(live) => { self.entries.push(Some(live)); },
+        self.compact();
+        if (self.slots.length == 0) {
+            for (const i of 0..self.entries.length) {
+                match (&mut self.entries[i]) {
+                    Some(entry) => { entry.hash = entry.key.hash(self.seed); },
                     None => {},
                 }
             }
@@ -102,6 +129,16 @@ export struct Map<K, V> implements Clone {
 
     // Index of the entry for a key, and the value if it was not needed.
     private function place(self: &mut Map<K, V>, key: K, value: V): (usize, V | null) {
+        if (self.slots.length == 0) {
+            const index = self.scan(&key);
+            if (index != EMPTY) { return (index as usize, Some(value)); }
+            if (self.entries.length >= SMALL) { self.compact(); }
+            if (self.entries.length < SMALL) {
+                self.entries.push(Some(Entry<K, V> { hash: 0, key, value }));
+                self.length += 1;
+                return (self.entries.length - 1, null);
+            }
+        }
         // Removed entries keep their slots, so they count toward the load.
         if ((self.entries.length + 1) * 4 > self.slots.length * 3) {
             let count: usize = 8;
