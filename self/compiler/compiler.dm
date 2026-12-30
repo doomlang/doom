@@ -1,0 +1,453 @@
+// Shared state of one compilation, module loading, and name collection.
+import { Ast, EXPORTED, Kind } from "./ast.dm";
+import { parse } from "./parser.dm";
+import { Sources } from "./source.dm";
+import { Symbols } from "./symbols.dm";
+import { Types } from "./types.dm";
+import { Body, Operand, Projection } from "./mir.dm";
+import { canonicalPath, exists, readText } from "std/fs";
+
+export enum EntityKind { Function, Type, Global, Module }
+
+export struct Entity {
+    kind: EntityKind;
+    // Declaration node or module index.
+    id: u32;
+}
+
+export struct Module {
+    path: String;
+    items: Vector<u32>;
+    scope: Map<u32, Entity>;
+    exports: Map<u32, Entity>;
+    // Import nodes and the modules they load.
+    links: Vector<(u32, u32)>;
+    // Checked completely, including functions nothing calls.
+    root: bool;
+}
+
+export struct Bound {
+    name: u32;
+    type: u32;
+}
+
+// Type parameter bindings of one instance.
+export struct Env {
+    items: Vector<Bound>;
+
+    function new(): Env {
+        return Env { items: Vector.new() };
+    }
+
+    function get(self: &Env, name: u32): u32 | null {
+        let i = self.items.length;
+        while (i > 0) {
+            i -= 1;
+            if (self.items[i].name == name) { return self.items[i].type; }
+        }
+        return null;
+    }
+
+    function add(self: &mut Env, name: u32, type: u32): void {
+        self.items.push(Bound { name: name, type: type });
+    }
+
+    function clone(self: &Env): Env {
+        return Env { items: Vector.from(&self.items) };
+    }
+}
+
+export enum InstanceKind { Function, Foreign, Closure, Global, Test }
+
+export struct Instance {
+    kind: InstanceKind;
+    node: u32;
+    module: u32;
+    env: Env;
+    // Readable name used in C output.
+    name: String;
+    parameters: Vector<u32>;
+    result: u32;
+    exported: bool;
+    // Set once the body has been lowered.
+    body: Body | null;
+}
+
+export struct Constant {
+    type: u32;
+    // Instance that stores the value, or none for an inlined operand.
+    instance: u32 | null;
+    inlined: Operand;
+}
+
+export struct Method {
+    node: u32;
+    module: u32;
+    env: Env;
+
+    function clone(self: &Method): Method {
+        return Method { node: self.node, module: self.module, env: self.env.clone() };
+    }
+}
+
+export struct Compiler {
+    ast: Ast;
+    sources: Sources;
+    symbols: Symbols;
+    types: Types;
+    modules: Vector<Module>;
+    standard: String;
+    // Declaring module of methods and declarations.
+    owners: Map<u32, u32>;
+    extensions: Vector<u32>;
+    instances: Vector<Instance>;
+    instanceKeys: Map<String, u32>;
+    foreign: Map<u32, u32>;
+    constants: Map<u32, Constant>;
+    // Globals in initialization order.
+    initializers: Vector<u32>;
+    // Method tables of dynamic interface values: (type, interface type, first instance).
+    tables: Vector<MethodTable>;
+    // Memoized answers per type: 0 unknown, 1 yes, 2 no.
+    copyable: Vector<u8>;
+    droppable: Vector<u8>;
+    borrowing: Vector<u8>;
+    // Types whose destructors have been requested.
+    dropped: Map<u32, bool>;
+    frame: Frame;
+    outer: Vector<Frame>;
+
+    function new(standard: String): Compiler {
+        return Compiler {
+            ast: Ast.new(),
+            sources: Sources.new(),
+            symbols: Symbols.new(),
+            types: Types.new(),
+            modules: Vector.new(),
+            standard: standard,
+            owners: Map.new(),
+            extensions: Vector.new(),
+            instances: Vector.new(),
+            instanceKeys: Map.new(),
+            foreign: Map.new(),
+            constants: Map.new(),
+            initializers: Vector.new(),
+            tables: Vector.new(),
+            copyable: Vector.new(),
+            droppable: Vector.new(),
+            borrowing: Vector.new(),
+            dropped: Map.new(),
+            frame: Frame.new(0, Env.new(), 0),
+            outer: Vector.new(),
+        };
+    }
+
+    function errorAt(self: &mut Compiler, node: u32, message: str): void {
+        const at = self.ast.get(node);
+        self.sources.error(at.start, at.end, String.from(message));
+    }
+
+    function text(self: &Compiler, symbol: u32): str {
+        return self.symbols.text(symbol);
+    }
+
+    // Load the prelude, a root file, and everything they import.
+    function load(self: &mut Compiler, path: str): bool {
+        const prelude = `${self.standard}/prelude.dm`;
+        if (!self.addModule(prelude, 0, false) || !self.addModule(String.from(path), 0, true)) { return false; }
+        let index: usize = 0;
+        while (index < self.modules.length) {
+            self.loadImports(index);
+            index += 1;
+        }
+        if (self.sources.errors > 0) { return false; }
+        self.collect();
+        return self.sources.errors == 0;
+    }
+
+    private function addModule(self: &mut Compiler, path: String, position: u32, root: bool): bool {
+        const text = readText(path);
+        const problem = match (&text) {
+            Ok(_) => String.new(),
+            Err(error) => `cannot read '${path}': ${error}`,
+        };
+        if (problem.length > 0) {
+            if (position == 0) {
+                const file = self.sources.add(path.clone(), String.new());
+                const at = self.sources.files[file].base;
+                self.sources.error(at, at + 1, problem);
+            } else {
+                self.sources.error(position, position + 1, problem);
+            }
+            return false;
+        }
+        const file = self.sources.add(path.clone(), text.expect("read"));
+        const items = parse(&mut self.ast, &mut self.sources, &mut self.symbols, file);
+        self.modules.push(Module {
+            path: path,
+            items: items,
+            scope: Map.new(),
+            exports: Map.new(),
+            links: Vector.new(),
+            root: root,
+        });
+        return true;
+    }
+
+    private function loadImports(self: &mut Compiler, index: usize): void {
+        for (const i of 0..self.modules[index].items.length) {
+            const item = self.modules[index].items[i];
+            const node = self.ast.get(item);
+            if (node.kind != Kind.Import) { continue; }
+            const specifier = self.text(node.a).toString();
+            const target = self.resolveImport(index, specifier);
+            let found: u32 | null = null;
+            for (const at of 0..self.modules.length) {
+                if (self.modules[at].path == target) { found = at as u32; }
+            }
+            if (found == null) {
+                // Files belong to the root when they are reached by relative paths from it.
+                const root = self.modules[index].root && !specifier.startsWith("std/");
+                if (!self.addModule(target, node.start, root)) { continue; }
+                found = self.modules.length as u32 - 1;
+            }
+            self.modules[index].links.push((item, found!));
+        }
+    }
+
+    private function resolveImport(self: &Compiler, index: usize, specifier: str): String {
+        const suffix = specifier.endsWith(".dm") ? "" : ".dm";
+        const library = specifier.stripPrefix("std/");
+        if (library != null) { return normalize(`${self.standard}/${library!}${suffix}`); }
+        const importer = self.modules[index].path.asStr();
+        const slash = importer.lastIndexOf("/");
+        const parent = slash == null ? "" : importer[..slash! + 1];
+        return normalize(`${parent}${specifier}${suffix}`);
+    }
+
+    private function collect(self: &mut Compiler): void {
+        for (const module of 0..self.modules.length) {
+            for (const i of 0..self.modules[module].items.length) {
+                self.declare(module, self.modules[module].items[i]);
+            }
+        }
+        // Exports can pass through several modules.
+        let changed = true;
+        while (changed) {
+            changed = false;
+            for (const module of 0..self.modules.length) {
+                if (self.reexport(module)) { changed = true; }
+            }
+        }
+        for (const module of 0..self.modules.length) { self.bindImports(module); }
+    }
+
+    private function declare(self: &mut Compiler, module: usize, item: u32): void {
+        const node = self.ast.get(item);
+        self.owners.set(item, module as u32);
+        let kind = EntityKind.Type;
+        let flags = node.d;
+        match (node.kind) {
+            Function => {
+                kind = EntityKind.Function;
+                flags = self.ast.functionInfo(node).flags;
+            },
+            Struct | Enum => {
+                const info = self.ast.typeInfo(node);
+                flags = info.flags;
+                self.own(info.methods, module);
+            },
+            Interface => { self.own(node.c, module); },
+            Global => { kind = EntityKind.Global; },
+            Alias => {},
+            Extend => {
+                self.own(node.c, module);
+                self.extensions.push(item);
+                return;
+            },
+            _ => { return; },
+        }
+        const entity = Entity { kind: kind, id: item };
+        if (self.modules[module].scope.set(node.a, entity) != null) {
+            self.errorAt(item, `'${self.text(node.a)}' is declared more than once`);
+        }
+        if ((flags & EXPORTED) != 0) { self.modules[module].exports.set(node.a, entity); }
+    }
+
+    private function own(self: &mut Compiler, methods: u32, module: usize): void {
+        for (const i of 0..self.ast.count(methods)) { self.owners.set(self.ast.item(methods, i), module as u32); }
+    }
+
+    private function reexport(self: &mut Compiler, module: usize): bool {
+        let changed = false;
+        for (const i of 0..self.modules[module].links.length) {
+            const (item, target) = self.modules[module].links[i];
+            const node = self.ast.get(item);
+            if (node.d == 0) { continue; }
+            for (const n of 0..self.ast.count(node.b) / 3) {
+                const name = self.ast.item(node.b, n * 3);
+                const alias = self.ast.item(node.b, n * 3 + 1);
+                const found = self.modules[target as usize].exports.get(name);
+                if (found == null || self.modules[module].exports.has(alias)) { continue; }
+                self.modules[module].exports.set(alias, *found!);
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    private function bindImports(self: &mut Compiler, module: usize): void {
+        for (const i of 0..self.modules[module].links.length) {
+            const (item, target) = self.modules[module].links[i];
+            const node = self.ast.get(item);
+            if (node.c != 0) {
+                self.modules[module].scope.set(node.c, Entity { kind: EntityKind.Module, id: target });
+            }
+            for (const n of 0..self.ast.count(node.b) / 3) {
+                const name = self.ast.item(node.b, n * 3);
+                const alias = self.ast.item(node.b, n * 3 + 1);
+                const position = self.ast.item(node.b, n * 3 + 2);
+                const found = self.modules[target as usize].exports.get(name);
+                if (found == null) {
+                    const message = `'${self.text(node.a)}' does not export '${self.text(name)}'`;
+                    self.sources.error(position, position + self.text(name).length as u32, message);
+                    continue;
+                }
+                if (node.d == 1) { continue; }
+                if (self.modules[module].scope.set(alias, *found!) != null) {
+                    const message = `'${self.text(alias)}' is declared more than once`;
+                    self.sources.error(position, position + self.text(alias).length as u32, message);
+                }
+            }
+        }
+    }
+
+    // Find a name in a module or the prelude.
+    function lookupIn(self: &Compiler, module: u32, name: u32): Entity | null {
+        const found = self.modules[module as usize].scope.get(name);
+        if (found != null) { return *found!; }
+        const shared = self.modules[0].exports.get(name);
+        if (shared != null) { return *shared!; }
+        return null;
+    }
+
+    function lookup(self: &Compiler, name: u32): Entity | null {
+        return self.lookupIn(self.frame.module, name);
+    }
+
+    function exported(self: &Compiler, module: u32, name: u32): Entity | null {
+        const found = self.modules[module as usize].exports.get(name);
+        if (found == null) { return null; }
+        return *found!;
+    }
+
+    // A type every program can rely on, such as Option.
+    function preludeType(self: &Compiler, name: u32): u32 {
+        return self.exported(0, name).expect("the prelude lacks a required type").id;
+    }
+
+    function owner(self: &Compiler, node: u32): u32 {
+        return *self.owners.get(node).expect("declaration has no module");
+    }
+}
+
+export struct MethodTable {
+    type: u32;
+    contract: u32;
+    methods: Vector<u32>;
+}
+
+// Remove `.` and resolvable `..` segments.
+export function normalize(path: str): String {
+    let parts = Vector<str>.new();
+    for (const part of path.split("/")) {
+        if (part == "." || part == "" && parts.length > 0) { continue; }
+        if (part == ".." && parts.length > 0) {
+            const last = parts[parts.length - 1];
+            if (last != ".." && last != "") {
+                parts.pop();
+                continue;
+            }
+        }
+        parts.push(part);
+    }
+    return parts.join("/");
+}
+
+export struct Binding {
+    name: u32;
+    place: u32;
+    type: u32;
+}
+
+export enum CleanupKind { Drop, Defer, End }
+
+export struct Cleanup {
+    kind: CleanupKind;
+    // Local or deferred statement.
+    id: u32;
+    // Number of names a deferred statement can see.
+    bindings: usize;
+}
+
+export struct Loop {
+    exit: u32;
+    next: u32;
+    cleanups: usize;
+}
+
+export struct Capture {
+    // Binding in the enclosing frame.
+    place: u32;
+    type: u32;
+    name: u32;
+    // Whether the closure changes the variable.
+    changed: bool;
+}
+
+// Lowering state of the function being compiled.
+export struct Frame {
+    module: u32;
+    env: Env;
+    body: Body;
+    bindings: Vector<Binding>;
+    cleanups: Vector<Cleanup>;
+    loops: Vector<Loop>;
+    captures: Vector<Capture>;
+    // Whether the current position can execute.
+    live: bool;
+    unsafeDepth: u32;
+    isClosure: bool;
+    // The result type is still being inferred from a closure body.
+    inferResult: bool;
+    deferDepth: u32;
+
+    function new(module: u32, env: Env, result: u32): Frame {
+        return Frame {
+            module: module,
+            env: env,
+            body: Body.new(result),
+            bindings: Vector.new(),
+            cleanups: Vector.new(),
+            loops: Vector.new(),
+            captures: Vector.new(),
+            live: true,
+            unsafeDepth: 0,
+            isClosure: false,
+            inferResult: false,
+            deferDepth: 0,
+        };
+    }
+
+    // Reach a place of the enclosing frame through the closure environment.
+    function capture(self: &mut Frame, place: u32, type: u32, name: u32): u32 {
+        let index = self.captures.length;
+        for (const i of 0..self.captures.length) {
+            if (self.captures[i].place == place) { index = i; }
+        }
+        if (index == self.captures.length) {
+            self.captures.push(Capture { place: place, type: type, name: name, changed: false });
+        }
+        return self.body.project(0, Projection.Capture, index as u32, 0, type);
+    }
+}
