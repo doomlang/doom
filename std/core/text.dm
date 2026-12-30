@@ -3,6 +3,15 @@ import { bitCast, pointerRead, sliceFrom } from "./intrinsics.dm";
 import { hashWords } from "./numbers.dm";
 import { String } from "../string.dm";
 
+extern "C" {
+    function doom_rt_find(text: *const u8, length: usize, wanted: *const u8, count: usize): usize;
+}
+
+// Offset of the first occurrence, or the length without one.
+export function findBytes(bytes: []u8, wanted: []u8): usize {
+    return unsafe { doom_rt_find(bytes.pointer, bytes.length, wanted.pointer, wanted.length) };
+}
+
 // A fast hash for maps, which depends on a seed. `std/hash` has hashes that
 // other programs know.
 export function hashBytes(bytes: []u8, seed: u64): u64 {
@@ -56,6 +65,9 @@ export function utf8Width(bytes: []u8, index: usize): usize {
 export function invalidUtf8Offset(bytes: []u8): usize | null {
     let index: usize = 0;
     while (index < bytes.length) {
+        // Most text is ASCII, which has no byte with the highest bit.
+        while (bytes.length - index >= 8 && (wordAt(bytes, index) & 0x8080808080808080) == 0) { index += 8; }
+        if (index == bytes.length) { return null; }
         const width = utf8Width(bytes, index);
         if (width == 0) { return index; }
         index += width;
@@ -123,16 +135,9 @@ extend str implements Clone, Display, Equal, Ordered, Hashable {
 
     // Byte offset of the first match at or after a position.
     function indexOfFrom(self: str, needle: str, start: usize): usize | null {
-        if (needle.length > self.length) { return null; }
-        const last = self.length - needle.length;
-        let at = start;
-        while (at <= last) {
-            let i: usize = 0;
-            while (i < needle.length && self[at + i] == needle[i]) { i += 1; }
-            if (i == needle.length) { return at; }
-            at += 1;
-        }
-        return null;
+        if (start > self.length) { return null; }
+        const at = start + findBytes(self.bytes()[start..], needle.bytes());
+        return at + needle.length <= self.length ? Some(at) : null;
     }
 
     function indexOf(self: str, needle: str): usize | null {

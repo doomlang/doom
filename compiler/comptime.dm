@@ -1,6 +1,7 @@
 // Runs lowered code inside the compiler. Values live in blocks of bytes, and
 // an address holds a block number and an offset, so every access is checked.
 // Nothing here reads files, clocks, or other state outside the program.
+import { findBytes } from "std/core/text";
 import { Kind, UNION } from "./ast.dm";
 import { Compiler, Constant, Env, Frame, InstanceKind } from "./compiler.dm";
 import { Tok } from "./lexer.dm";
@@ -1261,6 +1262,11 @@ extend Compiler {
             "memmove" | "memcpy" => {
                 self.machine.copy(args[0], args[1], args[2] as usize)?;
                 return dest == 0 ? Ok() : self.machine.write(dest, 8, args[0]);
+            },
+            "doom_rt_find" => {
+                const text = self.machine.bytes(args[0], args[1] as usize)?;
+                const wanted = self.machine.bytes(args[2], args[3] as usize)?;
+                return self.machine.write(dest, 8, findBytes(&text, &wanted) as u64);
             },
             "doom_rt_parse_f64" => {
                 const bytes = self.machine.bytes(args[0], args[1] as usize)?;

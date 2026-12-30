@@ -2,6 +2,7 @@
 // weak, so a program or its C library can replace them.
 #include <stddef.h>
 #include <stdint.h>
+#include "doom_rt.h"
 
 #define WEAK __attribute__((weak, used))
 
@@ -35,6 +36,10 @@ WEAK int memcmp(const void *left, const void *right, size_t count) {
         if (*a != *b) return *a - *b;
     }
     return 0;
+}
+
+uintptr_t doom_rt_find(const uint8_t *text, uintptr_t length, const uint8_t *wanted, uintptr_t count) {
+    return doom_rt_find_bytes(text, length, wanted, count);
 }
 
 // Key for the hashes of maps, which a program can fill with a random number

@@ -129,6 +129,38 @@ static inline bool doom_rt_str_equal(doom_str left, doom_str right) {
     return left.len == right.len && (left.len == 0 || __builtin_memcmp(left.ptr, right.ptr, left.len) == 0);
 }
 
+// Offset of the first occurrence of some bytes, or the length without one.
+// Sixteen places are compared at once by their first and last wanted byte.
+static inline uintptr_t doom_rt_find_bytes(const uint8_t *text, uintptr_t length, const uint8_t *wanted, uintptr_t count) {
+    if (count == 0) return 0;
+    if (count > length) return length;
+    uintptr_t at = 0, end = length - count + 1;
+#if defined(__GNUC__) && defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    typedef uint8_t bytes16 __attribute__((vector_size(16)));
+    typedef uint64_t words2 __attribute__((vector_size(16)));
+    uint8_t head = wanted[0], tail = wanted[count - 1];
+    bytes16 heads = (bytes16){0} + head, tails = (bytes16){0} + tail;
+    for (; end - at >= 16; at += 16) {
+        bytes16 left, right;
+        __builtin_memcpy(&left, text + at, 16);
+        __builtin_memcpy(&right, text + at + count - 1, 16);
+        words2 same = (words2)((left == heads) & (right == tails));
+        for (int half = 0; half < 2; half++) {
+            for (uint64_t bits = same[half]; bits;) {
+                unsigned index = (unsigned)__builtin_ctzll(bits) / 8;
+                uintptr_t place = at + (uintptr_t)half * 8 + index;
+                if (count <= 2 || !__builtin_memcmp(text + place + 1, wanted + 1, count - 2)) return place;
+                bits &= ~((uint64_t)0xFF << (index * 8));
+            }
+        }
+    }
+#endif
+    for (; at < end; at++) {
+        if (text[at] == wanted[0] && !__builtin_memcmp(text + at, wanted, count)) return at;
+    }
+    return length;
+}
+
 static inline int32_t doom_rt_str_compare(doom_str left, doom_str right) {
     uintptr_t shared = left.len < right.len ? left.len : right.len;
     int order = shared ? __builtin_memcmp(left.ptr, right.ptr, shared) : 0;
