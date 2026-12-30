@@ -39,6 +39,8 @@ export struct Options implements Clone {
     // "plain" or with "color".
     rendered: String;
     undo: bool;
+    // Read a token instead of asking the website.
+    pasted: bool;
     // How long programs can run when their output is collected.
     limit: Duration;
     // Where a new dependency comes from.
@@ -78,6 +80,7 @@ export function parseOptions(all: []String): Result<Options, String> {
         all: false,
         rendered: String.new(),
         undo: false,
+        pasted: false,
         limit: Duration.fromSeconds(10),
         origin: Map.new(),
         native: Vector.new(),
@@ -109,6 +112,10 @@ export function parseOptions(all: []String): Result<Options, String> {
         }
         if (item == "--undo") {
             options.undo = true;
+            continue;
+        }
+        if (item == "--token") {
+            options.pasted = true;
             continue;
         }
         if (item == "--timings") {

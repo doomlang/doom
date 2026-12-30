@@ -19,13 +19,17 @@ program, and a changed archive is an error.
 
 ## Publish
 
-Create an account and a token at [doompkg.org](https://doompkg.org), then:
+Create an account at [doompkg.org](https://doompkg.org), then:
 
 ```sh
 doom login
 doom publish --check
 doom publish
 ```
+
+`doom login` opens a page where you allow your computer to publish. Builds on
+GitHub and GitLab can publish without a stored secret, see
+[the guide](https://doompkg.org/publish#builds).
 
 A published version never changes. `doom yank` keeps new packages from
 choosing it, and those that already use it keep working. Invite others to a

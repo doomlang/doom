@@ -52,6 +52,11 @@ export function printProblem(message: str): void {
     printError(`${styleOf(2).red("error:")} ${message}`);
 }
 
+export function printWarning(message: str): void {
+    clear();
+    printError(`${styleOf(2).yellow("warning:")} ${message}`);
+}
+
 // A line about something that worked, which other programs do not need.
 export function printSuccess(message: str): void {
     clear();

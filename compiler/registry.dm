@@ -1,65 +1,87 @@
 // Registries that packages are published to and downloaded from. A registry
 // is a directory or the URL of a server, see
 // https://github.com/doomlang/registry-server.
-import { show } from "./terminal.dm";
-import { ARCHIVE_LIMIT, pack, unpack } from "./archive.dm";
+import { address, token } from "./access.dm";
+import { pack, unpack } from "./archive.dm";
 import { cacheDirectory, describe, Graph, isPackageName } from "./package.dm";
-import { VERSION } from "./options.dm";
+import { ask, isRemote, textAt } from "./requests.dm";
+import { printWarning, show } from "./terminal.dm";
 import {
-    createDirectories, exists, isDirectory, readDirectory, readText, removeTree, rename, setMode, writeAtomic, writeText,
+    createDirectories, exists, isDirectory, readDirectory, removeTree, rename, writeAtomic,
 } from "std/fs";
 import { Sha256 } from "std/hash";
 import { encode } from "std/hex";
-import { Client, Request } from "std/http";
 import { Json } from "std/json";
 import { directory } from "std/path";
-import { Command, environment, id } from "std/process";
+import { id } from "std/process";
 import { Requirement, Version } from "std/semver";
-import { Duration } from "std/time";
-import { encodeComponent, Uri } from "std/uri";
+import { encodeComponent } from "std/uri";
 
 type Step<T> = Result<T, String>;
-
-const PUBLIC: str = "https://api.doompkg.org";
-
-// Where people create accounts and tokens for the public registry.
-const WEBSITE: str = "https://doompkg.org";
-
-// Where packages come from: DOOM_REGISTRY, the server of the last login, or
-// the public registry.
-export function address(): String {
-    const given = environment("DOOM_REGISTRY") ?? textAt(&credentials(), "default");
-    return given.isEmpty() ? String.from(PUBLIC) : (given.stripSuffix("/") ?? given.asStr()).toString();
-}
-
-// Where a token for a registry comes from, for people who need one.
-export function tokenPage(place: str): String | null {
-    return place == PUBLIC ? Some(`${WEBSITE}/settings/tokens`) : null;
-}
-
-function isRemote(place: str): bool {
-    return place.startsWith("http://") || place.startsWith("https://");
-}
 
 struct Release {
     version: Version;
     yanked: bool;
     checksum: String;
+    // Why nobody should use it, or null.
+    warning: String | null;
 }
 
-function textAt(value: &Json, key: str): String {
-    return ((value.get(key) ?? &Json.Null).asText() ?? "").toString();
+// What a registry says about one package.
+struct Entry {
+    // Another name than the one that was asked for, after a package got it.
+    name: String;
+    releases: Vector<Release>;
+    about: Json;
+
+    // The version behind a tag such as "beta".
+    function tagged(self: &Entry, tag: str): Version | null {
+        const text = tag == "latest" ? textAt(&self.about, "latest") : textAt(self.about.get("tags") ?? &Json.Null, tag);
+        return Version.parse(&text);
+    }
+
+    // Tell whoever chooses or downloads a version what is wrong with it. A
+    // version that is chosen and downloaded at once counts only once.
+    function warn(self: &Entry, version: &Version): void {
+        const name = &self.name;
+        const reason = self.about.get("deprecated");
+        if (reason != null) { warnOnce(`'${name}' is deprecated${because(reason!.asText() ?? "")}`); }
+        for (const item of &self.releases) {
+            if (item.version == *version && item.warning != null) { warnOnce(`'${name}' ${version} is deprecated${because(&item.warning!)}`); }
+        }
+        for (const item of (self.about.get("advisories") ?? &Json.array()).asArray()) {
+            const affected = Requirement.parse(&textAt(item, "affected"));
+            if (affected == null || !affected!.accepts(version)) { continue; }
+            warnOnce(`'${name}' ${version} has a security problem (${textAt(item, "severity")}): ${textAt(item, "title")}`);
+        }
+    }
 }
 
-function releases(place: str, name: str): Step<Vector<Release>> {
-    let out = Vector<Release>.new();
+// What was said already.
+let told: Vector<String> | null = null;
+
+function warnOnce(message: String): void {
+    unsafe {
+        let known = told.take() ?? Vector.new();
+        if (!known.contains(&message)) {
+            printWarning(&message);
+            known.push(message);
+        }
+        told = Some(known);
+    }
+}
+
+function because(reason: str): String { return reason.isEmpty() ? String.new() : `: ${reason}`; }
+
+function lookUp(place: str, name: str): Step<Entry> {
+    let releases = Vector<Release>.new();
     if (!isRemote(place)) {
         const names = readDirectory(`${place}/${name}`).mapErr((_) => `the registry has no package '${name}'`)?;
         for (const entry of &names) {
             const version = Version.parse(entry);
-            if (version != null) { out.push(Release { version: version!, yanked: false, checksum: String.new() }); }
+            if (version != null) { releases.push(Release { version: version!, yanked: false, checksum: String.new(), warning: null }); }
         }
-        return Ok(out);
+        return Ok(Entry { name: name.toString(), releases: releases, about: Json.object() });
     }
     const reply = ask("GET", `${place}/api/v1/packages/${name}/versions`, "", [])?;
     if (reply.status == 404) { return Err(`the registry has no package '${name}'`); }
@@ -68,19 +90,39 @@ function releases(place: str, name: str): Step<Vector<Release>> {
         const version = Version.parse(&textAt(item, "version"));
         if (version == null) { continue; }
         const yanked = (item.get("yanked") ?? &Json.Null).asBool() ?? false;
-        out.push(Release { version: version!, yanked: yanked, checksum: textAt(item, "checksum") });
+        const warning = item.get("deprecated").map((reason) => (reason.asText() ?? "").toString());
+        releases.push(Release { version: version!, yanked: yanked, checksum: textAt(item, "checksum"), warning: warning });
     }
-    return Ok(out);
+    const known = textAt(&about, "name");
+    return Ok(Entry { name: known.isEmpty() ? name.toString() : known, releases: releases, about: about });
 }
 
 // The highest version that satisfies a requirement.
 export function pickVersion(name: str, wanted: &Requirement): Step<Version> {
-    let best: Version | null = null;
-    for (const item of releases(&address(), name)?.intoIterator()) {
-        if (item.yanked || !wanted.accepts(&item.version)) { continue; }
-        if (best == null || best! < item.version) { best = item.version; }
-    }
+    const entry = lookUp(&address(), name)?;
+    const best = highest(&entry, wanted);
+    if (best != null) { entry.warn(&best!); }
     return best.okOr(`no version of '${name}' satisfies '${wanted}'`);
+}
+
+function highest(entry: &Entry, wanted: &Requirement): Version | null {
+    let best: Version | null = null;
+    for (const item of &entry.releases) {
+        if (item.yanked || !wanted.accepts(&item.version)) { continue; }
+        if (best == null || best! < item.version) { best = Some(item.version.clone()); }
+    }
+    return best;
+}
+
+// The requirement for a new dependency: everything that is compatible with the
+// current version, or with the one behind a tag.
+export function requirementFor(name: str, tag: str): Step<String> {
+    const entry = lookUp(&address(), name)?;
+    if (entry.name != name) { return Err(`'${name}' is called '${entry.name}' now, use 'doom add ${entry.name}'`); }
+    let version = entry.tagged(tag.isEmpty() ? "latest" : tag);
+    if (version == null && (tag.isEmpty() || tag == "latest")) { version = highest(&entry, &Requirement.parse("*")!); }
+    if (version == null) { return Err(tag.isEmpty() ? `'${name}' has no version yet` : `'${name}' has no tag '${tag}'`); }
+    return Ok(`^${version!}`);
 }
 
 // The directory with the files of a published version. Downloads stay in the
@@ -91,8 +133,10 @@ export function obtain(name: str, version: &Version): Step<String> {
     const cache = `${cacheDirectory()?}/registry/${encode(Sha256.digest(place.bytes())[..8])}`;
     const target = `${cache}/${name}/${version}`;
     if (isDirectory(&target)) { return Ok(target); }
-    const known = releases(&place, name)?.intoIterator().filter((item) => item.version == *version).next();
+    const entry = lookUp(&place, name)?;
+    const known = entry.releases.iterate().find((item) => item.version == *version);
     if (known == null) { return Err(`the registry has no version ${version} of '${name}'`); }
+    entry.warn(version);
     show(`downloading ${name} ${version}`);
     const reply = ask("GET", `${place}/api/v1/packages/${name}/${version}/archive`, "", [])?;
     if (reply.status != 200) { return Err(`cannot download '${name}' ${version}: ${reply.problem()}`); }
@@ -113,8 +157,8 @@ export function obtain(name: str, version: &Version): Step<String> {
     return Ok(target);
 }
 
-// Put a package into the registry. A published version never changes.
-export function publish(graph: &Graph, checkOnly: bool): Step<String> {
+// The archive of a package that others can use.
+function bundle(graph: &Graph): Step<Vector<u8>> {
     const package = &graph.packages[0];
     if (package.version == null) { return Err(String.from("a published package needs a 'version'")); }
     for (const other of &graph.packages[1..]) {
@@ -123,8 +167,23 @@ export function publish(graph: &Graph, checkOnly: bool): Step<String> {
             _ => {},
         }
     }
+    return pack(&package.root);
+}
+
+// Write what `doom publish` would send into a file.
+export function writeArchive(graph: &Graph, output: str): Step<String> {
+    const archive = bundle(graph)?;
+    const package = &graph.packages[0];
+    const file = output.isEmpty() ? `${package.name}-${package.version!}.tar.gz` : output.toString();
+    writeAtomic(&file, &archive).mapErr((error) => `cannot write '${file}': ${error}`)?;
+    return Ok(`packed ${file}, ${archive.length} bytes`);
+}
+
+// Put a package into the registry. A published version never changes.
+export function publish(graph: &Graph, checkOnly: bool): Step<String> {
+    const archive = bundle(graph)?;
+    const package = &graph.packages[0];
     const about = describe(&package.root)?;
-    const archive = pack(&package.root)?;
     const title = `'${package.name}' ${package.version!}`;
     if (checkOnly) {
         if (textAt(&about, "description").isEmpty()) { return Ok(`${title} is ready, a 'description' in doom.toml would help others`); }
@@ -132,8 +191,11 @@ export function publish(graph: &Graph, checkOnly: bool): Step<String> {
     }
     const place = address();
     if (isRemote(&place)) {
-        const reply = ask("PUT", `${place}/api/v1/packages/${package.name}/${package.version!}`, &token(&place)?, &archive)?;
+        const reply = ask("PUT", `${place}/api/v1/packages/${package.name}/${package.version!}`, &token(&place, &package.name)?, &archive)?;
         if (reply.status != 201) { return Err(`cannot publish ${title}: ${reply.problem()}`); }
+        // Some versions wait for a decision first.
+        const message = textAt(&reply.content()?, "message");
+        if (!message.isEmpty()) { return Ok(`sent ${title} to ${place}, but it is not public yet: ${message}`); }
         return Ok(`published ${title} to ${place}`);
     }
     const parent = `${place}/${package.name}`;
@@ -155,7 +217,7 @@ export function yank(name: str, version: str, undo: bool): Step<String> {
     if (!isRemote(&place)) { return Err(String.from("only registries on a server can take versions back")); }
     if (!isPackageName(name) || Version.parse(version) == null) { return Err(`'${name}@${version}' is not a package with a version`); }
     const action = undo ? "restore" : "yank";
-    const reply = ask("POST", `${place}/api/v1/packages/${name}/${version}/${action}`, &token(&place)?, [])?;
+    const reply = ask("POST", `${place}/api/v1/packages/${name}/${version}/${action}`, &token(&place, name)?, [])?;
     if (reply.status != 200) { return Err(`cannot change '${name}' ${version}: ${reply.problem()}`); }
     return Ok(`${undo ? "restored" : "yanked"} '${name}' ${version}`);
 }
@@ -175,121 +237,4 @@ export function search(words: str): Step<String> {
         out.push(`${`${textAt(item, "name")} ${textAt(item, "version")}`.padEnd(28)} ${textAt(item, "description")}\n`);
     }
     return Ok(out);
-}
-
-// Tokens
-
-function credentialsFile(): String | null {
-    const own = environment("DOOM_CREDENTIALS");
-    if (own != null) { return own; }
-    return (environment("HOME") ?? environment("APPDATA")).map((home) => `${home}/.config/doom/credentials.json`);
-}
-
-function credentials(): Json {
-    const file = credentialsFile();
-    if (file == null) { return Json.object(); }
-    return Json.parse(&(readText(&file!).ok() ?? String.new())).ok() ?? Json.object();
-}
-
-// Remember the token of a registry for later commands.
-export function login(url: str, secret: str): Step<String> {
-    const place = (url.stripSuffix("/") ?? url).toString();
-    if (!isRemote(&place)) { return Err(`'${url}' is not the URL of a registry`); }
-    if (secret.isEmpty() || !secret.bytes().every((byte) => *byte > 32 && *byte < 127)) { return Err(String.from("the token is not valid")); }
-    const reply = ask("GET", `${place}/api/v1/user`, secret, [])?;
-    if (reply.status != 200) { return Err(`the registry answers: ${reply.problem()}`); }
-    const file = credentialsFile().okOr(String.from("set DOOM_CREDENTIALS to a file for tokens"))?;
-    let known = credentials();
-    let tokens = (known.get("tokens") ?? &Json.object()).clone();
-    tokens.set(&place, Json.from(secret));
-    known.set("tokens", tokens);
-    known.set("default", Json.from(&place));
-    createDirectories(directory(&file)).mapErr((error) => `cannot create '${file}': ${error}`)?;
-    // Nobody else may read the file, not even before it is complete.
-    if (!exists(&file)) { writeText(&file, "{}").mapErr((error) => `cannot write '${file}': ${error}`)?; }
-    const _ = setMode(&file, 0o600);
-    writeText(&file, `${known}`).mapErr((error) => `cannot write '${file}': ${error}`)?;
-    return Ok(`logged in to ${place} as ${textAt(&reply.json()?, "name")}`);
-}
-
-function token(place: str): Step<String> {
-    const own = environment("DOOM_TOKEN");
-    if (own != null) { return Ok(own!); }
-    const known = credentials();
-    const found = (known.get("tokens") ?? &Json.Null).get(place).map((item) => item.asText() ?? "") ?? "";
-    if (found.isEmpty()) {
-        return Err(place == PUBLIC ? `use 'doom login' first, with a token from ${tokenPage(place)!}, or set DOOM_TOKEN` : `use 'doom login ${place}' first, or set DOOM_TOKEN`);
-    }
-    return Ok(found.toString());
-}
-
-// Requests
-
-struct Reply {
-    status: u16;
-    body: Vector<u8>;
-
-    function json(self: &Reply): Step<Json> {
-        if (self.status != 200) { return Err(`the registry answers: ${self.problem()}`); }
-        const text = String.fromUtf8(&self.body) ?? String.new();
-        return Json.parse(&text).mapErr((_) => String.from("the registry sent an invalid answer"));
-    }
-
-    // The explanation of the server.
-    function problem(self: &Reply): String {
-        const text = String.fromUtf8(&self.body) ?? String.new();
-        const message = textAt(&(Json.parse(&text).ok() ?? Json.object()), "error");
-        return message.isEmpty() ? `status ${self.status}` : message;
-    }
-}
-
-function isLocal(url: str): bool {
-    const uri = Uri.parse(url);
-    if (uri == null) { return false; }
-    const host = uri!.host ?? "";
-    return host == "localhost" || host == "127.0.0.1" || host == "[::1]";
-}
-
-function ask(method: str, url: str, secret: str, body: []u8): Step<Reply> {
-    if (!secret.isEmpty() && !url.startsWith("https://") && !isLocal(url)) { return Err(String.from("a token is only sent over https")); }
-    let request = Request.new(method, requestTarget(url));
-    if (!secret.isEmpty()) { request.headers.set("Authorization", `Bearer ${secret}`); }
-    if (!body.isEmpty()) { request.headers.set("Content-Type", "application/gzip"); }
-    request.body.append(body);
-    let client = Client.new();
-    client.headers.set("User-Agent", `doom/${VERSION}`);
-    client.bodyLimit = ARCHIVE_LIMIT * 2;
-    return match (client.send(url, request)) {
-        Ok(response) => Ok(Reply { status: response.status, body: response.body }),
-        Err(Unsupported) => askCurl(method, url, secret, body),
-        Err(error) => Err(`cannot reach the registry: ${error}`),
-    };
-}
-
-function requestTarget(url: str): str {
-    const start = (url.indexOf("://") ?? 0) + 3;
-    const slash = url[start..].indexOf("/");
-    return slash == null ? "/" : url[start + slash!..];
-}
-
-// For systems without std/tls. curl brings its own encryption. Its options
-// come from standard input, where other users cannot see the token.
-function askCurl(method: str, url: str, secret: str, body: []u8): Step<Reply> {
-    const file = `${cacheDirectory()?}/upload-${id()}`;
-    let settings = `url = "${url}"\nrequest = "${method}"\nuser-agent = "doom/${VERSION}"\nmax-filesize = ${ARCHIVE_LIMIT * 2}\n`;
-    if (!secret.isEmpty()) { settings.push(`header = "Authorization: Bearer ${secret}"\n`); }
-    if (!body.isEmpty()) {
-        createDirectories(directory(&file)).mapErr((error) => `cannot create '${file}': ${error}`)?;
-        writeAtomic(&file, body).mapErr((error) => `cannot write '${file}': ${error}`)?;
-        settings.push(`data-binary = "@${file.replace("\\", "/")}"\nheader = "Content-Type: application/gzip"\n`);
-    }
-    let command = Command.new("curl");
-    for (const item of ["--silent", "--show-error", "--proto", "=https", "--config", "-", "--write-out", "\n%{http_code}"]) { command.arg(*item); }
-    const result = command.capture(settings.bytes(), Duration.fromSeconds(300));
-    const _ = removeTree(&file);
-    const done = result.mapErr((error) => `registries with https need curl on this system: ${error}`)?;
-    if (done.status != 0) { return Err(`cannot reach the registry: ${String.fromUtf8Lossy(&done.stderr).trim()}`); }
-    const line = done.stdout.length - done.stdout.iterate().reduce(0 as usize, (count, byte) => *byte == '\n' ? 0 : count + 1);
-    const status = (String.fromUtf8(done.stdout[line..]) ?? String.new()).parseU64() ?? 0;
-    return Ok(Reply { status: status as u16, body: Vector.from(done.stdout[..line - 1]) });
 }

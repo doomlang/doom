@@ -1,7 +1,7 @@
 // Commands around the compiler: maintenance, watching files, and setup.
 import { Options, VERSION } from "./options.dm";
 import * as packages from "./package.dm";
-import * as registry from "./registry.dm";
+import * as access from "./access.dm";
 import { collectSources, Session } from "./session.dm";
 import { clear, isInteractive, printProblem, shortTime, show, styleOf } from "./terminal.dm";
 import { headerReader, stem } from "./toolchain.dm";
@@ -198,7 +198,7 @@ export function doctor(options: &Options, home: str): i32 {
     line("compiler", &(executablePath().ok() ?? String.new()));
     line("library", home);
     line("cache", &(packages.cacheDirectory().ok() ?? String.from("none, set DOOM_CACHE")));
-    line("registry", &registry.address());
+    line("registry", &access.address());
     let reader = headerReader(options);
     let command = Command.new(&reader.command[0]);
     for (const part of &reader.command[1..]) { command.arg(part); }

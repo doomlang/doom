@@ -21,7 +21,7 @@ struct OptionHelp {
 const BUILD = "-o --release --emit --target --cc --cflag --link --freestanding --jobs --timings --locked --json";
 const RUN = "--release --target --runner --cc --cflag --link --timings --locked --json --timeout";
 
-const COMMANDS: [CommandHelp; 29] = [
+const COMMANDS: [CommandHelp; 30] = [
     CommandHelp { group: "programs", name: "run", arguments: "[FILE] [ARGS]", summary: "build and run a program", options: RUN,
         examples: "doom run\ndoom run app.dm --port 80\ndoom run --release" },
     CommandHelp { group: "programs", name: "build", arguments: "[FILE]", summary: "build a program or library", options: BUILD,
@@ -46,17 +46,19 @@ const COMMANDS: [CommandHelp; 29] = [
         examples: "doom new hello\ndoom new shapes --lib" },
     CommandHelp { group: "packages", name: "init", arguments: "[DIR]", summary: "the same in an existing directory", options: "--lib",
         examples: "doom init" },
-    CommandHelp { group: "packages", name: "add", arguments: "NAME[@RANGE]", summary: "add a package of the registry, or from --path DIR or --git URL", options: "--path --git --tag --branch --commit",
-        examples: "doom add json\ndoom add json@^1.2\ndoom add shapes --path ../shapes" },
+    CommandHelp { group: "packages", name: "add", arguments: "NAME[@VERSION]", summary: "add a package of the registry, or from --path DIR or --git URL", options: "--path --git --tag --branch --commit",
+        examples: "doom add json\ndoom add json@^1.2\ndoom add json@beta\ndoom add shapes --path ../shapes" },
     CommandHelp { group: "packages", name: "remove", arguments: "NAME", summary: "remove a dependency", options: "", examples: "doom remove json" },
     CommandHelp { group: "packages", name: "update", arguments: "", summary: "move locked dependencies to their newest versions", options: "", examples: "" },
     CommandHelp { group: "packages", name: "tree", arguments: "", summary: "show the packages of a program", options: "", examples: "" },
     CommandHelp { group: "packages", name: "search", arguments: "WORDS", summary: "find packages in the registry", options: "", examples: "doom search http router" },
     CommandHelp { group: "packages", name: "publish", arguments: "", summary: "put the package into the registry, or test it with --check", options: "--check",
         examples: "doom publish --check\ndoom publish" },
+    CommandHelp { group: "packages", name: "pack", arguments: "", summary: "write what publish would send into a file", options: "-o", examples: "doom pack\ndoom pack -o shapes.tar.gz" },
     CommandHelp { group: "packages", name: "yank", arguments: "NAME@VERSION", summary: "keep others from choosing a version, --undo restores it", options: "--undo",
         examples: "doom yank json@1.2.0" },
-    CommandHelp { group: "packages", name: "login", arguments: "[URL]", summary: "remember a registry and a token from standard input", options: "", examples: "" },
+    CommandHelp { group: "packages", name: "login", arguments: "[URL]", summary: "allow this computer to publish, in the browser or with --token", options: "--token",
+        examples: "doom login\ndoom login https://registry.example.com\ndoom login --token < token.txt" },
     CommandHelp { group: "packages", name: "install", arguments: "[FILE]", summary: "build an optimized program and copy it to ~/.local/bin", options: "--cc --cflag --link --locked",
         examples: "doom install" },
     CommandHelp { group: "help and tools", name: "docs", arguments: "[QUERY]", summary: "read the guide, the library reference, and this help", options: "",
@@ -72,7 +74,7 @@ const COMMANDS: [CommandHelp; 29] = [
     CommandHelp { group: "help and tools", name: "help", arguments: "[COMMAND]", summary: "print this help, or that of a command", options: "", examples: "doom help build" },
 ];
 
-const OPTIONS: [OptionHelp; 25] = [
+const OPTIONS: [OptionHelp; 26] = [
     OptionHelp { name: "-o", value: "PATH", summary: "output path" },
     OptionHelp { name: "--release", value: "", summary: "optimize" },
     OptionHelp { name: "--json", value: "", summary: "print results and diagnostics as JSON" },
@@ -97,6 +99,7 @@ const OPTIONS: [OptionHelp; 25] = [
     OptionHelp { name: "--commit", value: "HASH", summary: "take this commit of the repository" },
     OptionHelp { name: "--version", value: "RANGE", summary: "demand this version of the package" },
     OptionHelp { name: "--undo", value: "", summary: "let others choose the version again" },
+    OptionHelp { name: "--token", value: "", summary: "read an access token from standard input" },
     OptionHelp { name: "--all", value: "", summary: "also empty the cache" },
     OptionHelp { name: "--help", value: "", summary: "explain a command" },
 ];

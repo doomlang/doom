@@ -32,6 +32,7 @@ which 0028 replaced. They are kept as history.
 - [0053 Keep HTTP/2 apart from sockets](0053-http2-without-sockets.md)
 - [0054 Read the time zones of the system](0054-time-zones-of-the-system.md)
 - [0055 Kernels are functions that also run on graphics cards](0055-kernels.md)
+- [0056 The browser and builds prove who publishes](0056-publishing-access.md)
 
 ## History
 

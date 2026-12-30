@@ -8,6 +8,7 @@ import { Library } from "./help.dm";
 import * as mcp from "./mcp.dm";
 import { Options, parseOptions, VERSION } from "./options.dm";
 import * as packages from "./package.dm";
+import * as access from "./access.dm";
 import * as registry from "./registry.dm";
 import { Graph } from "./package.dm";
 import * as server from "./server.dm";
@@ -155,6 +156,27 @@ function divided(text: str): (str, str) {
     return at == null ? (text, "") : (text[..at!], text[at! + 1..]);
 }
 
+function logIn(url: String, isPasted: bool): Result<String, String> {
+    let secret = String.new();
+    // Scripts write the token into the command.
+    if (isPasted || !isTerminal(0)) { secret = readToken()?; }
+    if (secret.isEmpty() && !isPasted) {
+        const given = access.askWebsite(&url)?;
+        if (given == null) { printError("This registry only knows access tokens."); }
+        secret = given ?? readToken()?;
+    }
+    return access.login(&url, &secret);
+}
+
+function readToken(): Result<String, String> {
+    if (isTerminal(0)) {
+        const page = access.tokenPage(&access.address());
+        printError(page == null ? String.from("Paste an access token:") : `Create a token at ${page!} and paste it here:`);
+    }
+    const line = readLine().mapErr((error) => `cannot read the token: ${error}`)? ?? String.new();
+    return Ok(line.trim().toString());
+}
+
 function managePackage(options: &Options): Result<void, String> {
     const command = options.command.asStr();
     const mark = isInteractive(1) ? `${styleOf(1).good()} ` : String.new();
@@ -183,13 +205,7 @@ function managePackage(options: &Options): Result<void, String> {
         return Ok();
     }
     if (command == "login") {
-        const url = options.input.isEmpty() ? registry.address() : options.input.clone();
-        if (isTerminal(0)) {
-            const page = registry.tokenPage(&url);
-            printError(page == null ? `Token for ${url}:` : `Create a token at ${page!} and paste it here:`);
-        }
-        const secret = readLine().mapErr((error) => `cannot read the token: ${error}`)? ?? String.new();
-        println(registry.login(&url, secret.trim())?);
+        println(`${mark}${logIn(options.input.isEmpty() ? access.address() : options.input.clone(), options.pasted)?}`);
         return Ok();
     }
     if (command == "yank") {
@@ -219,14 +235,17 @@ function managePackage(options: &Options): Result<void, String> {
             }
             entry = `${name} = { ${fields.join(", ")} }`;
             if (fields.isEmpty()) {
-                // Everything that is compatible with the newest version.
-                const wanted = version.isEmpty() ? `^${registry.pickVersion(name, &Requirement.parse("*")!)?}` : version.toString();
+                const wanted = Requirement.parse(version) == null ? registry.requirementFor(name, version)? : version.toString();
                 entry = `${name} = "${wanted}"`;
             }
         }
         packages.editDependency(&root, name, &entry)?;
         clear();
         println(entry.isEmpty() ? `${mark}removed '${name}'` : `${mark}added ${entry}`);
+        return Ok();
+    }
+    if (command == "pack") {
+        println(`${mark}${registry.writeArchive(&packages.resolve(&root, false, options.locked)?, &options.output)?}`);
         return Ok();
     }
     if (command == "publish") {
@@ -364,7 +383,7 @@ function main(): i32 {
         },
         "fmt" => { return formatFiles(&options); },
         "doc" => { return describeFiles(&options); },
-        "init" | "new" | "add" | "remove" | "update" | "tree" | "publish" | "search" | "login" | "yank" => { return finish(managePackage(&options)); },
+        "init" | "new" | "add" | "remove" | "update" | "tree" | "publish" | "pack" | "search" | "login" | "yank" => { return finish(managePackage(&options)); },
         "completions" => { return finish(commands.completions(&options.input, &usage(Style.plain()))); },
         "clean" => { return finish(commands.clean(&options)); },
         "watch" => { return commands.watch(&args()); },
