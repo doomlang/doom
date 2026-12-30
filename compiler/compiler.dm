@@ -173,7 +173,7 @@ export struct Compiler {
         };
         if (problem.length > 0) {
             if (position == 0) {
-                const file = self.sources.add(path.clone(), String.new());
+                const file = self.sources.add(path.clone(), path.clone(), String.new());
                 const at = self.sources.files[file].base;
                 self.sources.error(at, at + 1, problem);
             } else {
@@ -181,7 +181,9 @@ export struct Compiler {
             }
             return false;
         }
-        const file = self.sources.add(path.clone(), text.expect("read"));
+        const library = path.stripPrefix(self.standard.asStr());
+        const label = library == null ? path.clone() : `std${library!}`;
+        const file = self.sources.add(path.clone(), label, text.expect("read"));
         const items = parse(&mut self.ast, &mut self.sources, &mut self.symbols, file);
         self.modules.push(Module {
             path: path,

@@ -3,6 +3,8 @@
 
 export struct SourceFile {
     path: String;
+    // Path shown at run time, which does not reveal where std is installed.
+    label: String;
     text: String;
     // Position of the first byte.
     base: u32;
@@ -38,7 +40,7 @@ export struct Sources {
     }
 
     // Register a file and return its index.
-    function add(self: &mut Sources, path: String, text: String): usize {
+    function add(self: &mut Sources, path: String, label: String, text: String): usize {
         let base: u32 = 1;
         if (self.files.length > 0) {
             const last = &self.files[self.files.length - 1];
@@ -50,7 +52,7 @@ export struct Sources {
         for (const i of 0..bytes.length) {
             if (bytes[i] == '\n') { lines.push(i + 1); }
         }
-        self.files.push(SourceFile { path: path, text: text, base: base, lines: lines });
+        self.files.push(SourceFile { path: path, label: label, text: text, base: base, lines: lines });
         return self.files.length - 1;
     }
 
@@ -85,7 +87,7 @@ export struct Sources {
     // "file:line:column" for runtime traps.
     function place(self: &Sources, position: u32): String {
         const at = self.locate(position);
-        return `${self.files[at.file].path}:${at.line}:${at.column}`;
+        return `${self.files[at.file].label}:${at.line}:${at.column}`;
     }
 
     function report(self: &mut Sources, severity: Severity, start: u32, end: u32, message: String): void {
