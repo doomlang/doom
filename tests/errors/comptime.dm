@@ -30,3 +30,15 @@ function main(): void {
 }
 const wide: i128 = comptime { let x: i128 = 5; x * 3 }; //! 128-bit integers cannot be computed at compile time
 const narrow: u64 = comptime { let x: u64 = 5; (x as u128 >> 1) as u64 }; //! 128-bit integers cannot be computed at compile time
+
+kernel twice(index: usize, out: []mut i32): void {
+    out[index] *= 2;
+}
+
+function doubled(): i32 {
+    let list = [1, 2, 3];
+    twice.dispatch(3, &mut list);
+    return list[2];
+}
+
+const DOUBLED = comptime { doubled() }; //! compile-time code cannot use graphics cards
