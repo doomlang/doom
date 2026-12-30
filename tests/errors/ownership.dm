@@ -123,3 +123,12 @@ function unchanged(): void {
     const keys = collect(&map);
     println(keys.length);
 }
+function copiedElements(): str {
+    let best = "";
+    for (const word of ["a", "b"]) { best = *word; }
+    return best;
+}
+function escapingElement(): &str {
+    for (const word of ["a", "b"]) { return word; } //! does not live long enough
+    panic("none");
+}

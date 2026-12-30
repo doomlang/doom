@@ -52,6 +52,10 @@ struct Held {
         return Held { outer: Vector.new(), inner: Vector.new() };
     }
 
+    function clone(self: &Held): Held {
+        return Held { outer: self.outer.clone(), inner: self.inner.clone() };
+    }
+
     function all(self: &Held): Vector<u32> {
         let out = self.outer.clone();
         merge(&mut out, &self.inner);
@@ -665,7 +669,11 @@ extend Checker {
                 if (i.dest != 0) { held = Held { outer: Vector.from([reference]), inner: Vector.from([value]) }; }
             },
             Aggregate => {
+                // A slice made from a reference refers to the same place.
+                const isView = i.dest != 0 && self.compiler.types.kind(body.place(i.dest).type) == TypeKind.Slice;
+                if (isView) { held = values[0].clone(); }
                 for (const value of &values) {
+                    if (isView) { break; }
                     merge(&mut held.outer, &value.all());
                     merge(&mut held.inner, &value.all());
                 }
