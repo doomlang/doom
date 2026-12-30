@@ -970,31 +970,93 @@ int64_t doom_rt_random(uint8_t *to, uintptr_t count) {
 #endif
 }
 
+static const double tens[] = {1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,  1e8,  1e9,  1e10, 1e11,
+                              1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22};
+
+// Write a whole number without zeros at the end as digits.
+static void decimal_digits(uint64_t number, int places, char *digits, int *count, int *point) {
+    while (number % 10 == 0) {
+        number /= 10;
+        places--;
+    }
+    char reversed[20];
+    int length = 0;
+    for (; number; number /= 10) reversed[length++] = (char)('0' + number % 10);
+    for (int index = 0; index < length; index++) digits[index] = reversed[length - 1 - index];
+    *count = length;
+    *point = length - places;
+}
+
+// Most numbers were short decimals before. A whole number below 2^53 divided
+// by a power of ten up to 10^22 is rounded once, like reading the decimal, so
+// an equal result proves it. No shorter decimal exists, because the fewest
+// places are tried first and so few digits always survive.
+static bool decimal_quick(double size, bool single, char *digits, int *count, int *point) {
+    double limit = single ? 1e6 : 1e15;
+    for (int places = 0; places <= 22; places++) {
+        double whole = rint(size * tens[places]);
+        if (whole >= limit) return false;
+        double back = whole / tens[places];
+        if (whole > 0 && (single ? (float)back == (float)size : back == size)) {
+            decimal_digits((uint64_t)whole, places, digits, count, point);
+            return true;
+        }
+    }
+    return false;
+}
+
+// The shortest digits that lead back to the number. Every decimal with 15
+// digits, or 6 for f32, survives, so there is nothing to find below that,
+// except for tiny numbers with less precision.
+static void decimal_slow(double size, bool single, char *digits, int *count, int *point) {
+    char text[40];
+    int precision = single ? (size < 1.2e-38 ? 1 : 6) : (size < 2.3e-308 ? 1 : 15);
+    for (;; precision++) {
+        snprintf(text, sizeof text, "%.*e", precision - 1, size);
+        double back = strtod(text, NULL);
+        if (precision >= 17 || (single ? (float)back == (float)size : back == size)) break;
+    }
+    int length = 0;
+    const char *at = text;
+    for (; *at && *at != 'e'; at++) {
+        if (*at >= '0' && *at <= '9') digits[length++] = *at;
+    }
+    while (length > 1 && digits[length - 1] == '0') length--;
+    *count = length;
+    *point = atoi(at + 1) + 1;
+}
+
 // Shortest decimal text that reads back as the same value.
 int32_t doom_rt_format_f64(double value, uint8_t *to, bool single) {
     char text[40];
     if (isnan(value)) return (int32_t)copy_text("NaN", to, 40);
     if (isinf(value)) return (int32_t)copy_text(value < 0 ? "-Infinity" : "Infinity", to, 40);
     double size = fabs(value);
-    bool plain = size == 0 || (size >= 1e-5 && size < 1e17);
-    for (int digits = 1; digits <= 17; digits++) {
-        snprintf(text, sizeof text, "%.*g", digits, value);
-        double back = strtod(text, NULL);
-        if (single ? (float)back == (float)value : back == value) {
-            if (plain) {
-                int exponent = size == 0 ? 0 : (int)floor(log10(size));
-                int places = digits - 1 - exponent;
-                if (places < 1) places = 1;
-                for (;;) {
-                    snprintf(text, sizeof text, "%.*f", places, value);
-                    back = strtod(text, NULL);
-                    if ((single ? (float)back == (float)value : back == value) || places >= 25) break;
-                    places++;
-                }
-            }
-            break;
-        }
+    char digits[20];
+    // The number is 0.DIGITS times ten to the power of `point`.
+    int count = 0, point = 0;
+    if (size != 0 && !decimal_quick(size, single, digits, &count, &point)) decimal_slow(size, single, digits, &count, &point);
+    char *out = text;
+    if (signbit(value)) *out++ = '-';
+    if (size == 0) {
+        memcpy(out, "0.0", 3);
+        out += 3;
+    } else if (size >= 1e-5 && size < 1e17) {
+        if (point <= 0) *out++ = '0';
+        // Large numbers show all digits that they have.
+        else if (count < point) out += snprintf(out, 20, "%llu", (unsigned long long)size);
+        else for (int index = 0; index < point; index++) *out++ = digits[index];
+        *out++ = '.';
+        for (int index = point; index < 0; index++) *out++ = '0';
+        if (count <= point) *out++ = '0';
+        for (int index = point > 0 ? point : 0; index < count; index++) *out++ = digits[index];
+    } else {
+        *out++ = digits[0];
+        if (count > 1) *out++ = '.';
+        for (int index = 1; index < count; index++) *out++ = digits[index];
+        out += snprintf(out, 8, "e%+03d", point - 1);
     }
+    *out = 0;
     return (int32_t)copy_text(text, to, 40);
 }
 int32_t doom_rt_format_fixed(double value, int32_t places, uint8_t *to, uintptr_t limit) {
@@ -1003,6 +1065,37 @@ int32_t doom_rt_format_fixed(double value, int32_t places, uint8_t *to, uintptr_
 }
 // The text has already been validated as a decimal float.
 double doom_rt_parse_f64(const uint8_t *text, uintptr_t length) {
+    // Few digits with a small exponent are exact in both parts, so one
+    // operation rounds them correctly.
+    uint64_t whole = 0;
+    int64_t exponent = 0;
+    uintptr_t at = 0;
+    bool negative = length > 0 && text[0] == '-', fraction = false;
+    if (length > 0 && (text[0] == '-' || text[0] == '+')) at++;
+    uintptr_t start = at;
+    for (; at < length && at - start < 19; at++) {
+        if (text[at] == '.' && !fraction) fraction = true;
+        else if (text[at] >= '0' && text[at] <= '9') {
+            whole = whole * 10 + (uint64_t)(text[at] - '0');
+            exponent -= fraction;
+        } else break;
+    }
+    if (at < length && at > start && (text[at] == 'e' || text[at] == 'E')) {
+        uintptr_t place = at + 1;
+        bool down = place < length && text[place] == '-';
+        if (place < length && (text[place] == '-' || text[place] == '+')) place++;
+        int64_t given = 0;
+        uintptr_t first = place;
+        for (; place < length && place - first < 4 && text[place] >= '0' && text[place] <= '9'; place++) given = given * 10 + (text[place] - '0');
+        if (place == length && place > first) {
+            exponent += down ? -given : given;
+            at = length;
+        }
+    }
+    if (at == length && at > start && whole <= (uint64_t)1 << 53 && exponent >= -22 && exponent <= 22) {
+        double value = exponent < 0 ? (double)whole / tens[-exponent] : (double)whole * tens[exponent];
+        return negative ? -value : value;
+    }
     char buffer[512];
     if (length >= sizeof buffer) return NAN;
     memcpy(buffer, text, length);
@@ -2018,7 +2111,7 @@ static event_socket *events_socket(event_queue *own, int64_t socket_id) {
     }
     return &own->sockets[index];
 }
-static uint32_t events_interest(const event_socket *item) {
+__attribute__((unused)) static uint32_t events_interest(const event_socket *item) {
     uint32_t interest = 0;
     for (uint32_t index = 0; index < item->count; index++) interest |= item->waiters[index].interest;
     return interest;
@@ -2176,46 +2269,534 @@ int64_t doom_rt_events_wait(void *events, uint64_t *tokens, uintptr_t limit, int
     return (int64_t)done;
 }
 
-// Encrypted connections
+// Time zones
 //
-// The library of the system does the work: Secure Transport on macOS, and
-// OpenSSL elsewhere. Both are loaded by the first connection, so other
-// programs do not need them.
+// Windows has no files with zones that a program could read, but a library
+// with the same data. The result are times, offsets, and whether it is summer
+// time, starting with the offset before the first change.
+#if defined(_WIN32) || defined(DOOM_TEST_ZONES)
+#if defined(_WIN32)
+#define ICU __cdecl
+static void *zone_function(const char *name) {
+    HMODULE library = LoadLibraryExA("icu.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    return library ? (void *)GetProcAddress(library, name) : NULL;
+}
+#else
+#define ICU
+#include <dlfcn.h>
+static void *zone_function(const char *name) { return dlsym(dlopen("/usr/lib/libicucore.dylib", 1), name); }
+#endif
 
-void doom_rt_tls_close(void *connection);
-#if defined(_WIN32) || defined(__wasi__)
-int64_t doom_rt_tls_open(int64_t socket_id, const uint8_t *path, uintptr_t length, void **out) {
-    (void)socket_id;
-    (void)path;
+int64_t doom_rt_zone(const uint8_t *name, uintptr_t length, int64_t *out, uintptr_t limit) {
+    void *(ICU *open)(const uint16_t *, int32_t, const char *, int, int *) = zone_function("ucal_open");
+    void (ICU *close)(void *) = zone_function("ucal_close");
+    void (ICU *set)(void *, double, int *) = zone_function("ucal_setMillis");
+    int32_t (ICU *get)(const void *, int, int *) = zone_function("ucal_get");
+    signed char (ICU *next)(const void *, int, double *, int *) = zone_function("ucal_getTimeZoneTransitionDate");
+    int32_t (ICU *known)(const uint16_t *, int32_t, uint16_t *, int32_t, signed char *, int *) = zone_function("ucal_getCanonicalTimeZoneID");
+    if (!open || !close || !set || !get || !next || !known) return -RT_UNSUPPORTED;
+    uint16_t wide[256], canonical[256];
+    if (length > 255) return -RT_NOT_FOUND;
+    for (uintptr_t i = 0; i < length; i++) wide[i] = name[i];
+    int error = 0;
+    if (length) {
+        // Unknown names would mean the time of Greenwich.
+        known(wide, (int32_t)length, canonical, 256, NULL, &error);
+        if (error > 0) return -RT_NOT_FOUND;
+    }
+    void *calendar = open(length ? wide : NULL, (int32_t)length, "en", 0, &error);
+    if (error > 0 || !calendar) return -RT_OTHER;
+    // From 1800 to 2200, in milliseconds.
+    double time = -5364662400000.0, end = 7258118400000.0;
+    uintptr_t count = 0;
+    while (count < limit && time < end) {
+        set(calendar, time, &error);
+        int64_t summer = get(calendar, 16, &error);
+        int64_t offset = (get(calendar, 15, &error) + summer) / 1000;
+        if (error > 0) break;
+        out[count * 3] = (int64_t)(time / 1000);
+        out[count * 3 + 1] = offset;
+        out[count * 3 + 2] = summer != 0;
+        count++;
+        if (!next(calendar, 0, &time, &error) || error > 0) break;
+    }
+    close(calendar);
+    return error > 0 ? -RT_OTHER : (int64_t)count;
+}
+#else
+int64_t doom_rt_zone(const uint8_t *name, uintptr_t length, int64_t *out, uintptr_t limit) {
+    (void)name;
     (void)length;
     (void)out;
+    (void)limit;
     return -RT_UNSUPPORTED;
 }
-int64_t doom_rt_tls_read(void *connection, uint8_t *to, uintptr_t count) {
-    (void)connection;
-    (void)to;
-    (void)count;
+#endif
+
+// Encrypted connections
+//
+// The library of the system does the work: Secure Transport on macOS,
+// Schannel on Windows, and OpenSSL elsewhere. They are loaded by the first
+// connection, so other programs do not need them.
+//
+// Certificates and keys are in DER. Lists of certificates have four bytes with
+// the length before each, and lists of protocols one byte, as in TLS itself.
+
+typedef struct {
+    const uint8_t *bytes;
+    uintptr_t length;
+} tls_bytes;
+
+// Take the next certificate from a list.
+#if !defined(__wasi__)
+static bool tls_next(tls_bytes *list, tls_bytes *item) {
+    if (list->length < 4) return false;
+    uintptr_t size = (uintptr_t)list->bytes[0] << 24 | (uintptr_t)list->bytes[1] << 16 | (uintptr_t)list->bytes[2] << 8 | list->bytes[3];
+    if (size > list->length - 4) return false;
+    *item = (tls_bytes){list->bytes + 4, size};
+    list->bytes += 4 + size;
+    list->length -= 4 + size;
+    return true;
+}
+#endif
+
+void doom_rt_tls_close(void *connection);
+#if defined(__wasi__)
+int64_t doom_rt_tls_server(const uint8_t *chain, uintptr_t chain_length, const uint8_t *key, uintptr_t key_length,
+    const uint8_t *protocols, uintptr_t protocols_length, void **out) {
+    (void)chain, (void)chain_length, (void)key, (void)key_length, (void)protocols, (void)protocols_length, (void)out;
     return -RT_UNSUPPORTED;
+}
+void doom_rt_tls_server_free(void *server) { (void)server; }
+int64_t doom_rt_tls_start(void *server, int64_t socket_id, const uint8_t *path, uintptr_t length, const uint8_t *protocols,
+    uintptr_t protocols_length, const uint8_t *wanted, uintptr_t wanted_length, void **out) {
+    (void)server, (void)socket_id, (void)path, (void)length, (void)protocols, (void)protocols_length, (void)wanted, (void)wanted_length, (void)out;
+    return -RT_UNSUPPORTED;
+}
+int64_t doom_rt_tls_handshake(void *connection) { (void)connection; return -RT_UNSUPPORTED; }
+bool doom_rt_tls_wants_write(const void *connection) { (void)connection; return false; }
+int64_t doom_rt_tls_protocol(void *connection, uint8_t *to) { (void)connection, (void)to; return 0; }
+int64_t doom_rt_tls_read(void *connection, uint8_t *to, uintptr_t count) { (void)connection, (void)to, (void)count; return -RT_UNSUPPORTED; }
+int64_t doom_rt_tls_write(void *connection, const uint8_t *from, uintptr_t count) { (void)connection, (void)from, (void)count; return -RT_UNSUPPORTED; }
+void doom_rt_tls_close(void *connection) { (void)connection; }
+#elif defined(_WIN32)
+#define SECURITY_WIN32
+#include <sspi.h>
+#include <schannel.h>
+#include <wincrypt.h>
+#include <ncrypt.h>
+
+// Newer systems need this description of credentials for TLS 1.3.
+typedef struct {
+    DWORD version, format, count;
+    PCCERT_CONTEXT *certificates;
+    HCERTSTORE roots;
+    DWORD mapper_count;
+    void *mappers;
+    DWORD lifespan, flags, parameter_count;
+    void *parameters;
+} tls_credentials;
+
+#define CRYPT_FUNCTIONS(X) \
+    X(CertOpenStore) X(CertCloseStore) X(CertAddEncodedCertificateToStore) X(CertFreeCertificateContext) X(CertSetCertificateContextProperty)
+#define NCRYPT_FUNCTIONS(X) X(NCryptOpenStorageProvider) X(NCryptImportKey) X(NCryptDeleteKey) X(NCryptFreeObject)
+#define X(name) __typeof__(name) *name;
+static struct { CRYPT_FUNCTIONS(X) } crypt;
+static struct { NCRYPT_FUNCTIONS(X) } keys;
+#undef X
+static PSecurityFunctionTableW security;
+static bool keys_ready;
+static INIT_ONCE tls_once = INIT_ONCE_STATIC_INIT;
+
+static BOOL CALLBACK tls_prepare(PINIT_ONCE once, PVOID parameter, PVOID *context) {
+    (void)once, (void)parameter, (void)context;
+    HMODULE library = LoadLibraryExA("crypt32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    HMODULE store = LoadLibraryExA("ncrypt.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    HMODULE base = LoadLibraryExA("secur32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!library || !base) return TRUE;
+#define X(name) if (!(crypt.name = (__typeof__(name) *)(void *)GetProcAddress(library, #name))) return TRUE;
+    CRYPT_FUNCTIONS(X)
+#undef X
+    INIT_SECURITY_INTERFACE_W start = (INIT_SECURITY_INTERFACE_W)(void *)GetProcAddress(base, "InitSecurityInterfaceW");
+    if (start) security = start();
+    if (!store) return TRUE;
+#define X(name) if (!(keys.name = (__typeof__(name) *)(void *)GetProcAddress(store, #name))) return TRUE;
+    NCRYPT_FUNCTIONS(X)
+#undef X
+    keys_ready = true;
+    return TRUE;
+}
+
+typedef struct {
+    CredHandle credentials;
+    bool has_credentials;
+    HCERTSTORE store;
+    PCCERT_CONTEXT certificate;
+    NCRYPT_KEY_HANDLE key;
+    uint8_t *protocols;
+    uintptr_t protocols_length;
+} tls_server;
+
+typedef struct {
+    uint8_t *bytes;
+    uintptr_t start, length, capacity;
+} tls_buffer;
+
+typedef struct {
+    int64_t socket;
+    tls_server *server;
+    CredHandle credentials;
+    bool has_credentials;
+    CtxtHandle session;
+    bool has_session, is_done, is_open, wants_write, is_closed;
+    SecPkgContext_StreamSizes sizes;
+    wchar_t host[256];
+    uint8_t *protocols;
+    uintptr_t protocols_length;
+    uint8_t *wanted;
+    uintptr_t wanted_length;
+    // Received and encrypted, decrypted, and encrypted bytes to send.
+    tls_buffer in, plain, out;
+    // Size of the text in the bytes that are not sent yet.
+    uintptr_t pending;
+} tls_connection;
+
+static uint8_t *tls_copy(const uint8_t *bytes, uintptr_t length) {
+    uint8_t *copy = malloc(length ? length : 1);
+    if (copy && length) memcpy(copy, bytes, length);
+    return copy;
+}
+static bool tls_room(tls_buffer *buffer, uintptr_t count) {
+    if (buffer->start) {
+        memmove(buffer->bytes, buffer->bytes + buffer->start, buffer->length);
+        buffer->start = 0;
+    }
+    if (buffer->length + count <= buffer->capacity) return true;
+    uint8_t *bytes = realloc(buffer->bytes, buffer->length + count);
+    if (!bytes) return false;
+    buffer->bytes = bytes;
+    buffer->capacity = buffer->length + count;
+    return true;
+}
+static bool tls_append(tls_buffer *buffer, const void *bytes, uintptr_t count) {
+    if (!count) return true;
+    if (!tls_room(buffer, count)) return false;
+    memcpy(buffer->bytes + buffer->length, bytes, count);
+    buffer->length += count;
+    return true;
+}
+
+static int64_t tls_status(SECURITY_STATUS status) {
+    switch ((DWORD)status) {
+    case (DWORD)SEC_E_UNTRUSTED_ROOT:
+    case (DWORD)SEC_E_WRONG_PRINCIPAL:
+    case (DWORD)SEC_E_CERT_EXPIRED:
+    case (DWORD)SEC_E_CERT_UNKNOWN:
+    case (DWORD)CERT_E_CN_NO_MATCH:
+    case (DWORD)CERT_E_EXPIRED:
+    case (DWORD)CERT_E_UNTRUSTEDROOT:
+    case (DWORD)CERT_E_CHAINING:
+    case (DWORD)CRYPT_E_REVOKED: return -RT_UNTRUSTED;
+    case (DWORD)SEC_E_INSUFFICIENT_MEMORY: return -RT_OTHER;
+    default: return -RT_INVALID_DATA;
+    }
+}
+
+static bool tls_acquire(CredHandle *out, const wchar_t *side_name, bool is_server, PCCERT_CONTEXT certificate, DWORD flags) {
+    PCCERT_CONTEXT list[1] = {certificate};
+    TimeStamp expires;
+    DWORD use = is_server ? SECPKG_CRED_INBOUND : SECPKG_CRED_OUTBOUND;
+    tls_credentials modern = {.version = 5, .count = certificate ? 1 : 0, .certificates = certificate ? list : NULL, .flags = flags};
+    if (security->AcquireCredentialsHandleW(NULL, (wchar_t *)side_name, use, NULL, &modern, NULL, NULL, out, &expires) == SEC_E_OK) return true;
+    SCHANNEL_CRED old = {.dwVersion = SCHANNEL_CRED_VERSION, .cCreds = certificate ? 1 : 0, .paCred = certificate ? list : NULL, .dwFlags = flags};
+    old.grbitEnabledProtocols = is_server ? 0x00000400 : 0x00000800; // TLS 1.2
+    return security->AcquireCredentialsHandleW(NULL, (wchar_t *)side_name, use, NULL, &old, NULL, NULL, out, &expires) == SEC_E_OK;
+}
+
+void doom_rt_tls_server_free(void *server) {
+    tls_server *own = server;
+    if (own->has_credentials) security->FreeCredentialsHandle(&own->credentials);
+    if (own->certificate) crypt.CertFreeCertificateContext(own->certificate);
+    if (own->store) crypt.CertCloseStore(own->store, 0);
+    // The key only lived in the store of the user for this server.
+    if (own->key) keys.NCryptDeleteKey(own->key, 0);
+    free(own->protocols);
+    free(own);
+}
+int64_t doom_rt_tls_server(const uint8_t *chain, uintptr_t chain_length, const uint8_t *key, uintptr_t key_length,
+    const uint8_t *protocols, uintptr_t protocols_length, void **out) {
+    InitOnceExecuteOnce(&tls_once, tls_prepare, NULL, NULL);
+    if (!security || !keys_ready) return -RT_UNSUPPORTED;
+    tls_server *own = calloc(1, sizeof *own);
+    if (!own) return -RT_OTHER;
+    int64_t status = -RT_INVALID_DATA;
+    NCRYPT_PROV_HANDLE provider = 0;
+    own->protocols = tls_copy(protocols, protocols_length);
+    own->protocols_length = protocols_length;
+    own->store = crypt.CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, CERT_STORE_CREATE_NEW_FLAG, NULL);
+    if (!own->store || !own->protocols) goto failed;
+    tls_bytes list = {chain, chain_length}, item;
+    while (tls_next(&list, &item)) {
+        if (!crypt.CertAddEncodedCertificateToStore(own->store, X509_ASN_ENCODING, item.bytes, (DWORD)item.length,
+            CERT_STORE_ADD_ALWAYS, own->certificate ? NULL : &own->certificate)) goto failed;
+    }
+    if (!own->certificate || list.length) goto failed;
+    // Schannel lives in another process, so it only finds keys with a name.
+    static LONG counter;
+    wchar_t name[64], place[] = L"Microsoft Software Key Storage Provider";
+    _snwprintf(name, 64, L"doom-%lu-%ld-%llu", GetCurrentProcessId(), InterlockedIncrement(&counter), (unsigned long long)GetTickCount64());
+    BCryptBuffer part = {(ULONG)(wcslen(name) + 1) * 2, 45 /* NCRYPTBUFFER_PKCS_KEY_NAME */, name};
+    BCryptBufferDesc description = {0, 1, &part};
+    if (keys.NCryptOpenStorageProvider(&provider, place, 0)) goto failed;
+    if (keys.NCryptImportKey(provider, 0, L"PKCS8_PRIVATEKEY", &description, &own->key, (PBYTE)key, (DWORD)key_length, 0x40 /* silent */)) goto failed;
+    CRYPT_KEY_PROV_INFO info = {.pwszContainerName = name, .pwszProvName = place};
+    if (!crypt.CertSetCertificateContextProperty(own->certificate, CERT_KEY_PROV_INFO_PROP_ID, 0, &info)) goto failed;
+    if (!tls_acquire(&own->credentials, UNISP_NAME_W, true, own->certificate, SCH_USE_STRONG_CRYPTO | SCH_CRED_NO_SYSTEM_MAPPER)) goto failed;
+    own->has_credentials = true;
+    keys.NCryptFreeObject(provider);
+    *out = own;
+    return 0;
+failed:
+    if (provider) keys.NCryptFreeObject(provider);
+    doom_rt_tls_server_free(own);
+    return status;
+}
+
+int64_t doom_rt_tls_start(void *server, int64_t socket_id, const uint8_t *path, uintptr_t length, const uint8_t *protocols,
+    uintptr_t protocols_length, const uint8_t *wanted, uintptr_t wanted_length, void **out) {
+    InitOnceExecuteOnce(&tls_once, tls_prepare, NULL, NULL);
+    if (!security) return -RT_UNSUPPORTED;
+    tls_connection *own = calloc(1, sizeof *own);
+    if (!own) return -RT_OTHER;
+    own->socket = socket_id;
+    own->server = server;
+    if (server) {
+        protocols = own->server->protocols;
+        protocols_length = own->server->protocols_length;
+    }
+    own->protocols = tls_copy(protocols, protocols_length);
+    own->protocols_length = protocols_length;
+    own->wanted = tls_copy(wanted, wanted_length);
+    own->wanted_length = wanted_length;
+    int64_t status = own->protocols && own->wanted ? 0 : -RT_OTHER;
+    if (!server && !status) {
+        if (length == 0 || !MultiByteToWideChar(CP_UTF8, 0, (const char *)path, (int)length, own->host, 255)) {
+            status = -RT_INVALID;
+        } else if (tls_acquire(&own->credentials, UNISP_NAME_W, false, NULL, SCH_USE_STRONG_CRYPTO | SCH_CRED_NO_DEFAULT_CREDS
+            | (wanted_length ? SCH_CRED_MANUAL_CRED_VALIDATION : SCH_CRED_AUTO_CRED_VALIDATION))) {
+            own->has_credentials = true;
+        } else {
+            status = -RT_UNSUPPORTED;
+        }
+    }
+    if (status) {
+        doom_rt_tls_close(own);
+        return status;
+    }
+    *out = own;
+    return 0;
+}
+
+// Send what is encrypted.
+static int64_t tls_flush(tls_connection *own) {
+    while (own->out.length) {
+        int64_t count = doom_rt_socket_write(own->socket, own->out.bytes + own->out.start, own->out.length);
+        own->wants_write = count == -RT_WOULD_BLOCK;
+        if (count < 0) return count;
+        own->out.start += (uintptr_t)count;
+        own->out.length -= (uintptr_t)count;
+    }
+    own->out.start = 0;
+    return 0;
+}
+static int64_t tls_fill(tls_connection *own) {
+    own->wants_write = false;
+    if (!tls_room(&own->in, 16384)) return -RT_OTHER;
+    int64_t count = doom_rt_socket_read(own->socket, own->in.bytes + own->in.length, own->in.capacity - own->in.length);
+    if (count > 0) own->in.length += (uintptr_t)count;
+    return count;
+}
+
+// Give received bytes to the library, and keep its answer for sending.
+static SECURITY_STATUS tls_step(tls_connection *own) {
+    union { SEC_APPLICATION_PROTOCOLS list; uint8_t bytes[1024]; } offer;
+    SecBuffer in[3], sent[2] = {{0, SECBUFFER_TOKEN, NULL}, {0, SECBUFFER_ALERT, NULL}};
+    unsigned count = 0;
+    uintptr_t given = own->in.length;
+    if (own->has_session || own->server) {
+        in[count++] = (SecBuffer){(unsigned long)given, SECBUFFER_TOKEN, own->in.bytes ? own->in.bytes + own->in.start : NULL};
+        in[count++] = (SecBuffer){0, SECBUFFER_EMPTY, NULL};
+    }
+    if (!own->has_session && own->protocols_length && own->protocols_length < 900) {
+        offer.list.ProtocolListsSize = (unsigned long)(offsetof(SEC_APPLICATION_PROTOCOL_LIST, ProtocolList) + own->protocols_length);
+        offer.list.ProtocolLists[0].ProtoNegoExt = SecApplicationProtocolNegotiationExt_ALPN;
+        offer.list.ProtocolLists[0].ProtocolListSize = (unsigned short)own->protocols_length;
+        memcpy(offer.list.ProtocolLists[0].ProtocolList, own->protocols, own->protocols_length);
+        in[count++] = (SecBuffer){(unsigned long)(sizeof(unsigned long) + offer.list.ProtocolListsSize), SECBUFFER_APPLICATION_PROTOCOLS, &offer};
+    }
+    SecBufferDesc from = {SECBUFFER_VERSION, count, in}, to = {SECBUFFER_VERSION, 2, sent};
+    TimeStamp expires;
+    unsigned long result;
+    SECURITY_STATUS status;
+    if (own->server) {
+        status = security->AcceptSecurityContext(&own->server->credentials, own->has_session ? &own->session : NULL, &from,
+            ASC_REQ_CONFIDENTIALITY | ASC_REQ_REPLAY_DETECT | ASC_REQ_SEQUENCE_DETECT | ASC_REQ_STREAM | ASC_REQ_ALLOCATE_MEMORY | ASC_REQ_EXTENDED_ERROR,
+            0, &own->session, &to, &result, &expires);
+    } else {
+        status = security->InitializeSecurityContextW(&own->credentials, own->has_session ? &own->session : NULL, own->host,
+            ISC_REQ_CONFIDENTIALITY | ISC_REQ_REPLAY_DETECT | ISC_REQ_SEQUENCE_DETECT | ISC_REQ_STREAM | ISC_REQ_ALLOCATE_MEMORY | ISC_REQ_EXTENDED_ERROR,
+            0, 0, count ? &from : NULL, 0, &own->session, &to, &result, &expires);
+    }
+    if (status == SEC_E_OK || status == SEC_I_CONTINUE_NEEDED) own->has_session = true;
+    for (int i = 0; i < 2; i++) {
+        if (!sent[i].pvBuffer) continue;
+        if (!tls_append(&own->out, sent[i].pvBuffer, sent[i].cbBuffer)) status = SEC_E_INSUFFICIENT_MEMORY;
+        security->FreeContextBuffer(sent[i].pvBuffer);
+    }
+    if (status == SEC_E_INCOMPLETE_MESSAGE || !given) return status;
+    // The library did not use everything.
+    uintptr_t rest = 0;
+    for (unsigned i = 0; i < count; i++) if (in[i].BufferType == SECBUFFER_EXTRA) rest = in[i].cbBuffer;
+    own->in.start += given - rest;
+    own->in.length = rest;
+    return status;
+}
+
+int64_t doom_rt_tls_handshake(void *connection) {
+    tls_connection *own = connection;
+    if (own->is_open) return 0;
+    for (;;) {
+        int64_t status = tls_flush(own);
+        if (status) return status;
+        if (own->is_done) break;
+        bool needs_bytes = own->has_session || own->server;
+        SECURITY_STATUS result = needs_bytes && !own->in.length ? SEC_E_INCOMPLETE_MESSAGE : tls_step(own);
+        if (result == SEC_E_OK) {
+            own->is_done = true;
+        } else if (result == SEC_E_INCOMPLETE_MESSAGE) {
+            int64_t count = tls_fill(own);
+            if (count <= 0) return count ? count : -RT_RESET;
+        } else if (result != SEC_I_CONTINUE_NEEDED) {
+            // Tell the other side what went wrong, when that is possible.
+            tls_flush(own);
+            return tls_status(result);
+        }
+    }
+    if (own->wanted_length) {
+        PCCERT_CONTEXT found = NULL;
+        security->QueryContextAttributesW(&own->session, SECPKG_ATTR_REMOTE_CERT_CONTEXT, &found);
+        bool same = found && found->cbCertEncoded == own->wanted_length && !memcmp(found->pbCertEncoded, own->wanted, own->wanted_length);
+        if (found) crypt.CertFreeCertificateContext(found);
+        if (!same) return -RT_UNTRUSTED;
+    }
+    if (security->QueryContextAttributesW(&own->session, SECPKG_ATTR_STREAM_SIZES, &own->sizes) != SEC_E_OK) return -RT_OTHER;
+    own->is_open = true;
+    return 0;
+}
+int64_t doom_rt_tls_protocol(void *connection, uint8_t *to) {
+    tls_connection *own = connection;
+    SecPkgContext_ApplicationProtocol found = {0};
+    if (security->QueryContextAttributesW(&own->session, SECPKG_ATTR_APPLICATION_PROTOCOL, &found) != SEC_E_OK) return 0;
+    if (found.ProtoNegoStatus != SecApplicationProtocolNegotiationStatus_Success) return 0;
+    memcpy(to, found.ProtocolId, found.ProtocolIdSize);
+    return found.ProtocolIdSize;
+}
+bool doom_rt_tls_wants_write(const void *connection) { return ((const tls_connection *)connection)->wants_write; }
+
+int64_t doom_rt_tls_read(void *connection, uint8_t *to, uintptr_t count) {
+    tls_connection *own = connection;
+    if (!count) return 0;
+    while (!own->plain.length) {
+        if (own->is_closed) return 0;
+        SECURITY_STATUS result = SEC_E_INCOMPLETE_MESSAGE;
+        if (own->in.length) {
+            SecBuffer parts[4] = {{(unsigned long)own->in.length, SECBUFFER_DATA, own->in.bytes + own->in.start}};
+            SecBufferDesc message = {SECBUFFER_VERSION, 4, parts};
+            uintptr_t given = own->in.length;
+            result = security->DecryptMessage(&own->session, &message, 0, NULL);
+            if (result == SEC_E_OK || result == SEC_I_RENEGOTIATE || result == SEC_I_CONTEXT_EXPIRED) {
+                uintptr_t rest = 0;
+                for (int i = 0; i < 4; i++) {
+                    if (parts[i].BufferType == SECBUFFER_EXTRA) rest = parts[i].cbBuffer;
+                    if (parts[i].BufferType == SECBUFFER_DATA && !tls_append(&own->plain, parts[i].pvBuffer, parts[i].cbBuffer)) return -RT_OTHER;
+                }
+                own->in.start += given - rest;
+                own->in.length = rest;
+            }
+        }
+        if (result == SEC_E_INCOMPLETE_MESSAGE) {
+            int64_t received = tls_fill(own);
+            // The connection ended without a farewell, so data may be missing.
+            if (received <= 0) return received ? received : -RT_RESET;
+        } else if (result == SEC_I_CONTEXT_EXPIRED) {
+            own->is_closed = true;
+        } else if (result == SEC_I_RENEGOTIATE) {
+            // Later messages of a handshake, such as new keys or tickets.
+            SECURITY_STATUS next = tls_step(own);
+            if (next != SEC_E_OK && next != SEC_I_CONTINUE_NEEDED && next != SEC_E_INCOMPLETE_MESSAGE) return tls_status(next);
+        } else if (result != SEC_E_OK) {
+            return tls_status(result);
+        }
+    }
+    uintptr_t done = own->plain.length < count ? own->plain.length : count;
+    memcpy(to, own->plain.bytes + own->plain.start, done);
+    own->plain.start += done;
+    own->plain.length -= done;
+    return (int64_t)done;
 }
 int64_t doom_rt_tls_write(void *connection, const uint8_t *from, uintptr_t count) {
-    (void)connection;
-    (void)from;
-    (void)count;
-    return -RT_UNSUPPORTED;
+    tls_connection *own = connection;
+    int64_t status = tls_flush(own);
+    if (status) return status;
+    if (!own->pending) {
+        if (count > own->sizes.cbMaximumMessage) count = own->sizes.cbMaximumMessage;
+        if (!tls_room(&own->out, own->sizes.cbHeader + count + own->sizes.cbTrailer)) return -RT_OTHER;
+        uint8_t *place = own->out.bytes;
+        memcpy(place + own->sizes.cbHeader, from, count);
+        SecBuffer parts[4] = {
+            {own->sizes.cbHeader, SECBUFFER_STREAM_HEADER, place},
+            {(unsigned long)count, SECBUFFER_DATA, place + own->sizes.cbHeader},
+            {own->sizes.cbTrailer, SECBUFFER_STREAM_TRAILER, place + own->sizes.cbHeader + count},
+            {0, SECBUFFER_EMPTY, NULL},
+        };
+        SecBufferDesc message = {SECBUFFER_VERSION, 4, parts};
+        SECURITY_STATUS result = security->EncryptMessage(&own->session, 0, &message, 0);
+        if (result != SEC_E_OK) return tls_status(result);
+        own->out.length = (uintptr_t)parts[0].cbBuffer + parts[1].cbBuffer + parts[2].cbBuffer;
+        own->pending = count;
+        status = tls_flush(own);
+        if (status) return status;
+    }
+    int64_t done = (int64_t)own->pending;
+    own->pending = 0;
+    return done;
 }
-void doom_rt_tls_close(void *connection) { (void)connection; }
+void doom_rt_tls_close(void *connection) {
+    tls_connection *own = connection;
+    if (own->is_open && !own->out.length) {
+        DWORD farewell = SCHANNEL_SHUTDOWN;
+        SecBuffer part = {sizeof farewell, SECBUFFER_TOKEN, &farewell};
+        SecBufferDesc message = {SECBUFFER_VERSION, 1, &part};
+        if (security->ApplyControlToken(&own->session, &message) == SEC_E_OK) {
+            own->in.length = 0;
+            tls_step(own);
+            tls_flush(own);
+        }
+    }
+    if (own->has_session) security->DeleteSecurityContext(&own->session);
+    if (own->has_credentials) security->FreeCredentialsHandle(&own->credentials);
+    free(own->protocols);
+    free(own->wanted);
+    free(own->in.bytes);
+    free(own->plain.bytes);
+    free(own->out.bytes);
+    free(own);
+}
 #else
 // Old C libraries keep `dlopen` in a library of its own, and programs
 // without shared libraries lack it.
 extern void *dlopen(const char *path, int mode) __attribute__((weak));
 extern void *dlsym(void *library, const char *name) __attribute__((weak));
-
-typedef struct {
-    int64_t socket;
-    void *session;
-    // Last failure of the socket.
-    int64_t status;
-} tls_connection;
 
 static pthread_once_t tls_once = PTHREAD_ONCE_INIT;
 static bool tls_ready;
@@ -2232,25 +2813,84 @@ static bool tls_load(const char *const *libraries, const char *const *names, voi
     return false;
 }
 
-#if defined(__APPLE__)
-enum { MAC_CREATE, MAC_IO, MAC_CONNECTION, MAC_NAME, MAC_MINIMUM, MAC_HANDSHAKE, MAC_READ, MAC_WRITE, MAC_CLOSE, MAC_COUNT };
-static void *mac[MAC_COUNT];
-static void (*mac_release)(const void *);
+#define TLS_POINTER(result, name, parameters) result(*name) parameters;
+#define TLS_NAME(result, name, parameters) #name,
+#define TLS_COUNT(table) (sizeof(table) / sizeof(void *))
+
+#if defined(__APPLE__) && !defined(DOOM_OPENSSL)
+typedef const void *mac_object;
+
+#define MAC_FUNCTIONS(X) \
+    X(mac_object, SSLCreateContext, (mac_object, int, int)) \
+    X(int32_t, SSLSetIOFuncs, (mac_object, void *, void *)) \
+    X(int32_t, SSLSetConnection, (mac_object, const void *)) \
+    X(int32_t, SSLSetPeerDomainName, (mac_object, const char *, size_t)) \
+    X(int32_t, SSLSetProtocolVersionMin, (mac_object, int)) \
+    X(int32_t, SSLSetSessionOption, (mac_object, int, unsigned char)) \
+    X(int32_t, SSLSetCertificate, (mac_object, mac_object)) \
+    X(int32_t, SSLSetALPNProtocols, (mac_object, mac_object)) \
+    X(int32_t, SSLCopyALPNProtocols, (mac_object, mac_object *)) \
+    X(int32_t, SSLCopyPeerTrust, (mac_object, mac_object *)) \
+    X(mac_object, SecTrustCopyCertificateChain, (mac_object)) \
+    X(mac_object, SecCertificateCopyData, (mac_object)) \
+    X(mac_object, SecCertificateCreateWithData, (mac_object, mac_object)) \
+    X(mac_object, SecKeyCreateWithData, (mac_object, mac_object, mac_object *)) \
+    X(mac_object, SecIdentityCreate, (mac_object, mac_object, mac_object)) \
+    X(int32_t, SSLHandshake, (mac_object)) \
+    X(int32_t, SSLRead, (mac_object, void *, size_t, size_t *)) \
+    X(int32_t, SSLWrite, (mac_object, const void *, size_t, size_t *)) \
+    X(int32_t, SSLClose, (mac_object))
+#define MAC_VARIABLES(X) \
+    X(kSecAttrKeyType) X(kSecAttrKeyTypeRSA) X(kSecAttrKeyTypeECSECPrimeRandom) X(kSecAttrKeyClass) X(kSecAttrKeyClassPrivate)
+#define BASE_FUNCTIONS(X) \
+    X(void, CFRelease, (mac_object)) \
+    X(mac_object, CFDataCreate, (mac_object, const uint8_t *, long)) \
+    X(const uint8_t *, CFDataGetBytePtr, (mac_object)) \
+    X(long, CFDataGetLength, (mac_object)) \
+    X(mac_object, CFArrayCreateMutable, (mac_object, long, const void *)) \
+    X(void, CFArrayAppendValue, (mac_object, mac_object)) \
+    X(long, CFArrayGetCount, (mac_object)) \
+    X(mac_object, CFArrayGetValueAtIndex, (mac_object, long)) \
+    X(mac_object, CFDictionaryCreate, (mac_object, const mac_object *, const mac_object *, long, const void *, const void *)) \
+    X(mac_object, CFStringCreateWithBytes, (mac_object, const uint8_t *, long, uint32_t, unsigned char)) \
+    X(unsigned char, CFStringGetCString, (mac_object, char *, long, uint32_t))
+#define BASE_VARIABLES(X) X(kCFTypeArrayCallBacks) X(kCFTypeDictionaryKeyCallBacks) X(kCFTypeDictionaryValueCallBacks)
+#define VARIABLE_POINTER(name) const mac_object *name;
+#define VARIABLE_NAME(name) #name,
+static struct { MAC_FUNCTIONS(TLS_POINTER) MAC_VARIABLES(VARIABLE_POINTER) } mac;
+static struct { BASE_FUNCTIONS(TLS_POINTER) BASE_VARIABLES(VARIABLE_POINTER) } base;
 
 static void tls_prepare(void) {
-    static const char *const libraries[] = {"/System/Library/Frameworks/Security.framework/Security", NULL};
-    static const char *const names[MAC_COUNT] = {
-        "SSLCreateContext", "SSLSetIOFuncs", "SSLSetConnection", "SSLSetPeerDomainName", "SSLSetProtocolVersionMin",
-        "SSLHandshake", "SSLRead", "SSLWrite", "SSLClose",
-    };
-    static const char *const base[] = {"/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", NULL};
-    static const char *const release[] = {"CFRelease"};
-    tls_ready = tls_load(libraries, names, mac, MAC_COUNT) && tls_load(base, release, (void **)&mac_release, 1);
+    static const char *const security[] = {"/System/Library/Frameworks/Security.framework/Security", NULL};
+    static const char *const foundation[] = {"/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", NULL};
+    static const char *const names[] = {MAC_FUNCTIONS(TLS_NAME) MAC_VARIABLES(VARIABLE_NAME)};
+    static const char *const others[] = {BASE_FUNCTIONS(TLS_NAME) BASE_VARIABLES(VARIABLE_NAME)};
+    tls_ready = tls_load(security, names, (void **)&mac, TLS_COUNT(mac)) && tls_load(foundation, others, (void **)&base, TLS_COUNT(base));
 }
 
+#define MAC_UTF8 0x08000100
 #define MAC_WOULD_BLOCK (-9803)
 #define MAC_CLOSED (-9805)
 #define MAC_ABORTED (-9806)
+#define MAC_CHECK_PEER (-9841)
+
+// The library only offers protocols, and never chooses one for a server.
+typedef struct {
+    // The identity and the other certificates.
+    mac_object certificates;
+} tls_server;
+
+typedef struct {
+    int64_t socket;
+    mac_object session, wanted;
+    // Last failure of the socket.
+    int64_t status;
+    // Size of the text that the library keeps until the socket has room.
+    size_t pending;
+    bool is_open, wants_write;
+} tls_connection;
+
+static void mac_release(mac_object object) { if (object) base.CFRelease(object); }
 
 static int32_t mac_receive(const void *connection, void *data, size_t *length) {
     tls_connection *own = (tls_connection *)connection;
@@ -2260,6 +2900,7 @@ static int32_t mac_receive(const void *connection, void *data, size_t *length) {
         int64_t count = doom_rt_socket_read(own->socket, (uint8_t *)data + done, *length - done);
         if (count <= 0) {
             own->status = count;
+            own->wants_write = false;
             result = count == 0 ? MAC_CLOSED : count == -RT_WOULD_BLOCK ? MAC_WOULD_BLOCK : MAC_ABORTED;
             break;
         }
@@ -2276,6 +2917,7 @@ static int32_t mac_send(const void *connection, const void *data, size_t *length
         int64_t count = doom_rt_socket_write(own->socket, (const uint8_t *)data + done, *length - done);
         if (count < 0) {
             own->status = count;
+            own->wants_write = true;
             result = count == -RT_WOULD_BLOCK ? MAC_WOULD_BLOCK : MAC_ABORTED;
             break;
         }
@@ -2286,7 +2928,7 @@ static int32_t mac_send(const void *connection, const void *data, size_t *length
 }
 static int64_t mac_status(const tls_connection *own, int32_t error) {
     switch (error) {
-    case MAC_WOULD_BLOCK: return -RT_TIMED_OUT;
+    case MAC_WOULD_BLOCK: return -RT_WOULD_BLOCK;
     case MAC_ABORTED: return own->status < 0 ? own->status : -RT_RESET;
     // The connection ended without a farewell, so data may be missing.
     case MAC_CLOSED:
@@ -2303,142 +2945,798 @@ static int64_t mac_status(const tls_connection *own, int32_t error) {
     }
 }
 
-int64_t doom_rt_tls_open(int64_t socket_id, const uint8_t *path, uintptr_t length, void **out) {
-    WITH_HOST(name);
+// Take the next value of an encoded structure, and return its kind.
+static int der_next(tls_bytes *from, tls_bytes *item) {
+    if (from->length < 2) return -1;
+    int kind = from->bytes[0];
+    uintptr_t size = from->bytes[1], start = 2;
+    if (size >= 128) {
+        uintptr_t count = size - 128;
+        if (count == 0 || count > 4 || from->length < 2 + count) return -1;
+        for (size = 0; start < 2 + count; start++) size = size << 8 | from->bytes[start];
+    }
+    if (size > from->length - start) return -1;
+    *item = (tls_bytes){from->bytes + start, size};
+    from->bytes += start + size;
+    from->length -= start + size;
+    return kind;
+}
+static mac_object mac_key(const uint8_t *key, uintptr_t length) {
+    static const uint8_t curve[] = {0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01};
+    static const uint8_t rsa[] = {0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01};
+    tls_bytes whole = {key, length}, all = whole, body, item, kind;
+    if (der_next(&all, &body) != 0x30 || der_next(&body, &item) != 2 || item.length != 1) return NULL;
+    bool is_curve = item.bytes[0] == 1;
+    int next = der_next(&body, &item);
+    if (next == 0x30) {
+        // The common wrapper around both kinds of keys.
+        if (der_next(&item, &kind) != 6 || der_next(&body, &whole) != 4) return NULL;
+        is_curve = kind.length == sizeof curve && !memcmp(kind.bytes, curve, sizeof curve);
+        if (!is_curve && (kind.length != sizeof rsa || memcmp(kind.bytes, rsa, sizeof rsa))) return NULL;
+        all = whole;
+        if (is_curve && (der_next(&all, &body) != 0x30 || der_next(&body, &item) != 2 || der_next(&body, &item) != 4)) return NULL;
+    }
+    // Keys of curves consist of the public point and the secret number.
+    uint8_t point[1 + 3 * 66];
+    if (is_curve) {
+        tls_bytes secret = item, outer = {0};
+        while ((next = der_next(&body, &outer)) == 0xa0) {}
+        if (next != 0xa1 || der_next(&outer, &item) != 3 || item.length < 2) return NULL;
+        uintptr_t size = (item.length - 2) / 2;
+        if (size == 0 || size > 66 || secret.length > size) return NULL;
+        memset(point, 0, sizeof point);
+        memcpy(point, item.bytes + 1, 1 + 2 * size);
+        memcpy(point + 1 + 2 * size + (size - secret.length), secret.bytes, secret.length);
+        whole = (tls_bytes){point, 1 + 3 * size};
+    }
+    mac_object data = base.CFDataCreate(NULL, whole.bytes, (long)whole.length);
+    memset(point, 0, sizeof point);
+    mac_object names[] = {*mac.kSecAttrKeyType, *mac.kSecAttrKeyClass};
+    mac_object values[] = {is_curve ? *mac.kSecAttrKeyTypeECSECPrimeRandom : *mac.kSecAttrKeyTypeRSA, *mac.kSecAttrKeyClassPrivate};
+    mac_object about = base.CFDictionaryCreate(NULL, names, values, 2, base.kCFTypeDictionaryKeyCallBacks, base.kCFTypeDictionaryValueCallBacks);
+    mac_object error = NULL, result = data && about ? mac.SecKeyCreateWithData(data, about, &error) : NULL;
+    mac_release(error);
+    mac_release(about);
+    mac_release(data);
+    return result;
+}
+static mac_object mac_protocols(const uint8_t *protocols, uintptr_t length) {
+    if (!length) return NULL;
+    mac_object list = base.CFArrayCreateMutable(NULL, 0, base.kCFTypeArrayCallBacks);
+    for (uintptr_t at = 0; list && at < length && protocols[at] < length - at; at += 1 + (uintptr_t)protocols[at]) {
+        mac_object name = base.CFStringCreateWithBytes(NULL, protocols + at + 1, protocols[at], MAC_UTF8, 0);
+        if (!name) continue;
+        base.CFArrayAppendValue(list, name);
+        base.CFRelease(name);
+    }
+    return list;
+}
+
+void doom_rt_tls_server_free(void *server) {
+    tls_server *own = server;
+    mac_release(own->certificates);
+    free(own);
+}
+int64_t doom_rt_tls_server(const uint8_t *chain, uintptr_t chain_length, const uint8_t *key, uintptr_t key_length,
+    const uint8_t *protocols, uintptr_t protocols_length, void **out) {
+    (void)protocols;
+    (void)protocols_length;
     pthread_once(&tls_once, tls_prepare);
     if (!tls_ready) return -RT_UNSUPPORTED;
+    tls_server *own = calloc(1, sizeof *own);
+    if (!own) return -RT_OTHER;
+    own->certificates = base.CFArrayCreateMutable(NULL, 0, base.kCFTypeArrayCallBacks);
+    mac_object secret = mac_key(key, key_length);
+    tls_bytes list = {chain, chain_length}, item;
+    bool valid = own->certificates && secret;
+    while (valid && tls_next(&list, &item)) {
+        mac_object data = base.CFDataCreate(NULL, item.bytes, (long)item.length);
+        mac_object certificate = data ? mac.SecCertificateCreateWithData(NULL, data) : NULL;
+        if (certificate && !base.CFArrayGetCount(own->certificates)) {
+            mac_object identity = mac.SecIdentityCreate(NULL, certificate, secret);
+            base.CFRelease(certificate);
+            certificate = identity;
+        }
+        if (certificate) base.CFArrayAppendValue(own->certificates, certificate);
+        valid = certificate != NULL;
+        mac_release(certificate);
+        mac_release(data);
+    }
+    mac_release(secret);
+    valid = valid && !list.length && base.CFArrayGetCount(own->certificates);
+    if (valid) *out = own; else doom_rt_tls_server_free(own);
+    return valid ? 0 : -RT_INVALID_DATA;
+}
+
+int64_t doom_rt_tls_start(void *server, int64_t socket_id, const uint8_t *path, uintptr_t length, const uint8_t *protocols,
+    uintptr_t protocols_length, const uint8_t *wanted, uintptr_t wanted_length, void **out) {
+    pthread_once(&tls_once, tls_prepare);
+    if (!tls_ready) return -RT_UNSUPPORTED;
+    if (!server && !length) return -RT_INVALID;
     tls_connection *own = calloc(1, sizeof *own);
     if (!own) return -RT_OTHER;
     own->socket = socket_id;
-    // The client side of a stream.
-    own->session = ((void *(*)(const void *, int, int))mac[MAC_CREATE])(NULL, 1, 0);
-    *out = own;
+    // The client or server side of a stream.
+    own->session = mac.SSLCreateContext(NULL, server ? 0 : 1, 0);
     if (!own->session) {
         doom_rt_tls_close(own);
         return -RT_OTHER;
     }
     // At least TLS 1.2, which is also the newest version of this library.
-    int32_t error = ((int32_t (*)(void *, void *, void *))mac[MAC_IO])(own->session, (void *)mac_receive, (void *)mac_send);
-    if (!error) error = ((int32_t (*)(void *, const void *))mac[MAC_CONNECTION])(own->session, own);
-    if (!error) error = ((int32_t (*)(void *, const char *, size_t))mac[MAC_NAME])(own->session, name, length);
-    if (!error) error = ((int32_t (*)(void *, int))mac[MAC_MINIMUM])(own->session, 8);
-    if (!error) error = ((int32_t (*)(void *))mac[MAC_HANDSHAKE])(own->session);
-    if (!error) return 0;
-    int64_t status = mac_status(own, error);
-    doom_rt_tls_close(own);
-    return status;
+    int32_t error = mac.SSLSetIOFuncs(own->session, (void *)mac_receive, (void *)mac_send);
+    if (!error) error = mac.SSLSetConnection(own->session, own);
+    if (!error) error = mac.SSLSetProtocolVersionMin(own->session, 8);
+    if (server) {
+        const tls_server *shared = server;
+        if (!error) error = mac.SSLSetCertificate(own->session, shared->certificates);
+    } else {
+        if (!error) error = mac.SSLSetPeerDomainName(own->session, (const char *)path, length);
+        mac_object list = mac_protocols(protocols, protocols_length);
+        if (!error && list) error = mac.SSLSetALPNProtocols(own->session, list);
+        mac_release(list);
+        if (wanted_length) {
+            own->wanted = base.CFDataCreate(NULL, wanted, (long)wanted_length);
+            if (!error) error = own->wanted ? mac.SSLSetSessionOption(own->session, 0, 1) : -1;
+        }
+    }
+    if (error) {
+        doom_rt_tls_close(own);
+        return -RT_INVALID;
+    }
+    *out = own;
+    return 0;
+}
+// Whether the other side has exactly the wanted certificate.
+static bool mac_matches(const tls_connection *own) {
+    mac_object trust = NULL, chain = NULL, data = NULL;
+    if (own->wanted && !mac.SSLCopyPeerTrust(own->session, &trust) && trust) chain = mac.SecTrustCopyCertificateChain(trust);
+    if (chain && base.CFArrayGetCount(chain)) data = mac.SecCertificateCopyData(base.CFArrayGetValueAtIndex(chain, 0));
+    long size = data ? base.CFDataGetLength(data) : -1;
+    bool same = data && size == base.CFDataGetLength(own->wanted)
+        && !memcmp(base.CFDataGetBytePtr(data), base.CFDataGetBytePtr(own->wanted), (size_t)size);
+    mac_release(data);
+    mac_release(chain);
+    mac_release(trust);
+    return same;
+}
+int64_t doom_rt_tls_handshake(void *connection) {
+    tls_connection *own = connection;
+    int32_t error = mac.SSLHandshake(own->session);
+    if (error == MAC_CHECK_PEER) {
+        if (!mac_matches(own)) return -RT_UNTRUSTED;
+        error = mac.SSLHandshake(own->session);
+    }
+    own->is_open = !error;
+    return error ? mac_status(own, error) : 0;
+}
+bool doom_rt_tls_wants_write(const void *connection) { return ((const tls_connection *)connection)->wants_write; }
+int64_t doom_rt_tls_protocol(void *connection, uint8_t *to) {
+    tls_connection *own = connection;
+    mac_object list = NULL;
+    if (mac.SSLCopyALPNProtocols(own->session, &list) || !list) return 0;
+    char name[256] = "";
+    if (base.CFArrayGetCount(list) == 1) base.CFStringGetCString(base.CFArrayGetValueAtIndex(list, 0), name, sizeof name, MAC_UTF8);
+    base.CFRelease(list);
+    size_t size = strlen(name);
+    memcpy(to, name, size);
+    return (int64_t)size;
 }
 int64_t doom_rt_tls_read(void *connection, uint8_t *to, uintptr_t count) {
     tls_connection *own = connection;
     size_t done = 0;
-    int32_t error = ((int32_t (*)(void *, void *, size_t, size_t *))mac[MAC_READ])(own->session, to, count, &done);
+    int32_t error = mac.SSLRead(own->session, to, count, &done);
     if (done > 0) return (int64_t)done;
     return error == 0 || error == MAC_CLOSED ? 0 : mac_status(own, error);
 }
 int64_t doom_rt_tls_write(void *connection, const uint8_t *from, uintptr_t count) {
     tls_connection *own = connection;
     size_t done = 0;
-    int32_t error = ((int32_t (*)(void *, const void *, size_t, size_t *))mac[MAC_WRITE])(own->session, from, count, &done);
-    return error ? mac_status(own, error) : (int64_t)done;
+    // The library takes the whole text, and only sending it has to wait.
+    if (count > 65536) count = 65536;
+    int32_t error = own->pending ? mac.SSLWrite(own->session, NULL, 0, &done) : mac.SSLWrite(own->session, from, count, &done);
+    if (error == MAC_WOULD_BLOCK && !own->pending) own->pending = count;
+    if (error) return mac_status(own, error);
+    if (own->pending) done = own->pending;
+    own->pending = 0;
+    return (int64_t)done;
 }
 void doom_rt_tls_close(void *connection) {
     tls_connection *own = connection;
-    if (own->session) {
-        ((int32_t (*)(void *))mac[MAC_CLOSE])(own->session);
-        mac_release(own->session);
-    }
+    if (own->is_open) mac.SSLClose(own->session);
+    mac_release(own->session);
+    mac_release(own->wanted);
     free(own);
 }
 #else
-enum {
-    SSL_METHOD_, SSL_CONTEXT, SSL_CONTEXT_CONTROL, SSL_PATHS, SSL_VERIFY, SSL_NEW_, SSL_SOCKET, SSL_CONTROL, SSL_HOST, SSL_PARAMETERS,
-    SSL_CONNECT_, SSL_READ_, SSL_WRITE_, SSL_ERROR_, SSL_RESULT, SSL_SHUTDOWN_, SSL_FREE_, SSL_COUNT,
-};
-static void *ssl[SSL_COUNT];
-static void *ssl_context;
-// Functions of the library below it.
-static int (*ssl_address)(void *, const char *);
-static void (*ssl_clear)(void);
+#define SSL_FUNCTIONS(X) \
+    X(const void *, TLS_client_method, (void)) \
+    X(const void *, TLS_server_method, (void)) \
+    X(void *, SSL_CTX_new, (const void *)) \
+    X(void, SSL_CTX_free, (void *)) \
+    X(long, SSL_CTX_ctrl, (void *, int, long, void *)) \
+    X(int, SSL_CTX_set_default_verify_paths, (void *)) \
+    X(int, SSL_CTX_use_certificate, (void *, void *)) \
+    X(int, SSL_CTX_use_PrivateKey, (void *, void *)) \
+    X(int, SSL_CTX_check_private_key, (const void *)) \
+    X(void, SSL_CTX_set_alpn_select_cb, (void *, int (*)(void *, const uint8_t **, uint8_t *, const uint8_t *, unsigned, void *), void *)) \
+    X(void *, SSL_new, (void *)) \
+    X(void, SSL_free, (void *)) \
+    X(int, SSL_set_fd, (void *, int)) \
+    X(long, SSL_ctrl, (void *, int, long, void *)) \
+    X(void, SSL_set_verify, (void *, int, void *)) \
+    X(int, SSL_set1_host, (void *, const char *)) \
+    X(int, SSL_set_alpn_protos, (void *, const uint8_t *, unsigned)) \
+    X(void, SSL_get0_alpn_selected, (const void *, const uint8_t **, unsigned *)) \
+    X(void *, SSL_get0_param, (void *)) \
+    X(void, SSL_set_connect_state, (void *)) \
+    X(void, SSL_set_accept_state, (void *)) \
+    X(int, SSL_do_handshake, (void *)) \
+    X(int, SSL_read, (void *, void *, int)) \
+    X(int, SSL_write, (void *, const void *, int)) \
+    X(int, SSL_get_error, (const void *, int)) \
+    X(long, SSL_get_verify_result, (const void *)) \
+    X(void *, SSL_get_peer_cert_chain, (const void *)) \
+    X(int, SSL_shutdown, (void *))
+#define CRYPTO_FUNCTIONS(X) \
+    X(int, X509_VERIFY_PARAM_set1_ip_asc, (void *, const char *)) \
+    X(void, ERR_clear_error, (void)) \
+    X(void *, d2i_X509, (void **, const uint8_t **, long)) \
+    X(int, i2d_X509, (const void *, uint8_t **)) \
+    X(void, X509_free, (void *)) \
+    X(void *, OPENSSL_sk_value, (const void *, int)) \
+    X(void *, d2i_AutoPrivateKey, (void **, const uint8_t **, long)) \
+    X(void, EVP_PKEY_free, (void *))
+static struct { SSL_FUNCTIONS(TLS_POINTER) } ssl;
+static struct { CRYPTO_FUNCTIONS(TLS_POINTER) } crypto;
+static void *ssl_client;
 
-static void tls_prepare(void) {
-    static const char *const libraries[] = {"libssl.so.3", "libssl.so.1.1", "libssl.so", NULL};
-    static const char *const names[SSL_COUNT] = {
-        "TLS_client_method", "SSL_CTX_new", "SSL_CTX_ctrl", "SSL_CTX_set_default_verify_paths", "SSL_CTX_set_verify", "SSL_new",
-        "SSL_set_fd", "SSL_ctrl", "SSL_set1_host", "SSL_get0_param", "SSL_connect", "SSL_read", "SSL_write", "SSL_get_error",
-        "SSL_get_verify_result", "SSL_shutdown", "SSL_free",
-    };
-    static const char *const base[] = {"libcrypto.so.3", "libcrypto.so.1.1", "libcrypto.so", NULL};
-    static const char *const others[] = {"X509_VERIFY_PARAM_set1_ip_asc", "ERR_clear_error"};
-    void *found[2];
-    if (!tls_load(libraries, names, ssl, SSL_COUNT) || !tls_load(base, others, found, 2)) return;
-    ssl_address = (int (*)(void *, const char *))found[0];
-    ssl_clear = (void (*)(void))found[1];
-    ssl_context = ((void *(*)(void *))ssl[SSL_CONTEXT])(((void *(*)(void))ssl[SSL_METHOD_])());
-    if (!ssl_context) return;
-    // At least TLS 1.2, with the certificates of the system.
-    ((long (*)(void *, int, long, void *))ssl[SSL_CONTEXT_CONTROL])(ssl_context, 123, 0x0303, NULL);
-    ((void (*)(void *, int, void *))ssl[SSL_VERIFY])(ssl_context, 1, NULL);
-    tls_ready = ((int (*)(void *))ssl[SSL_PATHS])(ssl_context) == 1;
+typedef struct {
+    void *context;
+    uintptr_t protocols_length;
+    uint8_t protocols[];
+} tls_server;
+
+typedef struct {
+    void *session;
+    uint8_t *wanted;
+    uintptr_t wanted_length;
+    bool is_open, wants_write;
+} tls_connection;
+
+static void *ssl_context(const void *method) {
+    void *context = ssl.SSL_CTX_new(method);
+    // At least TLS 1.2. Writes may be partial and continue from another
+    // place, and idle connections need no buffers.
+    if (!context) return NULL;
+    ssl.SSL_CTX_ctrl(context, 123, 0x0303, NULL);
+    ssl.SSL_CTX_ctrl(context, 33, 1 | 2 | 16, NULL);
+    return context;
 }
-static int64_t ssl_status(const tls_connection *own, int result) {
+static void tls_prepare(void) {
+    static const char *const libraries[] = {"libssl.so.3", "libssl.so.4", "libssl.so.1.1", "libssl.so", NULL};
+    static const char *const names[] = {SSL_FUNCTIONS(TLS_NAME)};
+    static const char *const bases[] = {"libcrypto.so.3", "libcrypto.so.4", "libcrypto.so.1.1", "libcrypto.so", NULL};
+    static const char *const others[] = {CRYPTO_FUNCTIONS(TLS_NAME)};
+    if (!tls_load(libraries, names, (void **)&ssl, TLS_COUNT(ssl)) || !tls_load(bases, others, (void **)&crypto, TLS_COUNT(crypto))) return;
+    ssl_client = ssl_context(ssl.TLS_client_method());
+    // The certificates of the system.
+    tls_ready = ssl_client && ssl.SSL_CTX_set_default_verify_paths(ssl_client) == 1;
+}
+static int64_t ssl_status(tls_connection *own, int result) {
     int saved = errno;
-    switch (((int (*)(void *, int))ssl[SSL_ERROR_])(own->session, result)) {
+    int error = ssl.SSL_get_error(own->session, result);
+    own->wants_write = error == 3;
+    // After these, a farewell is not allowed.
+    if (error == 1 || error == 5) own->is_open = false;
+    switch (error) {
     case 2:
-    case 3: return -RT_TIMED_OUT;
+    case 3: return -RT_WOULD_BLOCK;
     case 5: return saved ? status_of(saved) : -RT_RESET;
     case 6: return 0;
-    default: return ((long (*)(void *))ssl[SSL_RESULT])(own->session) ? -RT_UNTRUSTED : -RT_INVALID_DATA;
+    default: return ssl.SSL_get_verify_result(own->session) && !own->wanted_length ? -RT_UNTRUSTED : -RT_INVALID_DATA;
     }
 }
 
-int64_t doom_rt_tls_open(int64_t socket_id, const uint8_t *path, uintptr_t length, void **out) {
-    WITH_HOST(name);
+// The first protocol of the server that the client offers.
+static int ssl_choose(void *session, const uint8_t **out, uint8_t *size, const uint8_t *offer, unsigned length, void *data) {
+    (void)session;
+    const tls_server *own = data;
+    for (uintptr_t i = 0; i < own->protocols_length; i += 1 + (uintptr_t)own->protocols[i]) {
+        for (unsigned at = 0; at < length; at += 1u + offer[at]) {
+            if (offer[at] != own->protocols[i] || offer[at] >= length - at || memcmp(offer + at + 1, own->protocols + i + 1, offer[at])) continue;
+            *out = offer + at + 1;
+            *size = offer[at];
+            return 0;
+        }
+    }
+    // Continue without a protocol.
+    return 3;
+}
+void doom_rt_tls_server_free(void *server) {
+    tls_server *own = server;
+    if (own->context) ssl.SSL_CTX_free(own->context);
+    free(own);
+}
+int64_t doom_rt_tls_server(const uint8_t *chain, uintptr_t chain_length, const uint8_t *key, uintptr_t key_length,
+    const uint8_t *protocols, uintptr_t protocols_length, void **out) {
+    pthread_once(&tls_once, tls_prepare);
+    if (!tls_ready) return -RT_UNSUPPORTED;
+    tls_server *own = calloc(1, sizeof *own + protocols_length);
+    if (!own) return -RT_OTHER;
+    if (protocols_length) memcpy(own->protocols, protocols, protocols_length);
+    own->protocols_length = protocols_length;
+    own->context = ssl_context(ssl.TLS_server_method());
+    bool valid = own->context != NULL;
+    tls_bytes list = {chain, chain_length}, item;
+    for (bool is_first = true; valid && tls_next(&list, &item); is_first = false) {
+        const uint8_t *at = item.bytes;
+        void *certificate = crypto.d2i_X509(NULL, &at, (long)item.length);
+        valid = certificate && (is_first ? ssl.SSL_CTX_use_certificate(own->context, certificate)
+            // Add a copy to the chain.
+            : (int)ssl.SSL_CTX_ctrl(own->context, 89, 1, certificate)) == 1;
+        if (certificate) crypto.X509_free(certificate);
+    }
+    const uint8_t *at = key;
+    void *secret = valid && !list.length ? crypto.d2i_AutoPrivateKey(NULL, &at, (long)key_length) : NULL;
+    valid = secret && ssl.SSL_CTX_use_PrivateKey(own->context, secret) == 1 && ssl.SSL_CTX_check_private_key(own->context) == 1;
+    if (secret) crypto.EVP_PKEY_free(secret);
+    crypto.ERR_clear_error();
+    if (valid && protocols_length) ssl.SSL_CTX_set_alpn_select_cb(own->context, ssl_choose, own);
+    if (valid) *out = own; else doom_rt_tls_server_free(own);
+    return valid ? 0 : -RT_INVALID_DATA;
+}
+
+int64_t doom_rt_tls_start(void *server, int64_t socket_id, const uint8_t *path, uintptr_t length, const uint8_t *protocols,
+    uintptr_t protocols_length, const uint8_t *wanted, uintptr_t wanted_length, void **out) {
+    char name[256] = "";
+    if (!server) {
+        if (length == 0 || length >= sizeof name || memchr(path, 0, length)) return -RT_INVALID;
+        memcpy(name, path, length);
+    }
     pthread_once(&tls_once, tls_prepare);
     if (!tls_ready) return -RT_UNSUPPORTED;
     tls_connection *own = calloc(1, sizeof *own);
     if (!own) return -RT_OTHER;
-    own->socket = socket_id;
-    own->session = ((void *(*)(void *))ssl[SSL_NEW_])(ssl_context);
-    *out = own;
-    if (!own->session) {
-        free(own);
-        return -RT_OTHER;
+    crypto.ERR_clear_error();
+    own->session = ssl.SSL_new(server ? ((tls_server *)server)->context : ssl_client);
+    bool valid = own->session && ssl.SSL_set_fd(own->session, (int)socket_id) == 1;
+    if (valid && server) ssl.SSL_set_accept_state(own->session);
+    if (valid && !server) {
+        ssl.SSL_set_connect_state(own->session);
+        ssl.SSL_set_verify(own->session, wanted_length ? 0 : 1, NULL);
+        struct in6_addr address;
+        bool is_address = inet_pton(AF_INET, name, &address) == 1 || inet_pton(AF_INET6, name, &address) == 1;
+        valid = is_address ? crypto.X509_VERIFY_PARAM_set1_ip_asc(ssl.SSL_get0_param(own->session), name) == 1
+            : ssl.SSL_set1_host(own->session, name) == 1 && ssl.SSL_ctrl(own->session, 55, 0, name) == 1;
+        if (valid && protocols_length) valid = ssl.SSL_set_alpn_protos(own->session, protocols, (unsigned)protocols_length) == 0;
+        if (valid && wanted_length) {
+            own->wanted = malloc(wanted_length);
+            own->wanted_length = wanted_length;
+            valid = own->wanted != NULL;
+            if (valid) memcpy(own->wanted, wanted, wanted_length);
+        }
     }
-    ssl_clear();
-    struct in6_addr address;
-    bool is_address = inet_pton(AF_INET, name, &address) == 1 || inet_pton(AF_INET6, name, &address) == 1;
-    bool named = is_address
-        ? ssl_address(((void *(*)(void *))ssl[SSL_PARAMETERS])(own->session), name) == 1
-        : ((int (*)(void *, const char *))ssl[SSL_HOST])(own->session, name) == 1
-            && ((long (*)(void *, int, long, void *))ssl[SSL_CONTROL])(own->session, 55, 0, name) == 1;
-    int result = named && ((int (*)(void *, int))ssl[SSL_SOCKET])(own->session, (int)socket_id) == 1
-        ? ((int (*)(void *))ssl[SSL_CONNECT_])(own->session) : 0;
-    if (result == 1) return 0;
-    int64_t status = named ? ssl_status(own, result) : -RT_INVALID;
-    ((void (*)(void *))ssl[SSL_FREE_])(own->session);
-    free(own);
-    return status ? status : -RT_RESET;
+    if (valid) *out = own; else doom_rt_tls_close(own);
+    return valid ? 0 : -RT_INVALID;
+}
+// Whether the other side has exactly the wanted certificate.
+static bool ssl_matches(const tls_connection *own) {
+    void *chain = ssl.SSL_get_peer_cert_chain(own->session);
+    void *certificate = chain ? crypto.OPENSSL_sk_value(chain, 0) : NULL;
+    int size = certificate ? crypto.i2d_X509(certificate, NULL) : -1;
+    if (size < 0 || (uintptr_t)size != own->wanted_length) return false;
+    uint8_t *bytes = malloc((size_t)size), *end = bytes;
+    bool same = bytes && crypto.i2d_X509(certificate, &end) == size && !memcmp(bytes, own->wanted, (size_t)size);
+    free(bytes);
+    return same;
+}
+int64_t doom_rt_tls_handshake(void *connection) {
+    tls_connection *own = connection;
+    crypto.ERR_clear_error();
+    int result = ssl.SSL_do_handshake(own->session);
+    if (result != 1) {
+        int64_t status = ssl_status(own, result);
+        return status ? status : -RT_RESET;
+    }
+    if (own->wanted_length && !ssl_matches(own)) return -RT_UNTRUSTED;
+    own->is_open = true;
+    return 0;
+}
+bool doom_rt_tls_wants_write(const void *connection) { return ((const tls_connection *)connection)->wants_write; }
+int64_t doom_rt_tls_protocol(void *connection, uint8_t *to) {
+    const uint8_t *name = NULL;
+    unsigned size = 0;
+    ssl.SSL_get0_alpn_selected(((tls_connection *)connection)->session, &name, &size);
+    if (size > 255) return 0;
+    if (size) memcpy(to, name, size);
+    return size;
 }
 int64_t doom_rt_tls_read(void *connection, uint8_t *to, uintptr_t count) {
     tls_connection *own = connection;
-    ssl_clear();
-    int done = ((int (*)(void *, void *, int))ssl[SSL_READ_])(own->session, to, count > 0x40000000 ? 0x40000000 : (int)count);
+    crypto.ERR_clear_error();
+    int done = ssl.SSL_read(own->session, to, count > 0x40000000 ? 0x40000000 : (int)count);
     return done > 0 ? done : ssl_status(own, done);
 }
 int64_t doom_rt_tls_write(void *connection, const uint8_t *from, uintptr_t count) {
     tls_connection *own = connection;
-    ssl_clear();
-    int done = ((int (*)(void *, const void *, int))ssl[SSL_WRITE_])(own->session, from, count > 0x40000000 ? 0x40000000 : (int)count);
+    crypto.ERR_clear_error();
+    int done = ssl.SSL_write(own->session, from, count > 0x40000000 ? 0x40000000 : (int)count);
     if (done > 0) return done;
     int64_t status = ssl_status(own, done);
     return status ? status : -RT_RESET;
 }
 void doom_rt_tls_close(void *connection) {
     tls_connection *own = connection;
-    ssl_clear();
-    ((int (*)(void *))ssl[SSL_SHUTDOWN_])(own->session);
-    ((void (*)(void *))ssl[SSL_FREE_])(own->session);
+    crypto.ERR_clear_error();
+    if (own->is_open) ssl.SSL_shutdown(own->session);
+    if (own->session) ssl.SSL_free(own->session);
+    free(own->wanted);
     free(own);
 }
 #endif
+#endif
+
+// Kernels
+//
+// Threads start with the work, and OpenCL does the rest on a graphics card
+// if that is faster. Programs also work without OpenCL.
+// `DOOM_GPU` changes the choice: `off` only uses threads, `require` only uses
+// a graphics card and stops the program if it cannot do the work, and `any` also accepts
+// other devices of OpenCL.
+
+typedef struct {
+    doom_kernel_range range;
+    void *env;
+    uintptr_t next;
+    uintptr_t count;
+    uintptr_t step;
+    int64_t end;
+} kernel_work;
+
+static void kernel_steps(void *state) {
+    kernel_work *work = state;
+    while (work->end == 0 || doom_rt_time(true) < work->end) {
+        uintptr_t from = __atomic_fetch_add(&work->next, work->step, __ATOMIC_RELAXED);
+        if (from >= work->count) return;
+        uintptr_t left = work->count - from;
+        work->range(work->env, from, from + (left < work->step ? left : work->step));
+    }
+}
+
+// Do the first part of the work alone. Short work finishes before threads
+// would start. Returns how much is done and sets the size of steps.
+static uintptr_t kernel_alone(uintptr_t count, doom_kernel_range range, void *env, uintptr_t *step) {
+    int64_t start = doom_rt_time(true), time = 0;
+    uintptr_t done = 0;
+    for (uintptr_t part = 1; done < count && time < 50000; part *= 2) {
+        uintptr_t left = count - done;
+        uintptr_t end = done + (left < part ? left : part);
+        range(env, done, end);
+        done = end;
+        time = doom_rt_time(true) - start;
+    }
+    *step = time > 0 ? (uintptr_t)((double)done / (double)time * 50000) : done;
+    return done;
+}
+
+// Continue with threads until the work is done or the time is over, unless
+// that is zero. Returns how much is done.
+static uintptr_t kernel_threads(uintptr_t done, uintptr_t count, uintptr_t step, int64_t end, doom_kernel_range range, void *env) {
+    enum { MOST = 256 };
+    void *threads[MOST];
+    int64_t wanted = doom_rt_cpu_count() - 1;
+    if (wanted > MOST) wanted = MOST;
+    if ((uintptr_t)wanted > count - done) wanted = (int64_t)(count - done);
+    uintptr_t most = (count - done) / ((uintptr_t)(wanted + 1) * 8);
+    if (step > most) step = most;
+    kernel_work work = {range, env, done, count, step ? step : 1, end};
+    int64_t started = 0;
+    while (started < wanted && doom_rt_thread_start(kernel_steps, &work, &threads[started]) == 0) started++;
+    kernel_steps(&work);
+    while (started > 0) doom_rt_thread_join(threads[--started]);
+    return work.next < count ? work.next : count;
+}
+
+#if defined(__wasi__)
+void doom_rt_dispatch(doom_kernel *kernel, uintptr_t count, const doom_kernel_argument *arguments, uint32_t length,
+                      doom_kernel_range range, void *env, const char *place) {
+    (void)kernel, (void)arguments, (void)length, (void)place;
+    range(env, 0, count);
+}
+int64_t doom_rt_graphics_card(uint8_t *out, uintptr_t size) {
+    (void)out, (void)size;
+    return 0;
+}
+#else
+#if defined(_WIN32)
+#define CL_CALL __stdcall
+#else
+#define CL_CALL
+#endif
+
+#define CL_FUNCTIONS(X) \
+    X(int32_t, clGetPlatformIDs, (uint32_t, void **, uint32_t *)) \
+    X(int32_t, clGetDeviceIDs, (void *, uint64_t, uint32_t, void **, uint32_t *)) \
+    X(int32_t, clGetDeviceInfo, (void *, uint32_t, size_t, void *, size_t *)) \
+    X(void *, clCreateContext, (const intptr_t *, uint32_t, void *const *, void *, void *, int32_t *)) \
+    X(void *, clCreateCommandQueue, (void *, void *, uint64_t, int32_t *)) \
+    X(void *, clCreateProgramWithSource, (void *, uint32_t, const char **, const size_t *, int32_t *)) \
+    X(int32_t, clBuildProgram, (void *, uint32_t, void *const *, const char *, void *, void *)) \
+    X(int32_t, clGetProgramBuildInfo, (void *, void *, uint32_t, size_t, void *, size_t *)) \
+    X(void *, clCreateKernel, (void *, const char *, int32_t *)) \
+    X(int32_t, clSetKernelArg, (void *, uint32_t, size_t, const void *)) \
+    X(void *, clCreateBuffer, (void *, uint64_t, size_t, void *, int32_t *)) \
+    X(int32_t, clEnqueueNDRangeKernel, \
+      (void *, void *, uint32_t, const size_t *, const size_t *, const size_t *, uint32_t, const void *, void **)) \
+    X(void *, clEnqueueMapBuffer, \
+      (void *, void *, uint32_t, uint64_t, size_t, size_t, uint32_t, const void *, void **, int32_t *)) \
+    X(int32_t, clEnqueueUnmapMemObject, (void *, void *, void *, uint32_t, const void *, void **)) \
+    X(int32_t, clFinish, (void *)) \
+    X(int32_t, clReleaseMemObject, (void *)) \
+    X(int32_t, clReleaseKernel, (void *)) \
+    X(int32_t, clReleaseProgram, (void *))
+#define CL_POINTER(result, name, parameters) result(CL_CALL *name) parameters;
+#define CL_NAME(result, name, parameters) #name,
+
+static struct { CL_FUNCTIONS(CL_POINTER) } cl;
+static const char *const cl_names[] = {CL_FUNCTIONS(CL_NAME)};
+
+typedef enum { CL_USUAL, CL_OFF, CL_REQUIRE, CL_ANY } cl_choice;
+
+static struct {
+    cl_choice choice;
+    void *context;
+    void *device;
+    void *queue;
+    bool has_double;
+    bool rounds;
+    char name[256];
+    char problem[2048];
+} cl_state;
+
+static bool cl_functions(void) {
+    void **functions = (void **)(void *)&cl;
+    size_t count = sizeof cl_names / sizeof *cl_names, found = 0;
+#if defined(_WIN32)
+    HMODULE library = LoadLibraryExA("OpenCL.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!library) return false;
+    while (found < count && (functions[found] = (void *)GetProcAddress(library, cl_names[found]))) found++;
+    return found == count;
+#else
+#if defined(__APPLE__)
+    const char *const paths[] = {"/System/Library/Frameworks/OpenCL.framework/OpenCL", NULL};
+#else
+    const char *const paths[] = {"libOpenCL.so.1", "libOpenCL.so", NULL};
+#endif
+    (void)found;
+    return tls_load(paths, cl_names, functions, count);
+#endif
+}
+
+// Find the first device that fits.
+static bool cl_find(void) {
+    void *platforms[16];
+    uint32_t count = 0;
+    if (cl.clGetPlatformIDs(16, platforms, &count) != 0) return false;
+    uint64_t wanted = cl_state.choice == CL_ANY ? 0xFFFFFFFF : 1 << 2;
+    for (uint32_t i = 0; i < count && i < 16; i++) {
+        void *devices[16];
+        uint32_t found = 0;
+        if (cl.clGetDeviceIDs(platforms[i], wanted, 16, devices, &found) != 0) continue;
+        for (uint32_t n = 0; n < found && n < 16; n++) {
+            uint32_t available = 0, little = 0;
+            uint64_t doubles = 0, singles = 0;
+            cl.clGetDeviceInfo(devices[n], 0x1027, sizeof available, &available, NULL);
+            cl.clGetDeviceInfo(devices[n], 0x1026, sizeof little, &little, NULL);
+            if (!available || !little) continue;
+            int32_t status = 0;
+            void *context = cl.clCreateContext(NULL, 1, &devices[n], NULL, NULL, &status);
+            if (!context) continue;
+            void *queue = cl.clCreateCommandQueue(context, devices[n], 0, &status);
+            if (!queue) continue;
+            if (cl.clGetDeviceInfo(devices[n], 0x1032, sizeof doubles, &doubles, NULL) != 0) doubles = 0;
+            if (cl.clGetDeviceInfo(devices[n], 0x101B, sizeof singles, &singles, NULL) != 0) singles = 0;
+            cl.clGetDeviceInfo(devices[n], 0x102B, sizeof cl_state.name - 1, cl_state.name, NULL);
+            cl_state.has_double = doubles != 0;
+            cl_state.rounds = (singles & 1 << 7) != 0;
+            cl_state.device = devices[n];
+            cl_state.context = context;
+            cl_state.queue = queue;
+            return true;
+        }
+    }
+    return false;
+}
+
+static void cl_choose(void) {
+    const char *choice = getenv("DOOM_GPU");
+    if (choice && !strcmp(choice, "off")) cl_state.choice = CL_OFF;
+    if (choice && !strcmp(choice, "require")) cl_state.choice = CL_REQUIRE;
+    if (choice && !strcmp(choice, "any")) cl_state.choice = CL_ANY;
+}
+
+static void cl_start(void) {
+    if (!cl_functions()) {
+        snprintf(cl_state.problem, sizeof cl_state.problem, "OpenCL is not installed");
+    } else if (!cl_find()) {
+        snprintf(cl_state.problem, sizeof cl_state.problem, "OpenCL has no graphics card");
+    }
+}
+
+#if defined(_WIN32)
+static INIT_ONCE cl_once = INIT_ONCE_STATIC_INIT, cl_chosen = INIT_ONCE_STATIC_INIT;
+static SRWLOCK cl_lock = SRWLOCK_INIT;
+static BOOL CALLBACK cl_start_once(INIT_ONCE *once, void *parameter, void **context) {
+    (void)once, (void)context;
+    if (parameter) cl_start(); else cl_choose();
+    return TRUE;
+}
+static cl_choice cl_chosen_device(void) {
+    InitOnceExecuteOnce(&cl_chosen, cl_start_once, NULL, NULL);
+    return cl_state.choice;
+}
+static void cl_ready(void) {
+    if (cl_chosen_device() != CL_OFF) InitOnceExecuteOnce(&cl_once, cl_start_once, &cl_state, NULL);
+}
+static void cl_acquire(void) { AcquireSRWLockExclusive(&cl_lock); }
+static void cl_release(void) { ReleaseSRWLockExclusive(&cl_lock); }
+#else
+static pthread_once_t cl_once = PTHREAD_ONCE_INIT, cl_chosen = PTHREAD_ONCE_INIT;
+static pthread_mutex_t cl_lock = PTHREAD_MUTEX_INITIALIZER;
+static cl_choice cl_chosen_device(void) {
+    pthread_once(&cl_chosen, cl_choose);
+    return cl_state.choice;
+}
+static void cl_ready(void) {
+    if (cl_chosen_device() != CL_OFF) pthread_once(&cl_once, cl_start);
+}
+static void cl_acquire(void) { pthread_mutex_lock(&cl_lock); }
+static void cl_release(void) { pthread_mutex_unlock(&cl_lock); }
+#endif
+
+// The name of the graphics card that runs kernels, or nothing.
+int64_t doom_rt_graphics_card(uint8_t *out, uintptr_t size) {
+    cl_ready();
+    size_t length = cl_state.queue ? strlen(cl_state.name) : 0;
+    if (length > size) length = size;
+    memcpy(out, cl_state.name, length);
+    return (int64_t)length;
+}
+
+static bool cl_problem(const char *what, int32_t status) {
+    cl_acquire();
+    snprintf(cl_state.problem, sizeof cl_state.problem, "%s failed with status %d", what, (int)status);
+    cl_release();
+    return false;
+}
+
+// Build the program of a kernel once. Returns nothing when that fails.
+static void *cl_program(doom_kernel *kernel) {
+    cl_acquire();
+    if (!kernel->built) {
+        int32_t status = 0;
+        void *program = cl.clCreateProgramWithSource(cl_state.context, 1, &kernel->source, NULL, &status);
+        const char *options = cl_state.rounds ? "-cl-std=CL1.2 -w -cl-fp32-correctly-rounded-divide-sqrt" : "-cl-std=CL1.2 -w";
+        if (program) status = cl.clBuildProgram(program, 1, &cl_state.device, options, NULL, NULL);
+        if (program && status != 0) {
+            size_t length = 0;
+            cl.clGetProgramBuildInfo(program, cl_state.device, 0x1183, 0, NULL, &length);
+            char *log = calloc(1, length + 1);
+            if (log) cl.clGetProgramBuildInfo(program, cl_state.device, 0x1183, length, log, NULL);
+            snprintf(cl_state.problem, sizeof cl_state.problem, "the kernel does not build (%d): %s", (int)status, log ? log : "");
+            free(log);
+            cl.clReleaseProgram(program);
+            program = NULL;
+        }
+        __atomic_store_n(&kernel->program, program, __ATOMIC_RELAXED);
+        __atomic_store_n(&kernel->built, true, __ATOMIC_RELEASE);
+    }
+    void *program = kernel->program;
+    cl_release();
+    return program;
+}
+
+// Returns false when nothing was started.
+static bool cl_run(doom_kernel *kernel, uintptr_t from, uintptr_t count, const doom_kernel_argument *arguments, uint32_t length, const char *place) {
+    if (!cl_state.queue) return false;
+    if (kernel->uses_double && !cl_state.has_double) {
+        cl_acquire();
+        snprintf(cl_state.problem, sizeof cl_state.problem, "%s cannot compute with 'f64'", cl_state.name);
+        cl_release();
+        return false;
+    }
+    for (uint32_t i = 0; i < length; i++) {
+        if (arguments[i].count > UINT32_MAX) return cl_problem("passing more than 2^32 elements", 0);
+    }
+    void *program = cl_program(kernel);
+    if (!program) return false;
+    int32_t status = 0, failure = 0;
+    void *run = cl.clCreateKernel(program, "doom_kernel", &status);
+    if (!run) return cl_problem("clCreateKernel", status);
+    void **buffers = calloc(length + 1, sizeof *buffers);
+    uint32_t at = 0;
+    if (!buffers) status = -6;
+    for (uint32_t i = 0; i < length && status == 0; i++) {
+        const doom_kernel_argument *own = &arguments[i];
+        if (own->kind == 0) {
+            status = cl.clSetKernelArg(run, at++, own->bytes, own->pointer);
+            continue;
+        }
+        // The card works in the memory of the program if it can.
+        if (own->bytes > 0) {
+            buffers[i] = cl.clCreateBuffer(cl_state.context, (own->kind == 1 ? 1 << 2 : 1 << 0) | 1 << 3, own->bytes, own->pointer, &status);
+        }
+        uint64_t size = own->count;
+        if (status == 0) status = cl.clSetKernelArg(run, at++, sizeof(void *), &buffers[i]);
+        if (status == 0) status = cl.clSetKernelArg(run, at++, sizeof size, &size);
+    }
+    if (status == 0) buffers[length] = cl.clCreateBuffer(cl_state.context, 1 << 0 | 1 << 5, sizeof failure, &failure, &status);
+    if (status == 0) status = cl.clSetKernelArg(run, at, sizeof(void *), &buffers[length]);
+    size_t first = from, total = count - from;
+    int64_t start = doom_rt_time(true);
+    if (status == 0) status = cl.clEnqueueNDRangeKernel(cl_state.queue, run, 1, &first, &total, NULL, 0, NULL, NULL);
+    bool started = buffers && status == 0;
+    if (started) {
+        status = cl.clFinish(cl_state.queue);
+        // Mapping a buffer brings its content back.
+        for (uint32_t i = 0; i <= length && status == 0; i++) {
+            if (!buffers[i] || (i < length && arguments[i].kind != 2)) continue;
+            size_t bytes = i < length ? arguments[i].bytes : sizeof failure;
+            void *view = cl.clEnqueueMapBuffer(cl_state.queue, buffers[i], 1, 1, 0, bytes, 0, NULL, NULL, &status);
+            if (status != 0) break;
+            if (i == length) memcpy(&failure, view, sizeof failure);
+            status = cl.clEnqueueUnmapMemObject(cl_state.queue, buffers[i], view, 0, NULL, NULL);
+        }
+        int32_t last = cl.clFinish(cl_state.queue);
+        if (status == 0) status = last;
+    }
+    uint64_t time = (uint64_t)(doom_rt_time(true) - start);
+    __atomic_store_n(&kernel->rate, (uint64_t)((double)time * 1000 / (double)total) + 1, __ATOMIC_RELAXED);
+    for (uint32_t i = 0; buffers && i <= length; i++) if (buffers[i]) cl.clReleaseMemObject(buffers[i]);
+    free(buffers);
+    cl.clReleaseKernel(run);
+    if (!started) return cl_problem("starting the kernel", status);
+    if (status != 0) doom_rt_trap("the graphics card stopped before the kernel finished", place);
+    if (failure != 0) doom_rt_trap(kernel->failures[failure].message, kernel->failures[failure].place);
+    return true;
+}
+
+void doom_rt_dispatch(doom_kernel *kernel, uintptr_t count, const doom_kernel_argument *arguments, uint32_t length,
+                      doom_kernel_range range, void *env, const char *place) {
+    if (count == 0) return;
+    cl_choice choice = cl_chosen_device();
+    if (choice == CL_REQUIRE || choice == CL_ANY) {
+        cl_ready();
+        if (cl_run(kernel, 0, count, arguments, length, place)) return;
+        char message[sizeof cl_state.problem + 32];
+        snprintf(message, sizeof message, "no graphics card: %s", cl_state.problem);
+        doom_rt_trap(message, place);
+    }
+    uintptr_t step = 1;
+    int64_t start = doom_rt_time(true);
+    uintptr_t done = kernel_alone(count, range, env, &step);
+    bool built = __atomic_load_n(&kernel->built, __ATOMIC_ACQUIRE);
+    bool usable = choice != CL_OFF && (!built || __atomic_load_n(&kernel->program, __ATOMIC_RELAXED));
+    // Building a program for the card takes about this long. It happens once
+    // threads have spent as much time on the kernel.
+    const int64_t building = 80000000, starting = 300000;
+    int64_t spent = (int64_t)__atomic_load_n(&kernel->spent, __ATOMIC_RELAXED);
+    int64_t limit = built || spent >= building - starting ? starting : building - spent;
+    while (done < count) {
+        done = kernel_threads(done, count, step, usable ? start + limit : 0, range, env);
+        if (done == count) break;
+        // Compare the time that the rest would take on both sides.
+        double left = (double)(count - done);
+        double here = (double)(doom_rt_time(true) - start) / (double)done * left;
+        double there = (double)starting + (double)__atomic_load_n(&kernel->rate, __ATOMIC_RELAXED) / 1000 * left;
+        if (here > there) {
+            // Loading OpenCL takes a while too.
+            cl_ready();
+            if (cl_run(kernel, done, count, arguments, length, place)) return;
+            usable = false;
+        }
+        limit *= 4;
+    }
+    __atomic_fetch_add(&kernel->spent, (uint64_t)(doom_rt_time(true) - start), __ATOMIC_RELAXED);
+}
 #endif
