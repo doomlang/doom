@@ -254,3 +254,14 @@ test "patterns that name constants" {
     const command = match (&text) { STOP => 1, _ => 2 };
     assert(inside == 2 && command == 1);
 }
+
+const LONG_TEXTS: []str = [`first
+second`, "third"];
+
+test "templates without values are plain texts" {
+    const short: str = `x`;
+    const list: []str = [`q`, "z"];
+    assert(LONG_TEXTS[0].lines().count() == 2 && short == "x" && list[0] == "q");
+    const owned: String = `y`;
+    assert(owned == "y");
+}

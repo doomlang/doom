@@ -97,7 +97,11 @@ extend Compiler {
             Ternary | If => { return self.ternary(node, n, want); },
             Match => { return self.matching(node, n, want, false); },
             Try => { return self.propagate(node, n); },
-            Template => { return self.template(node, n); },
+            Template => {
+                // Without values, it is as good as a plain text.
+                if (want == STR && self.ast.count(n.a) == 1) { return self.raw(self.ast.item(n.a, 0), want); }
+                return self.template(node, n);
+            },
             Closure => {
                 const type = self.hintOf(want, TypeKind.Function);
                 let params = Vector<u32>.new();
@@ -1247,7 +1251,7 @@ extend Compiler {
             // An empty slice borrows nothing.
             return self.constant(OperandKind.Zero, inner, 0);
         }
-        if (kind == TypeKind.Slice && !self.types.isMutable(inner) && self.isConstantList(n)) {
+        if (kind == TypeKind.Slice && !self.types.isMutable(inner) && self.isConstantList(n, element == STR)) {
             // Slices of literals live as long as the program.
             const type = self.types.add(TypeKind.Array, count, [element]);
             const instance = self.comptimeInstance(node, self.frame.env.clone(), self.frame.module, type);
@@ -1271,11 +1275,13 @@ extend Compiler {
         return self.compute(Op.Aggregate, 0, type, self.frame.body.addList(&operands), 0, 0, node);
     }
 
-    // Whether every item of an array is a number, bool, or text.
-    private function isConstantList(self: &Compiler, n: Node): bool {
+    // Whether every item of an array is a number, bool, or text. Templates
+    // count only where plain texts are wanted.
+    private function isConstantList(self: &Compiler, n: Node, isText: bool): bool {
         for (const i of 0..self.ast.count(n.a)) {
             let item = self.ast.get(self.ast.item(n.a, i));
             if (item.kind == Kind.Unary && item.b == Tok.Minus as u32) { item = self.ast.get(item.a); }
+            if (isText && item.kind == Kind.Template && self.ast.count(item.a) == 1) { continue; }
             if (item.kind != Kind.Int && item.kind != Kind.Float && item.kind != Kind.Str && item.kind != Kind.Bool) {
                 return false;
             }
