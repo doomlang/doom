@@ -33,6 +33,9 @@
 #include <unistd.h>
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
+#include <crt_externs.h>
+// Libraries cannot refer to the variable itself.
+#define environ (*_NSGetEnviron())
 #include <sys/random.h>
 #endif
 #if !defined(__wasi__)
@@ -573,11 +576,47 @@ double doom_rt_parse_f64(const uint8_t *text, uintptr_t length) {
 
 // Processes
 
-// Start a program. Each stream is -1 to inherit, -2 to discard, or -3 to
-// open a pipe whose parent end is stored back.
-int64_t doom_rt_spawn(const uint8_t *const *argv, const uint8_t *directory_path, int64_t *streams) {
+#if !defined(__wasi__)
+static char variable_letter(char letter) {
+#if defined(_WIN32)
+    return letter >= 'a' && letter <= 'z' ? letter - 32 : letter;
+#else
+    return letter;
+#endif
+}
+static bool same_variable(const char *left, const char *right) {
+    while (*left && variable_letter(*left) == variable_letter(*right) && *left != '=') {
+        left++;
+        right++;
+    }
+    return *left == '=' && *right == '=';
+}
+// The variables of this process with changes in the form NAME=VALUE.
+static char **changed_environment(char **own, const uint8_t *const *changes) {
+    size_t count = 0;
+    while (own[count]) count++;
+    size_t extra = 0;
+    while (changes[extra]) extra++;
+    char **result = malloc((count + extra + 1) * sizeof *result);
+    if (!result) return NULL;
+    size_t used = 0;
+    for (size_t index = 0; index < count + extra; index++) {
+        char *entry = index < count ? own[index] : (char *)(uintptr_t)changes[index - count];
+        bool replaced = false;
+        for (size_t later = index < count ? 0 : index - count + 1; later < extra; later++)
+            if (same_variable(entry, (const char *)changes[later])) replaced = true;
+        if (!replaced) result[used++] = entry;
+    }
+    result[used] = NULL;
+    return result;
+}
+#endif
+// Start a program with changed environment variables. Each stream is -1 to
+// inherit, -2 to discard, or -3 to open a pipe whose parent end is stored back.
+int64_t doom_rt_spawn(const uint8_t *const *argv, const uint8_t *directory_path, const uint8_t *const *changes, int64_t *streams) {
 #if defined(__wasi__)
     (void)argv;
+    (void)changes;
     (void)directory_path;
     (void)streams;
     return -RT_UNSUPPORTED;
@@ -626,13 +665,31 @@ int64_t doom_rt_spawn(const uint8_t *const *argv, const uint8_t *directory_path,
     startup.hStdInput = child[0];
     startup.hStdOutput = child[1];
     startup.hStdError = child[2];
+    // Windows takes the variables as one block of terminated strings.
+    char *block = NULL;
+    if (changes[0]) {
+        char **variables = changed_environment(_environ, changes);
+        size_t size = 1;
+        for (size_t index = 0; variables && variables[index]; index++) size += strlen(variables[index]) + 1;
+        block = variables ? malloc(size) : NULL;
+        char *end = block;
+        for (size_t index = 0; block && variables[index]; index++) {
+            size_t length = strlen(variables[index]) + 1;
+            memcpy(end, variables[index], length);
+            end += length;
+        }
+        if (end) *end = 0;
+        free(variables);
+    }
     PROCESS_INFORMATION process;
-    BOOL started = CreateProcessA(NULL, command, NULL, NULL, TRUE, 0, NULL, (const char *)directory_path, &startup, &process);
+    BOOL started = CreateProcessA(NULL, command, NULL, NULL, TRUE, 0, block, (const char *)directory_path, &startup, &process);
+    DWORD failure = GetLastError();
+    free(block);
     for (int index = 0; index < 3; index++) {
         DWORD ids[] = {STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE};
         if (child[index] != GetStdHandle(ids[index])) CloseHandle(child[index]);
     }
-    if (!started) return GetLastError() == ERROR_FILE_NOT_FOUND ? -RT_NOT_FOUND : -RT_OTHER;
+    if (!started) return failure == ERROR_FILE_NOT_FOUND ? -RT_NOT_FOUND : -RT_OTHER;
     CloseHandle(process.hThread);
     return (int64_t)(intptr_t)process.hProcess;
 #else
@@ -651,8 +708,11 @@ int64_t doom_rt_spawn(const uint8_t *const *argv, const uint8_t *directory_path,
             fcntl(pipes[index][1], F_SETFD, FD_CLOEXEC);
         }
     }
+    // Only plain system calls are safe in the child, so memory comes first.
+    char **variables = changes[0] ? changed_environment(environ, changes) : NULL;
     fflush(NULL);
     pid_t child = fork();
+    if (child != 0) free(variables);
     if (child < 0) return status_of(errno);
     if (child == 0) {
         for (int index = 0; index < 3; index++) {
@@ -664,6 +724,7 @@ int64_t doom_rt_spawn(const uint8_t *const *argv, const uint8_t *directory_path,
             }
         }
         signal(SIGPIPE, SIG_DFL);
+        if (variables) environ = variables;
         if (!directory_path || chdir((const char *)directory_path) == 0) {
             execvp((const char *)argv[0], (char *const *)(uintptr_t)argv);
         }
