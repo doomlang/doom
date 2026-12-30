@@ -3,9 +3,10 @@ import { printBytes, println } from "std/io";
 import { appendI32 } from "std/num";
 import { directoryPrefixLength } from "std/path";
 import { linePosition } from "std/text";
+import { firstInvalidOffset } from "std/utf8";
 import { tryCanonicalPath } from "std/fs";
 import { readNode, readWord, syntaxArenaLimit } from "./arena.dm";
-import { parseModule } from "./parser.dm";
+import { parseValidatedModule } from "./parser.dm";
 import { readSource } from "./source.dm";
 import { packageSpecifier, packageTarget, appendPackageEntry, packageAllows } from "./package_plan.dm";
 import { standardModule } from "../semantic/intrinsics.dm";
@@ -162,8 +163,14 @@ function visit(path: &ByteBuffer, paths: &mut ByteBuffer, sources: &mut ByteBuff
     const sourceStart = byteLength(sources);
     // Reserve the module separator as well as its source bytes.
     if (sourceStart + byteLength(input) >= 1048576) { return -4; }
+    const invalid = firstInvalidOffset(&input);
+    if (invalid >= 0) {
+        diagnosticLocation(&canonical, &input, 0, invalid);
+        println(": error: invalid UTF-8 source");
+        return -2;
+    }
     const nodeStart = byteLength(arena) / 16;
-    const parsed = parseModule(&input, &mut arena);
+    const parsed = parseValidatedModule(&input, &mut arena);
     if (syntaxArenaLimit(parsed)) {
         printBytes(canonical);
         println(": error: project syntax tree exceeds the 1 MiB bootstrap arena");

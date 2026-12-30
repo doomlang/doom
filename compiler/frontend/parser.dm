@@ -1,4 +1,5 @@
-import { Token, nextToken, invalidUtf8 } from "./tokens.dm";
+import { Token, nextToken } from "./tokens.dm";
+import { firstInvalidOffset } from "std/utf8";
 import { appendNode, readNode, ungroup } from "./arena.dm";
 import { byteAt, byteLength } from "std/bytes";
 
@@ -392,8 +393,13 @@ function declaration(source: &ByteBuffer, output: &mut ByteBuffer, initial: Toke
 }
 
 export function parseModule(source: &ByteBuffer, output: &mut ByteBuffer): i32 {
-    const invalid = invalidUtf8(&source);
+    const invalid = firstInvalidOffset(&source);
     if (invalid >= 0) { return -invalid - 1; }
+    return parseValidatedModule(&source, &mut output);
+}
+
+// Callers that need to distinguish encoding and grammar errors validate first.
+export function parseValidatedModule(source: &ByteBuffer, output: &mut ByteBuffer): i32 {
     let position = 0;
     let count = 0;
     let first = nextToken(&source, position);

@@ -217,6 +217,19 @@ fn self_hosted_frontend_accepts_command_line_subcommands() {
         "{rejected:?}"
     );
 
+    std::fs::write(&imported, b"// valid\r\n// \xe2\x82").unwrap();
+    let rejected = command()
+        .arg("check")
+        .arg(directory.join("importing.dm"))
+        .output()
+        .unwrap();
+    assert_eq!(rejected.status.code(), Some(2), "{rejected:?}");
+    assert!(
+        String::from_utf8_lossy(&rejected.stdout)
+            .contains("malformed-module.dm:2:4: error: invalid UTF-8 source"),
+        "{rejected:?}"
+    );
+
     let invalid = directory.join("invalid.dm");
     std::fs::write(&invalid, "function main(): i32 { return true; }").unwrap();
     let rejected = command().arg("check").arg(invalid).output().unwrap();

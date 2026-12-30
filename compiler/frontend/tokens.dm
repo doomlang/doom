@@ -1,5 +1,5 @@
 import { isSpace, isDigit, isIdentifierStart, isIdentifierContinue } from "std/ascii";
-import { byteAt, byteLength, byteOrEof } from "std/bytes";
+import { byteOrEof } from "std/bytes";
 import { doubleToken, isPunctuation } from "./punctuation.dm";
 
 export struct Token {
@@ -134,40 +134,4 @@ export function nextToken(source: &ByteBuffer, offset: i32): Token {
     if (pair != 0) { return token(pair, start, position + 2); }
     if (isPunctuation(first)) { return token(first, start, position + 1); }
     return token(255, start, position + 1);
-}
-
-export function invalidUtf8(source: &ByteBuffer): i32 {
-    let position = 0;
-    const size = byteLength(source);
-    while (position < size) {
-        const first = byteAt(source, position);
-        let width = 1;
-        if (first >= 128) {
-            let lower = 128;
-            let upper = 191;
-            if (first >= 194 && first <= 223) {
-                width = 2;
-            } else if (first >= 224 && first <= 239) {
-                width = 3;
-                if (first == 224) { lower = 160; }
-                if (first == 237) { upper = 159; }
-            } else if (first >= 240 && first <= 244) {
-                width = 4;
-                if (first == 240) { lower = 144; }
-                if (first == 244) { upper = 143; }
-            } else {
-                return position;
-            }
-            const second = byteOrEof(source, position + 1);
-            if (second < lower || second > upper) { return position; }
-            let index = 2;
-            while (index < width) {
-                const byte = byteOrEof(source, position + index);
-                if (byte < 128 || byte > 191) { return position; }
-                index = index + 1;
-            }
-        }
-        position = position + width;
-    }
-    return -1;
 }
