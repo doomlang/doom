@@ -8,11 +8,11 @@ with `-O2`, Rust 1.98 with `-O`, and Go 1.27.
 
 | Program | | DOOM | C | Rust | Go |
 |---|---|---:|---:|---:|---:|
-| `fib` | recursive calls | 0.62 | 0.37 | 0.37 | 0.56 |
+| `fib` | recursive calls | 0.63 | 0.37 | 0.38 | 0.56 |
 | `nbody` | floating point numbers | 0.09 | 0.13 | 0.09 | 0.14 |
 | `sieve` | array accesses | 0.15 | 0.15 | 0.15 | 0.14 |
 | `trees` | many small allocations | 0.26 | 0.55 | 0.55 | 1.01 |
-| `words` | text and hash maps | 0.16 | | 0.13 | 0.16 |
+| `words` | text and hash maps | 0.15 | | 0.13 | 0.16 |
 
 What is behind the numbers:
 

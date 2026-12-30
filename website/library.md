@@ -12,7 +12,7 @@ It is written in DOOM, and a program only contains the parts it uses.
 | | |
 |---|---|
 | **Text and numbers** | UTF-8 text, regular expressions that never take exponential time, big integers, mathematics, random numbers, SIMD |
-| **Collections** | vectors, hash maps and sets, sorted maps, bit sets, queues, heaps, arenas |
+| **Collections** | vectors, hash maps and sets that keep the order and resist chosen keys, sorted maps, bit sets, queues, heaps, arenas |
 | **Files and programs** | files, directories, paths, child processes, arguments with generated help, requests to stop |
 | **Network** | TCP, UDP, encrypted connections, an HTTP client with reuse of connections, an HTTP server, WebSockets |
 | **At the same time** | threads, parallel loops, locks, atomics, channels, async functions |

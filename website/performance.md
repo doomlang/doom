@@ -16,11 +16,11 @@ Processor time in seconds, the median of 7 runs. Less is better.
 
 | Program | | DOOM | C | Rust | Go |
 |---|---|---:|---:|---:|---:|
-| `fib` | recursive calls | 0.62 | 0.37 | 0.37 | 0.56 |
+| `fib` | recursive calls | 0.63 | 0.37 | 0.38 | 0.56 |
 | `nbody` | floating point numbers | 0.09 | 0.13 | 0.09 | 0.14 |
 | `sieve` | array accesses | 0.15 | 0.15 | 0.15 | 0.14 |
 | `trees` | many small allocations | 0.26 | 0.55 | 0.55 | 1.01 |
-| `words` | text and hash maps | 0.16 | | 0.13 | 0.16 |
+| `words` | text and hash maps | 0.15 | | 0.13 | 0.16 |
 
 **Where DOOM is slower.** DOOM stops a program when an integer overflows, also
 in release builds. `fib` consists of almost nothing but additions and calls,
@@ -49,7 +49,7 @@ only contains the parts of the library it uses.
 | | |
 |---|---:|
 | Check a small program | 5 ms |
-| Check the compiler, 20,000 lines and the library | 64 ms |
+| Check the compiler, 20,000 lines and the library | 66 ms |
 | Check a generated project of 252,000 lines | 183 ms |
 | Run a program that did not change | 5 ms |
 | Build and run a small new program | 53 ms |

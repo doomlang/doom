@@ -28,7 +28,7 @@ function main(): void {
         Player { name: String.from("Ada"), score: 7 },
         Player { name: String.from("Grace"), score: 9 },
     ];
-    println(&best(&players)!.name);
+    println(best(&players)!.name);
 }
 ```
 
