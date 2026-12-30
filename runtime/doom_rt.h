@@ -77,8 +77,27 @@ DOOM_COLD __attribute__((unused)) static void doom_rt_unreachable(void) {
     doom_rt_trap("entered unreachable code", "compiler");
 }
 
+static inline char *doom_rt_digits(char *end, uintptr_t value) {
+    do *--end = (char)('0' + value % 10); while (value /= 10);
+    return end;
+}
+
+static inline char *doom_rt_before(char *end, const char *text) {
+    uintptr_t count = doom_rt_length(text);
+    while (count) *--end = text[--count];
+    return end;
+}
+
+DOOM_COLD __attribute__((unused)) static void doom_rt_index_failed(uintptr_t index, uintptr_t length, const char *place) {
+    char text[96];
+    char *end = text + sizeof text - 1;
+    *end = 0;
+    end = doom_rt_before(doom_rt_digits(end, length), " is out of bounds for length ");
+    doom_rt_trap(doom_rt_before(doom_rt_digits(end, index), "index "), place);
+}
+
 static inline uintptr_t doom_rt_index(uintptr_t index, uintptr_t length, const char *place) {
-    if (DOOM_UNLIKELY(index >= length)) doom_rt_trap("index out of bounds", place);
+    if (DOOM_UNLIKELY(index >= length)) doom_rt_index_failed(index, length, place);
     return index;
 }
 
