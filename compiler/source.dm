@@ -10,6 +10,9 @@ export struct SourceFile {
     base: u32;
     // Offset of every line.
     lines: Vector<usize>;
+    // Number of lines after which line numbers start over, or zero. The lines
+    // of a snippet occur once with declarations and once with statements.
+    period: u32;
 }
 
 export struct Location {
@@ -23,11 +26,19 @@ export struct Location {
 
 export enum Severity { Error, Warning, Note }
 
+// A change of the source text that solves a problem.
+export struct Fix {
+    start: u32;
+    end: u32;
+    text: String;
+}
+
 export struct Diagnostic {
     severity: Severity;
     start: u32;
     end: u32;
     message: String;
+    fix: Fix | null;
 }
 
 export struct Sources {
@@ -52,7 +63,7 @@ export struct Sources {
         for (const i of 0..bytes.length) {
             if (bytes[i] == '\n') { lines.push(i + 1); }
         }
-        self.files.push(SourceFile { path: path, label: label, text: text, base: base, lines: lines });
+        self.files.push(SourceFile { path: path, label: label, text: text, base: base, lines: lines, period: 0 });
         return self.files.length - 1;
     }
 
@@ -93,7 +104,7 @@ export struct Sources {
             const middle = low + (high - low) / 2;
             if (file.lines[middle] <= offset) { low = middle; } else { high = middle; }
         }
-        const line = low as u32 + 1;
+        const line = file.period == 0 ? low as u32 + 1 : low as u32 % file.period + 1;
         const start = file.lines[low];
         let end = offset;
         while (end < bytes.length && bytes[end] != '\n') { end += 1; }
@@ -114,11 +125,18 @@ export struct Sources {
             }
             self.errors += 1;
         }
-        self.diagnostics.push(Diagnostic { severity: severity, start: start, end: end, message: message });
+        self.diagnostics.push(Diagnostic { severity: severity, start: start, end: end, message: message, fix: null });
     }
 
     function error(self: &mut Sources, start: u32, end: u32, message: String): void {
         self.report(Severity.Error, start, end, message);
+    }
+
+    // Attach a fix to an error that was just reported at a position.
+    function suggest(self: &mut Sources, error: u32, start: u32, end: u32, text: String): void {
+        if (self.diagnostics.isEmpty()) { return; }
+        const last = self.diagnostics.length - 1;
+        if (self.diagnostics[last].start == error) { self.diagnostics[last].fix = Fix { start: start, end: end, text: text }; }
     }
 
     // Order the diagnostics after an index by position. Notes stay behind

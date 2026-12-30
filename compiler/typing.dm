@@ -130,7 +130,7 @@ extend Compiler {
         const builtin = n.a == 0 && items.length == 0 ? self.primitiveNamed(n.b) : null;
         if (builtin != null) { return builtin!; }
         const name = self.text(n.b).toString();
-        self.errorAt(node, `unknown type '${name}'`);
+        if (!self.missingImport(node, &name, "type")) { self.errorAt(node, `unknown type '${name}'`); }
         return ERROR;
     }
 

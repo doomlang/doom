@@ -11,7 +11,6 @@ import * as lint from "./lint.dm";
 import * as packages from "./package.dm";
 import { Sources } from "./source.dm";
 import { Symbols } from "./symbols.dm";
-import { TypeKind } from "./types.dm";
 import { readSome, writeAll } from "std/io";
 import { Json } from "std/json";
 import { decodeComponent, encodeComponent } from "std/uri";
@@ -650,27 +649,8 @@ extend Compiler {
         }
         if (type == 0) { return; }
         type = self.types.stripReferences(type);
-        const ty = self.types.get(type);
-        let lists = Vector<u32>.new();
-        if (ty.kind == TypeKind.Struct || ty.kind == TypeKind.Enum) {
-            const node = self.ast.get(ty.data);
-            if (ty.kind == TypeKind.Struct) {
-                for (const i of 0..self.ast.count(node.c)) {
-                    out.set(self.text(self.ast.get(self.ast.item(node.c, i)).a).toString(), 5);
-                }
-            }
-            lists.push(self.ast.typeInfo(node).methods);
-        }
-        for (const i of 0..self.extensions.length) {
-            if (self.matchExtend(self.extensions[i], type) != null) { lists.push(self.ast.get(self.extensions[i]).c); }
-        }
-        for (const list of &lists) {
-            for (const i of 0..self.ast.count(*list)) {
-                const method = self.ast.get(self.ast.item(*list, i));
-                const first = self.ast.count(method.c) > 0 ? self.text(self.ast.get(self.ast.item(method.c, 0)).a) : "";
-                if (first == "self") { out.set(self.text(method.a).toString(), 2); }
-            }
-        }
+        for (const name of self.fieldNames(type).intoIterator()) { out.set(name, 5); }
+        for (const name of self.methodNames(type).intoIterator()) { out.set(name, 2); }
     }
 
     // Names of declarations and of local variables in the main file.

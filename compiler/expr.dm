@@ -225,29 +225,6 @@ extend Compiler {
         return nothing(ERROR);
     }
 
-    private function unknownName(self: &mut Compiler, node: u32, name: u32): void {
-        const text = self.text(name);
-        let best: u32 = 0;
-        let distance: usize = text.length / 3 + 1;
-        for (const binding of &self.frame.bindings) {
-            const found = editDistance(text, self.text(binding.name));
-            if (found < distance) {
-                distance = found;
-                best = binding.name;
-            }
-        }
-        for (const known of self.modules[self.frame.module as usize].scope.keys()) {
-            const found = editDistance(text, self.text(*known));
-            if (found < distance) {
-                distance = found;
-                best = *known;
-            }
-        }
-        const hint = best == 0 ? String.new() : `, did you mean '${self.text(best)}'?`;
-        const message = `unknown name '${text}'${hint}`;
-        self.errorAt(node, &message);
-    }
-
     // Place of a local name, capturing it from enclosing functions if needed.
     function findBinding(self: &mut Compiler, name: u32): u32 | null {
         return self.bindingAt(self.outer.length, name);
@@ -983,8 +960,7 @@ extend Compiler {
                 return self.placeValue(self.project(place, Projection.Field, info!.index, 0, info!.type));
             }
         }
-        const hint = self.findMethod(value.type, name) != null ? ", call the method with '()'" : "";
-        self.errorAt(node, `${self.describe(value.type)} has no field '${self.text(name)}'${hint}`);
+        self.unknownField(node, value.type, name);
         return nothing(ERROR);
     }
 
@@ -1447,20 +1423,3 @@ const OPERATORS = [
     (Tok.Plus, "+"), (Tok.Minus, "-"), (Tok.Star, "*"), (Tok.Slash, "/"), (Tok.Percent, "%"),
     (Tok.LessLess, "<<"), (Tok.GreaterGreater, ">>"), (Tok.Amp, "&"), (Tok.Pipe, "|"), (Tok.Caret, "^"),
 ];
-
-// Number of single-byte edits between two names.
-export function editDistance(left: str, right: str): usize {
-    let row = Vector<usize>.new();
-    for (const i of 0..=right.length) { row.push(i); }
-    for (const i of 0..left.length) {
-        let corner = row[0];
-        row[0] = i + 1;
-        for (const j of 0..right.length) {
-            const above = row[j + 1];
-            const change = corner + (left[i] == right[j] ? 0 : 1);
-            row[j + 1] = change.min(above + 1).min(row[j] + 1);
-            corner = above;
-        }
-    }
-    return row[right.length];
-}

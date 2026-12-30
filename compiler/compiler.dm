@@ -10,7 +10,7 @@ import { Symbols } from "./symbols.dm";
 import { Timings } from "./timings.dm";
 import { Types } from "./types.dm";
 import { Body, Operand, Projection } from "./mir.dm";
-import { readText } from "std/fs";
+import { readDirectory, readText } from "std/fs";
 
 export enum EntityKind { Function, Type, Global, Module }
 
@@ -148,6 +148,10 @@ export struct Compiler {
     // Whether to collect facts.
     observing: bool;
     timings: Timings;
+    // Line numbers of the root file start over after this many lines.
+    period: u32;
+    // Modules of the standard library by the names that they export.
+    exported: Map<String, String>;
     facts: Vector<Fact>;
 
     function new(standard: String): Compiler {
@@ -184,6 +188,8 @@ export struct Compiler {
             overlays: Map.new(),
             observing: false,
             timings: Timings.new(false),
+            period: 0,
+            exported: Map.new(),
             facts: Vector.new(),
         };
     }
@@ -205,6 +211,57 @@ export struct Compiler {
     function errorAt(self: &mut Compiler, node: u32, message: str): void {
         const at = self.ast.get(node);
         self.sources.error(at.start, at.end, String.from(message));
+    }
+
+    // Report a name that the standard library has but the file does not import.
+    function missingImport(self: &mut Compiler, node: u32, name: str, what: str): bool {
+        const module = self.standardModule(name);
+        if (module == null) { return false; }
+        self.errorAt(node, `unknown ${what} '${name}', import it from "${module!}"`);
+        const at = self.ast.get(node).start;
+        const place = self.importPlace(at);
+        self.sources.suggest(at, place, place, `import { ${name} } from "${module!}";\n`);
+        return true;
+    }
+
+    // The module of the standard library that exports a name.
+    function standardModule(self: &mut Compiler, name: str): String | null {
+        if (self.exported.isEmpty()) {
+            self.exported.set(String.new(), String.new());
+            for (const file of (readDirectory(&self.standard).ok() ?? Vector<String>.new()).iterate()) {
+                const module = file.stripSuffix(".dm");
+                if (module == null || module! == "prelude") { continue; }
+                const text = readText(`${self.standard}/${file}`).ok() ?? String.new();
+                for (const line of text.lines()) {
+                    const export_ = exportedName(line);
+                    if (export_ != null) { self.exported.set(export_!.toString(), `std/${module!}`); }
+                }
+            }
+        }
+        return self.exported.get(name).map((module) => module.clone());
+    }
+
+    // Where a new import belongs in the file around a position.
+    private function importPlace(self: &Compiler, position: u32): u32 {
+        const file = &self.sources.files[self.sources.fileOf(position)];
+        let at = file.base;
+        for (const line of file.text.lines()) {
+            if (line.startsWith("import ")) { return at; }
+            if (!line.startsWith("//") && !line.trim().isEmpty()) { break; }
+            at += line.length as u32 + 1;
+        }
+        return at.min(file.base + file.text.length as u32);
+    }
+
+    // Offer to declare a local with `let`.
+    function suggestLet(self: &mut Compiler, error: u32, declaration: u32): void {
+        if (declaration == 0) { return; }
+        const start = self.ast.get(declaration).start;
+        const file = &self.sources.files[self.sources.fileOf(start)];
+        const before = file.text[..(start - file.base) as usize].trimEnd();
+        if (!before.endsWith("const")) { return; }
+        const at = file.base + before.length as u32 - 5;
+        self.sources.suggest(self.ast.get(error).start, at, at + 5, String.from("let"));
     }
 
     function text(self: &Compiler, symbol: u32): str {
@@ -246,6 +303,7 @@ export struct Compiler {
         const library = path.stripPrefix(self.standard.asStr());
         const label = library == null ? path.clone() : `std${library!}`;
         const file = self.sources.add(path.clone(), label, text.expect("read"));
+        if (root && position == 0) { self.sources.files[file].period = self.period; }
         const items = parse(&mut self.ast, &mut self.sources, &mut self.symbols, file);
         for (const item of &items) { derive(&mut self.ast, &mut self.sources, &mut self.symbols, &path, *item); }
         self.modules.push(Module {
@@ -458,6 +516,26 @@ export struct Compiler {
     function owner(self: &Compiler, node: u32): u32 {
         return *self.owners.get(node).expect("declaration has no module");
     }
+}
+
+// The name that a line of a library file exports, if any.
+function exportedName(line: str): str | null {
+    const rest = line.stripPrefix("export ");
+    if (rest == null) { return null; }
+    let previous = "";
+    for (const word of rest!.split(" ")) {
+        if (["function", "struct", "enum", "interface", "type", "const", "let", "union"].contains(&previous)) {
+            let end: usize = 0;
+            for (const byte of word.bytes()) {
+                const isPart = *byte >= 'a' && *byte <= 'z' || *byte >= 'A' && *byte <= 'Z' || *byte >= '0' && *byte <= '9' || *byte == '_';
+                if (!isPart) { break; }
+                end += 1;
+            }
+            return end == 0 ? null : Some(word[..end]);
+        }
+        previous = word;
+    }
+    return null;
 }
 
 // Marks the slot of a method that dynamic calls cannot reach.

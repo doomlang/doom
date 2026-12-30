@@ -271,6 +271,7 @@ extend Compiler {
             self.errorAt(node, "cannot change a value bound by a pattern");
         } else {
             self.errorAt(node, `cannot change '${self.text(local.name)}' because it is not declared with 'let'`);
+            self.suggestLet(node, local.node);
         }
         return false;
     }

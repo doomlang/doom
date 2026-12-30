@@ -1,0 +1,195 @@
+// Finds what was probably meant when a name does not exist.
+import { Kind, PRIVATE } from "./ast.dm";
+import { Compiler, Env } from "./compiler.dm";
+import { AS_STR } from "./symbols.dm";
+import { ERROR, STR, TypeKind } from "./types.dm";
+
+// Names that other languages use for members of the standard library.
+const FAMILIAR = [
+    ("size", "length"), ("len", "length"), ("count", "length"), ("length", "size"),
+    ("includes", "contains"), ("include", "contains"), ("has", "contains"), ("contains", "has"), ("containsKey", "has"), ("contains_key", "has"),
+    ("push", "add"), ("push", "pushBack"), ("append", "push"), ("push_back", "pushBack"), ("push_back", "push"),
+    ("pushBack", "push"), ("add", "push"), ("push_str", "push"), ("insert", "set"), ("insert", "add"), ("put", "set"),
+    ("delete", "remove"), ("shift", "popFront"), ("unshift", "pushFront"), ("pop", "popBack"), ("concat", "append"),
+    ("to_string", "toString"), ("to_owned", "toString"), ("as_str", "asStr"), ("iter", "iterate"),
+    ("into_iter", "intoIterator"), ("entries", "iterate"), ("find", "indexOf"), ("unwrap", "expect"),
+    ("is_empty", "isEmpty"), ("empty", "isEmpty"), ("toUpperCase", "toUpperAscii"), ("toUpper", "toUpperAscii"),
+    ("toLowerCase", "toLowerAscii"), ("toLower", "toLowerAscii"), ("splice", "removeRange"), ("remove", "removeAt"),
+    ("sort_by", "sortBy"), ("any", "some"), ("all", "every"), ("fold", "reduce"), ("recv", "receive"), ("parseInt", "parseI64"),
+    ("parseFloat", "parseF64"), ("peek", "last"), ("collect", "toVector"),
+];
+
+// Number of single-byte edits between two names. Exchanged neighbors count
+// as one edit.
+export function editDistance(left: str, right: str): usize {
+    let before = Vector<usize>.new();
+    let row = Vector<usize>.new();
+    for (const i of 0..=right.length) { row.push(i); }
+    for (const i of 0..left.length) {
+        let next = Vector<usize>.withCapacity(row.length);
+        next.push(i + 1);
+        for (const j of 0..right.length) {
+            let best = (row[j] + (left[i] == right[j] ? 0 : 1)).min(row[j + 1] + 1).min(next[j] + 1);
+            if (i > 0 && j > 0 && left[i] == right[j - 1] && left[i - 1] == right[j]) { best = best.min(before[j - 1] + 1); }
+            next.push(best);
+        }
+        before = row;
+        row = next;
+    }
+    return row[right.length];
+}
+
+// The most similar name that is close enough to be a typo.
+struct Nearest {
+    wanted: str;
+    name: String;
+    distance: usize;
+
+    function new(wanted: str): Nearest {
+        return Nearest { wanted: wanted, name: String.new(), distance: wanted.length / 3 + 1 };
+    }
+
+    function consider(self: &mut Nearest, name: str): void {
+        const distance = editDistance(self.wanted, name);
+        if (distance >= self.distance) { return; }
+        self.distance = distance;
+        self.name = String.from(name);
+    }
+}
+
+extend Compiler {
+    // Report a name that is not in scope.
+    function unknownName(self: &mut Compiler, node: u32, name: u32): void {
+        const word = self.text(name).toString();
+        let nearest = Nearest.new(&word);
+        for (const binding of &self.frame.bindings) { nearest.consider(self.text(binding.name)); }
+        for (const known of self.modules[self.frame.module as usize].scope.keys()) { nearest.consider(self.text(*known)); }
+        if (nearest.distance > 0 && self.missingImport(node, &word, "name")) { return; }
+        const start = self.ast.get(node).start;
+        self.unknown(start, `unknown name '${word}'`, &word, &nearest.name);
+    }
+
+    // Report a wrong name and offer another one if there is any.
+    private function unknown(self: &mut Compiler, start: u32, message: str, word: str, near: str): void {
+        const end = start + word.length as u32;
+        const hint = near.isEmpty() ? String.new() : `, did you mean '${near}'?`;
+        self.sources.error(start, end, `${message}${hint}`);
+        if (!near.isEmpty()) { self.sources.suggest(start, start, end, String.from(near)); }
+    }
+
+    // Where a member name starts in an expression such as `value.name(...)`.
+    private function memberStart(self: &Compiler, node: u32): u32 {
+        const n = self.ast.get(node);
+        const callee = n.kind == Kind.Call ? self.ast.get(n.a) : n;
+        if (callee.kind != Kind.Member) { return n.start; }
+        return callee.end - self.text(callee.b).length as u32;
+    }
+
+    function unknownMethod(self: &mut Compiler, node: u32, type: u32, name: u32): void {
+        const word = self.text(name).toString();
+        const message = `${self.describe(type)} has no method '${word}'`;
+        if (word == "length" && !self.memberNamed(type, "length").isEmpty()) {
+            return self.unknown(self.memberStart(node), `${message}, 'length' is a field`, &word, "");
+        }
+        const near = self.familiar(type, &word);
+        const start = self.memberStart(node);
+        if (near == word) { return self.unknown(start, `'${word}' needs a slice that can change, ${self.describe(type)} is shared`, &word, ""); }
+        self.unknown(start, &message, &word, &near);
+        // A field takes the place of the whole call.
+        if (!near.isEmpty() && self.fieldNames(type).contains(&near)) { self.sources.suggest(start, start, self.ast.get(node).end, near); }
+    }
+
+    function unknownField(self: &mut Compiler, node: u32, type: u32, name: u32): void {
+        const word = self.text(name).toString();
+        const message = `${self.describe(type)} has no field '${word}'`;
+        if (self.findMethod(type, name) != null) {
+            return self.unknown(self.memberStart(node), `${message}, call the method with '()'`, &word, "");
+        }
+        const near = self.familiar(type, &word);
+        self.unknown(self.memberStart(node), &message, &word, &near);
+    }
+
+    // The member that a wrong name stands for, or an empty text.
+    private function familiar(self: &mut Compiler, type: u32, word: str): String {
+        for (const (other, name) of &FAMILIAR) {
+            if (*other == word) {
+                const found = self.memberNamed(type, *name);
+                if (!found.isEmpty()) { return found; }
+            }
+        }
+        let nearest = Nearest.new(word);
+        for (const name of self.memberNames(type).intoIterator()) { nearest.consider(&name); }
+        return nearest.name;
+    }
+
+    private function memberNamed(self: &mut Compiler, type: u32, name: str): String {
+        const names = self.memberNames(type);
+        return names.iterate().some((item) => *item == name) ? String.from(name) : String.new();
+    }
+
+    // Everything that can follow a dot, also through a view of the value.
+    private function memberNames(self: &mut Compiler, type: u32): Vector<String> {
+        let names = self.fieldNames(type);
+        for (const name of self.methodNames(type).intoIterator()) { names.push(name); }
+        const element = self.elementOf(type);
+        if (element != ERROR) {
+            for (const exclusive of [false, true]) {
+                const view = self.types.slice(element, *exclusive);
+                for (const name of self.methodNames(view).intoIterator()) { names.push(name); }
+            }
+        }
+        if (self.types.kind(type) == TypeKind.Struct && self.viewMethod(type, AS_STR) != null) {
+            for (const name of self.methodNames(STR).intoIterator()) { names.push(name); }
+        }
+        return names;
+    }
+
+    function fieldNames(self: &mut Compiler, type: u32): Vector<String> {
+        const ty = self.types.get(type);
+        let names = Vector<String>.new();
+        if (ty.kind == TypeKind.Slice || ty.kind == TypeKind.Array || ty.kind == TypeKind.Str) { names.push(String.from("length")); }
+        if (ty.kind != TypeKind.Struct) { return names; }
+        const node = self.ast.get(ty.data);
+        for (const i of 0..self.ast.count(node.c)) { names.push(self.text(self.ast.get(self.ast.item(node.c, i)).a).toString()); }
+        return names;
+    }
+
+    // Methods with a receiver that belong to a type.
+    function methodNames(self: &mut Compiler, type: u32): Vector<String> {
+        const ty = self.types.get(type);
+        let lists = Vector<u32>.new();
+        if (ty.kind == TypeKind.Struct || ty.kind == TypeKind.Enum) {
+            const info = self.ast.typeInfo(self.ast.get(ty.data));
+            lists.push(info.methods);
+            self.inherited(info.interfaces, self.owner(ty.data), &mut lists);
+        }
+        for (const i of 0..self.extensions.length) {
+            const extension = self.extensions[i];
+            if (self.matchExtend(extension, type) == null) { continue; }
+            lists.push(self.ast.get(extension).c);
+            self.inherited(self.ast.get(extension).d, self.owner(extension), &mut lists);
+        }
+        let names = Vector<String>.new();
+        for (const list of &lists) {
+            for (const i of 0..self.ast.count(*list)) {
+                const id = self.ast.item(*list, i);
+                const method = self.ast.get(id);
+                const hidden = (self.ast.functionInfo(method).flags & PRIVATE) != 0;
+                if (hidden && self.owner(id) != self.frame.module) { continue; }
+                const first = self.ast.count(method.c) > 0 ? self.text(self.ast.get(self.ast.item(method.c, 0)).a) : "";
+                if (first == "self") { names.push(self.text(method.a).toString()); }
+            }
+        }
+        return names;
+    }
+
+    // Methods that interfaces provide.
+    private function inherited(self: &mut Compiler, interfaces: u32, module: u32, lists: &mut Vector<u32>): void {
+        for (const i of 0..self.ast.count(interfaces)) {
+            const saved = self.enter(module, Env.new());
+            const contract = self.namedEntity(self.ast.get(self.ast.item(interfaces, i)));
+            self.leave(saved);
+            if (contract != null) { lists.push(self.ast.get(contract!).c); }
+        }
+    }
+}

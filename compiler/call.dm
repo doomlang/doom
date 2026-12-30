@@ -147,7 +147,7 @@ extend Compiler {
             const text = method == null ? null : self.textOf(value, node);
             if (text != null) { return self.invoke(node, method!, text, items, types, want); }
         }
-        self.errorAt(node, `${self.describe(value.type)} has no method '${self.text(name)}'`);
+        self.unknownMethod(node, value.type, name);
         return nothing(ERROR);
     }
 

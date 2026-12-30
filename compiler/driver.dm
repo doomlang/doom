@@ -13,6 +13,7 @@ import * as call from "./call.dm";
 import * as pattern from "./pattern.dm";
 import { Severity } from "./source.dm";
 import * as statement from "./statement.dm";
+import * as suggest from "./suggest.dm";
 import { DISPLAY, FINISH_MAIN, MAIN, RESULT, SELF_TYPE } from "./symbols.dm";
 import { ERROR, I32, TypeKind, VOID } from "./types.dm";
 
