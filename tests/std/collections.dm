@@ -1,7 +1,7 @@
 import { Set } from "std/set";
 import { Deque } from "std/deque";
 import { Heap, Reverse } from "std/heap";
-import { Box, Cell, Rc, Weak } from "std/box";
+import { Box, Cell, Owned, Rc, Weak } from "std/box";
 import { Arena } from "std/arena";
 
 test "vector operations" {
@@ -139,4 +139,49 @@ test "arena" {
     *first += 1;
     assert(*first == 2 && *last == 1999 && name == "name" && items.length == 3, "values stay in place");
     assert(arena.capacity() > 16000, "capacity");
+}
+
+interface Shape {
+    function area(self: &Self): f64;
+    function grow(self: &mut Self, by: f64): void;
+}
+
+struct Square implements Shape {
+    side: f64;
+    log: Rc<Cell<i32>>;
+
+    function area(self: &Square): f64 {
+        return self.side * self.side;
+    }
+
+    function grow(self: &mut Square, by: f64): void {
+        self.side += by;
+    }
+
+    function drop(self: &mut Square): void {
+        self.log.get().update((count) => { *count += 1; });
+    }
+}
+
+struct Dot implements Shape {
+    function area(_self: &Dot): f64 {
+        return 0.0;
+    }
+
+    function grow(_self: &mut Dot, _by: f64): void {}
+}
+
+test "owned dynamic values" {
+    const dropped = Rc.new(Cell.new(0));
+    {
+        let shapes = Vector<Owned<dyn Shape>>.new();
+        shapes.push(Owned.from(Square { side: 2.0, log: dropped.share() }));
+        shapes.push(Owned.from(Dot {}));
+        shapes.push(Owned.from(Square { side: 1.0, log: dropped.share() }));
+        for (const shape of shapes.asMutSlice()) { shape.getMut().grow(1.0); }
+        assert(shapes.iterate().map((shape) => shape.get().area()).reduce(0.0, (a, b) => a + b) == 13.0);
+        drop(shapes.removeAt(0));
+        assert(dropped.get().get() == 1);
+    }
+    assert(dropped.get().get() == 2);
 }

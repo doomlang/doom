@@ -189,3 +189,36 @@ extend<T extends Copy> Cell<T> {
 }
 
 unsafe extend<T extends ThreadSafe> Box<T> implements ThreadSafe {}
+
+// Owns a value of any type that implements an interface, such as
+// `Owned<dyn Shape>`. Collections can hold different types this way.
+export struct Owned<D> {
+    private value: &mut D;
+    private place: *mut void;
+    private destroy: (*mut void) => void;
+
+    // Move a value to the heap.
+    function from<T>(value: T): Owned<D> {
+        const place = allocate<T>(1);
+        unsafe { pointerWrite(place, value); }
+        const destroy = (place: *mut void) => {
+            unsafe {
+                dropInPlace(place as *mut T);
+                release(place as *mut T, 1);
+            }
+        };
+        return Owned<D> { value: unsafe { &mut *place }, place: place, destroy: destroy };
+    }
+
+    function get(self: &Owned<D>): &D {
+        return self.value;
+    }
+
+    function getMut(self: &mut Owned<D>): &mut D {
+        return self.value;
+    }
+
+    function drop(self: &mut Owned<D>): void {
+        (self.destroy)(self.place);
+    }
+}
