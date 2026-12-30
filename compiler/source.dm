@@ -61,6 +61,12 @@ export struct Sources {
         return Sources { files: Vector.new(), diagnostics: Vector.new(), errors: 0 };
     }
 
+    // The text between two positions of one file.
+    function textOf(self: &Sources, start: u32, end: u32): str {
+        const file = &self.files[self.locate(start).file];
+        return file.text[(start - file.base) as usize..(end - file.base) as usize];
+    }
+
     // Register a file and return its index.
     function add(self: &mut Sources, path: String, label: String, text: String): usize {
         const lines = lineStarts(&text);

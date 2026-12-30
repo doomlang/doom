@@ -1,5 +1,6 @@
 // JSON from RFC 8259.
 import { Clone, Display, Equal, Integer } from "./core/interfaces.dm";
+import { maxValue, minValue, truncate } from "./core/intrinsics.dm";
 import { variantName, visitFields } from "./reflect.dm";
 
 const MAX_DEPTH: u32 = 128;
@@ -477,5 +478,132 @@ extend<V extends ToJson> Map<String, V> implements ToJson {
         let out = Json.object();
         for (const (key, value) of self) { out.set(key, value.toJson()); }
         return out;
+    }
+}
+
+// Reads values from JSON. A struct that declares the interface without a
+// method takes the fields of an object with the names of its own, and an enum
+// takes what `ToJson` writes. Fields that are not known are ignored, and
+// missing ones are only fine for optional values.
+//
+//     const user = Json.parse(text)?.decode<User>()?;
+export interface FromJson {
+    function fromJson(value: &Json): Result<Self, String>;
+}
+
+extend Json {
+    // Read a value of another type. Errors name the place, such as
+    // `users[2].age: expected a whole number, found "x"`.
+    function decode<T extends FromJson>(self: &Json): Result<T, String> {
+        return T.fromJson(self).mapErr((error) => (error.stripPrefix(".") ?? error.asStr()).toString());
+    }
+
+    // Read a field of an object.
+    function field<T extends FromJson>(self: &Json, name: str): Result<T, String> {
+        match (self) { Object(_) => {}, _ => { return Err(self.expected("an object")); } }
+        const found = self.get(name);
+        return match (T.fromJson(found ?? &Json.Null)) {
+            Ok(value) => Ok(value),
+            Err(error) => Err(found == null ? `.${name}: this field is missing` : within(&`.${name}`, &error)),
+        };
+    }
+
+    // The name of a variant of an enum and the object with its payload.
+    function variant(self: &Json): Result<(str, &Json), String> {
+        match (self) {
+            Text(name) => { return Ok((name.asStr(), self)); },
+            Object(fields) if (fields.length == 1) => {
+                const (name, payload) = fields.iterate().next()!;
+                return Ok((name.asStr(), payload));
+            },
+            _ => { return Err(self.expected("the name of a variant")); },
+        }
+    }
+
+    function unknownVariant(self: &Json, name: str): String {
+        return `unknown variant '${name}'`;
+    }
+
+    // An error that says what a value should have been.
+    function expected(self: &Json, what: str): String {
+        return match (self) {
+            Array(_) => `expected ${what}, found an array`,
+            Object(_) => `expected ${what}, found an object`,
+            _ => `expected ${what}, found ${self}`,
+        };
+    }
+}
+
+// Put a step in front of an error, which may start with more steps.
+function within(step: str, error: str): String {
+    return error.startsWith(".") || error.startsWith("[") ? `${step}${error}` : `${step}: ${error}`;
+}
+
+extend<T extends Integer> T implements FromJson {
+    function fromJson(value: &Json): Result<T, String> {
+        const number = match (value) {
+            Int(number) => *number,
+            // Such as 1e3.
+            Number(number) if (number.floor() == *number && number.abs() < 9e18) => *number as i64,
+            _ => { return Err(value.expected("a whole number")); },
+        };
+        const out = truncate<T, i64>(number);
+        const fits = truncate<i64, T>(out) == number && (out < 0) == (number < 0);
+        return fits ? Ok(out) : Err(`expected a number from ${minValue<T>()} to ${maxValue<T>()}, found ${number}`);
+    }
+}
+
+extend f64 implements FromJson {
+    function fromJson(value: &Json): Result<f64, String> {
+        return value.asNumber().okOr(value).mapErr((value) => value.expected("a number"));
+    }
+}
+
+extend f32 implements FromJson {
+    function fromJson(value: &Json): Result<f32, String> { return f64.fromJson(value).map((number) => number as f32); }
+}
+
+extend bool implements FromJson {
+    function fromJson(value: &Json): Result<bool, String> {
+        return value.asBool().okOr(value).mapErr((value) => value.expected("true or false"));
+    }
+}
+
+extend String implements FromJson {
+    function fromJson(value: &Json): Result<String, String> {
+        return match (value) { Text(text) => Ok(text.clone()), _ => Err(value.expected("a text")) };
+    }
+}
+
+extend Json implements FromJson {
+    function fromJson(value: &Json): Result<Json, String> { return Ok(value.clone()); }
+}
+
+extend<T extends FromJson> Vector<T> implements FromJson {
+    function fromJson(value: &Json): Result<Vector<T>, String> {
+        match (value) { Array(_) => {}, _ => { return Err(value.expected("an array")); } }
+        const items = value.asArray();
+        let out = Vector<T>.withCapacity(items.length);
+        for (const i of 0..items.length) { out.push(T.fromJson(&items[i]).mapErr((error) => within(&`[${i}]`, &error))?); }
+        return Ok(out);
+    }
+}
+
+extend<T extends FromJson> Option<T> implements FromJson {
+    function fromJson(value: &Json): Result<T | null, String> {
+        return match (value) { Null => Ok(null), _ => T.fromJson(value).map((value) => Some(value)) };
+    }
+}
+
+extend<V extends FromJson> Map<String, V> implements FromJson {
+    function fromJson(value: &Json): Result<Map<String, V>, String> {
+        let out = Map<String, V>.new();
+        match (value) {
+            Object(fields) => {
+                for (const (key, item) of fields) { out.set(key.clone(), V.fromJson(item).mapErr((error) => within(&`.${key}`, &error))?); }
+                return Ok(out);
+            },
+            _ => { return Err(value.expected("an object")); },
+        }
     }
 }

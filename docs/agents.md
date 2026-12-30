@@ -154,7 +154,7 @@ test "parse" {
 | files and directories | `std/fs`, `std/path` |
 | standard input and output, buffers | `std/io` |
 | programs, arguments, environment | `std/process`, `std/args` |
-| JSON, TOML, CSV | `std/json`, `std/toml`, `std/csv` |
+| JSON, TOML, CSV | `std/json`, `std/toml`, `std/csv`. `implements FromJson, ToJson` gives a type `Json.parse(text)?.decode<T>()?` and `toJson()` |
 | HTTP, WebSockets, encrypted connections, sockets | `std/http`, `std/websocket`, `std/tls`, `std/net` |
 | regular expressions | `std/regex` |
 | log lines | `std/log` |

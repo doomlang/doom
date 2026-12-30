@@ -1,5 +1,6 @@
 import * as toml from "std/toml";
-import { Json } from "std/json";
+import { FromJson, Json, ToJson } from "std/json";
+import { Map } from "std/map";
 import { ArgumentParser } from "std/args";
 
 test "json round trip" {
@@ -92,5 +93,48 @@ one \\
     match (toml.parse("a = 1\nb = ?")) {
         Ok(_) => panic("accepted"),
         Err(error) => assert(error.line == 2, "line"),
+    }
+}
+
+enum Role implements Display, FromJson, ToJson { Admin, Guest(reason: String, days: u8) }
+
+struct Address implements Display, FromJson, ToJson { street: String; number: u16 | null; }
+
+struct User implements Display, FromJson, ToJson {
+    name: String;
+    age: u8;
+    role: Role;
+    tags: Vector<String>;
+    address: Address | null;
+    scores: Map<String, f64>;
+}
+
+struct Page<T> implements FromJson { items: Vector<T>; next: i32 | null; }
+
+test "json becomes typed values" {
+    const text = "{\"name\":\"Ada\",\"age\":36,\"role\":{\"Guest\":{\"reason\":\"new\",\"days\":3}},\"tags\":[\"a\"],\"address\":{\"street\":\"X\",\"number\":null},\"scores\":{\"m\":1.5}}";
+    const user = Json.parse(text)!.decode<User>()!;
+    assert(user.toJson().toString() == text && user.age == 36, `${user}`);
+    const page = Json.parse("{\"items\":[{\"street\":\"A\",\"number\":7,\"more\":1}]}")!.decode<Page<Address>>()!;
+    assert(page.items.length == 1 && page.items[0].number == Some(7 as u16) && page.next == null);
+    const numbers = Json.parse("[0, 1e2, 18446744073709551615]")!;
+    assert(numbers[1].decode<u64>() == Ok(100 as u64) && numbers.decode<Vector<f64>>()!.length == 3);
+}
+
+test "json that does not fit a type" {
+    const cases: [](str, str) = [
+        ("[]", "expected an object, found an array"),
+        ("{\"name\":\"Ada\"}", "age: this field is missing"),
+        ("{\"name\":\"Ada\",\"age\":300}", "age: expected a number from 0 to 255, found 300"),
+        ("{\"name\":\"Ada\",\"age\":-1}", "age: expected a number from 0 to 255, found -1"),
+        ("{\"name\":\"Ada\",\"age\":1.5}", "age: expected a whole number, found 1.5"),
+        ("{\"name\":\"Ada\",\"age\":3,\"role\":\"Boss\"}", "role: unknown variant 'Boss'"),
+        ("{\"name\":\"Ada\",\"age\":3,\"role\":\"Guest\"}", "role: expected an object, found \"Guest\""),
+        ("{\"name\":\"Ada\",\"age\":3,\"role\":\"Admin\",\"tags\":[\"a\",4]}", "tags[1]: expected a text, found 4"),
+        ("{\"name\":\"Ada\",\"age\":3,\"role\":\"Admin\",\"tags\":[],\"address\":{\"street\":1}}", "address.street: expected a text, found 1"),
+    ];
+    for (const (text, message) of cases) {
+        const error = Json.parse(*text)!.decode<User>().err()!;
+        assert(error == *message, &error);
     }
 }

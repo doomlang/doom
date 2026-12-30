@@ -2376,6 +2376,66 @@ variant, or an object from that name to the payload.
 
 - `function toJson(self: &Map<String, V>): Json`
 
+### FromJson
+
+Reads values from JSON. A struct that declares the interface without a
+method takes the fields of an object with the names of its own, and an enum
+takes what `ToJson` writes. Fields that are not known are ignored, and
+missing ones are only fine for optional values.
+
+const user = Json.parse(text)?.decode<User>()?;
+
+- `function fromJson(value: &Json): Result<Self, String>`
+
+### `extend Json`
+
+- `function decode<T extends FromJson>(self: &Json): Result<T, String>`  
+  Read a value of another type. Errors name the place, such as
+  `users[2].age: expected a whole number, found "x"`.
+- `function field<T extends FromJson>(self: &Json, name: str): Result<T, String>`  
+  Read a field of an object.
+- `function variant(self: &Json): Result<(str, &Json), String>`  
+  The name of a variant of an enum and the object with its payload.
+- `function unknownVariant(self: &Json, name: str): String`
+- `function expected(self: &Json, what: str): String`  
+  An error that says what a value should have been.
+
+### `extend<T extends Integer> T implements FromJson`
+
+- `function fromJson(value: &Json): Result<T, String>`
+
+### `extend f64 implements FromJson`
+
+- `function fromJson(value: &Json): Result<f64, String>`
+
+### `extend f32 implements FromJson`
+
+- `function fromJson(value: &Json): Result<f32, String>`
+
+### `extend bool implements FromJson`
+
+- `function fromJson(value: &Json): Result<bool, String>`
+
+### `extend String implements FromJson`
+
+- `function fromJson(value: &Json): Result<String, String>`
+
+### `extend Json implements FromJson`
+
+- `function fromJson(value: &Json): Result<Json, String>`
+
+### `extend<T extends FromJson> Vector<T> implements FromJson`
+
+- `function fromJson(value: &Json): Result<Vector<T>, String>`
+
+### `extend<T extends FromJson> Option<T> implements FromJson`
+
+- `function fromJson(value: &Json): Result<T | null, String>`
+
+### `extend<V extends FromJson> Map<String, V> implements FromJson`
+
+- `function fromJson(value: &Json): Result<Map<String, V>, String>`
+
 ## std/log
 
 Log lines with a level, the time, and named values.

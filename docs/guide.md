@@ -232,7 +232,23 @@ function main(): void {
 ```
 
 The compiler writes the methods of `Clone`, `Display`, `Equal`, `Ordered`,
-and `Hashable` for a type that declares them without a body.
+and `Hashable` for a type that declares them without a body. `ToJson` and
+`FromJson` from `std/json` work the same way:
+
+```typescript
+import { FromJson, Json, ToJson } from "std/json";
+
+struct Settings implements FromJson, ToJson {
+    name: String;
+    retries: u32 | null;
+}
+
+function main(): Result<void, String> {
+    const settings = Json.parse("{\"name\": \"demo\"}")?.decode<Settings>()?;
+    println(settings.toJson());
+    return Ok();
+}
+```
 
 Types with `Equal` and `Hashable` can be keys of a `Map`, which remembers the
 order of insertion:

@@ -20,11 +20,13 @@ It is written in DOOM, and a program only contains the parts it uses.
 | **Security** | SHA-1, SHA-256, SHA-512, HMAC, PBKDF2, HKDF, ChaCha20-Poly1305 |
 | **Development** | logging, reflection, readable output for any value, tests, benchmarks |
 
-A web request and JSON:
+A web request, and JSON that becomes a typed value:
 
 ```typescript
 import { Client } from "std/http";
-import { Json } from "std/json";
+import { FromJson, Json } from "std/json";
+
+struct Project implements Display, FromJson { name: String; stars: u32; tags: Vector<String> | null; }
 
 function main(): void {
     let client = Client.new();
@@ -32,8 +34,9 @@ function main(): void {
         Ok(response) => println(`${response.status}, ${response.body.length} bytes`),
         Err(error) => println(`no answer: ${error}`),
     }
-    const value = Json.parse("{\"stars\": 3}").expect("JSON");
-    println(value);
+    const text = "{\"name\": \"doom\", \"stars\": 3}";
+    const project = Json.parse(text).expect("JSON").decode<Project>().expect("a project");
+    println(project);
 }
 ```
 

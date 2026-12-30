@@ -1,5 +1,6 @@
 // Warnings about code that has no effect. The checks compare names in the
 // token stream, so they can miss problems but do not report used names.
+import { JSON_ALIAS } from "./derive.dm";
 import { Ast, EXPORTED, EXTERN_C, INTRINSIC, Kind } from "./ast.dm";
 import { Compiler } from "./compiler.dm";
 import { isContextual, lex, Tok, Token } from "./lexer.dm";
@@ -80,7 +81,7 @@ extend Compiler {
                 const name = self.ast.item(node.b, n * 3);
                 const alias = self.ast.item(node.b, n * 3 + 1);
                 // `{ a as a }` is never written, so an unused name occurs once.
-                if (count(found, alias) > 1) { continue; }
+                if (count(found, alias) > 1 || self.text(alias) == JSON_ALIAS) { continue; }
                 const position = self.ast.item(node.b, n * 3 + 2);
                 out.push(self.named(position, name, `unused import '${self.text(alias)}'`));
             }

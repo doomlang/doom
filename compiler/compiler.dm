@@ -3,7 +3,7 @@ import { ASYNC, Ast, CALLER, EXPORTED, Kind } from "./ast.dm";
 import { HeaderReader } from "./cimport.dm";
 import { Machine } from "./comptime.dm";
 import { Graph } from "./package.dm";
-import { derive } from "./derive.dm";
+import { derive, importJson } from "./derive.dm";
 import { parse, parseTokens } from "./parser.dm";
 import { Prepared, prepareAll } from "./reading.dm";
 import { Shapes } from "./shapes.dm";
@@ -236,8 +236,7 @@ export struct Compiler {
 
     function sourceText(self: &Compiler, node: u32): str {
         const n = self.ast.get(node);
-        const file = &self.sources.files[self.sources.locate(n.start).file];
-        return file.text[(n.start - file.base) as usize..(n.end - file.base) as usize];
+        return self.sources.textOf(n.start, n.end);
     }
 
     function errorAt(self: &mut Compiler, node: u32, message: str): void {
@@ -394,7 +393,10 @@ export struct Compiler {
             if (root && position == 0) { self.sources.files[file].period = self.period; }
             items = parse(&mut self.ast, &mut self.sources, &mut self.symbols, file as usize);
         }
-        for (const item of &items) { derive(&mut self.ast, &mut self.sources, &mut self.symbols, &path, *item); }
+        for (const item of &items) {
+            importJson(&mut self.ast, &mut self.symbols, *item);
+            derive(&mut self.ast, &mut self.sources, &mut self.symbols, &path, *item);
+        }
         self.moduleIds.set(path.clone(), self.modules.length as u32);
         self.modules.push(Module {
             path: path,

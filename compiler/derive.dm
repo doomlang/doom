@@ -1,5 +1,5 @@
 // Methods the compiler writes for `implements Clone`, `Equal`, `Ordered`,
-// `Hashable`, and `Display` when a type leaves them out. They are created as
+// `Hashable`, `Display`, and `FromJson` when a type leaves them out. They are created as
 // source text, so they follow the same rules as methods written by hand.
 import { Ast, Kind } from "./ast.dm";
 import { parseMethods } from "./parser.dm";
@@ -13,7 +13,14 @@ struct Shape {
     fields: Vector<String>;
     // Variants with the number of their payload values.
     variants: Vector<(String, usize)>;
+    // Names and types of the fields of a struct, or of the payload of each
+    // variant, as written in the source.
+    parts: Vector<Vector<(String, String)>>;
 }
+
+// The name under which derived methods know `Json` from the module that
+// `FromJson` comes from.
+export const JSON_ALIAS = "DerivedJson";
 
 // "a0, a1" for the payload of a variant.
 function names(prefix: str, count: usize): String {
@@ -126,7 +133,38 @@ function displayText(shape: &Shape): String {
     return out;
 }
 
-function shapeOf(ast: &Ast, symbols: &Symbols, item: u32): Shape {
+function fromJsonText(shape: &Shape): String {
+    const read = (from: str, parts: &Vector<(String, String)>): Vector<String> => {
+        return parts.map((part) => `${from}.field<${part.1}>("${part.0}")?`);
+    };
+    let out = `function fromJson(value: &${JSON_ALIAS}): Result<${shape.full}, String> { `;
+    if (shape.variants.length == 0) {
+        const values = read("value", &shape.parts[0]);
+        let fields = Vector<String>.new();
+        for (const i of 0..values.length) { fields.push(`${shape.fields[i]}: ${values[i]}`); }
+        out.push(`return Ok(${shape.full} { ${fields.join(", ")} }); }`);
+        return out;
+    }
+    out.push("const (name, body) = value.variant()?; ");
+    for (const i of 0..shape.variants.length) {
+        const (name, count) = &shape.variants[i];
+        const payload = *count == 0 ? String.new() : `(${read("body", &shape.parts[i]).join(", ")})`;
+        out.push(`if (name == "${name}") { return Ok(${shape.name}.${name}${payload}); } `);
+    }
+    out.push("return Err(body.unknownVariant(name)); }");
+    return out;
+}
+
+function partsOf(ast: &Ast, sources: &Sources, symbols: &Symbols, list: u32): Vector<(String, String)> {
+    let parts = Vector<(String, String)>.new();
+    for (const i of 0..ast.count(list)) {
+        const part = ast.get(ast.item(list, i));
+        parts.push((symbols.text(part.a).toString(), sources.textOf(ast.get(part.b).start, ast.get(part.b).end).toString()));
+    }
+    return parts;
+}
+
+function shapeOf(ast: &Ast, sources: &Sources, symbols: &Symbols, item: u32): Shape {
     const node = ast.get(item);
     const name = symbols.text(node.a).toString();
     let params = Vector<str>.new();
@@ -136,7 +174,9 @@ function shapeOf(ast: &Ast, symbols: &Symbols, item: u32): Shape {
         name: name,
         fields: Vector.new(),
         variants: Vector.new(),
+        parts: Vector.new(),
     };
+    if (node.kind == Kind.Struct) { shape.parts.push(partsOf(ast, sources, symbols, node.c)); }
     for (const i of 0..ast.count(node.c)) {
         const part = ast.get(ast.item(node.c, i));
         const text = symbols.text(part.a).toString();
@@ -144,6 +184,7 @@ function shapeOf(ast: &Ast, symbols: &Symbols, item: u32): Shape {
             shape.fields.push(text);
         } else {
             shape.variants.push((text, ast.count(part.b) as usize));
+            shape.parts.push(partsOf(ast, sources, symbols, part.b));
         }
     }
     return shape;
@@ -165,11 +206,12 @@ export function derive(ast: &mut Ast, sources: &mut Sources, symbols: &mut Symbo
             "Ordered" => ("compare", compareText),
             "Hashable" => ("hash", hashText),
             "Display" => ("format", displayText),
+            "FromJson" => ("fromJson", fromJsonText),
             _ => { continue; },
         };
         let present = false;
         for (const id of &methods) { if (symbols.text(ast.get(*id).a) == method) { present = true; } }
-        if (!present) { text.push(`${write(&shapeOf(ast, symbols, item))}\n`); }
+        if (!present) { text.push(`${write(&shapeOf(ast, sources, symbols, item))}\n`); }
     }
     if (text.length == 0) { return; }
     const label = `${path} (derived for ${symbols.text(node.a)})`;
@@ -177,4 +219,20 @@ export function derive(ast: &mut Ast, sources: &mut Sources, symbols: &mut Symbo
     for (const method of parseMethods(ast, sources, symbols, file).intoIterator()) { methods.push(method); }
     const list = ast.addList(&methods);
     ast.words[node.d] = list;
+}
+
+// Let derived methods name the type `Json` wherever a module imports
+// `FromJson`.
+export function importJson(ast: &mut Ast, symbols: &mut Symbols, item: u32): void {
+    const node = ast.get(item);
+    if (node.kind != Kind.Import || node.c != 0 || node.d != 0) { return; }
+    let names = ast.itemsOf(node.b);
+    for (const i of 0..names.length / 3) {
+        if (symbols.text(names[i * 3]) != "FromJson") { continue; }
+        const position = names[i * 3 + 2];
+        names.append([symbols.add("Json"), symbols.add(JSON_ALIAS), position]);
+        const list = ast.addList(&names);
+        ast.nodes[item].b = list;
+        return;
+    }
 }
