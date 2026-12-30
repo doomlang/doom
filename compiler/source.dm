@@ -70,7 +70,8 @@ export struct Sources {
         const index = self.fileOf(position);
         const file = &self.files[index];
         const bytes = file.text.bytes();
-        const offset = ((position - file.base) as usize).min(bytes.length);
+        // Source that is missing after a syntax error has no position.
+        const offset = ((position.max(file.base) - file.base) as usize).min(bytes.length);
         let low: usize = 0;
         let high = file.lines.length;
         while (high - low > 1) {

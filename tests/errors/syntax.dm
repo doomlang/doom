@@ -9,3 +9,7 @@ function second(): i32 {
 function third() i32 { //! expected ';'
     return 2;
 }
+function untyped(i32) {} //! parameter 'i32' needs a type
+enum Untyped {
+    Case(value), //! parameter 'value' needs a type
+}

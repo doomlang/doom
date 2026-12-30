@@ -399,7 +399,7 @@ struct Parser {
                 continue;
             }
             const name = self.ident()?;
-            const payload = self.take(Tok.LeftParen) ? self.parameters()? : 0;
+            const payload = self.take(Tok.LeftParen) ? self.parameters(true)? : 0;
             const value = self.take(Tok.Equal) ? self.expression()? : 0;
             variants.push(self.add(Kind.Variant, start, name, payload, value, 0));
             if (!self.take(Tok.Comma) && self.kind() != Tok.RightBrace) {
@@ -475,8 +475,8 @@ struct Parser {
         return Ok(self.ast.addList(&items));
     }
 
-    // Parameters up to the closing parenthesis.
-    function parameters(self: &mut Parser): Parsed {
+    // Parameters up to the closing parenthesis. Only closures infer types.
+    function parameters(self: &mut Parser, typed: bool): Parsed {
         let items = Vector<u32>.new();
         while (self.kind() != Tok.RightParen) {
             if (self.kind() == Tok.DotDot && self.ahead(1) == Tok.Dot) {
@@ -485,6 +485,12 @@ struct Parser {
                 break;
             }
             items.push(self.parameter()?);
+            const last = self.ast.get(items[items.length - 1]);
+            if (typed && last.b == 0) {
+                self.at -= 1;
+                const name = self.symbols.text(last.a).toString();
+                return Err(self.fail(&`parameter '${name}' needs a type, such as '${name}: i32'`));
+            }
             if (!self.take(Tok.Comma)) { break; }
         }
         self.expect(Tok.RightParen)?;
@@ -504,7 +510,7 @@ struct Parser {
         const params = self.typeParams()?;
         self.expect(Tok.LeftParen)?;
         self.variadic = false;
-        const list = self.parameters()?;
+        const list = self.parameters(true)?;
         const variadic: u32 = replace(&mut self.variadic, false) ? VARIADIC : 0;
         if (variadic != 0 && ((flags & EXTERN_C) == 0 || hasBody)) {
             self.at -= 1;
@@ -914,7 +920,7 @@ struct Parser {
         if (owned == 1) { self.at += 1; }
         let params: u32 = 0;
         if (self.take(Tok.LeftParen)) {
-            params = self.parameters()?;
+            params = self.parameters(false)?;
         } else {
             const param = [self.parameter()?];
             params = self.ast.addList(&param);
