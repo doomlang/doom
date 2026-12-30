@@ -1,0 +1,209 @@
+// Structs, enums, generics, interfaces, and closures.
+
+struct Point {
+    x: i32;
+    y: i32;
+
+    function sum(self: &Point): i32 {
+        return self.x + self.y;
+    }
+
+    function move(self: &mut Point, dx: i32): void {
+        self.x += dx;
+    }
+}
+
+enum Expression {
+    Number(value: i32),
+    Add(left: Vector<Expression>),
+    Negate(inner: Vector<Expression>),
+
+    function evaluate(self: &Expression): i32 {
+        return match (self) {
+            Number(value) => *value,
+            Add(items) => {
+                let total = 0;
+                for (const item of items) { total += item.evaluate(); }
+                total
+            },
+            Negate(items) => -items[0].evaluate(),
+        };
+    }
+}
+
+enum Level {
+    Low = 1,
+    High = 10,
+    Top,
+}
+
+interface Shape {
+    function area(self: &Self): f64;
+
+    function describe(self: &Self): String {
+        return `area ${self.area()}`;
+    }
+}
+
+struct Square implements Shape {
+    side: f64;
+
+    function area(self: &Square): f64 {
+        return self.side * self.side;
+    }
+}
+
+struct Circle implements Shape {
+    radius: f64;
+
+    function area(self: &Circle): f64 {
+        return 3.0 * self.radius * self.radius;
+    }
+
+    function describe(self: &Circle): String {
+        return String.from("circle");
+    }
+}
+
+struct Stack<T> {
+    items: Vector<T>;
+
+    function new(): Stack<T> {
+        return Stack<T> { items: Vector.new() };
+    }
+
+    function push(self: &mut Stack<T>, item: T): void {
+        self.items.push(item);
+    }
+}
+
+extend<T extends Display> Stack<T> {
+    function show(self: &Stack<T>): String {
+        return self.items.join("|");
+    }
+}
+
+function largest<T extends Ordered & Copy>(items: []T): T | null {
+    if (items.isEmpty()) { return null; }
+    let best = items[0];
+    for (const item of items) {
+        if (item.compare(&best) > 0) { best = *item; }
+    }
+    return best;
+}
+
+test "structs" {
+    let point = Point { x: 1, y: 2 };
+    point.move(4);
+    const copy = point;
+    point.x = 0;
+    assert(copy.sum() == 7 && point.sum() == 2, "methods and copies");
+}
+
+test "recursive enums" {
+    const tree = Expression.Add(Vector<Expression>.new());
+    assert(tree.evaluate() == 0, "empty");
+    let inner = Vector<Expression>.new();
+    inner.push(Expression.Number(5));
+    let items = Vector<Expression>.new();
+    items.push(Expression.Number(2));
+    items.push(Expression.Negate(inner));
+    assert(Expression.Add(items).evaluate() == -3, "nested");
+}
+
+test "explicit discriminants" {
+    assert(Level.Low as i32 == 1 && Level.Top as i32 == 11, "values");
+    assert(Level.Low < Level.High && Level.High != Level.Top, "comparison");
+}
+
+test "dynamic interfaces" {
+    const square = Square { side: 2.0 };
+    const circle = Circle { radius: 1.0 };
+    const shapes: [&dyn Shape; 2] = [&square, &circle];
+    let text = String.new();
+    for (const shape of shapes) {
+        text.push(shape.describe());
+        text.push(";");
+    }
+    assert(text == "area 4.0;circle;", text.asStr());
+}
+
+test "generics" {
+    let stack = Stack<i32>.new();
+    stack.push(1);
+    stack.push(2);
+    assert(stack.show() == "1|2", "extension with a bound");
+    assert(largest(&[3, 9, 4])! == 9, "inference");
+    assert(largest<f64>(&[]) == null, "empty");
+}
+
+function apply(value: i32, change: (i32) => i32): i32 {
+    return change(value);
+}
+
+function double(value: i32): i32 {
+    return value * 2;
+}
+
+test "closures" {
+    const offset = 10;
+    assert(apply(1, (x) => x + offset) == 11, "capture");
+    assert(apply(4, double) == 8, "function as a value");
+    let total = 0;
+    [1, 2, 3].forEach((x) => { total += *x; });
+    assert(total == 6, "mutable capture");
+    const add = (a: i32, b: i32): i32 => a + b;
+    assert(add(2, 3) == 5, "explicit types");
+    const nested = (x: i32) => {
+        const inner = (y: i32) => x * y + offset;
+        return inner(3);
+    };
+    assert(nested(2) == 16, "nested captures");
+}
+
+test "optional values" {
+    const some: i32 | null = 5;
+    const none: i32 | null = null;
+    assert(some! == 5 && none == null, "values");
+    assert((none ?? 7) == 7 && (some ?? 7) == 5, "fallback");
+    if (some != null) { assert(some + 1 == 6, "narrowing"); }
+    const length = (text: str | null): usize => {
+        if (text == null) { return 0; }
+        return text.length;
+    };
+    assert(length("abc") == 3 && length(null) == 0, "narrowing after a return");
+}
+
+function parse(text: str): Result<i32, String> {
+    const value = text.parseI32();
+    if (value == null) { return Err(`bad number '${text}'`); }
+    return Ok(value);
+}
+
+function addTexts(a: str, b: str): Result<i32, String> {
+    return Ok(parse(a)? + parse(b)?);
+}
+
+test "results" {
+    assert(addTexts("2", "40").expect("numbers") == 42, "success");
+    match (addTexts("2", "x")) {
+        Ok(_) => panic("expected an error"),
+        Err(message) => assert(message == "bad number 'x'", message.asStr()),
+    }
+}
+
+test "patterns" {
+    const values = [(1, true), (2, false), (15, true)];
+    let text = String.new();
+    for (const value of values) {
+        text.push(match (value) {
+            (1, _) => "one ",
+            (2..=9, flag) => *flag ? "small+ " : "small ",
+            (_, true) => "big ",
+            _ => "other ",
+        });
+    }
+    assert(text == "one small big ", text.asStr());
+    const word = match ("b") { "a" | "b" => 1, _ => 2 };
+    assert(word == 1, "string alternatives");
+}

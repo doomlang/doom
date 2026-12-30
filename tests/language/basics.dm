@@ -1,0 +1,108 @@
+// Arithmetic, control flow, and bindings.
+import { maxValue, minValue, wrappingAdd, wrappingMul } from "std/core/intrinsics";
+
+function factorial(n: u64): u64 {
+    return n < 2 ? 1 : n * factorial(n - 1);
+}
+
+test "integer arithmetic" {
+    assert(7 / 2 == 3 && -7 / 2 == -3 && -7 % 3 == -1, "division truncates");
+    assert(factorial(20) == 2432902008176640000, "factorial");
+    assert(1 + 2 * 3 - 4 == 3, "precedence");
+    assert((0xF0 | 0x0F) == 0xFF && (0xFF & 0x18) == 0x18 && (5 ^ 1) == 4, "bitwise");
+    assert(1 as u8 << 7 == 128 && 128 as u8 >> 7 == 1, "shifts");
+    assert(-8 >> 1 == -4 && ~0 == -1, "signed shift");
+    assert(maxValue<i64>() == 9223372036854775807 && minValue<i64>() == -9223372036854775808, "limits");
+    assert(wrappingAdd<u8>(250, 10) == 4 && wrappingMul<u8>(16, 17) == 16, "wrapping");
+}
+
+test "checked arithmetic" {
+    const big: u8 = 200;
+    assert(big.checkedAdd(100) == null, "overflow is null");
+    assert(big.checkedAdd(55)! == 255, "fits");
+    assert(big.checkedSub(201) == null, "underflow is null");
+}
+
+test "casts" {
+    assert(-1 as i32 as i64 == -1, "sign extension");
+    assert(3.99 as i32 == 3 && -3.99 as i32 == -3, "float to integer truncates");
+    assert(true as i32 == 1 && 'a' as u32 == 97, "small types");
+    assert(truncate<u8, i32>(-1) == 255, "truncate");
+    let limit: usize = 5;
+    assert(3 as usize < limit, "a cast before a comparison");
+}
+
+test "loops" {
+    let sum = 0;
+    for (const i of 0..10) {
+        if (i == 3) { continue; }
+        if (i == 6) { break; }
+        sum += i;
+    }
+    assert(sum == 0 + 1 + 2 + 4 + 5, "break and continue");
+    for (let i = 0; i < 4; i++) { sum -= i; }
+    assert(sum == 6, "counted loop");
+    let steps = 0;
+    while (sum > 0) {
+        sum -= 2;
+        steps++;
+    }
+    assert(steps == 3, "while loop");
+    let last: u8 = 0;
+    for (const b of 250 as u8..=255) { last = b; }
+    assert(last == 255, "inclusive ranges reach the maximum");
+}
+
+test "short circuit evaluation" {
+    let calls = 0;
+    const count = (): bool => {
+        calls += 1;
+        return true;
+    };
+    assert(!(false && count()) && (true || count()), "result");
+    assert(calls == 0, "the right side was skipped");
+}
+
+test "floating point" {
+    const half = 0.5;
+    assert(half + half == 1.0 && 7.5 % 2.0 == 1.5, "arithmetic");
+    const small: f32 = 0.1;
+    assert(small as f64 != 0.1, "single precision");
+}
+
+test "tuples and arrays" {
+    const pair = (1, "two");
+    const (number, text) = pair;
+    assert(number == 1 && text == "two" && pair.0 == 1, "tuple");
+    let grid: [[i32; 3]; 2] = [[0; 3]; 2];
+    grid[1][2] = 7;
+    assert(grid[1][2] == 7 && grid[0][2] == 0 && grid.length == 2, "nested arrays");
+    const numbers = [1, 2, 3, 4];
+    const middle = numbers[1..3];
+    assert(middle.length == 2 && middle[0] == 2, "slice");
+    assert(numbers[..=1].length == 2 && numbers[2..].length == 2, "open ranges");
+}
+
+test "value blocks" {
+    const x = 3;
+    const kind = match (x) {
+        0 => "zero",
+        n if (n % 2 == 0) => "even",
+        _ => {
+            if (x > 100) { "large" } else { "odd" }
+        },
+    };
+    assert(kind == "odd", "match value");
+}
+
+test "defer runs in reverse order" {
+    let order = String.new();
+    {
+        defer order.push("c");
+        defer {
+            order.push("b");
+        }
+        order.push("a");
+    }
+    assert(order == "abc", order.asStr());
+}
