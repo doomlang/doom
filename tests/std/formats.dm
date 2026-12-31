@@ -88,12 +88,14 @@ test "versions" {
         ("*", "1.0.0-beta", false), (">1.2", "1.2.9", false), (">1.2", "1.3.0", true), ("<=1.2", "1.2.9", true), ("^0.2.3", "0.3.0", false),
         ("^0.0.x", "0.0.9", true), ("~1", "1.9.0", true), ("~> 1.2.3", "1.3.0", false), ("^1.2.3-beta.2", "1.2.3-beta.4", true),
         ("^1.2.3-beta.2", "1.3.0-beta", false), ("^1.2.3-beta.2", "2.0.0-alpha", false), ("v1.2.3", "1.2.3", true), (">*", "1.0.0", false),
+        ("2.x.0", "2.4.0", true), ("2.x.0", "3.0.0", false), ("1.*.3", "1.0.0", true), (">=1.x.3", "7.0.0", true), ("x.1.2", "5.0.0", true),
+        ("1.x.99999999999999999999", "1.0.0", true), ("1.2+build", "1.2.9", true),
     ];
     for (const (range, version, expected) of ranges) {
         const accepted = NpmRange.parse(*range)!.accepts(&Version.parse(*version)!);
         assert(accepted == *expected, `${range} with ${version}`);
     }
-    for (const bad of ["1.2.3.4", "latest", "^", ">>1", "1..2", "1.2-beta", "1 || latest", "99999999999999999999"]) {
+    for (const bad of ["1.2.3.4", "latest", "^", ">>1", "1..2", "1.2-beta", "1.x.01", "1.x.y", "1 || latest", "99999999999999999999"]) {
         assert(NpmRange.parse(*bad).isNone(), *bad);
     }
     const versions = ["1.0.0", "1.4.0", "1.5.0-beta", "2.0.0"].iterate().map((text) => Version.parse(*text)!).collect();

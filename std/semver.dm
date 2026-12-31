@@ -283,15 +283,20 @@ struct Partial {
                 isOpen = true;
                 continue;
             }
+            // `2.x.0` means `2.x`, as it did in npm until version 7.7 of its `semver`.
+            if (isOpen) {
+                if (part.isEmpty() || part.length > 1 && part[0] == '0' || !isNumber(part)) { return null; }
+                continue;
+            }
             const value = component(part)?;
-            if (value > NPM_LIMIT || isOpen) { return null; }
+            if (value > NPM_LIMIT) { return null; }
             numbers[count] = value;
             count += 1;
         }
         let version = release(numbers[0], numbers[1], numbers[2]);
         if (end < rest.length) {
-            // Only a whole version has something behind it.
-            if (places != 3) { return null; }
+            // Only a whole version can have a prerelease.
+            if (places != 3 && rest[end] == '-') { return null; }
             const full = Version.parse(&`0.0.0${rest[end..]}`)?;
             if (count == 3) { version.prerelease = full.prerelease; }
         }
