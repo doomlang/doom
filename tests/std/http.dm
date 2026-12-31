@@ -336,7 +336,7 @@ async function limited(): void {
     const port = listener.port()!;
     let options = ServerOptions.new();
     options.timeout = Duration.fromMilliseconds(200);
-    await spawn(ignore(serveAsync(listener, options, move (request) => sized(request))));
+    const server = await spawn(serve(listener, sized, options));
     // A client that sends one byte after the other is not idle, but slow.
     let slow = AsyncStream.connect("127.0.0.1", port)!;
     let isClosed = false;

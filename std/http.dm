@@ -1643,9 +1643,23 @@ export struct ServerOptions implements Clone {
     }
 }
 
-enum Handler {
+export enum Handler {
     Plain(run: move (Request) => Response),
     Waiting(run: move (Request) => Future<Response>),
+}
+
+// What the function of a server can return: a response, or one that comes
+// later.
+export interface Answer {
+    function handler(handle: move (Request) => Self): Handler;
+}
+
+extend Response implements Answer {
+    function handler(handle: move (Request) => Response): Handler { return Handler.Plain(handle); }
+}
+
+extend Future<Response> implements Answer {
+    function handler(handle: move (Request) => Future<Response>): Handler { return Handler.Waiting(handle); }
 }
 
 // What the connections of a server share.
@@ -1670,13 +1684,17 @@ struct Service {
 
 // Answer requests until accepting connections fails. Every connection has its
 // own task, and `handle` runs on the thread of the executor.
-export function serve(listener: AsyncListener, handle: move (Request) => Response): Future<Result<void, IoError>> {
-    return accept(listener, ServerOptions.new(), Handler.Plain(handle));
+//
+// An async `handle` can wait for something while other requests are answered.
+// Several threads can serve one address, each with its own executor and a
+// `share` of the listener.
+export function serve<R extends Answer>(
+    listener: AsyncListener, handle: move (Request) => R, options: ServerOptions = ServerOptions.new(),
+): Future<Result<void, IoError>> {
+    return accept(listener, options, R.handler(handle));
 }
 
-// Like `serve`, for functions that wait for something. Other requests are
-// answered in the meantime. Several threads can serve one address, each with
-// its own executor and a `share` of the listener.
+// The same as `serve` with a function that waits, from before `serve` took one.
 export function serveAsync(
     listener: AsyncListener, options: ServerOptions, handle: move (Request) => Future<Response>,
 ): Future<Result<void, IoError>> {
