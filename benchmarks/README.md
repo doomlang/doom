@@ -1,12 +1,22 @@
 # Benchmarks
 
-`sh benchmarks/run.sh` runs the same programs in DOOM, C, Rust, and Go, and
-checks that all print the same output. Compilers that are not installed are
-left out. The table has the median of 5 runs, in seconds of processor time, on
-an Apple M5 with macOS 27 in December 2026. The compilers were Apple Clang 21
-with `-O2`, Rust 1.98 with `-O`, and Go 1.27.
+The same small programs in DOOM, C, Rust, and Go. Run them on your machine with
 
-| Program | | DOOM | C | Rust | Go |
+```sh
+sh benchmarks/run.sh
+```
+
+The script checks that all versions print the same output, and leaves out
+languages that are not installed.
+
+The numbers below are from an Apple M5 with macOS 27 in December 2026. We used
+Apple Clang 21 with `-O2`, Rust 1.98 with `-O`, and Go 1.27.
+
+## Running programs
+
+Processor time in seconds, the median of 5 runs. Less is better.
+
+| Program | What it does | DOOM | C | Rust | Go |
 |---|---|---:|---:|---:|---:|
 | `fib` | recursive calls | 0.61 | 0.37 | 0.37 | 0.56 |
 | `nbody` | floating point numbers | 0.09 | 0.13 | 0.09 | 0.14 |
@@ -19,20 +29,70 @@ with `-O2`, Rust 1.98 with `-O`, and Go 1.27.
 | `pairs` | sorting 5 million pairs in stable order | 0.11 | | 0.09 | 1.00 |
 | `json` | reading and writing JSON | 0.60 | | | 2.38 |
 
-What is behind the numbers:
+Some cells are empty because the standard library of that language lacks what
+the program needs. C has no hash map and no text that grows, and Rust has no
+JSON.
 
-- DOOM checks integers for overflow in release builds, and the others do not.
-  `fib` consists of almost nothing but additions and calls. Rust with
-  `-C overflow-checks=on` takes 0.64 seconds.
-- DOOM optimizes programs as a whole. C with `-flto=thin` takes 0.09 seconds
-  for `nbody` as well.
-- DOOM brings its own allocator, which decides `trees`. C and Rust use the one
-  of macOS here, and would gain from another one.
-- The last six have no C version, because C has no hash map, no text that
-  grows, and no JSON. Rust has no JSON in its library.
-- DOOM keeps the order of entries in maps, which costs a second look into
-  memory for each access in `maps`.
-- DOOM sorts long lists of integers by their digits. The other two compare.
-- Trees of any JSON are slow in Go, which prefers to read into structs.
+### Why the numbers differ
 
-These are small programs on one machine. They say little about large ones.
+- **`fib`** is almost nothing but additions and calls, and DOOM checks every
+  addition for overflow. Rust takes 0.64 seconds with `-C overflow-checks=on`.
+- **`nbody`** gains from optimizing the whole program at once. C takes 0.09
+  seconds as well with `-flto=thin`.
+- **`trees`** measures the allocator. DOOM brings its own, while C and Rust use
+  the one of macOS here. A faster allocator would help them too.
+- **`maps`** is slower than in Rust because maps in DOOM remember the order of
+  their entries, which costs a second memory access.
+- **`numbers`** is fast because DOOM sorts long lists of integers by their
+  digits. Rust and Go compare them.
+- **`json`** reads documents of any shape, which is slow in Go. Reading into
+  structs is what Go is made for.
+
+These programs are small and ran on one machine. They tell you little about a
+large application.
+
+## Kernels
+
+Milliseconds for one `dispatch`, with ten processor cores alone and with the
+graphics card of the same machine:
+
+| Work | Cores | With the card |
+|---|---:|---:|
+| Mandelbrot set, 4 million points | 185 | 13 |
+| Gravity between 30,000 bodies | 118 | 24 |
+| Adding 20 million numbers to others | 3 | 3 |
+| Adding 2,000 numbers to others | 0.001 | 0.001 |
+
+DOOM ran the last two on the cores, because the card would not have been
+faster. The first dispatch of a kernel takes about 80 milliseconds longer while
+the graphics driver prepares it.
+
+## Start time and size
+
+A program that prints one line:
+
+| | DOOM | C | Rust | Go |
+|---|---:|---:|---:|---:|
+| Start to end | 2.0 ms | 2.0 ms | 2.2 ms | 2.4 ms |
+| Size | 54 KB | 33 KB | 469 KB | 2,413 KB |
+
+## The compiler
+
+| | |
+|---|---:|
+| Check a small program | 4 ms |
+| Check the compiler itself, 21,600 lines and the library | 79 ms |
+| Check a generated project of 252,000 lines | 198 ms |
+| Run a program that did not change | 5 ms |
+| Build a small new program | 65 ms |
+| Build the compiler for debugging, nothing cached | 1.4 s |
+| Build the compiler for release, nothing cached | 3.7 s |
+
+macOS inspects every new program before its first start. That adds about 0.17
+seconds in any language and is not part of these numbers.
+
+## Measuring your own code
+
+`std/bench` measures functions, and `doom bench` runs the programs in the
+`bench` directory of your package. See
+[tests and benchmarks](../docs/commands.md#tests-and-benchmarks).

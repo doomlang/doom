@@ -1,35 +1,45 @@
 # Installers
 
-The website serves these files as they are:
-
-| Address | File |
-|---|---|
-| `https://doom-lang.org/install.sh` | [install.sh](install.sh) |
-| `https://doom-lang.org/uninstall.sh` | [uninstall.sh](uninstall.sh) |
-| `https://doom-lang.org/install.ps1` | [install.ps1](install.ps1) |
-| `https://doom-lang.org/uninstall.ps1` | [uninstall.ps1](uninstall.ps1) |
-
-They must be plain text, without a page around them. The installers download
-an archive that [the release workflow](../.github/workflows/release.yml) built
-from the releases on GitHub, compare its checksum, and start the program once
-before they replace an older version. The comments at the top of each file
-list the options.
-
-## Where things go
+These scripts are what you run when you install DOOM with one line. Read them
+here first if you like.
 
 | | macOS and Linux | Windows |
 |---|---|---|
-| Program and library | `~/.doom` | `%LOCALAPPDATA%\doom` |
-| Search path | one marked line in the start file of the shell | the `Path` of the user |
+| Install or update | [install.sh](install.sh) | [install.ps1](install.ps1) |
+| Uninstall | [uninstall.sh](uninstall.sh) | [uninstall.ps1](uninstall.ps1) |
+
+```sh
+curl -fsSL https://doom-lang.org/install.sh | sh
+curl -fsSL https://doom-lang.org/uninstall.sh | sh
+```
+
+The installer downloads a [release](https://github.com/doomlang/doom/releases),
+compares its checksum, and starts the new version once before it replaces an old
+one. To choose a version or another directory:
+
+```sh
+curl -fsSL https://doom-lang.org/install.sh | sh -s -- --version 0.3.0 --dir ~/tools/doom
+```
+
+The comment at the top of each script lists all options.
+
+## What ends up where
+
+| | macOS and Linux | Windows |
+|---|---|---|
+| The program and its library | `~/.doom` | `%LOCALAPPDATA%\doom` |
+| Search path | one marked line in the start file of your shell | the `Path` of your user |
 | Downloads and builds | `~/.cache/doom` | `%LOCALAPPDATA%\.cache\doom` |
 | Logins | `~/.config/doom` | `%APPDATA%\.config\doom` |
 
-`installed` in the first directory lists what belongs to DOOM. Updates and the
-uninstaller touch nothing else, and downloads, builds, and logins only go away
-with `--all`.
+The uninstaller only removes files that DOOM put there. It keeps downloads,
+builds, and logins unless you add `--all`, or set `DOOM_UNINSTALL_ALL` on Windows.
 
-## Test
+## For maintainers
+
+`doom-lang.org` has to serve the four files as plain text under the same names,
+and keep them up to date with this directory.
 
 `doom test tests/tools/installers.dm` installs, updates, and removes a made-up
-release on macOS and Linux. `tools/test-installers.ps1` does the same on
+release on macOS and Linux, and `tools/test-installers.ps1` does the same on
 Windows.

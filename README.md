@@ -9,23 +9,31 @@
 
 <p align="center">
   <b>Systems programming at the speed of thought.</b><br>
-  Reads like TypeScript. Runs on bare metal. Finds the bug before you run it.
+  A systems language with the syntax of TypeScript and memory safety without a garbage collector.
 </p>
 
 <p align="center">
   <a href="https://doom-lang.org">Website</a> ·
   <a href="docs/guide.md">Guide</a> ·
-  <a href="docs/std.md">Library</a> ·
+  <a href="docs/std.md">Standard library</a> ·
   <a href="https://doompkg.org">Packages</a> ·
   <a href="examples">Examples</a>
 </p>
 
+<p align="center">
+  <a href="https://github.com/doomlang/doom/actions/workflows/ci.yml"><img src="https://github.com/doomlang/doom/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
+</p>
+
 ---
 
-Fast languages make you wait, and friendly languages make you pay at run time.
-DOOM is a systems language that does neither: the syntax you already know,
-native programs of a few dozen kilobytes, no garbage collector, no null, no
-data races, and a compiler that answers in milliseconds.
+DOOM is for programs that you would write in C, C++, Rust, or Zig: servers,
+command line tools, games, and firmware. If you know TypeScript, you can read it
+today. It compiles to small native programs, and the compiler catches use after
+free, null pointers, and data races before the program runs.
+
+This is a web service that stores notes as JSON. It needs nothing but the
+standard library:
 
 ```typescript
 import { AsyncListener, run } from "std/async";
@@ -56,61 +64,81 @@ function main(): Result<void, IoError> {
 }
 ```
 
-A web service with typed JSON, in one file, with nothing to install but the
-language. The compiler frees what is no longer needed and proves that nothing
-is used after it is gone. You never write a lifetime.
+> [!NOTE]
+> DOOM is at version 0.3. It is good for experiments and side projects. The
+> language can still change, and nobody outside the project has reviewed its
+> safety checks yet. [What works and what doesn't](docs/status.md)
 
-## Why DOOM
+## Install
 
-**You already know the syntax.** Functions, arrow functions, template
-literals, `import`, `interface`, `T | null`. What is new are types with exact
-sizes and a compiler that knows who owns a value.
-
-**Mistakes surface before the program runs.** Use after free, null pointers,
-data races, forgotten errors, and missing cases are compile errors. Overflow
-and bad indexes stop the program instead of corrupting it, in release builds
-too.
-
-**The answer is there when you look up.** Checking a small program takes 4
-milliseconds, and checking 252,000 lines takes 0.2 seconds. A program that did
-not change starts in 5.
-
-**One command is the whole toolchain.** `doom` builds, tests, benchmarks,
-formats, lints, documents, publishes packages, cross-compiles, and speaks to
-your editor. The download is about one megabyte.
-
-**Your graphics card is one keyword away.** A `kernel` is an ordinary function
-that runs for every index. Threads start with the work, and the graphics card
-takes over when that is faster. Checks stay on there too.
-
-**Batteries that weigh nothing.** HTTP/2, TLS, WebSockets, JSON, async,
-threads, regular expressions, compression, cryptography, SIMD, and more come
-with the language. Programs contain only what they use.
-
-**C is a neighbor.** `import c "sqlite3.h";` is all it takes to call a C
-library.
-
-## Built for AI agents, first
-
-Agents write a growing share of all code, and most languages leave them
-guessing. DOOM gives them the loop they need:
+**macOS and Linux**
 
 ```sh
-doom eval '(1..=10).filter((n) => *n % 2 == 0).sum()'   # an answer in milliseconds
-doom check --json                                       # errors as data, with fixes
-doom fix                                                # apply those fixes
-doom docs "http server"                                 # documentation of this exact version
-doom mcp                                                # all of it for any MCP client
+curl -fsSL https://doom-lang.org/install.sh | sh
 ```
 
-No stale training data, because the documentation is inside the tool. No
-minute-long builds between attempts. No silent corruption when an attempt is
-wrong. [How to connect an agent](docs/agents.md)
+**Windows**
 
-## Fast where it counts
+```powershell
+irm https://doom-lang.org/install.ps1 | iex
+```
 
-Processor time in seconds on an Apple M5, the median of 5 runs. Less is
-better.
+You also need a C compiler, since DOOM uses it to create programs: Clang 14 or
+newer, or GCC 11 or newer. The installer tells you how to get one. If you want
+to read the scripts first or uninstall DOOM, look in [`installers`](installers).
+
+The installers download a [release](https://github.com/doomlang/doom/releases).
+If there is none for your system, build DOOM yourself. It takes about a minute
+and needs only the C compiler:
+
+```sh
+git clone https://github.com/doomlang/doom.git
+cd doom
+sh tools/bootstrap.sh
+export PATH="$PWD/build:$PATH"
+```
+
+## Your first program
+
+```sh
+doom new hello
+cd hello
+doom run
+```
+
+`doom run` builds and starts the program, `doom test` runs its tests, and
+`doom build --release` creates an optimized binary. From here, the
+[guide](docs/guide.md) takes you through the language.
+
+## What you get
+
+**Memory safety without lifetimes to write.** Values have one owner and are
+freed when it goes away. The compiler works out how long references live, so
+there is no syntax for it.
+
+**Checks that stay on.** Integer overflow and bad indexes stop the program with
+the file and line, in release builds too.
+
+**A fast compiler.** Checking a small program takes 4 milliseconds, and a
+project of 252,000 lines takes 0.2 seconds.
+
+**One tool.** `doom` builds, tests, formats, and documents your code, manages
+packages, compiles for other systems, and runs a language server for your editor.
+
+**A large standard library.** It has HTTP/2, TLS, WebSockets, JSON, async
+functions, threads, regular expressions, compression, and more. Your program
+contains only the parts it uses.
+
+**C libraries without bindings.** Write `import c "sqlite3.h";` and call the
+functions.
+
+**Code for the graphics card.** A `kernel` is a function that runs for every
+index of an array, on all processor cores or on the graphics card, whichever is
+faster.
+
+## Speed
+
+Processor time in seconds on an Apple M5, the median of 5 runs. Less is better.
 
 | | DOOM | C | Rust | Go |
 |---|---:|---:|---:|---:|
@@ -118,71 +146,47 @@ better.
 | Sorting 10 million numbers | **0.05** | | 0.11 | 0.63 |
 | Reading and writing JSON | **0.60** | | | 2.38 |
 | Writing and splitting text | **0.23** | | 0.25 | 0.39 |
-| Floating point numbers | **0.09** | 0.13 | 0.09 | 0.14 |
+| Floating point numbers | **0.09** | 0.13 | **0.09** | 0.14 |
 | Array accesses | 0.15 | 0.15 | 0.15 | **0.14** |
 | Text and hash maps | 0.15 | | **0.13** | 0.16 |
-| Recursive calls | 0.61 | **0.37** | 0.37 | 0.56 |
+| Recursive calls | 0.61 | **0.37** | **0.37** | 0.56 |
 
-The last row is the price of checking every addition for overflow, and Rust
-takes 0.64 with the same checks. We publish the rows we lose, too.
-[All numbers and how they were made](website/performance.md)
+DOOM loses the last row because it checks every addition for overflow. Rust
+takes 0.64 seconds with the same checks. These are small programs on one
+machine, so measure your own before you decide. The
+[benchmarks](benchmarks/README.md) explain each number and how to repeat them.
 
-## Install
+## Working with AI agents
 
-macOS and Linux:
+Coding agents can use the same tool you do. `doom check --json` gives them
+errors with suggested fixes, `doom eval` runs a piece of code in milliseconds,
+and `doom docs` has the documentation of the version you installed. `doom mcp`
+offers all of it over the Model Context Protocol. See
+[how to connect an agent](docs/agents.md).
 
-```sh
-curl -fsSL https://doom-lang.org/install.sh | sh
-```
-
-Windows:
-
-```powershell
-irm https://doom-lang.org/install.ps1 | iex
-```
-
-DOOM uses the C compiler of your system to create programs. Clang 14 or newer
-and GCC 11 or newer work. The installer tells you how to get one if it is
-missing, and [`installers`](installers) has the scripts to read and to
-uninstall.
-
-Then:
-
-```sh
-doom init hello && cd hello
-doom run
-```
-
-### Build from source
-
-Needs only a C compiler, and is the way to go until the first release is
-published:
-
-```sh
-git clone https://github.com/doomlang/doom.git && cd doom
-sh tools/bootstrap.sh
-export PATH="$PWD/build:$PATH"
-```
-
-The compiler is written in DOOM. The script builds it from a checked-in C
-translation, lets it build itself, and proves that the result is the same.
-
-## Learn more
+## Documentation
 
 | | |
 |---|---|
-| [Language guide](docs/guide.md) | everything about the language |
-| [Standard library](docs/std.md) | every function |
-| [Commands](docs/commands.md) | what `doom` can do |
-| [Packages](docs/packages.md) | dependencies and publishing |
-| [Targets](docs/targets.md) | cross compilation, WebAssembly, bare metal |
-| [Editors](docs/editors.md) | VS Code, Vim, and others |
-| [Specification](DOOM_LANGUAGE_SPEC.md) | and the [decisions](docs/adr/README.md) behind it |
-| [Status](STATUS.md) | what is tested and what is missing |
-| [Roadmap](ROADMAP.md) | what comes next |
+| [Guide](docs/guide.md) | Learn the language with examples |
+| [Standard library](docs/std.md) | Every module and function |
+| [Commands](docs/commands.md) | What `doom` can do |
+| [Packages](docs/packages.md) | Use and publish packages |
+| [Targets](docs/targets.md) | Other systems, WebAssembly, and bare metal |
+| [Editors](docs/editors.md) | VS Code, Neovim, Helix, and debuggers |
+| [Specification](docs/spec.md) | The exact rules of the language |
+| [Status](docs/status.md) and [roadmap](docs/roadmap.md) | Known limits and plans |
 
-DOOM is at version 0.3. It is young, and the language can still change before
-1.0. [Contributions](CONTRIBUTING.md) are welcome.
+## Getting involved
 
-DOOM stands for Data-Oriented Optimizing Machine and has nothing to do with
-the video game. [MIT license](LICENSE)
+Questions go to [Discussions](https://github.com/doomlang/doom/discussions),
+and bugs to [Issues](https://github.com/doomlang/doom/issues). If you want to
+change something yourself, [CONTRIBUTING.md](CONTRIBUTING.md) helps you get
+started. Please report security problems [in private](.github/SECURITY.md).
+
+## The name
+
+DOOM stands for Data-Oriented Optimizing Machine. The project has nothing to do
+with the video game or its makers.
+
+DOOM is available under the [MIT license](LICENSE).
