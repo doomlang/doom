@@ -1076,7 +1076,7 @@ extend Compiler {
                 if (self.isDeclared(value.type, RESULT)) { return self.unwrapResult(value, node); }
                 if (!self.isOption(value.type)) {
                     // A null check may already have narrowed the name.
-                    if (self.ast.get(n.a).kind == Kind.Name) { return raw; }
+                    if (self.ast.get(n.a).kind == Kind.Name || self.isNarrowedPath(n.a)) { return raw; }
                     self.errorAt(node, `operator '!' needs an optional value, found ${self.describe(value.type)}`);
                     return nothing(ERROR);
                 }
@@ -1211,7 +1211,10 @@ extend Compiler {
             return self.construct(node, owner!, n.b, 0);
         }
         const base = self.placeOf(n.a, exclusive, ANY);
-        return self.field(node, base, n.b, exclusive);
+        const value = self.field(node, base, n.b, exclusive);
+        if (!self.isNarrowedPath(node) || !self.isOption(value.type)) { return value; }
+        const place = self.materialize(value, node);
+        return self.placeValue(self.project(place, Projection.Payload, 0, 1, self.types.argument(value.type, 0)));
     }
 
     // A field of a struct, tuple, slice, string, or array.
@@ -1816,7 +1819,7 @@ function globalPlace(instance: u32, type: u32): Place {
     return Place { local: instance, first: 0, count: 0, type: type, isGlobal: true };
 }
 
-function search(bindings: &Vector<Binding>, name: u32): u32 | null {
+export function search(bindings: &Vector<Binding>, name: u32): u32 | null {
     let i = bindings.length;
     while (i > 0) {
         i -= 1;

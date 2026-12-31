@@ -172,7 +172,7 @@ extend Compiler {
         const place = self.frame.body.place(id);
         const type = self.describe(place.type);
         const clones = self.findMethod(place.type, CLONE) != null;
-        const advice = clones ? "borrow it with '&' or copy it with 'clone()'" : "borrow it with '&' or use 'replace'";
+        const advice = self.isOption(place.type) ? "borrow it with '&', or call 'asRef()' to use what is inside" : clones ? "borrow it with '&' or copy it with 'clone()'" : "borrow it with '&' or use 'replace'";
         if (place.isGlobal) {
             self.errorAt(node, `cannot move ${type} out of a global`);
             return;
@@ -440,6 +440,16 @@ extend Compiler {
                 return self.makeDynamic(node, value, want);
             }
             if (inner == wanted && self.types.kind(wanted) == TypeKind.Dyn) { return self.retype(value, want, node); }
+        }
+        if (kind == TypeKind.Reference && self.isOption(want)) {
+            // A reference to an optional value can be a missing reference.
+            const (inner, wanted) = (self.types.argument(from, 0), self.types.argument(want, 0));
+            const isLent = self.types.kind(wanted) == TypeKind.Reference && self.isOption(inner)
+                && self.types.argument(inner, 0) == self.types.argument(wanted, 0) && (!self.types.isMutable(wanted) || self.types.isMutable(from));
+            if (isLent) {
+                const method = self.findMethod(inner, self.symbols.add(self.types.isMutable(wanted) ? "asMut" : "asRef"));
+                return self.callMethod(node, method!, value);
+            }
         }
         if (kind == TypeKind.Reference) {
             const inner = self.types.argument(from, 0);

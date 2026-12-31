@@ -1,5 +1,6 @@
 // Lowering of statements.
-import { Kind, Node } from "./ast.dm";
+import { Kind, Node, PRIVATE } from "./ast.dm";
+import { search } from "./expr.dm";
 import { Binding, Cleanup, CleanupKind, Compiler, Loop } from "./compiler.dm";
 import { Tok } from "./lexer.dm";
 import { Value, nothing } from "./lower.dm";
@@ -109,6 +110,7 @@ extend Compiler {
         const leftNull = self.ast.get(n.a).kind == Kind.Null;
         if (!leftNull && self.ast.get(n.b).kind != Kind.Null) { return; }
         const name = self.ast.get(leftNull ? n.b : n.a);
+        if (name.kind == Kind.Member) { self.narrowPath(leftNull ? n.b : n.a); }
         if (name.kind != Kind.Name) { return; }
         const found = self.findBinding(name.a);
         if (found == null) { return; }
@@ -118,6 +120,62 @@ extend Compiler {
         const inner = self.types.argument(place.type, 0);
         const payload = self.project(found!, Projection.Payload, 0, 1, inner);
         self.frame.bindings.push(Binding { name: name.a, place: payload, type: inner, narrowed: true, node: self.declarationOf(name.a) });
+    }
+
+    // Remember that a field such as `node.next` is not null. That holds until
+    // the end of the block if nothing can change the field.
+    private function narrowPath(self: &mut Compiler, node: u32): void {
+        if (!self.isStable(node) || !self.isOption(self.typeOf(node, ANY))) { return; }
+        self.frame.hasPaths = true;
+        self.frame.bindings.push(Binding { name: EMPTY, place: 0, type: ERROR, narrowed: true, node: node });
+    }
+
+    // Whether a path of fields starts at a constant or a shared reference, and
+    // goes through nothing that could lead to another value the next time.
+    private function isStable(self: &mut Compiler, node: u32): bool {
+        const n = self.ast.get(node);
+        if (n.kind == Kind.Unwrap) { return self.isStable(n.a); }
+        if (n.kind == Kind.Name) {
+            const place = self.frame.body.place(search(&self.frame.bindings, n.a) ?? return false);
+            return !place.isGlobal && !self.frame.body.locals[place.local].mutable
+                && (0..place.count).every((i) => self.frame.body.step(place, i).kind == Projection.Payload);
+        }
+        if (n.kind != Kind.Member || !self.isStable(n.a)) { return false; }
+        let type = self.typeOf(n.a, ANY);
+        while (true) {
+            while (self.types.kind(type) == TypeKind.Reference) {
+                if (self.types.isMutable(type)) { return false; }
+                type = self.types.argument(type, 0);
+            }
+            if (self.types.kind(type) != TypeKind.Struct) { return false; }
+            const module = self.owner(self.types.get(type).data);
+            const field = self.findField(type, n.b);
+            if (field != null && (module == self.frame.module || (field.flags & PRIVATE) == 0)) { return !self.isUnion(type); }
+            // Holders of the library always lend the same value.
+            if (!self.modules[module].path.startsWith(self.standard.asStr())) { return false; }
+            type = self.heldBy(type);
+        }
+    }
+
+    // Whether a check around this place proved that a field is not null.
+    function isNarrowedPath(self: &Compiler, node: u32): bool {
+        if (!self.frame.hasPaths) { return false; }
+        let root = self.ast.get(node);
+        while (root.kind == Kind.Member || root.kind == Kind.Unwrap) { root = self.ast.get(root.a); }
+        if (root.kind != Kind.Name) { return false; }
+        for (const binding of self.frame.bindings.iterate().reverse()) {
+            if (binding.name == root.a) { return false; }
+            if (binding.name == EMPTY && binding.narrowed && self.isSamePath(binding.node, node)) { return true; }
+        }
+        return false;
+    }
+
+    private function isSamePath(self: &Compiler, left: u32, right: u32): bool {
+        const (a, b) = (self.ast.get(left), self.ast.get(right));
+        if (a.kind == Kind.Unwrap) { return self.isSamePath(a.a, right); }
+        if (b.kind == Kind.Unwrap) { return self.isSamePath(left, b.a); }
+        if (a.kind == Kind.Name) { return b.kind == Kind.Name && a.a == b.a; }
+        return a.kind == Kind.Member && b.kind == Kind.Member && a.b == b.b && self.isSamePath(a.a, b.a);
     }
 
     function statement(self: &mut Compiler, node: u32): void {

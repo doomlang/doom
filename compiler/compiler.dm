@@ -935,6 +935,8 @@ export struct Frame {
     readers: Map<u32, u32>;
     // Patterns of loops that borrow from a value of their own, and the value.
     lenders: Map<u32, u32>;
+    // Whether checks proved that fields are not null.
+    hasPaths: bool;
 
     function new(module: u32, env: Env, result: u32): Frame {
         return Frame {
@@ -959,6 +961,7 @@ export struct Frame {
             waiting: false,
             readers: Map.new(),
             lenders: Map.new(),
+            hasPaths: false,
             decided: false,
             trial: false,
             learned: Map.new(),
