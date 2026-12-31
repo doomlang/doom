@@ -1,42 +1,98 @@
-# Contributing
+# Contributing to DOOM
 
-## Layout
+Thank you for helping. You do not need to know compilers to contribute. A clear
+bug report, a better sentence in the guide, or an example that was missing all
+make DOOM better.
 
-| Path | |
-|---|---|
-| `compiler/` | the compiler and the `doom` command, written in DOOM |
-| `std/` | the standard library. `std/core` works without an operating system |
-| `runtime/` | the C code that the standard library calls |
-| `bootstrap/` | the compiler as one generated C file |
-| `tests/language`, `tests/std` | programs that must run |
-| `tests/errors` | programs with errors, marked by `//! message` |
-| `tests/tools` | tests of the `doom` command |
-| `docs/adr/` | why things are the way they are |
+Everyone here follows the [code of conduct](.github/CODE_OF_CONDUCT.md).
 
-Source files go through these steps: `lexer`, `parser`, and `ast` read them,
-`compiler` and `typing` resolve names and types, `lower`, `expr`, `statement`,
-`pattern`, `call`, and `async` check functions and turn them into the
-instructions of `mir`, `ownership` checks moves and borrows and inserts
-destruction, `comptime` runs those instructions, and `cgen` writes C.
+## Ways to help
 
-## Working on the compiler
+- **You found a bug.** [Open an issue](https://github.com/doomlang/doom/issues/new/choose)
+  with the smallest program that shows it.
+- **You have an idea.** For a new language feature or a change to how something
+  works, start a [discussion](https://github.com/doomlang/doom/discussions)
+  before you write code. That way nobody spends a weekend on something that does
+  not fit.
+- **You want to fix something.** Small fixes need no discussion. Open a pull
+  request. If you are looking for a start, try the issues marked
+  [good first issue](https://github.com/doomlang/doom/labels/good%20first%20issue).
+- **You found a security problem.** Please do not open an issue.
+  [Report it in private](.github/SECURITY.md).
+
+## Setting up
+
+You need Git and Clang or GCC. On Windows, use the CLANG64 shell of
+[MSYS2](https://www.msys2.org).
 
 ```sh
-sh tools/bootstrap.sh                                   # creates build/doom
-build/doom build compiler/main.dm -o build/doom2        # your changes
-DOOM_TEST_BINARY=build/doom2 build/doom2 test tests
-build/doom2 fmt compiler std tests/std tests/language
-build/doom2 doc std -o docs/std.md                      # after changes to std
+git clone https://github.com/doomlang/doom.git
+cd doom
+sh tools/bootstrap.sh
 ```
 
-`doom test` takes files too, such as `build/doom2 test tests/std/http.dm`.
+This creates `build/doom`. The compiler is written in DOOM, so a new one needs an
+old one: the script starts with a copy of the compiler that was translated to C,
+uses it to build the current sources, and checks that the result can build itself.
 
-`python3 tools/fuzz.py` spends a minute on looking for crashes with damaged
-programs.
+## Making a change
 
-The compiler and the standard library can only use features that
-`bootstrap/doom.c` understands. A new language feature therefore takes two
-steps: implement it, update the seed, and use it afterwards.
+Build your version of the compiler next to the old one, and test with it:
+
+```sh
+build/doom build compiler/main.dm -o build/doom2
+DOOM_TEST_BINARY=build/doom2 build/doom2 test tests
+```
+
+All tests take a few minutes. While you work, run only the ones you need, such as
+`build/doom2 test tests/std/http.dm`.
+
+Changes to the standard library need no new compiler. `build/doom` always reads
+the files in `std`.
+
+Before you open a pull request:
+
+```sh
+build/doom2 fmt compiler std tests/std tests/language
+build/doom2 doc std -o docs/std.md
+```
+
+The second command updates the reference, which is made from the comments in
+`std`. Do not edit `docs/std.md` by hand.
+
+### Where things are
+
+| Path | What it contains |
+|---|---|
+| `compiler/` | the compiler and the `doom` command |
+| `std/` | the standard library. `std/core` works without an operating system |
+| `runtime/` | the C code below the standard library |
+| `packages/std/` | what turns `std` into a package for the registry |
+| `bootstrap/` | the compiler, translated to C |
+| `tests/language` `tests/std` | programs that must work |
+| `tests/errors` | programs that must be rejected. `//! message` marks each expected error |
+| `tests/tools` | tests of the `doom` command |
+| `docs/` | the documentation. `docs/adr` has the reasons behind big decisions |
+| `benchmarks/` `examples/` `editors/` `installers/` | what the names say |
+
+### How the compiler works
+
+A source file passes through these steps, which are also the names of files in
+`compiler/`:
+
+1. `lexer` and `parser` turn text into a tree, described in `ast`.
+2. `compiler` and `typing` find out what names and types mean.
+3. `lower`, `expr`, `statement`, `pattern`, `call`, and `async` check each
+   function and turn it into simple instructions, described in `mir`.
+4. `ownership` checks moves and borrows, and adds the code that frees values.
+5. `comptime` runs what has to run while compiling.
+6. `cgen` writes C, and `toolchain` starts the C compiler.
+
+### Changing the language
+
+The compiler and the standard library can only use what the translated copy in
+`bootstrap/` understands. If you want to use a new feature in the compiler itself,
+add the feature first, then update the copy, and use it after that:
 
 ```sh
 cp build/doom2 build/doom
@@ -44,24 +100,34 @@ sh tools/update-seed.sh
 sh tools/bootstrap.sh
 ```
 
-Commit an updated seed on its own.
+Commit the update of `bootstrap/` separately. It is large, and nobody can review it
+together with other changes.
 
-## Changes
+`python3 tools/fuzz.py` feeds damaged programs to the compiler for a minute and
+reports crashes. It is a good idea after changes to the parser.
 
-- Every feature has a test for programs that work and one for programs that
-  must be rejected.
-- Unsupported code gets an error with a location, never a silent difference.
-- Decisions that affect the language or its architecture get a record in
-  `docs/adr`. The [specification](DOOM_LANGUAGE_SPEC.md) does not change
-  without the approval of the maintainer.
-- Commits are small and have one line in the form `feat: describe the change`.
+## Pull requests
 
-## Releases
+- Add a test that fails without your change. New features also need a test for a
+  program that must be rejected.
+- Update the documentation if users will notice the change, and add a line to
+  "Unreleased" in the [changelog](CHANGELOG.md).
+- Changes to the rules of the language also change the
+  [specification](docs/spec.md), and need the agreement of a maintainer. Big
+  decisions get a [record](docs/adr/README.md).
+- Keep pull requests small. Two small ones are reviewed faster than a large one.
+- Give the pull request a title such as `fix: keep comments after imports`. It
+  becomes the commit message. The first word is one of `feat`, `fix`, `perf`,
+  `refactor`, `test`, `docs`, `build`, `ci`, or `chore`.
 
-1. Run the tests on every platform in [STATUS.md](STATUS.md) and update it.
-2. Set the version in `compiler/main.dm` and `editors/vscode/package.json`,
-   and update the seed.
-3. Run `sh tools/package.sh`. It builds an archive from committed files and
-   tries it outside of the repository.
-4. Push a tag such as `v0.3.0`. The release workflow builds all archives and
-   attaches them to a draft release.
+You may use AI tools. You are responsible for what you send, so read it, test it,
+and be able to explain it.
+
+By contributing you agree that your work is published under the
+[MIT license](LICENSE).
+
+## Questions
+
+Ask in [Discussions](https://github.com/doomlang/doom/discussions). If you maintain
+DOOM, [the maintainers guide](docs/maintaining.md) explains releases and the
+settings of the repository.
