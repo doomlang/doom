@@ -3,6 +3,7 @@ import { crc32 } from "std/hash";
 import { decode } from "std/hex";
 import { Random } from "std/random";
 import { Entry, EntryKind, packTar, unpackTar } from "std/tar";
+import { Duration, Instant } from "std/time";
 
 function agree(bytes: []u8): usize {
     const packed = deflate(bytes);
@@ -38,6 +39,20 @@ test "data from other programs" {
     twice.append(&gzip("two".bytes()));
     assert(gunzip(&twice, 100).expect("gunzip").asSlice() == "one two".bytes());
     assert(unzlib(&decode("789c4bcc490400025f012f").expect("hex"), 10).expect("zlib").asSlice() == "ala".bytes());
+}
+
+test "many tiny blocks" {
+    // Blocks of ten bits that contain nothing: one bit, two bits for the
+    // fixed code, and seven for the end.
+    let bytes = Vector<u8>.new();
+    const count: usize = 400000;
+    bytes.resize(count * 10 / 8 + 2, 0);
+    for (const i of 0..count) { bytes[(i * 10 + 1) / 8] |= 1 << ((i * 10 + 1) % 8); }
+    // The last one.
+    bytes[count * 10 / 8] |= 3;
+    const start = Instant.now();
+    assert(inflate(&bytes, 10)!.isEmpty());
+    assert(start.elapsed() < Duration.fromSeconds(2));
 }
 
 test "damaged data" {

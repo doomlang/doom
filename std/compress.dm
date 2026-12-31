@@ -1,6 +1,7 @@
 // Compression with DEFLATE from RFC 1951, and the gzip and zlib formats
 // around it.
 import { ByteReader, ByteWriter } from "./binary.dm";
+import { Box } from "./box.dm";
 import { crc32 } from "./hash.dm";
 
 export enum CompressError implements Display, Equal {
@@ -166,6 +167,8 @@ export function inflate(bytes: []u8, limit: usize): Result<Vector<u8>, CompressE
 function inflateInto(bytes: []u8, limit: usize, out: &mut Vector<u8>): Result<usize, CompressError> {
     let input = BitReader { bytes: bytes, at: 0, bits: 0, count: 0 };
     const start = out.length;
+    // A block can be as short as ten bits, so its code is only made once.
+    let fixed: Box<(Decoder, Decoder)> | null = null;
     while (true) {
         const isLast = input.take(1)? == 1;
         match (input.take(2)?) {
@@ -184,9 +187,9 @@ function inflateInto(bytes: []u8, limit: usize, out: &mut Vector<u8>): Result<us
                 input.at = end;
             },
             1 => {
-                const literals = Decoder.new(&fixedLengths())!;
-                const distances = Decoder.new(&([5; 30] as [u8; 30]))!;
-                codes(&mut input, &literals, &distances, start, limit, out)?;
+                if (fixed == null) { fixed = Box.new((Decoder.new(&fixedLengths())!, Decoder.new(&([5; 30] as [u8; 30]))!)); }
+                const both = fixed!.get();
+                codes(&mut input, &both.0, &both.1, start, limit, out)?;
             },
             2 => {
                 const literalCount = input.take(5)? as usize + 257;
