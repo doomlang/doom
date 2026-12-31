@@ -54,6 +54,8 @@ listed as `std`.
   got access twice
 
 ## std 0.3.1 (2026-12-31)
+- `map.get(5)` works for maps whose keys are not `i32`, and `has` and `remove` too
+- Changing items of a `Deque` with brackets, as in `queue[0] = 1`, was always an error
 
 The library of version 0.3.2 as a package, for every compiler since 0.3.0. If your
 `doom.toml` names `std`, run `doom update` to get its security fixes.

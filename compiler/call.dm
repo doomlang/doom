@@ -6,7 +6,7 @@ import {
 import { Value, nothing } from "./lower.dm";
 import { Tok } from "./lexer.dm";
 import { Op, OperandKind, Projection } from "./mir.dm";
-import { AS_SLICE, CLONE, DISPLAY, EMPTY, FIELD, FORMAT, SELF_TYPE } from "./symbols.dm";
+import { AS_MUT_SLICE, AS_SLICE, CLONE, DISPLAY, EMPTY, FIELD, FORMAT, SELF_TYPE } from "./symbols.dm";
 import { ANY, BOOL, ERROR, I64, NEVER, OWNED, SHAREABLE, STR, TypeKind, USIZE, VOID } from "./types.dm";
 import { bitCast } from "std/core/intrinsics";
 import { replace } from "std/memory";
@@ -185,6 +185,9 @@ extend Compiler {
             return self.retype(value, self.types.slice(self.types.argument(value.type, 0), false), node);
         }
         if (!exclusive) { return self.sliceOf(value, false, node); }
+        // A borrow that leads to no slice would keep others from the value.
+        const isNominal = kind == TypeKind.Struct || kind == TypeKind.Enum;
+        if (isNominal && self.findMethod(value.type, AS_MUT_SLICE) == null) { return null; }
         const place = self.materialize(value, node);
         if (!self.requireMutable(place, node)) { return nothing(ERROR); }
         return self.sliceOf(self.borrow(place, true, node), true, node);
