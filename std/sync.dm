@@ -11,7 +11,7 @@ import { Duration, Instant } from "./time.dm";
 extern "C" {
     function doom_rt_mutex_new(): *mut void;
     function doom_rt_mutex_free(mutex: *mut void): void;
-    function doom_rt_mutex_lock(mutex: *mut void): void;
+    function doom_rt_mutex_lock(mutex: *mut void): bool;
     function doom_rt_mutex_unlock(mutex: *mut void): void;
     function doom_rt_condition_new(): *mut void;
     function doom_rt_condition_free(condition: *mut void): void;
@@ -114,8 +114,8 @@ struct Guarded<T> {
     value: T;
 }
 
-// Gives one thread at a time access to a value. Locking twice on one thread
-// deadlocks.
+// Gives one thread at a time access to a value. A thread that locks it again
+// before the first guard ends would wait for itself, which is a panic.
 export struct Mutex<T> {
     private place: *mut Guarded<T>;
 
@@ -125,13 +125,16 @@ export struct Mutex<T> {
         return Mutex<T> { place: place };
     }
 
-    // Wait for access, which lasts until the guard is destroyed.
+    // Wait for access, which lasts until the guard is destroyed. A variable
+    // for a reference from the guard keeps it until the variable ends.
+    @caller
     function lock(self: &Mutex<T>): MutexGuard<T> {
-        unsafe { doom_rt_mutex_lock((*self.place).lock); }
+        if (unsafe { !doom_rt_mutex_lock((*self.place).lock) }) { panic("this thread has already locked the mutex"); }
         return MutexGuard<T> { mutex: self };
     }
 
     // Run a function with access.
+    @caller
     function with<R>(self: &Mutex<T>, change: (&mut T) => R): R {
         requireApart(change);
         const _guard = self.lock();

@@ -1789,10 +1789,14 @@ void doom_rt_thread_join(void *thread) { (void)thread; }
 void doom_rt_thread_detach(void *thread) { (void)thread; }
 int64_t doom_rt_cpu_count(void) { return 1; }
 void doom_rt_yield(void) {}
-void *doom_rt_mutex_new(void) { return malloc(1); }
+void *doom_rt_mutex_new(void) { return calloc(1, 1); }
 void doom_rt_mutex_free(void *mutex) { free(mutex); }
-void doom_rt_mutex_lock(void *mutex) { (void)mutex; }
-void doom_rt_mutex_unlock(void *mutex) { (void)mutex; }
+bool doom_rt_mutex_lock(void *mutex) {
+    bool is_free = !*(bool *)mutex;
+    *(bool *)mutex = true;
+    return is_free;
+}
+void doom_rt_mutex_unlock(void *mutex) { *(bool *)mutex = false; }
 void *doom_rt_condition_new(void) { return malloc(1); }
 void doom_rt_condition_free(void *condition) { free(condition); }
 void doom_rt_condition_wait(void *condition, void *mutex) {
@@ -1901,27 +1905,55 @@ int64_t doom_rt_cpu_count(void) {
 
 #if defined(_WIN32)
 void doom_rt_yield(void) { SwitchToThread(); }
+// A mutex remembers the thread that has it, so that a program that waits for
+// itself can stop with a message.
+typedef struct {
+    SRWLOCK lock;
+    const void *owner;
+} mutex_state;
+static _Thread_local char own_thread;
+static void set_owner(mutex_state *own, const void *owner) { __atomic_store_n(&own->owner, owner, __ATOMIC_RELAXED); }
 void *doom_rt_mutex_new(void) {
-    SRWLOCK *lock = malloc(sizeof *lock);
-    if (lock) InitializeSRWLock(lock);
-    return lock;
+    mutex_state *own = calloc(1, sizeof *own);
+    if (own) InitializeSRWLock(&own->lock);
+    return own;
 }
 void doom_rt_mutex_free(void *mutex) { free(mutex); }
-void doom_rt_mutex_lock(void *mutex) { AcquireSRWLockExclusive(mutex); }
-void doom_rt_mutex_unlock(void *mutex) { ReleaseSRWLockExclusive(mutex); }
+// Returns false when this thread has the mutex already.
+bool doom_rt_mutex_lock(void *mutex) {
+    mutex_state *own = mutex;
+    if (__atomic_load_n(&own->owner, __ATOMIC_RELAXED) == &own_thread) return false;
+    AcquireSRWLockExclusive(&own->lock);
+    set_owner(own, &own_thread);
+    return true;
+}
+void doom_rt_mutex_unlock(void *mutex) {
+    mutex_state *own = mutex;
+    set_owner(own, NULL);
+    ReleaseSRWLockExclusive(&own->lock);
+}
 void *doom_rt_condition_new(void) {
     CONDITION_VARIABLE *condition = malloc(sizeof *condition);
     if (condition) InitializeConditionVariable(condition);
     return condition;
 }
 void doom_rt_condition_free(void *condition) { free(condition); }
-void doom_rt_condition_wait(void *condition, void *mutex) { SleepConditionVariableSRW(condition, mutex, INFINITE, 0); }
+void doom_rt_condition_wait(void *condition, void *mutex) {
+    mutex_state *own = mutex;
+    set_owner(own, NULL);
+    SleepConditionVariableSRW(condition, &own->lock, INFINITE, 0);
+    set_owner(own, &own_thread);
+}
 // Returns false when the time is over.
 bool doom_rt_condition_wait_for(void *condition, void *mutex, int64_t nanoseconds) {
     if (nanoseconds < 0) nanoseconds = 0;
     int64_t milliseconds = nanoseconds / 1000000 + (nanoseconds % 1000000 != 0);
     if (milliseconds > INFINITE - 1) milliseconds = INFINITE - 1;
-    return SleepConditionVariableSRW(condition, mutex, (DWORD)milliseconds, 0) != 0;
+    mutex_state *own = mutex;
+    set_owner(own, NULL);
+    bool woken = SleepConditionVariableSRW(condition, &own->lock, (DWORD)milliseconds, 0) != 0;
+    set_owner(own, &own_thread);
+    return woken;
 }
 void doom_rt_condition_notify(void *condition, bool all) {
     if (all) WakeAllConditionVariable(condition);
@@ -1929,17 +1961,36 @@ void doom_rt_condition_notify(void *condition, bool all) {
 }
 #else
 void doom_rt_yield(void) { sched_yield(); }
+// A mutex remembers the thread that has it, so that a program that waits for
+// itself can stop with a message.
+typedef struct {
+    pthread_mutex_t lock;
+    const void *owner;
+} mutex_state;
+static _Thread_local char own_thread;
+static void set_owner(mutex_state *own, const void *owner) { __atomic_store_n(&own->owner, owner, __ATOMIC_RELAXED); }
 void *doom_rt_mutex_new(void) {
-    pthread_mutex_t *mutex = malloc(sizeof *mutex);
-    if (mutex) pthread_mutex_init(mutex, NULL);
-    return mutex;
+    mutex_state *own = calloc(1, sizeof *own);
+    if (own) pthread_mutex_init(&own->lock, NULL);
+    return own;
 }
 void doom_rt_mutex_free(void *mutex) {
-    pthread_mutex_destroy(mutex);
+    pthread_mutex_destroy(&((mutex_state *)mutex)->lock);
     free(mutex);
 }
-void doom_rt_mutex_lock(void *mutex) { pthread_mutex_lock(mutex); }
-void doom_rt_mutex_unlock(void *mutex) { pthread_mutex_unlock(mutex); }
+// Returns false when this thread has the mutex already.
+bool doom_rt_mutex_lock(void *mutex) {
+    mutex_state *own = mutex;
+    if (__atomic_load_n(&own->owner, __ATOMIC_RELAXED) == &own_thread) return false;
+    pthread_mutex_lock(&own->lock);
+    set_owner(own, &own_thread);
+    return true;
+}
+void doom_rt_mutex_unlock(void *mutex) {
+    mutex_state *own = mutex;
+    set_owner(own, NULL);
+    pthread_mutex_unlock(&own->lock);
+}
 void *doom_rt_condition_new(void) {
     pthread_cond_t *condition = malloc(sizeof *condition);
     if (!condition) return NULL;
@@ -1959,15 +2010,22 @@ void doom_rt_condition_free(void *condition) {
     pthread_cond_destroy(condition);
     free(condition);
 }
-void doom_rt_condition_wait(void *condition, void *mutex) { pthread_cond_wait(condition, mutex); }
+void doom_rt_condition_wait(void *condition, void *mutex) {
+    mutex_state *own = mutex;
+    set_owner(own, NULL);
+    pthread_cond_wait(condition, &own->lock);
+    set_owner(own, &own_thread);
+}
 // Returns false when the time is over.
 bool doom_rt_condition_wait_for(void *condition, void *mutex, int64_t nanoseconds) {
     if (nanoseconds < 0) nanoseconds = 0;
     // A century is as good as forever, and fits into every clock.
     if (nanoseconds > 3153600000000000000) nanoseconds = 3153600000000000000;
     struct timespec limit = {(time_t)(nanoseconds / 1000000000), (long)(nanoseconds % 1000000000)};
+    mutex_state *own = mutex;
+    set_owner(own, NULL);
 #if defined(__APPLE__)
-    return pthread_cond_timedwait_relative_np(condition, mutex, &limit) == 0;
+    bool woken = pthread_cond_timedwait_relative_np(condition, &own->lock, &limit) == 0;
 #else
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
@@ -1977,8 +2035,10 @@ bool doom_rt_condition_wait_for(void *condition, void *mutex, int64_t nanosecond
         limit.tv_nsec -= 1000000000;
         limit.tv_sec += 1;
     }
-    return pthread_cond_timedwait(condition, mutex, &limit) == 0;
+    bool woken = pthread_cond_timedwait(condition, &own->lock, &limit) == 0;
 #endif
+    set_owner(own, &own_thread);
+    return woken;
 }
 void doom_rt_condition_notify(void *condition, bool all) {
     if (all) pthread_cond_broadcast(condition);

@@ -1313,11 +1313,17 @@ extend Compiler {
             },
             "doom_rt_mutex_new" => {
                 const block = self.machine.allocate(1)?;
+                self.machine.write(block, 1, 0)?;
                 self.machine.write(dest, 8, block)?;
             },
             "doom_rt_mutex_free" => { self.machine.release(args[0], false); },
-            // There is a single thread.
-            "doom_rt_mutex_lock" | "doom_rt_mutex_unlock" => {},
+            // There is a single thread, which may not lock twice.
+            "doom_rt_mutex_lock" => {
+                const isLocked = self.machine.read(args[0], 1)?;
+                self.machine.write(args[0], 1, 1)?;
+                self.machine.write(dest, 1, 1 - isLocked)?;
+            },
+            "doom_rt_mutex_unlock" => { self.machine.write(args[0], 1, 0)?; },
             _ => { return Ok(false); },
         }
         return Ok(true);

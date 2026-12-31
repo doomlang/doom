@@ -45,6 +45,7 @@ test "failures point to the caller" {
     const space = Workspace.new("caller");
     const own = "function first(items: []i32): i32 {\n    return items.first().map((x) => *x).expect(\"empty\");\n}\nfirst([]);\n";
     const marked = `@caller ${own}`;
+    const twice = "import { Mutex } from \"std/sync\";\nconst m = Mutex.new<i32>(1);\nprintln(*m.lock().get() +\n    *m.lock().get());\n";
     // Inside the compiler, and as a program.
     const none: []str = [];
     for (const flags of [none, ["--release"]]) {
@@ -53,6 +54,9 @@ test "failures point to the caller" {
         command.push(&own);
         const plain = ask(&space, &command, "");
         assert(plain.status == 101 && plain.errors.contains("panic: empty\n  at snippet.dm:2:12"), &plain.errors);
+        command[command.length - 1] = &twice;
+        const locked = ask(&space, &command, "");
+        assert(locked.errors.contains("already locked the mutex\n  at snippet.dm:4:"), &locked.errors);
         command[command.length - 1] = &marked;
         assert(ask(&space, &command, "").errors.contains("snippet.dm:4:1"));
     }
