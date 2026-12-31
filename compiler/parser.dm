@@ -844,6 +844,12 @@ struct Parser {
     }
 
     function statement(self: &mut Parser, inBlock: bool): Parsed {
+    // Whether every `if` of a chain has an `else`.
+    private function isComplete(self: &Parser, node: u32): bool {
+        const n = self.ast.get(node);
+        return n.kind != Kind.If || n.c != 0 && self.isComplete(n.c);
+    }
+
         const start = self.start();
         self.habit()?;
         match (self.kind()) {
@@ -1143,7 +1149,10 @@ struct Parser {
             if (level == 0 || level < minimum) { break; }
             self.at += 1;
             // `a ?? b ?? c` tries the values in order.
-            const right = self.binary(operator == Tok.QuestionQuestion ? level : level + 1)?;
+            const isFallback = operator == Tok.QuestionQuestion;
+            const next = self.kind();
+            const leaves = isFallback && (next == Tok.Return || next == Tok.Break || next == Tok.Continue);
+            const right = leaves ? self.armBody()? : self.binary(isFallback ? level : level + 1)?;
             left = self.add(Kind.Binary, start, left, right, operator as u32, 0);
         }
         return Ok(left);
@@ -1402,6 +1411,12 @@ struct Parser {
                 return self.matchExpression(start);
             },
             Comptime => {
+            If => {
+                self.at += 1;
+                const node = self.conditional(start)?;
+                if (!self.isComplete(node)) { return Err(self.fail("an 'if' that gives a value needs an 'else'")); }
+                return Ok(node);
+            },
                 self.at += 1;
                 const body = self.kind() == Tok.LeftBrace ? self.block()? : self.cast()?;
                 return Ok(self.add(Kind.Comptime, start, body, 0, 0, 0));
@@ -1491,18 +1506,21 @@ struct Parser {
         return Ok(self.add(Kind.Match, start, value, self.ast.addList(&arms), 0, 0));
     }
 
-    // An expression, assignment, or jump as a match arm.
+    // An expression, assignment, or jump as a match arm, or a jump after `??`.
     function armBody(self: &mut Parser): Parsed {
         const start = self.start();
         let node: u32 = 0;
         if (self.take(Tok.Return)) {
-            const none = self.kind() == Tok.Comma || self.kind() == Tok.RightBrace;
+            const next = self.kind();
+            const none = next == Tok.Comma || next == Tok.RightBrace || next == Tok.Semicolon || next == Tok.RightParen;
             const value = none ? 0 : self.expression()?;
             node = self.add(Kind.Return, start, value, 0, 0, 0);
         } else if (self.take(Tok.Break)) {
-            node = self.add(Kind.Break, start, 0, 0, 0, 0);
+            const label = self.kind() == Tok.Ident ? self.ident()? : 0;
+            node = self.add(Kind.Break, start, label, 0, 0, 0);
         } else if (self.take(Tok.Continue)) {
-            node = self.add(Kind.Continue, start, 0, 0, 0, 0);
+            const label = self.kind() == Tok.Ident ? self.ident()? : 0;
+            node = self.add(Kind.Continue, start, label, 0, 0, 0);
         } else {
             node = self.simple()?;
             const statement = self.ast.get(node);
