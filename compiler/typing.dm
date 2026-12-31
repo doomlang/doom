@@ -1,7 +1,7 @@
 // Type expressions, layout properties, method lookup, and conformance.
 import { Kind, MUTABLE, Node, UNION } from "./ast.dm";
 import { Compiler, Entity, EntityKind, Env, Method, plural } from "./compiler.dm";
-import { ADD, CLONE, COPY, DROP, FLOAT, INTEGER, NEGATE, OPTION, SCALE, SELF_TYPE, SIMD, SIMD_TYPE, THREAD_SAFE, UNDERSCORE } from "./symbols.dm";
+import { ADD, CLONE_INTERFACE, COPY, DROP, FLOAT, INTEGER, NEGATE, OPTION, SCALE, SELF_TYPE, SIMD, SIMD_TYPE, THREAD_SAFE, UNDERSCORE } from "./symbols.dm";
 import { Tok } from "./lexer.dm";
 import { ERROR, I32, NEVER, NULL, OWNED, PRIMITIVES, SHAREABLE, Type, TypeKind, U32, VOID } from "./types.dm";
 
@@ -839,7 +839,7 @@ extend Compiler {
             if (name >= ADD && name <= SCALE && (self.types.isInteger(id) || self.types.isFloat(id))) {
                 return name == NEGATE ? self.types.isFloat(id) || self.types.isSigned(id) : name != SCALE || items == [id];
             }
-            if (name == CLONE && self.isCopyable(id)) { return true; }
+            if (name == CLONE_INTERFACE && self.isCopyable(id)) { return true; }
             if (name == THREAD_SAFE) { return self.isThreadSafe(id); }
         }
         return self.declares(id, contract, items);

@@ -162,3 +162,19 @@ test "functions without a value as an argument" {
     assertEqual(scoreOf((): Result<void, str> => Ok()), 11);
     assertEqual(calls, 1);
 }
+
+struct Pixel { x: i32; }
+enum Shade { Dark, Light }
+struct Named { name: String; }
+
+function duplicate<T extends Clone>(value: &T): T { return value.clone(); }
+
+test "values that are copied anyway count as Clone" {
+    const pixels = Vector.from([Pixel { x: 1 }, Pixel { x: 2 }]);
+    assert(pixels.filter((pixel) => pixel.x > 1).length == 1);
+    assert(pixels.clone()[1].clone().x == 2 && duplicate(&pixels[0]).x == 1);
+    assert([Shade.Dark, Shade.Light].filter((shade) => shade is Dark).length == 1);
+    const named = Named { name: "a".toString() };
+    const views = Vector.from([&named, &named]);
+    assert(views.filter((view) => view.name == "a").length == 2);
+}

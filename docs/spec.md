@@ -519,7 +519,8 @@ parameters, or that take `self` by value, are not available through it.
 
 The compiler writes the methods of `Clone`, `Display`, `Equal`, `Ordered`,
 `Hashable`, `ToJson`, and `FromJson` when a type names them without a body.
-`Copy` and `ThreadSafe` follow from the parts of a type. `unsafe extend`
+`Copy` and `ThreadSafe` follow from the parts of a type, and a type that is `Copy` also
+counts as `Clone`. `unsafe extend`
 promises `ThreadSafe` for a type with raw pointers.
 
 ## Threads

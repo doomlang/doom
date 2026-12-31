@@ -170,7 +170,7 @@ extend<T extends Clone> []T {
     function filter(self: []T, keep: (&T) => bool): Vector<T> {
         let out = Vector<T>.new();
         for (const i of 0..self.length) {
-            if (keep(&self[i])) { out.push(self[i].clone()); }
+            if (keep(&self[i])) { out.push(copyOf(&self[i])); }
         }
         return out;
     }
