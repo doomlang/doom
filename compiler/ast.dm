@@ -71,6 +71,7 @@ export enum Kind {
     Ternary,    // condition, yes, no
     Match,      // scrutinee, arms
     Arm,        // pattern, guard, body
+    Is,         // value, pattern
     Try,        // operand
     Unwrap,     // operand
     Template,   // alternating text and expressions

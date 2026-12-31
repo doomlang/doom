@@ -96,6 +96,7 @@ extend Compiler {
             },
             Ternary | If => { return self.ternary(node, n, want); },
             Match => { return self.matching(node, n, want, false); },
+            Is => { return self.decided(node); },
             Try => { return self.propagate(node, n); },
             Template => {
                 // Without values, it is as good as a plain text.
@@ -636,6 +637,7 @@ extend Compiler {
     }
 
     private function logical(self: &mut Compiler, node: u32, n: Node): Value {
+        if (self.bindsNames(node)) { return self.decided(node); }
         const isAnd = n.c == Tok.AmpAmp as u32;
         const left = self.expr(n.a, BOOL);
         const dest = self.temporary(BOOL, node);
@@ -1453,7 +1455,8 @@ extend Compiler {
     }
 
     private function ternary(self: &mut Compiler, node: u32, n: Node, want: u32): Value {
-        const condition = self.condition(n.a);
+        const named = self.bindsNames(n.a);
+        const condition = named ? 0 : self.condition(n.a);
         let known = want == ANY || self.types.kind(want) == TypeKind.Pointer ? ANY : want;
         // A literal branch adopts the type of the other branch.
         const swap = known == ANY && self.isLiteral(n.b) && !self.isLiteral(n.c);
@@ -1463,7 +1466,9 @@ extend Compiler {
         const names = self.frame.bindings.length;
         const first = swap ? n.c : n.b;
         const second = swap ? n.b : n.c;
-        if (swap) {
+        if (named) {
+            self.decide(n.a, !swap, other);
+        } else if (swap) {
             const start = self.label();
             self.branch(condition, start, node);
             self.jump(other, node);
@@ -1478,8 +1483,10 @@ extend Compiler {
             const all = self.frame.bindings.length;
             const saved = Vector<Binding>.from(self.frame.bindings[names..]);
             self.frame.bindings.truncate(names);
+            const state = self.snapshot();
             self.narrow(n.a, swap);
             const outer = self.typeOf(second, inner);
+            self.rollback(state);
             self.frame.bindings.truncate(names);
             self.frame.bindings.append(&saved);
             assert(self.frame.bindings.length == all, "bindings changed");

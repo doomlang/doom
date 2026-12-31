@@ -281,7 +281,9 @@ function render(text: str, pieces: []Piece): String {
             brackets.push(Bracket { tok: piece.tok, indent: block ? closed : indent, open: false });
         }
         before = last;
-        last = piece.tok;
+        // In `value is -1` the word is an operator, and otherwise it is a name.
+        const isOperator = written == "is" && endsOperand(last) && last != Tok.RightBrace;
+        last = isOperator ? Tok.Arrow : piece.tok;
     }
     if (out.length > 0) { out.push("\n"); }
     return out;

@@ -1,7 +1,7 @@
 import { replace } from "std/memory";
 import { Failure, Tok, Token, isContextual, lex } from "./lexer.dm";
 import { Sources } from "./source.dm";
-import { FUTURE, MOVE, SELF, Symbols, THREAD_SAFE, UNDERSCORE, VOID_NAME } from "./symbols.dm";
+import { FUTURE, IS, MOVE, SELF, Symbols, THREAD_SAFE, UNDERSCORE, VOID_NAME } from "./symbols.dm";
 import { OWNED, SHAREABLE } from "./types.dm";
 import {
     ASYNC, Ast, CALLER, COMPTIME, EXPORTED, EXTERN_C, INTRINSIC, KERNEL, Kind, MUTABLE, Node, PRIVATE, READONLY, UNION,
@@ -1146,6 +1146,12 @@ struct Parser {
         let left = self.cast()?;
         while (true) {
             const operator = self.kind();
+            // `value is pattern` compares, and `is` can still be a name.
+            if (operator == Tok.Ident && self.tokens[self.at].symbol == IS && minimum <= precedence(Tok.Less)) {
+                self.at += 1;
+                left = self.add(Kind.Is, start, left, self.pattern()?, 0, 0);
+                continue;
+            }
             const level = precedence(operator);
             if (level == 0 || level < minimum) { break; }
             self.at += 1;

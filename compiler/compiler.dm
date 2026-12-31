@@ -723,6 +723,12 @@ export struct Binding {
     narrowed: bool;
 }
 
+// The names that `value is pattern` gives where it holds.
+export struct Matched {
+    node: u32;
+    names: Vector<Binding>;
+}
+
 export enum CleanupKind { Drop, Defer, End }
 
 export struct Cleanup {
@@ -755,6 +761,8 @@ export struct Frame {
     env: Env;
     body: Body;
     bindings: Vector<Binding>;
+    // Names of the `is` patterns so far.
+    matches: Vector<Matched>;
     cleanups: Vector<Cleanup>;
     loops: Vector<Loop>;
     // Label of the loop that starts next.
@@ -778,6 +786,7 @@ export struct Frame {
             env: env,
             body: Body.new(result),
             bindings: Vector.new(),
+            matches: Vector.new(),
             cleanups: Vector.new(),
             loops: Vector.new(),
             label: 0,

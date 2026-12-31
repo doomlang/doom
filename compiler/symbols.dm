@@ -42,7 +42,7 @@ const KNOWN = [
     "Result", "String", "Drop", "Integer", "Float", "Copy", "hash", "std", "_", "Equal", "Ordered",
     "Display", "Iterator", "C", "ThreadSafe", "move", "iterate", "clone", "field", "Future", "FutureContext", "fromStep", "poll", "void", "fail", "finishMain",
     "Simd", "simd", "Range", "Add", "Subtract", "Multiply", "Divide", "Remainder", "Negate", "Scale",
-    "add", "subtract", "multiply", "divide", "remainder", "negate", "scale", "set",
+    "add", "subtract", "multiply", "divide", "remainder", "negate", "scale", "set", "is",
 ];
 
 export const EMPTY = 0 as u32;
@@ -102,3 +102,4 @@ export const NEGATE = 56 as u32;
 export const SCALE = 57 as u32;
 export const OPERATOR_METHODS = 7 as u32;
 export const SET = 65 as u32;
+export const IS = 66 as u32;

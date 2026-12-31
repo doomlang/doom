@@ -26,7 +26,7 @@
           ]
         },
         { "name": "constant.numeric.doom", "match": "\\b(0x[0-9A-Fa-f_]+|0b[01_]+|0o[0-7_]+|[0-9][0-9_]*(\\.[0-9][0-9_]*)?([eE][+-]?[0-9]+)?)\\b" },
-        { "name": "keyword.control.doom", "match": "\\b(if|else|while|for|of|match|return|break|continue|defer|await|import|export|from|as)\\b" },
+        { "name": "keyword.control.doom", "match": "\\b(if|else|while|for|of|match|return|break|continue|defer|await|import|export|from|as|is)\\b" },
         { "name": "storage.modifier.doom", "match": "\\b(private|readonly|unsafe|extern|mut|comptime|async|move|dyn|implements|extends)\\b" },
         {
           "match": "\\b(function)\\s+([A-Za-z_][A-Za-z0-9_]*)",

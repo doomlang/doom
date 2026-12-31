@@ -91,6 +91,7 @@ extend Compiler {
             self.narrow(n.a, !holds);
             return;
         }
+        if (n.kind == Kind.Is && holds) { self.showNames(node); }
         if (n.kind != Kind.Binary) { return; }
         if (n.c == (holds ? Tok.AmpAmp : Tok.PipePipe) as u32) {
             self.narrow(n.a, holds);
@@ -438,11 +439,16 @@ extend Compiler {
     }
 
     private function conditional(self: &mut Compiler, node: u32, n: Node): void {
-        const condition = self.condition(n.a);
+        const mark = self.frame.cleanups.length;
         const other = self.label();
         const end = self.label();
         const names = self.frame.bindings.length;
-        self.branch(condition, other, node);
+        if (self.bindsNames(n.a)) {
+            self.decide(n.a, true, other);
+        } else {
+            const condition = self.condition(n.a);
+            self.branch(condition, other, node);
+        }
         self.narrow(n.a, true);
         self.block(n.b, VOID);
         self.frame.bindings.truncate(names);
@@ -458,6 +464,7 @@ extend Compiler {
         }
         self.jump(end, node);
         self.place(end, node);
+        if (!returns && !otherReturns) { self.closeScope(mark, node); }
         // Code after the statement runs only when the other branch was taken.
         if (returns) { self.narrow(n.a, false); }
         if (otherReturns) { self.narrow(n.a, true); }
@@ -471,16 +478,25 @@ extend Compiler {
         self.jump(next, node);
     }
 
+    // Lower the body of a loop whose condition opened the scopes above `mark`.
+    private function scopedBody(self: &mut Compiler, node: u32, exit: u32, next: u32, mark: usize): void {
+        self.frame.loops.push(Loop { label: replace(&mut self.frame.label, 0), exit: exit, next: next, cleanups: mark });
+        self.block(node, VOID);
+        self.frame.loops.pop();
+        self.closeScope(mark, node);
+        self.jump(next, node);
+    }
+
     private function whileLoop(self: &mut Compiler, node: u32, n: Node): void {
         const exit = self.label();
         const next = self.label();
         const names = self.frame.bindings.length;
         self.jump(next, node);
         self.place(next, node);
-        const condition = self.condition(n.a);
-        self.branch(condition, exit, node);
+        const mark = self.frame.cleanups.length;
+        self.pass(n.a, exit, mark);
         self.narrow(n.a, true);
-        self.body(n.b, exit, next);
+        self.scopedBody(n.b, exit, next, mark);
         self.frame.bindings.truncate(names);
         self.place(exit, node);
     }
@@ -494,11 +510,14 @@ extend Compiler {
         if (n.a != 0) { self.statement(n.a); }
         self.jump(start, node);
         self.place(start, node);
+        const inner = self.frame.cleanups.length;
+        const outer = self.frame.bindings.length;
         if (n.b != 0) {
-            const condition = self.condition(n.b);
-            self.branch(condition, exit, node);
+            self.pass(n.b, exit, inner);
+            self.narrow(n.b, true);
         }
-        self.body(n.d, exit, next);
+        self.scopedBody(n.d, exit, next, inner);
+        self.frame.bindings.truncate(outer);
         self.place(next, node);
         if (n.c != 0) { self.statement(n.c); }
         self.jump(start, node);

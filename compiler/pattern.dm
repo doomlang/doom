@@ -1,9 +1,9 @@
 // Lowering of `match` expressions and patterns.
 import { Kind, MUTABLE, Node, PRIVATE } from "./ast.dm";
-import { Binding, Compiler, EntityKind } from "./compiler.dm";
+import { Binding, Compiler, EntityKind, Matched } from "./compiler.dm";
 import { Tok } from "./lexer.dm";
 import { Value, nothing } from "./lower.dm";
-import { Op, Projection } from "./mir.dm";
+import { Op, OperandKind, Projection } from "./mir.dm";
 import { EMPTY } from "./symbols.dm";
 import { ANY, BOOL, ERROR, I64, NEVER, STR, TypeKind, VOID } from "./types.dm";
 import { FieldInfo } from "./typing.dm";
@@ -16,28 +16,12 @@ const EXCLUSIVE: u32 = 2;
 
 extend Compiler {
     function matching(self: &mut Compiler, node: u32, n: Node, want: u32, discard: bool): Value {
-        const raw = self.raw(n.a, ANY);
+        let patterns = Vector<u32>.new();
+        for (const i of 0..self.ast.count(n.b)) { patterns.push(self.ast.get(self.ast.item(n.b, i)).a); }
+        const (raw, mode) = self.subject(n.a, &patterns);
         if (raw.type == ERROR || raw.type == NEVER) { return raw; }
-        if (!self.requireValue(n.a, raw.type)) { return nothing(ERROR); }
-        let mode = BY_VALUE;
-        let type = raw.type;
-        let place: u32 = 0;
-        if (self.types.kind(type) == TypeKind.Reference) {
-            mode = self.modeOf(raw);
-            const inner = self.follow(raw, n.a);
-            type = inner.type;
-            place = inner.place;
-        } else {
-            place = self.materialize(raw, n.a);
-            if (!self.isCopyable(type) && self.movesPayload(n, type)) {
-                // The match consumes the value, and names alias its parts.
-                const operand = self.use(self.placeValue(place), n.a);
-                const owned = self.local(EMPTY, type, false, n.a);
-                self.initialize(owned, operand, n.a);
-                self.schedule(owned);
-                place = owned;
-            }
-        }
+        const place = raw.place;
+        const type = raw.type;
         const dest = self.joined(want, node);
         const end = self.label();
         let result = want;
@@ -49,14 +33,10 @@ extend Compiler {
             const mark = self.frame.cleanups.length;
             self.test(arm.a, place, next);
             self.bind(arm.a, place, mode);
-            for (const n of names + 1..self.frame.bindings.length) {
-                const name = self.frame.bindings[n].name;
-                if (self.frame.bindings[names..n].iterate().every((other) => other.name != name)) { continue; }
-                self.errorAt(arm.a, `'${self.text(name)}' is declared more than once`);
-            }
+            self.checkNames(arm.a, names);
             if (arm.b != 0) {
-                const condition = self.condition(arm.b);
-                self.branch(condition, next, arm.b);
+                self.pass(arm.b, next, self.frame.cleanups.length);
+                self.narrow(arm.b, true);
             }
             if (discard) {
                 self.discard(arm.c);
@@ -74,6 +54,177 @@ extend Compiler {
         self.place(end, node);
         if (discard) { return nothing(self.frame.live ? VOID : NEVER); }
         return self.joinedValue(dest, result);
+    }
+
+    // Prepare a value for patterns: the place of its parts, and how names reach
+    // them.
+    private function subject(self: &mut Compiler, node: u32, patterns: &Vector<u32>): (Value, u32) {
+        const raw = self.raw(node, ANY);
+        if (raw.type == ERROR || raw.type == NEVER) { return (raw, BY_VALUE); }
+        if (!self.requireValue(node, raw.type)) { return (nothing(ERROR), BY_VALUE); }
+        if (self.types.kind(raw.type) == TypeKind.Reference) { return (self.follow(raw, node), self.modeOf(raw)); }
+        const type = raw.type;
+        const place = self.materialize(raw, node);
+        if (self.isCopyable(type) || !patterns.iterate().some((pattern) => self.patternMoves(*pattern, type))) {
+            return (self.placeValue(place), BY_VALUE);
+        }
+        // The patterns consume the value, and names alias its parts.
+        const operand = self.use(self.placeValue(place), node);
+        const owned = self.local(EMPTY, type, false, node);
+        self.initialize(owned, operand, node);
+        self.schedule(owned);
+        return (self.placeValue(owned), BY_VALUE);
+    }
+
+    // Report names that a pattern declares twice.
+    private function checkNames(self: &mut Compiler, pattern: u32, first: usize): void {
+        for (const n of first + 1..self.frame.bindings.length) {
+            const name = self.frame.bindings[n].name;
+            if (self.frame.bindings[first..n].iterate().every((other) => other.name != name)) { continue; }
+            self.errorAt(pattern, `'${self.text(name)}' is declared more than once`);
+        }
+    }
+
+    // Conditions with patterns
+
+    // Whether a condition can give names to parts of a value. Its temporaries
+    // live as long as the names, which can refer to them.
+    function bindsNames(self: &Compiler, node: u32): bool {
+        const n = self.ast.get(node);
+        if (n.kind == Kind.Unary) { return n.b == Tok.Bang as u32 && self.bindsNames(n.a); }
+        if (n.kind == Kind.Is) { return self.hasNames(n.b, false); }
+        const isLogical = n.kind == Kind.Binary && (n.c == Tok.AmpAmp as u32 || n.c == Tok.PipePipe as u32);
+        return isLogical && (self.bindsNames(n.a) || self.bindsNames(n.b));
+    }
+
+    // Whether names can be inside of a pattern. A name alone is a variant or a
+    // constant.
+    private function hasNames(self: &Compiler, pattern: u32, inside: bool): bool {
+        const p = self.ast.get(pattern);
+        return match (p.kind) {
+            BindPattern => inside,
+            VariantPattern => self.ast.itemsOf(p.c).iterate().some((item) => self.hasNames(*item, true)),
+            TuplePattern | StructPattern => self.ast.itemsOf(p.a).iterate().some((item) => self.hasNames(*item, true)),
+            FieldPattern => self.hasNames(p.b, true),
+            _ => false,
+        };
+    }
+
+    // A condition with patterns as a value.
+    function decided(self: &mut Compiler, node: u32): Value {
+        const dest = self.temporary(BOOL, node);
+        const no = self.label();
+        const end = self.label();
+        self.decide(node, true, no);
+        self.emit(Op.Assign, 0, dest, self.constant(OperandKind.Integer, BOOL, 1).operand, 0, 0, node);
+        self.jump(end, node);
+        self.place(no, node);
+        self.emit(Op.Assign, 0, dest, self.constant(OperandKind.Integer, BOOL, 0).operand, 0, 0, node);
+        self.jump(end, node);
+        self.place(end, node);
+        return self.placeValue(dest);
+    }
+
+    // Continue when the condition is `holds`, and go to `otherwise` if not.
+    // Names of patterns exist on the paths where the pattern matched, and
+    // `narrow` makes them visible there.
+    function decide(self: &mut Compiler, node: u32, holds: bool, otherwise: u32): void {
+        const n = self.ast.get(node);
+        if (n.kind == Kind.Unary && n.b == Tok.Bang as u32) {
+            self.decide(n.a, !holds, otherwise);
+            return;
+        }
+        if (n.kind == Kind.Binary && (n.c == Tok.AmpAmp as u32 || n.c == Tok.PipePipe as u32)) {
+            const isAnd = n.c == Tok.AmpAmp as u32;
+            const done = self.label();
+            const names = self.frame.bindings.length;
+            self.decide(n.a, isAnd, isAnd == holds ? otherwise : done);
+            self.narrow(n.a, isAnd);
+            self.decide(n.b, holds, otherwise);
+            self.frame.bindings.truncate(names);
+            self.jump(done, node);
+            self.place(done, node);
+            return;
+        }
+        const next = self.label();
+        if (n.kind == Kind.Is) {
+            self.matchOnce(node, n, holds ? otherwise : next);
+        } else {
+            const condition = self.use(self.expr(node, BOOL), node);
+            self.branch(condition, holds ? otherwise : next, node);
+        }
+        if (holds) { return; }
+        self.jump(otherwise, node);
+        self.place(next, node);
+    }
+
+    // Go to `otherwise` unless a condition holds, and leave the scopes above
+    // `mark` on the way.
+    function pass(self: &mut Compiler, node: u32, otherwise: u32, mark: usize): void {
+        if (!self.bindsNames(node)) {
+            const condition = self.condition(node);
+            self.branch(condition, otherwise, node);
+            return;
+        }
+        const no = self.label();
+        const yes = self.label();
+        self.decide(node, true, no);
+        self.jump(yes, node);
+        self.place(no, node);
+        self.unwind(mark, node);
+        self.jump(otherwise, node);
+        self.place(yes, node);
+    }
+
+    // `value is pattern`
+    private function matchOnce(self: &mut Compiler, node: u32, n: Node, otherwise: u32): void {
+        const first = self.frame.bindings.length;
+        const (value, mode) = self.subject(n.a, &Vector.from([n.b]));
+        if (value.type == ERROR || value.type == NEVER) {
+            self.declareAll(n.b);
+        } else {
+            const p = self.ast.get(n.b);
+            if (p.kind == Kind.AnyPattern || self.introducesName(p, value.type)) {
+                const name = p.kind == Kind.AnyPattern ? "_" : self.text(p.a);
+                self.errorAt(n.b, `'${name}' matches every value, compare with '==' or write a pattern`);
+            }
+            self.test(n.b, value.place, otherwise);
+            self.bind(n.b, value.place, mode);
+            self.checkNames(n.b, first);
+        }
+        const names = Vector<Binding>.from(self.frame.bindings[first..]);
+        self.frame.bindings.truncate(first);
+        self.frame.matches.push(Matched { node: node, names: names });
+    }
+
+    // Declare the names of a pattern whose value has an error.
+    private function declareAll(self: &mut Compiler, pattern: u32): void {
+        const p = self.ast.get(pattern);
+        match (p.kind) {
+            BindPattern => {
+                const place = self.local(p.a, ERROR, true, pattern);
+                self.frame.bindings.push(Binding { name: p.a, place: place, type: ERROR, narrowed: false });
+            },
+            VariantPattern => {
+                for (const item of &self.ast.itemsOf(p.c)) { self.declareAll(*item); }
+            },
+            TuplePattern | StructPattern => {
+                for (const item of &self.ast.itemsOf(p.a)) { self.declareAll(*item); }
+            },
+            FieldPattern => { self.declareAll(p.b); },
+            _ => {},
+        }
+    }
+
+    // Show the names of an `is` pattern where it holds.
+    function showNames(self: &mut Compiler, node: u32): void {
+        for (const i of 0..self.frame.matches.length) {
+            const matched = &self.frame.matches[self.frame.matches.length - 1 - i];
+            if (matched.node != node) { continue; }
+            const names = matched.names.clone();
+            self.frame.bindings.append(&names);
+            return;
+        }
     }
 
     private function modeOf(self: &Compiler, value: Value): u32 {
@@ -295,7 +446,7 @@ extend Compiler {
                 const count = self.ast.count(p.a);
                 for (const i of 0..count) {
                     const item = self.ast.item(p.a, i);
-                    if (self.bindsNames(item, type)) {
+                    if (self.namesParts(item, type)) {
                         self.errorAt(item, "alternatives of a pattern cannot bind names");
                     }
                     if (i + 1 == count) {
@@ -330,7 +481,7 @@ extend Compiler {
         self.branch(self.use(test, node), otherwise, node);
     }
 
-    private function bindsNames(self: &mut Compiler, pattern: u32, type: u32): bool {
+    private function namesParts(self: &mut Compiler, pattern: u32, type: u32): bool {
         const p = self.ast.get(pattern);
         const inner = self.types.stripReferences(type);
         match (p.kind) {
@@ -340,18 +491,18 @@ extend Compiler {
                 if (variant == null) { return false; }
                 const payload = self.payload(inner, variant!);
                 for (const i of 0..payload.length.min(self.ast.count(p.c) as usize)) {
-                    if (self.bindsNames(self.ast.item(p.c, i as u32), payload[i])) { return true; }
+                    if (self.namesParts(self.ast.item(p.c, i as u32), payload[i])) { return true; }
                 }
             },
             TuplePattern => {
                 if (self.types.kind(inner) != TypeKind.Tuple) { return false; }
                 for (const i of 0..self.ast.count(p.a).min(self.types.get(inner).count)) {
-                    if (self.bindsNames(self.ast.item(p.a, i), self.types.argument(inner, i))) { return true; }
+                    if (self.namesParts(self.ast.item(p.a, i), self.types.argument(inner, i))) { return true; }
                 }
             },
             StructPattern => {
                 for (const (field, part) of &self.patternFields(p, inner)) {
-                    if (self.bindsNames(*part, field.type)) { return true; }
+                    if (self.namesParts(*part, field.type)) { return true; }
                 }
             },
             _ => {},
