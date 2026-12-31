@@ -182,6 +182,7 @@ bool doom_gui_at_login(int32_t kind, const uint8_t *name, const uint8_t *command
 // The icon of windows and of the program while it runs, as a PNG.
 void doom_gui_icon(const uint8_t *bytes, uintptr_t length);
 void doom_gui_free(uint8_t *text);
+const uint8_t *doom_gui_processor(void);
 
 // The origins whose pages may fill a window.
 #define GUI_ORIGINS 8
@@ -233,6 +234,17 @@ void doom_gui_menu(int32_t kind, const uint8_t *title, int32_t id, int32_t key, 
         own->items = more;
         own->items[own->count++] = (gui_entry){kind, id, key, modifiers, gui_copy((const char *)title)};
     }
+}
+
+// The kind of processor that the program was made for.
+const uint8_t *doom_gui_processor(void) {
+#if defined(__aarch64__) || defined(_M_ARM64)
+    return (const uint8_t *)"arm64";
+#elif defined(__x86_64__) || defined(_M_X64)
+    return (const uint8_t *)"x86_64";
+#else
+    return (const uint8_t *)"other";
+#endif
 }
 
 #if !defined(_WIN32)

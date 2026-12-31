@@ -1,7 +1,9 @@
 // Functions that pages can call without a handler of the program.
 import { Json } from "std/json";
+import { Arc, Mutex } from "std/sync";
 import { App } from "./app.dm";
 import { openLink } from "./state.dm";
+import { Update } from "./update.dm";
 
 // What a page can do on its own with `doom.notify`, `doom.dialog`, and so on.
 export enum Feature {
@@ -16,6 +18,8 @@ export enum Feature {
     Links,
     // `doom.settings`. All windows share them with the program.
     Settings,
+    // `doom.updates`, for programs from `App.fromPackage` that have `[gui.updates]`.
+    Updates,
 }
 
 extend App {
@@ -44,8 +48,26 @@ extend App {
                     });
                 },
                 Dialogs => self.offerDialogs(),
+                Updates => self.offerUpdates(),
             }
         }
+    }
+
+    private function offerUpdates(self: &App): void {
+        const updater = Arc.new(self.updater());
+        const found = Arc.new(Mutex.new<Update | null>(null));
+        const (other, known, remote) = (updater.share(), found.share(), self.remote());
+        self.handleInBackground("gui.checkForUpdate", move (_: Json): Result<Update | null, String> => {
+            const update = updater.get().check()?;
+            *found.get().lock().getMut() = update.clone();
+            return Ok(update);
+        });
+        self.handleInBackground("gui.installUpdate", move (_: Json): Result<void, String> => {
+            const update = known.get().lock().get().clone() ?? return Err("there is no update to install".toString());
+            other.get().install(&update, (percent) => remote.emit("gui.update", &percent))?;
+            remote.restart();
+            return Ok();
+        });
     }
 
     private function offerDialogs(self: &App): void {

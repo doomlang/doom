@@ -7,6 +7,8 @@ import { replace } from "std/memory";
 import { Arc, Mutex } from "std/sync";
 import { decodeComponent } from "std/uri";
 import { answerTo, Assets } from "./assets.dm";
+import { startAgain } from "./instance.dm";
+import { Manifest } from "./manifest.dm";
 import { Menu } from "./menu.dm";
 import {
     c, doom_gui_menu, doom_gui_notify, doom_gui_open_link, doom_gui_respond, doom_gui_stop, doom_gui_wake, Event, Fact, fact, Order, order, setText, Text,
@@ -16,27 +18,6 @@ import { Slot } from "./slot.dm";
 import { WindowEvent } from "./window.dm";
 
 export const POLICY = "default-src 'self' 'unsafe-inline' data: blob:";
-
-export enum GuiError implements Display {
-    // There is no screen, or `App.new` was not called on the main thread.
-    NoScreen,
-    // The system has no web view. On Linux, it comes with the package libwebkit2gtk,
-    // and on Windows with the WebView2 Runtime.
-    NoWebView,
-    // A program has one `App`.
-    AlreadyStarted,
-    // The system did not create a window.
-    NoWindow,
-
-    function format(self: &GuiError, out: &mut String): void {
-        out.push(match (self) {
-            NoScreen => "there is no screen, or this is not the main thread",
-            NoWebView => "the system has no web view, install libwebkit2gtk-4.1 on Linux or the WebView2 Runtime on Windows",
-            AlreadyStarted => "the program already has an App",
-            NoWindow => "the system did not create a window",
-        });
-    }
-}
 
 // Answers a call: window, number of the call, and the value.
 export type Handler = move (&State, i64, i64, &Json) => void;
@@ -70,6 +51,9 @@ export enum Post {
     Arrived(items: Vector<String>),
     Run(run: (move () => void) & ThreadSafe),
     Notify(title: String, text: String),
+    Reload,
+    // Start the program again, for example after an update.
+    Restart,
     Quit,
     Stop,
 }
@@ -89,6 +73,8 @@ export struct Mailbox {
 export struct State {
     name: String;
     identifier: String;
+    // What doom.toml says, for programs that were made from it.
+    manifest: Slot<Manifest | null>;
     origin: String;
     token: String;
     origins: Slot<Vector<String>>;
@@ -118,7 +104,7 @@ export struct State {
 
     function new(name: str, identifier: str, origin: str, token: String): State {
         return State {
-            name: name.toString(), identifier: identifier.toString(), origin: origin.toString(), token: token,
+            name: name.toString(), identifier: identifier.toString(), manifest: Slot.new<Manifest | null>(null), origin: origin.toString(), token: token,
             origins: Slot.new(Vector.of([origin.toString()])), server: Slot.new<String | null>(null),
             assets: Slot.new(Rc.new(Assets.Files(Map.new()))), policy: Slot.new(POLICY.toString()), handlers: Slot.new(Map.new()),
             windows: Slot.new(Map.new()), choices: Vector.of([Slot.new(Vector.new()), Slot.new(Vector.new()), Slot.new(Vector.new())]),
@@ -331,6 +317,8 @@ export struct State {
                     for (const item of items.intoIterator()) { self.later(Task.Opened(item)); }
                 },
                 Notify(title, text) => { const _ = unsafe { doom_gui_notify(c(&title).pointer(), c(&text).pointer()) }; },
+                Reload => { for (const id of self.windows.get().keys()) { order(*id, Order.Reload); } },
+                Restart => { if (startAgain().isOk()) { self.later(Task.Quit); } },
                 Quit => self.later(Task.Quit),
                 Stop => self.stop(),
             }

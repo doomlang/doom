@@ -7,6 +7,7 @@ import { IoError, System, system } from "std/os";
 import { args, Command, environment, executablePath, Stream } from "std/process";
 import { directory, isAbsolute, join } from "std/path";
 import { currentDirectory } from "std/fs";
+import { Atomic } from "std/sync";
 import { Thread } from "std/thread";
 import { Duration, sleep } from "std/time";
 import { Directory, directoryOf } from "./directory.dm";
@@ -68,9 +69,15 @@ export function claim(identifier: str, arrive: (move (Vector<String>) => void) &
     return started.isOk();
 }
 
+// Whether something else starts the program again, such as the setup on Windows.
+export const IS_LEAVING = Atomic.new(false);
+
 // Start the program again. The caller has to end this one.
 export function startAgain(): Result<void, IoError> {
-    let command = Command.new(&executablePath()?);
+    if (IS_LEAVING.load()) { return Ok(); }
+    const path = executablePath()?;
+    // Linux says this about a file that an update replaced.
+    let command = Command.new(path.stripSuffix(" (deleted)") ?? path.asStr());
     command.variable(RESTARTED, "1");
     command.stdin(Stream.Discard);
     const _ = command.spawn()?;

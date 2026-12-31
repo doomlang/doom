@@ -20,5 +20,7 @@ export { Asset, Assets } from "./assets.dm";
 export { Directory, Settings } from "./directory.dm";
 export { Menu, Role } from "./menu.dm";
 export { Feature } from "./offer.dm";
+export { Update, Updater } from "./update.dm";
+export { UpdateSettings } from "./manifest.dm";
 export { Area, Screen } from "./place.dm";
 export { Window, WindowEvent, WindowOptions } from "./window.dm";

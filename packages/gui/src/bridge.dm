@@ -56,6 +56,13 @@ export const BRIDGE = `(function (token, origins) {
             get: (name, usual = null) => call('gui.getSetting', name).then((value) => value === null ? usual : value),
             set: (name, value) => call('gui.setSetting', [name, value]),
         }),
+        updates: Object.freeze({
+            check: () => call('gui.checkForUpdate'),
+            install: (listen) => {
+                const stop = listen ? on('gui.update', listen) : () => {};
+                return call('gui.installUpdate').finally(stop);
+            },
+        }),
     };
     Object.defineProperty(doom, '$answer', { value(id, isFine, value) {
         const call = waiting.get(id);

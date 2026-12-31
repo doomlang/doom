@@ -10,6 +10,7 @@ import { Assets } from "./assets.dm";
 import { BRIDGE } from "./bridge.dm";
 import { Directory, directoryOf, safeName, Settings } from "./directory.dm";
 import { claim, givenItems, isAtLogin, setAtLogin, startAgain } from "./instance.dm";
+import { Manifest } from "./manifest.dm";
 import { Menu, readKey } from "./menu.dm";
 import {
     c, doom_gui_allow, doom_gui_clipboard, doom_gui_icon, doom_gui_notify, doom_gui_open, doom_gui_path, doom_gui_run, doom_gui_secret,
@@ -19,6 +20,7 @@ import { Outcome } from "./outcome.dm";
 import { Screen, screens, storedPlace } from "./place.dm";
 import { Slot } from "./slot.dm";
 import { Action, answerScript, Handler, Mailbox, onEvent, Opened, openLink, Post, State } from "./state.dm";
+import { Updater } from "./update.dm";
 import { eventScript, Window, WindowEvent, WindowOptions } from "./window.dm";
 
 export enum GuiError implements Display {
@@ -83,6 +85,32 @@ export struct App {
             return Err(status == 1 ? GuiError.NoScreen : GuiError.NoWebView);
         }
         return Ok(App { state: state, isOwner: true });
+    }
+
+    // The program that the table `[gui]` of a doom.toml describes, with its name,
+    // its identifier, and its version:
+    //
+    //     const app = App.fromPackage(embedText("../doom.toml")).expect("start");
+    @caller
+    function fromPackage(text: str): Result<App, GuiError> {
+        const manifest = match (Manifest.parse(text)) { Ok(manifest) => manifest, Err(problem) => panic(problem) };
+        const app = App.new(&manifest.gui.name, &manifest.gui.identifier)?;
+        app.state.get().manifest.set(Some(manifest));
+        return Ok(app);
+    }
+
+    // The version from doom.toml, or an empty text without `fromPackage`.
+    function version(self: &App): String {
+        return match (&*self.state.get().manifest.get()) { Some(manifest) => manifest.version.clone(), None => String.new() };
+    }
+
+    // Looks for new versions, with the settings of `[gui.updates]`. Needs
+    // `fromPackage`.
+    @caller
+    function updater(self: &App): Updater {
+        const manifest = self.state.get().manifest.get().clone() ?? panic("only programs from 'App.fromPackage' know their version");
+        const settings = manifest.gui.updates.clone() ?? panic("doom.toml has no [gui.updates]");
+        return Updater.new(&manifest.gui.identifier, &manifest.version, &settings);
     }
 
     // Where the pages come from.
@@ -413,6 +441,12 @@ export struct Remote {
     function notify(self: &Remote, title: str, text: str): void {
         self.mailbox.get().send(Post.Notify(title.toString(), text.toString()));
     }
+
+    // Load the pages of all windows again.
+    function reload(self: &Remote): void { self.mailbox.get().send(Post.Reload); }
+
+    // End the program and start it again, for example after an update.
+    function restart(self: &Remote): void { self.mailbox.get().send(Post.Restart); }
 
     function quit(self: &Remote): void { self.mailbox.get().send(Post.Quit); }
 

@@ -30,6 +30,7 @@ export extern "C" {
     function doom_gui_at_login(kind: i32, name: *const u8, command: *const u8): bool;
     function doom_gui_icon(bytes: *const u8, length: usize): void;
     function doom_gui_free(text: *mut u8): void;
+    function doom_gui_processor(): *const u8;
 }
 
 export enum Event {
