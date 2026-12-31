@@ -10,3 +10,6 @@ doom = "^0.4.1"
 
 [build]
 native = ["c/macos.c", "c/linux.c", "c/windows.c"]
+
+[build.windows]
+link = ["-lgdi32"]

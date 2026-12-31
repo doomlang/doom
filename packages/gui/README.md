@@ -233,8 +233,9 @@ app.addShortcut("Main+Shift+Space", move () => window.focus());
 A shortcut works whichever program has the focus. `addShortcut` returns false when
 another program already uses it. Wayland does not allow such shortcuts.
 
-macOS asks the user once whether notifications are welcome, and only shows those of
-programs in a bundle, which `gui build` makes.
+macOS asks the user once whether notifications are welcome. Until `gui build` has put
+the program into a bundle, they appear in the name of the script editor, and a click
+does not come back to the program.
 
 ## Printing and pictures
 
