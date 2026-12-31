@@ -89,3 +89,7 @@ function untyped(): void {
     (a, b) = (2, 3); //! expected str, found i32
     (a, fixed) = (1, 2); //! it is not declared with 'let'
 }
+struct Shown {
+    function format(self: &Shown, out: &mut i32): void {} //! 'format' does not match its declaration in Display: format(self: &Self, out: &mut String): void
+}
+extend Shown implements Display {}

@@ -286,11 +286,18 @@ extend Compiler {
                     same = self.shape(found, self.owner(found), context) == self.shape(wanted, self.owner(entity!), own.clone());
                 }
                 if (!same) {
-                    const message = `'${self.text(method.a)}' does not match its declaration in ${self.text(declaration.a)}`;
+                    const message = `'${self.text(method.a)}' does not match its declaration in ${self.text(declaration.a)}: ${self.signature(method)}`;
                     self.errorAt(found, message);
                 }
             }
         }
+    }
+
+    // The head of a function as it was written, on one line.
+    private function signature(self: &Compiler, node: Node): String {
+        let words = Vector<str>.new();
+        for (const line of self.sources.textOf(node.start, node.end).lines()) { words.push(line.trim()); }
+        return words.join(" ");
     }
 
     // The function type of a method.

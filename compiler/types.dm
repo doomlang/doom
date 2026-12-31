@@ -105,6 +105,13 @@ export struct Types {
         return self.arguments[(self.list[id as usize].first + index) as usize];
     }
 
+    // Whether a type is unknown, or contains one that is.
+    function hasError(self: &Types, id: u32): bool {
+        if (id == ERROR) { return true; }
+        for (const i of 0..self.get(id).count) { if (self.hasError(self.argument(id, i))) { return true; } }
+        return false;
+    }
+
     function argumentList(self: &Types, id: u32): Vector<u32> {
         const ty = self.list[id as usize];
         return Vector<u32>.from(self.arguments[ty.first as usize..(ty.first + ty.count) as usize]);

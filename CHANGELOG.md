@@ -25,6 +25,10 @@ listed as `std`.
 
 ### Changed
 
+- Syntax of other languages gets advice instead of `expected an identifier`: `&self`,
+  `-> i32`, commas after fields, conditions without parentheses, and names that are words
+  of the language. A method that does not match its interface shows the declaration, and a
+  mistake in a type is no longer reported again where the type is used
 - `http2` of `Client` and `AsyncClient` is only for encrypted connections now, where the
   server says whether it knows HTTP/2. Before, requests to most `http://` addresses failed.
   If you use HTTP/2 without encryption, set the new field `http2WithoutTls`

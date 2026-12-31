@@ -169,6 +169,9 @@ struct Parser {
         const kind = self.kind();
         if (kind == Tok.Ident || isContextual(kind)) { return Ok(self.bump().symbol); }
         const isMut = kind == Tok.Mut && self.at > 0 && self.tokens[self.at - 1].kind == Tok.Let;
+        if (!isMut && kind >= Tok.Import && kind <= Tok.Mut) {
+            return Err(self.fail(&`'${kind.text()}' is a word of the language, choose another name`));
+        }
         return Err(self.fail(isMut ? "'let' variables can always change, remove 'mut'" : "expected an identifier"));
     }
 
@@ -455,7 +458,15 @@ struct Parser {
             self.expect(Tok.Colon)?;
             const ty = self.type()?;
             const value = self.take(Tok.Equal) ? self.expression()? : 0;
-            self.expect(Tok.Semicolon)?;
+            const isLast = self.kind() == Tok.RightBrace;
+            if (isLast || self.kind() == Tok.Comma) {
+                // Go on after the message, the fields themselves are clear.
+                const end = self.tokens[self.at - 1].end;
+                self.sources.error(end, end + 1, String.from("expected ';' after a field"));
+                if (!isLast) { self.at += 1; }
+            } else {
+                self.expect(Tok.Semicolon)?;
+            }
             fields.push(self.add(Kind.Field, position, name, ty, flags, value));
         }
         self.distinct(&fields);
@@ -647,7 +658,8 @@ struct Parser {
             if (typed && last.b == 0) {
                 self.at -= 1;
                 const name = self.symbols.text(last.a).toString();
-                return Err(self.fail(&`parameter '${name}' needs a type, such as '${name}: i32'`));
+                const example = last.a == SELF ? "&Type" : "i32";
+                return Err(self.fail(&`parameter '${name}' needs a type, such as '${name}: ${example}'`));
             }
             if (self.kind() == Tok.Equal) {
                 if (!defaults || last.a == SELF) { return Err(self.fail("only parameters of functions with a body can have default values")); }
@@ -668,6 +680,14 @@ struct Parser {
 
     function parameter(self: &mut Parser): Parsed {
         const start = self.start();
+        if (self.kind() == Tok.Amp) {
+            const isMut = self.ahead(1) == Tok.Mut;
+            const at = self.at + (isMut ? 2 : 1);
+            if (self.tokens[at].kind == Tok.Ident && self.tokens[at].symbol == SELF) {
+                const example = isMut ? "self: &mut Type" : "self: &Type";
+                return Err(self.fail(&`parameter 'self' needs a type, such as '${example}'`));
+            }
+        }
         const name = self.ident()?;
         const ty = self.take(Tok.Colon) ? self.type()? : 0;
         return Ok(self.add(Kind.Param, start, name, ty, 0, 0));
@@ -684,6 +704,9 @@ struct Parser {
         if (variadic != 0 && ((flags & EXTERN_C) == 0 || hasBody)) {
             self.at -= 1;
             return Err(self.fail("only C functions from an extern block take variable arguments"));
+        }
+        if (self.kind() == Tok.Minus && self.ahead(1) == Tok.Greater) {
+            return Err(self.fail("the type of the result stands after ':', such as 'f(): i32'"));
         }
         let result = self.take(Tok.Colon) ? self.type()? : 0;
         if ((flags & ASYNC) != 0) {
@@ -1017,6 +1040,9 @@ struct Parser {
     }
 
     function condition(self: &mut Parser): Parsed {
+        if (self.kind() != Tok.LeftParen) {
+            return Err(self.fail("expected '(', conditions and the value of a 'match' stand in parentheses"));
+        }
         self.expect(Tok.LeftParen)?;
         const node = self.expression()?;
         self.expect(Tok.RightParen)?;
