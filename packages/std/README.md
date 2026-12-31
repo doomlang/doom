@@ -18,8 +18,8 @@ with the compiler.
 
 ## Versions
 
-The first two numbers match the compiler: `std` 0.3.x is for `doom` 0.3.x. The
-last number counts the releases of the library, so 0.3.4 can appear without a
+The first two numbers match the compiler: `std` 0.4.x is for `doom` 0.4.x. The
+last number counts the releases of the library, so 0.4.5 can appear without a
 new compiler. When a version needs a newer compiler than yours, `doom` says so
 before it builds anything.
 

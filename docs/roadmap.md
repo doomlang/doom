@@ -19,6 +19,8 @@ The [status page](status.md) has what already works.
 
 - Data that stays on the graphics card between two kernels
 - The number type `f16`
+- Icons next to the clock, notifications, and installers for programs with
+  windows
 - Allocators that you pass to collections
 
 ## Before 1.0
@@ -37,7 +39,8 @@ The [status page](status.md) has what already works.
 ## Done so far
 
 The language, its standard library, and a compiler that is written in DOOM and
-builds itself. Packages with a [public registry](https://doompkg.org). A
+builds itself. Packages with a [public registry](https://doompkg.org), and one
+for [desktop applications](../packages/gui/README.md). A
 formatter, a language server, and support for debuggers. Builds for Linux,
 macOS, Windows, WebAssembly, and systems without an operating system. The
 [changelog](../CHANGELOG.md) has the details.

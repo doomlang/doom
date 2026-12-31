@@ -69,7 +69,7 @@ the skill for AI agents.
 | `compiler/` | the compiler and the `doom` command |
 | `std/` | the standard library. `std/core` works without an operating system |
 | `runtime/` | the C code below the standard library |
-| `packages/std/` | what turns `std` into a package for the registry |
+| `packages/` | packages that this project maintains, such as `gui`. `packages/std` turns `std` into one |
 | `bootstrap/` | the compiler, translated to C |
 | `tests/language` `tests/std` | programs that must work |
 | `tests/errors` | programs that must be rejected. `//! message` marks each expected error |

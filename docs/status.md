@@ -20,6 +20,9 @@ Clang, and with kernels on OpenCL.
 
 Clang 14 to 23 and GCC 11 to 15 are known to work.
 
+The package [`gui`](../packages/gui/README.md) opens real windows in its tests, on
+macOS 15, Windows Server 2022 and 2025, and Ubuntu 22.04 and 24.04.
+
 ## Known limits
 
 **Safety.** The borrow checker, the `unsafe` code in the standard library, and

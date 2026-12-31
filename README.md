@@ -28,7 +28,8 @@
 ---
 
 DOOM is for programs that you would write in C, C++, Rust, or Zig: servers,
-command line tools, games, and firmware. If you know TypeScript, you can read it
+command line tools, [desktop applications](packages/gui/README.md), games, and
+firmware. If you know TypeScript, you can read it
 today. It compiles to small native programs, and the compiler catches use after
 free, null pointers, and data races before the program runs.
 
