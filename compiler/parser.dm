@@ -860,6 +860,12 @@ struct Parser {
     function block(self: &mut Parser): Parsed {
         self.enter()?;
         const start = self.expect(Tok.LeftBrace)?.start;
+        const next = self.ahead(2);
+        const isLabel = next == Tok.While || next == Tok.For;
+        if (self.kind() == Tok.Ident && self.ahead(1) == Tok.Colon && !isLabel || self.kind() == Tok.DotDot && self.ahead(1) == Tok.Dot) {
+            self.at -= 1;
+            return Err(self.fail("'{' starts a block here, write '({ ... })' for a struct"));
+        }
         let items = Vector<u32>.new();
         let tail: u32 = 0;
         while (self.kind() != Tok.RightBrace && self.kind() != Tok.Eof) {
@@ -1466,7 +1472,7 @@ struct Parser {
         const token = self.tokens[(self.at + ahead).min(self.tokens.length - 1)];
         return match (token.kind) {
             Ident | Int | Float | Char | Str | CStr | True | False | Null | Match | Comptime | Unsafe
-                | LeftParen | LeftBracket | Minus | Bang | Tilde | Amp | Star => true,
+                | LeftParen | LeftBracket | LeftBrace | Minus | Bang | Tilde | Amp | Star => true,
             From | Of | Type | Kernel | Await | Async => true,
             TemplateHead | TemplateTail => token.value == 0,
             _ => false,
@@ -1550,6 +1556,8 @@ struct Parser {
                 const body = self.block()?;
                 return Ok(self.add(Kind.Unsafe, start, body, 0, 0, 0));
             },
+            // The type of such a literal is the one that is expected.
+            LeftBrace => { return self.structLiteral(start, 0); },
             LeftParen => {
                 self.at += 1;
                 const first = self.expression()?;

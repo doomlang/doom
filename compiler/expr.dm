@@ -1473,6 +1473,15 @@ extend Compiler {
     }
 
     private function literalType(self: &mut Compiler, node: u32, n: Node, want: u32): u32 {
+        if (n.a == 0) {
+            const wanted = want == ANY ? ANY : self.types.stripReferences(self.hint(want));
+            if (wanted != ANY && self.types.kind(wanted) == TypeKind.Struct) { return wanted; }
+            const base = n.c == 0 ? ERROR : self.types.stripReferences(self.typeOf(n.c, ANY));
+            if (base != ERROR && self.types.kind(base) == TypeKind.Struct) { return base; }
+            const isOther = wanted != ANY && wanted != ERROR && !self.types.isOpen(wanted);
+            self.errorAt(node, isOther ? `expected ${self.describe(want)}, found the fields of a struct` : "the type of this struct is not known here, write it before the '{'".toString());
+            return ERROR;
+        }
         const head = self.ast.get(n.a);
         const declaration = self.namedEntity(head);
         if (declaration == null || head.c != 0) { return self.resolve(n.a); }
@@ -1518,6 +1527,8 @@ extend Compiler {
         const count = self.ast.count(n.a);
         let element = kind == TypeKind.Array || kind == TypeKind.Slice ? self.types.argument(inner, 0) : ANY;
         if (kind == TypeKind.Open) { element = self.laterType(node, PART) ?? ANY; }
+        if (kind == TypeKind.Struct) { element = self.elementOf(inner); }
+        if (element == ERROR) { element = ANY; }
         if (element == ANY) {
             // Literals adopt the type of the first other element.
             for (const i of 0..count) {
