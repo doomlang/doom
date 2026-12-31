@@ -10,9 +10,10 @@ export function withSlashes(path: str): String {
     return system() == System.Windows ? path.replace("\\", "/") : String.from(path);
 }
 
-// A path from an environment variable.
+// A path from an environment variable. An empty one counts as missing.
 export function placeFrom(name: str): String | null {
-    return environment(name).map((path) => withSlashes(&path));
+    const path = environment(name) ?? return null;
+    return path.isEmpty() ? null : Some(withSlashes(&path));
 }
 
 // The directory of the user.
