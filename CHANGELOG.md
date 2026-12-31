@@ -25,6 +25,9 @@ listed as `std`.
   `minBy`.
 - `std/zip` reads and writes ZIP archives, and `extractZip` unpacks them safely.
 - `std/fs`: `walkDirectory` and `createTemporaryDirectory`.
+- `std/http`: `Response.stream` sends a body part by part, and `receive` on `Client` hands
+  out a download while it arrives. Both work for bodies that do not fit into the memory.
+  `serverEvent` in `std/web` writes events for browsers.
 - `std/async`: `connectWithin` connects without keeping other tasks waiting, also while
   it looks up the name, and `inThread` runs work on a thread of its own.
 

@@ -1,6 +1,6 @@
 // Parts of web applications: routes, forms, cookies, and files for browsers.
 import { canonicalPath, File, FileKind, metadata, Metadata, SeekFrom } from "./fs.dm";
-import { Request, Response } from "./http.dm";
+import { BodyPart, Request, Response } from "./http.dm";
 import { IoError } from "./os.dm";
 import * as paths from "./path.dm";
 import { DateTime, Duration } from "./time.dm";
@@ -493,11 +493,54 @@ function sendFile(request: &Request, root: str, path: str): Result<Response, IoE
     let file = File.open(&full)?;
     if (start > 0) { const _ = file.seek(start as i64, SeekFrom.Start)?; }
     const count = (end - start) as usize;
+    if (count > 1048576) {
+        // Large files stay out of the memory.
+        const headers = response.headers;
+        response = Response.stream(response.status, sendRest(file, count));
+        for (const (name, value) of headers.iterate()) { response.headers.add(name, value); }
+        response.headers.set("Content-Length", `${count}`);
+        return Ok(response);
+    }
     response.body.reserve(count);
     while (response.body.length < count) {
         if (file.read(count - response.body.length, &mut response.body)? == 0) { return Err(IoError.InvalidData); }
     }
     return Ok(response);
+}
+
+// Reads the next bytes of a file for a response, part by part.
+function sendRest(file: File, count: usize): (move () => Future<BodyPart>) & ThreadSafe {
+    let (file, rest) = (file, count);
+    return move () => {
+        const part = readPart(&mut file, rest);
+        rest -= match (&part) { Ok(bytes) => match (bytes) { Some(bytes) => bytes.length, None => 0 }, Err(_) => 0 };
+        return finished(part);
+    };
+}
+
+function readPart(file: &mut File, rest: usize): BodyPart {
+    if (rest == 0) { return Ok(None); }
+    let bytes = Vector<u8>.new();
+    // The file got shorter in the meantime.
+    if (file.read(rest.min(65536), &mut bytes)? == 0) { return Err(IoError.InvalidData); }
+    return Ok(Some(bytes));
+}
+
+async function finished(part: BodyPart): BodyPart {
+    return part;
+}
+
+// The text of an event for a page that listens with `EventSource`. Send a
+// response with the content type "text/event-stream" from `Response.stream`,
+// and one such text as each part. Without a name, the page gets a "message".
+export function serverEvent(name: str, data: str): String {
+    let out = String.new();
+    // Line breaks in a name could forge other events.
+    const isClean = !name.contains("\n") && !name.contains("\r");
+    if (!name.isEmpty() && isClean) { out.push(`event: ${name}\n`); }
+    for (const line of data.replace("\r\n", "\n").replace("\r", "\n").split("\n")) { out.push(`data: ${line}\n`); }
+    out.push("\n");
+    return out;
 }
 
 enum Extent { All, Part(from: u64, to: u64), Nothing }

@@ -8,9 +8,11 @@ import { Http2, Http2Event } from "./http2.dm";
 import { FromJson, Json, ToJson } from "./json.dm";
 import { TcpStream } from "./net.dm";
 import { IoError } from "./os.dm";
+import { maxValue } from "./core/intrinsics.dm";
 import { findBytes } from "./core/text.dm";
 import { drop, replace } from "./memory.dm";
 import { interrupted } from "./process.dm";
+import { Arc, Mutex } from "./sync.dm";
 import { DateTime, Duration, unixNanoseconds } from "./time.dm";
 import { AsyncTlsStream, TlsOptions, TlsServer, TlsStream } from "./tls.dm";
 import { resolveUri, Uri } from "./uri.dm";
@@ -29,6 +31,20 @@ const REFUSED_STREAM: u32 = 7;
 // Headers for one server, which others do not get after a redirect.
 const PRIVATE: [str; 4] = ["Authorization", "Cookie", "Proxy-Authorization", "Host"];
 
+// The next part of a body, or null at its end.
+export type BodyPart = Result<Vector<u8> | null, IoError>;
+
+type NextPart = (move () => Future<BodyPart>) & ThreadSafe;
+
+// Copies of a response share it, and the one that is sent takes it.
+struct Source implements Clone {
+    next: Arc<Mutex<NextPart | null>>;
+
+    function clone(self: &Source): Source {
+        return Source { next: self.next.share() };
+    }
+}
+
 // Where the name and the value of a header are in the text.
 struct HeaderPlace {
     name: u32;
@@ -41,9 +57,12 @@ export struct Headers implements Clone {
     // One text with all names and values.
     private text: String;
     private items: Vector<HeaderPlace>;
+    // What `Response.stream` sends after the headers. It is here because
+    // programs can build a `Response` from its fields.
+    private source: Source | null;
 
     function new(): Headers {
-        return Headers { text: String.new(), items: Vector.new() };
+        return Headers { text: String.new(), items: Vector.new(), source: null };
     }
 
     // The first value of a header. Upper and lower case are the same.
@@ -197,6 +216,21 @@ export struct Response implements Clone {
         return response;
     }
 
+    // A response whose body the server sends part by part, such as a long
+    // download or events that happen later. The function gives one part after
+    // the other, and null at the end. After an error, the client notices that
+    // the rest is missing. Set the header "Content-Length" if you know it.
+    function stream(status: u16, next: (move () => Future<BodyPart>) & ThreadSafe): Response {
+        let response = Response.new(status);
+        response.headers.source = Some(Source { next: Arc.new(Mutex.new(Some(next))) });
+        return response;
+    }
+
+    // Whether the body comes from `stream`, so that `body` does not have it.
+    function isStream(self: &Response): bool {
+        return self.headers.source.isSome();
+    }
+
     // A response with the JSON of a value.
     function json<T extends ToJson>(status: u16, value: &T): Response {
         let response = Response.new(status);
@@ -215,7 +249,9 @@ export struct Response implements Clone {
         return String.fromUtf8(&self.body);
     }
 
+    // The bytes of the response in HTTP/1.1. Fails for those from `stream`.
     function encode(self: &Response): Result<Vector<u8>, IoError> {
+        if (self.isStream()) { return Err(IoError.InvalidInput); }
         let out = Vector<u8>.withCapacity(256 + self.body.length);
         self.write(&mut out)?;
         return Ok(out);
@@ -273,7 +309,7 @@ export function reason(status: u16): str {
 
 function writeRest(out: &mut Vector<u8>, headers: &Headers, body: []u8, hasBody: bool): Result<void, IoError> {
     headers.write(out)?;
-    if (hasBody && headers.get("Content-Length") == null) {
+    if (hasBody && headers.source.isNone() && headers.get("Content-Length") == null) {
         out.append("Content-Length: ".bytes());
         out.append(`${body.length}`.bytes());
         out.append("\r\n".bytes());
@@ -306,6 +342,10 @@ struct Reader {
     message: Message | null;
     framing: Framing;
     limit: usize;
+    // Bytes of the body that somebody took out of the message already, and
+    // those that are missing from the current chunk.
+    passed: usize;
+    left: usize;
     // For clients: whether bytes arrived, and whether the connection can be
     // used for another request.
     started: bool;
@@ -316,7 +356,7 @@ struct Reader {
     isTooLarge: bool;
 
     function new(limit: usize): Reader {
-        return Reader { buffer: Vector.new(), used: 0, seen: 0, message: null, framing: Framing.Chunked, limit: limit, started: false, reusable: false,
+        return Reader { buffer: Vector.new(), used: 0, seen: 0, message: null, framing: Framing.Chunked, limit: limit, passed: 0, left: 0, started: false, reusable: false,
             expects: false, isTooLarge: false,
         };
     }
@@ -372,7 +412,7 @@ struct Reader {
             items.push(HeaderPlace { name: name as u32, nameEnd: nameEnd as u32, value: value as u32, valueEnd: valueEnd as u32 });
             at += 2;
         }
-        const headers = Headers { text: text, items: items };
+        const headers = Headers { text: text, items: items, source: null };
         const status = isResponse ? parseStatus(&headers.text[..startLength]) ?? 0 : 200;
         self.framing = framing(&headers, isResponse, noBody || status < 200 || status == 204 || status == 304)?;
         match (&self.framing) {
@@ -385,7 +425,16 @@ struct Reader {
         self.expects = sameName(headers.get("Expect") ?? "", "100-continue");
         self.message = Some(Message { startLength: startLength, headers: headers, body: Vector.new() });
         self.used = end + 4;
+        self.passed = 0;
+        self.left = 0;
         return Ok(true);
+    }
+
+    // Take the part of the body that has arrived.
+    private function part(self: &mut Reader): Vector<u8> {
+        const bytes = replace(&mut self.message!.body, Vector.new());
+        self.passed += bytes.length;
+        return bytes;
     }
 
     // Move received bytes into the body.
@@ -395,7 +444,7 @@ struct Reader {
     }
 
     private function fixed(self: &mut Reader, count: usize): bool {
-        const missing = count - self.message!.body.length;
+        const missing = count - self.passed - self.message!.body.length;
         const ready = missing.min(self.buffer.length - self.used);
         self.take(ready);
         return ready == missing;
@@ -405,6 +454,19 @@ struct Reader {
     // bytes, and another line break. An empty chunk ends the body.
     private function chunks(self: &mut Reader): Result<bool, IoError> {
         while (true) {
+            if (self.left > 0) {
+                // The line break counts as a part of the chunk.
+                const ready = (self.left - 2).min(self.buffer.length - self.used);
+                self.take(ready);
+                self.left -= ready;
+                // Drop consumed bytes, so long bodies do not stay in memory twice.
+                self.buffer.removeRange(0, self.used);
+                self.used = 0;
+                if (self.left > 2 || self.buffer.length < 2) { return Ok(false); }
+                if (self.buffer[..2] != "\r\n".bytes()) { return Err(IoError.InvalidData); }
+                self.used = 2;
+                self.left = 0;
+            }
             const line = find(&self.buffer, "\r\n".bytes(), self.used);
             if (line == null) { return self.buffer.length - self.used > 1024 ? Err(IoError.InvalidData) : Ok(false); }
             const text = String.fromUtf8(self.buffer[self.used..line]) ?? String.new();
@@ -415,15 +477,8 @@ struct Reader {
             self.isTooLarge = count > self.limit - self.message!.body.length.min(self.limit);
             if (self.isTooLarge) { return Err(IoError.InvalidData); }
             if (count == 0) { return self.trailer(line); }
-            const start = line + 2;
-            if (self.buffer.length < start + count + 2) { return Ok(false); }
-            if (self.buffer[start + count..start + count + 2] != "\r\n".bytes()) { return Err(IoError.InvalidData); }
-            self.used = start;
-            self.take(count);
-            self.used += 2;
-            // Drop consumed chunks, so long bodies do not stay in memory twice.
-            self.buffer.removeRange(0, self.used);
-            self.used = 0;
+            self.used = line + 2;
+            self.left = count + 2;
         }
     }
 
@@ -577,6 +632,82 @@ export struct Client {
         return Err(IoError.InvalidData);
     }
 
+    // Like `send`, but the body of a successful response goes to a function
+    // while it arrives, so it can be larger than the memory and `bodyLimit`.
+    // The response has it only if the status is not from 200 to 299:
+    //
+    //     let file = File.create("data.zip")?;
+    //     client.receive(url, Request.new("GET", "/data.zip"), (bytes) => file.write(bytes))?;
+    //
+    // This always uses HTTP/1.1, and asks for bodies without compression.
+    function receive(self: &mut Client, url: str, request: Request, take: ([]u8) => Result<void, IoError>): Result<Response, IoError> {
+        let next = request;
+        if (next.headers.get("Accept-Encoding") == null) { next.headers.set("Accept-Encoding", "identity"); }
+        let address = url.toString();
+        let hasLeft = false;
+        for (const count of 0..self.redirects + 1) {
+            const response = self.exchangeParts(&address, &next, hasLeft, take)?;
+            const following = count == self.redirects ? null : redirected(&address, &mut next, &mut hasLeft, &response);
+            if (following == null) { return Ok(response); }
+            address = following!;
+        }
+        return Err(IoError.InvalidData);
+    }
+
+    private function exchangeParts(
+        self: &mut Client, url: str, request: &Request, hasLeft: bool, take: ([]u8) => Result<void, IoError>,
+    ): Result<Response, IoError> {
+        const place = origin(url);
+        if (place == null) { return Err(IoError.InvalidInput); }
+        const place = place!;
+        const (own, _) = completed(&self.headers, &place, request, hasLeft);
+        const isOld = match (self.idle.get(&place.key)) { Some(channel) => channel.engine.isNone(), None => false };
+        const known = isOld ? self.idle.remove(&place.key) : null;
+        if (known != null) {
+            let channel = known!;
+            let reader = Reader.new(maxValue<usize>());
+            match (self.attemptParts(&mut channel.connection, &mut reader, &own, take)) {
+                Ok(response) => { return self.finish(&place, channel, &reader, response, false); },
+                // As in `exchange`, the server may have closed it.
+                Err(error) => { if (reader.started || error == IoError.TimedOut || !isRepeatable(&own.method)) { return Err(error); } },
+            }
+        }
+        const wantsNew = replace(&mut self.http2, false);
+        const opened = self.connect(&place);
+        self.http2 = wantsNew;
+        let channel = opened?;
+        let reader = Reader.new(maxValue<usize>());
+        const response = self.attemptParts(&mut channel.connection, &mut reader, &own, take)?;
+        if (self.idle.get(&place.key) != null) { return Ok(response); }
+        return self.finish(&place, channel, &reader, response, false);
+    }
+
+    private function attemptParts(
+        self: &Client, connection: &mut Connection, reader: &mut Reader, request: &Request, take: ([]u8) => Result<void, IoError>,
+    ): Result<Response, IoError> {
+        connection.write(&request.encode()?)?;
+        const isHead = request.method == "HEAD";
+        let closed = false;
+        while (true) {
+            const message = reader.next(true, isHead, closed)?;
+            if (message == null) {
+                if (reader.message.isSome()) {
+                    if (isSuccess(reader.message!.start())) { take(&reader.part())?; }
+                    else if (reader.message!.body.length > self.bodyLimit) { return Err(IoError.InvalidData); }
+                }
+                if (closed) { return Err(IoError.ConnectionReset); }
+                closed = connection.read(&mut reader.buffer)? == 0;
+                reader.started = reader.started || !closed;
+                continue;
+            }
+            let whole = message!;
+            if (isSuccess(whole.start())) { take(&replace(&mut whole.body, Vector.new()))?; }
+            else if (whole.body.length > self.bodyLimit) { return Err(IoError.InvalidData); }
+            const response = responseOf(whole, closed, reader)?;
+            if (response != null) { return Ok(response!); }
+        }
+    }
+
     private function exchange(self: &mut Client, url: str, request: &Request, hasLeft: bool): Result<Response, IoError> {
         const place = origin(url);
         if (place == null) { return Err(IoError.InvalidInput); }
@@ -643,6 +774,11 @@ export struct Client {
         if (reader.reusable && reader.buffer.isEmpty()) { self.idle.set(place.key.clone(), connection); }
         return unpacks ? unpacked(response, self.bodyLimit) : Ok(response);
     }
+}
+
+function isSuccess(start: str): bool {
+    const status = parseStatus(start) ?? 0;
+    return status >= 200 && status < 300;
 }
 
 // A request with everything that the caller left out, and whether the body of
@@ -1407,6 +1543,7 @@ struct Running {
 struct Multiplexer {
     // The functions can refer to the service, so they are destroyed first.
     running: Vector<Running>;
+    sending: Vector<Sending>;
     engine: Http2;
     link: Link;
     service: Rc<Service>;
@@ -1430,6 +1567,7 @@ struct Multiplexer {
                 }
             }
             if (self.poll(context)) { progress = true; }
+            if (self.pump(context)) { progress = true; }
             if (progress) {
                 self.deadline = -1;
                 continue;
@@ -1443,11 +1581,15 @@ struct Multiplexer {
     private function isIdle(self: &mut Multiplexer, context: &mut FutureContext): bool {
         const now = unsafe { doom_rt_time(true) };
         if (self.deadline < 0) { self.deadline = now + self.service.get().options.timeout.nanoseconds; }
-        if (self.running.isEmpty() && now >= self.deadline) { return true; }
+        // Waiting for the next part of a body is fine, but not for a client
+        // that takes nothing.
+        let works = !self.running.isEmpty();
+        for (const item of &self.sending) { if (self.engine.waiting(item.stream) == 0) { works = true; } }
+        if (!works && now >= self.deadline) { return true; }
         // The end of the server is no event, so look for it now and then.
         const stops = self.service.get().options.stopsOnInterrupt;
         if (stops && self.service.get().isLeaving.get()) { self.engine.leave(); }
-        if (self.running.isEmpty()) { context.wakeAt(self.deadline); }
+        if (!works) { context.wakeAt(self.deadline); }
         if (stops) { context.wakeAt(now + 200000000); }
         return !self.engine.output.isEmpty() && self.write(context) == null;
     }
@@ -1534,12 +1676,55 @@ struct Multiplexer {
         return progress;
     }
 
+    // Move parts of bodies to the connection.
+    private function pump(self: &mut Multiplexer, context: &mut FutureContext): bool {
+        let progress = false;
+        let at: usize = 0;
+        while (at < self.sending.length) {
+            const item = &mut self.sending[at];
+            const (stream, pipe) = (item.stream, item.pipe.share());
+            const waiting = self.engine.waiting(stream);
+            // The client does not want the rest.
+            if (waiting == null) {
+                self.sending.removeAt(at);
+                continue;
+            }
+            at += 1;
+            if (waiting! >= 65536) { continue; }
+            const own = pipe.get();
+            if (!own.isDone.get()) { item.work.poll(context); }
+            const bytes = own.bytes.replace(Vector.new());
+            if (!bytes.isEmpty()) {
+                self.engine.append(stream, &bytes);
+                own.taken.notifyAll();
+                progress = true;
+            }
+            if (!own.isDone.get()) { continue; }
+            if (own.hasFailed.get()) { self.engine.cancel(stream); } else { self.engine.end(stream); }
+            at -= 1;
+            self.sending.removeAt(at);
+            progress = true;
+        }
+        return progress;
+    }
+
     private function answer(self: &mut Multiplexer, stream: u32, isHead: bool, response: Response): void {
         let own = response;
         self.unsent += 1;
         if (own.headers.get("Date") == null) { self.service.get().writeDate(&mut own.headers); }
         const hasBody = own.status >= 200 && own.status != 204 && own.status != 304;
-        if (hasBody && own.headers.get("Content-Length") == null) { own.headers.add("Content-Length", `${own.body.length}`); }
+        const isStream = own.isStream();
+        const next = takeSource(&mut own, isHead);
+        if (next != null) {
+            if (!self.engine.begin(stream, own.status, &own.headers)) {
+                const _ = self.engine.respond(stream, 500, &Headers.new(), Vector.new());
+                return;
+            }
+            const pipe = Rc.new(Pipe { bytes: Cell.new(Vector.new()), isDone: Cell.new(false), hasFailed: Cell.new(false), taken: Signal.new() });
+            self.sending.push(Sending { work: fillPipe(next!, pipe.share()), pipe: pipe, stream: stream });
+            return;
+        }
+        if (hasBody && !isStream && own.headers.get("Content-Length") == null) { own.headers.add("Content-Length", `${own.body.length}`); }
         if (isHead || !hasBody) { own.body.clear(); }
         if (!self.engine.respond(stream, own.status, &own.headers, own.body)) {
             const _ = self.engine.respond(stream, 500, &Headers.new(), Vector.new());
@@ -1555,7 +1740,7 @@ struct Multiplexer {
 function multiplexed(link: Link, received: Vector<u8>, service: Rc<Service>): Future<void> {
     let engine = Http2.server(service.get().options.bodyLimit);
     engine.input = received;
-    let connection = Multiplexer { running: Vector.new(), engine: engine, link: link, service: service, unsent: 0, deadline: -1 };
+    let connection = Multiplexer { running: Vector.new(), sending: Vector.new(), engine: engine, link: link, service: service, unsent: 0, deadline: -1 };
     connection.receive();
     return unsafe { Future.fromStep(move (context) => connection.step(context) ? Some() : null) };
 }
@@ -1624,14 +1809,25 @@ async function connection(link: Link, service: Rc<Service>): void {
             if (!keep) { response.headers.set("Connection", "close"); }
             if (response.headers.get("Date") == null) { shared.writeDate(&mut response.headers); }
             if (isHead) {
-                response.headers.set("Content-Length", `${response.body.length}`);
+                if (!response.isStream()) { response.headers.set("Content-Length", `${response.body.length}`); }
                 response.body.clear();
             }
+            const next = takeSource(&mut response, isHead);
+            const isChunked = next != null && !isOld && response.headers.get("Content-Length") == null;
+            if (next != null && isOld) { keep = false; }
+            if (isChunked) { response.headers.set("Transfer-Encoding", "chunked"); }
             const start = out.length;
             if (response.write(&mut out).isErr()) {
                 out.truncate(start);
                 const _ = refuse(&mut out, 500);
                 keep = false;
+            } else if (next != null) {
+                const sent = await sendParts(&mut own, &mut out, next!, &response, isChunked, shared.options.timeout);
+                if (sent.isErr()) { keep = false; }
+                if (sent.isErr() || !keep) {
+                    shared.busy.update((count) => { *count -= 1; });
+                    return;
+                }
             }
             shared.busy.update((count) => { *count -= 1; });
         }
@@ -1641,6 +1837,78 @@ async function connection(link: Link, service: Rc<Service>): void {
             out.clear();
         }
     }
+}
+
+// Take the function that gives the body of a response, if it has one that the
+// client gets.
+function takeSource(response: &mut Response, isHead: bool): NextPart | null {
+    const source = &response.headers.source;
+    if (source == null) { return null; }
+    const next = source!.next.get().with((next) => next.take());
+    const hasBody = response.status >= 200 && response.status != 204 && response.status != 304;
+    return isHead || !hasBody ? null : next;
+}
+
+// Send the head in `out` and then the parts of a body. An error means that
+// the connection cannot be used any more.
+async function sendParts(
+    link: &mut Link, out: &mut Vector<u8>, next: NextPart, response: &Response, isChunked: bool, limit: Duration,
+): Result<void, IoError> {
+    const length = response.headers.get("Content-Length");
+    let missing = length == null ? null : length!.parseU64();
+    while (true) {
+        // What is there already should not wait for the next part.
+        (await link.write(out, limit))?;
+        out.clear();
+        const part = (await next())?;
+        if (part == null) { break; }
+        if (missing != null) {
+            if (part.length as u64 > missing!) { return Err(IoError.InvalidData); }
+            missing = missing! - part.length as u64;
+        }
+        // An empty chunk would be the end.
+        if (part.isEmpty()) { continue; }
+        if (isChunked) { out.append(`${part.length.toBase(16)}\r\n`.bytes()); }
+        out.append(&part);
+        if (isChunked) { out.append("\r\n".bytes()); }
+    }
+    if (missing != null && missing! > 0) { return Err(IoError.InvalidData); }
+    if (isChunked) { (await link.write("0\r\n\r\n".bytes(), limit))?; }
+    return Ok();
+}
+
+// What a stream of HTTP/2 gets from a function that gives its body.
+struct Pipe {
+    bytes: Cell<Vector<u8>>;
+    isDone: Cell<bool>;
+    hasFailed: Cell<bool>;
+    taken: Signal;
+}
+
+async function fillPipe(next: NextPart, pipe: Rc<Pipe>): void {
+    const own = pipe.get();
+    while (true) {
+        match (await next()) {
+            Ok(part) => {
+                if (part == null) { break; }
+                if (part!.isEmpty()) { continue; }
+                own.bytes.replace(part!);
+            },
+            Err(_) => {
+                own.hasFailed.replace(true);
+                break;
+            },
+        }
+        await own.taken.wait();
+    }
+    own.isDone.replace(true);
+}
+
+// A body of HTTP/2 that is sent part by part.
+struct Sending {
+    work: Future<void>;
+    pipe: Rc<Pipe>;
+    stream: u32;
 }
 
 function refuse(out: &mut Vector<u8>, status: u16): Result<void, IoError> {

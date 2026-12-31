@@ -2394,6 +2394,12 @@ on the systems that `std/tls` supports.
 export const BODY_LIMIT: usize = 67108864
 ```
 
+```doom
+export type BodyPart = Result<Vector<u8> | null, IoError>
+```
+
+The next part of a body, or null at its end.
+
 ### Headers
 
 ```doom
@@ -2455,13 +2461,21 @@ export struct Response implements Clone {
 
 - `function new(status: u16): Response`
 - `function text(status: u16, content: str): Response`
+- `function stream(status: u16, next: (move () => Future<BodyPart>) & ThreadSafe): Response`  
+  A response whose body the server sends part by part, such as a long
+  download or events that happen later. The function gives one part after
+  the other, and null at the end. After an error, the client notices that
+  the rest is missing. Set the header "Content-Length" if you know it.
+- `function isStream(self: &Response): bool`  
+  Whether the body comes from `stream`, so that `body` does not have it.
 - `function json<T extends ToJson>(status: u16, value: &T): Response`  
   A response with the JSON of a value.
 - `function decode<T extends FromJson>(self: &Response): Result<T, String>`  
   Read the body as JSON of a type.
 - `function asText(self: &Response): String | null`  
   The body as text, or null when it is not valid UTF-8.
-- `function encode(self: &Response): Result<Vector<u8>, IoError>`
+- `function encode(self: &Response): Result<Vector<u8>, IoError>`  
+  The bytes of the response in HTTP/1.1. Fails for those from `stream`.
 
 ```doom
 export function reason(status: u16): str
@@ -2490,6 +2504,15 @@ Sends requests and keeps connections open for the next ones.
 - `function send(self: &mut Client, url: str, request: Request): Result<Response, IoError>`  
   Send a request and wait for the response. Bodies that the server
   compressed with gzip are restored.
+- `function receive(self: &mut Client, url: str, request: Request, take: ([]u8) => Result<void, IoError>): Result<Response, IoError>`  
+  Like `send`, but the body of a successful response goes to a function
+  while it arrives, so it can be larger than the memory and `bodyLimit`.
+  The response has it only if the status is not from 200 to 299:
+  
+  let file = File.create("data.zip")?;
+  client.receive(url, Request.new("GET", "/data.zip"), (bytes) => file.write(bytes))?;
+  
+  This always uses HTTP/1.1, and asks for bodies without compression.
 
 ### AsyncClient
 
@@ -2617,6 +2640,15 @@ returns null, and send what `fill` puts into `output`.
 - `function respond(self: &mut Http2, stream: u32, status: u16, headers: &Headers, body: Vector<u8>): bool`  
   Answer a request. Returns false for headers that cannot be sent. The
   stream may be gone already, which is no error.
+- `function begin(self: &mut Http2, stream: u32, status: u16, headers: &Headers): bool`  
+  Like `respond`, but the body follows in parts from `append`, until `end`.
+- `function waiting(self: &Http2, stream: u32): usize | null`  
+  How many bytes of a body wait for the other side to have room, or null
+  when the stream is gone.
+- `function append(self: &mut Http2, stream: u32, bytes: []u8): void`  
+  Add a part to the body of a stream. Does nothing when it is gone.
+- `function end(self: &mut Http2, stream: u32): void`  
+  The body of a stream is complete.
 - `function fill(self: &mut Http2, limit: usize): void`  
   Put bodies into `output`, up to about `limit` bytes. The streams take
   turns, and wait when the other side has no room.
@@ -4855,6 +4887,14 @@ Answer with a file below `root`. The path is relative and decoded, such as
 the rest of a route. Directories answer with their "index.html". Everything
 that is missing, hidden, or outside of `root` gets a 404. Browsers can ask
 for a part of the file and whether it changed.
+
+```doom
+export function serverEvent(name: str, data: str): String
+```
+
+The text of an event for a page that listens with `EventSource`. Send a
+response with the content type "text/event-stream" from `Response.stream`,
+and one such text as each part. Without a name, the page gets a "message".
 
 ## std/websocket
 

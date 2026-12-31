@@ -75,6 +75,8 @@ struct Stream {
     // What waits for the other side to have room.
     pending: Vector<u8>;
     sent: usize;
+    // More will follow from `append`.
+    isOpen: bool;
 }
 
 // One connection. Put received bytes into `input`, call `next` until it
@@ -500,7 +502,7 @@ export struct Http2 {
     private function open(self: &mut Http2, stream: u32): void {
         self.streams.push(Stream {
             id: stream, headers: null, body: Vector.new(), expected: -1, receiveWindow: STREAM_WINDOW, sendWindow: self.streamWindow,
-            remoteDone: false, localDone: false, isTooLarge: false, pending: Vector.new(), sent: 0,
+            remoteDone: false, localDone: false, isTooLarge: false, pending: Vector.new(), sent: 0, isOpen: false,
         });
     }
 
@@ -526,7 +528,7 @@ export struct Http2 {
         const stream = self.nextStream;
         self.nextStream += 2;
         self.open(stream);
-        self.write(stream, [(":method", method), (":scheme", scheme), (":authority", authority), (":path", target)], headers, body);
+        self.write(stream, [(":method", method), (":scheme", scheme), (":authority", authority), (":path", target)], headers, body, false);
         return Some(stream);
     }
 
@@ -535,11 +537,49 @@ export struct Http2 {
     function respond(self: &mut Http2, stream: u32, status: u16, headers: &Headers, body: Vector<u8>): bool {
         if (!headers.isValid()) { return false; }
         if (self.isOver || self.find(stream) == null) { return true; }
-        self.write(stream, [(":status", `${status}`.asStr())], headers, body);
+        self.write(stream, [(":status", `${status}`.asStr())], headers, body, false);
         return true;
     }
 
-    private function write(self: &mut Http2, stream: u32, first: [](str, str), headers: &Headers, body: Vector<u8>): void {
+    // Like `respond`, but the body follows in parts from `append`, until `end`.
+    function begin(self: &mut Http2, stream: u32, status: u16, headers: &Headers): bool {
+        if (!headers.isValid()) { return false; }
+        if (self.isOver || self.find(stream) == null) { return true; }
+        self.write(stream, [(":status", `${status}`.asStr())], headers, Vector.new(), true);
+        return true;
+    }
+
+    // How many bytes of a body wait for the other side to have room, or null
+    // when the stream is gone.
+    function waiting(self: &Http2, stream: u32): usize | null {
+        const at = self.find(stream);
+        return at == null ? null : Some(self.streams[at!].pending.length - self.streams[at!].sent);
+    }
+
+    // Add a part to the body of a stream. Does nothing when it is gone.
+    function append(self: &mut Http2, stream: u32, bytes: []u8): void {
+        const at = self.find(stream);
+        if (at == null) { return; }
+        const item = &mut self.streams[at!];
+        item.pending.removeRange(0, item.sent);
+        item.sent = 0;
+        item.pending.append(bytes);
+    }
+
+    // The body of a stream is complete.
+    function end(self: &mut Http2, stream: u32): void {
+        const at = self.find(stream);
+        if (at == null) { return; }
+        const item = &mut self.streams[at!];
+        item.isOpen = false;
+        if (item.pending.length > item.sent) { return; }
+        self.frame(0, DATA, END_STREAM, stream);
+        self.sentAll(at!);
+    }
+
+    private function write(
+        self: &mut Http2, stream: u32, first: [](str, str), headers: &Headers, body: Vector<u8>, isOpen: bool,
+    ): void {
         let block = Vector<u8>.new();
         if (self.resized) {
             self.resized = false;
@@ -552,7 +592,7 @@ export struct Http2 {
             if (isForConnection(&name) || self.isClient && name == "host") { continue; }
             self.encoder.encode(&name, value, &mut block);
         }
-        const hasBody = !body.isEmpty();
+        const hasBody = isOpen || !body.isEmpty();
         let (kind, at) = (HEADERS, 0 as usize);
         while (true) {
             const count = (block.length - at).min(self.frameLimit);
@@ -566,6 +606,7 @@ export struct Http2 {
         }
         const at = self.find(stream)!;
         self.streams[at].pending = body;
+        self.streams[at].isOpen = isOpen;
         if (!hasBody) { self.sentAll(at); }
     }
 
@@ -602,9 +643,10 @@ export struct Http2 {
             item.sent += count;
             item.sendWindow -= count as i64;
             self.sendWindow -= count as i64;
-            self.frame(count, DATA, count == rest ? END_STREAM : 0, id);
+            const isLast = count == rest && !item.isOpen;
+            self.frame(count, DATA, isLast ? END_STREAM : 0, id);
             self.output.append(self.streams[at].pending[start..start + count]);
-            if (count == rest) { self.sentAll(at); } else { self.turn += 1; }
+            if (isLast) { self.sentAll(at); } else { self.turn += 1; }
         }
     }
 }
