@@ -104,7 +104,9 @@ jobs:
       - uses: msys2/setup-msys2@v2
         with:
           msystem: CLANG64
-          install: mingw-w64-clang-x86_64-clang git diffutils
+          install: mingw-w64-clang-x86_64-clang diffutils
+          # For Git for Windows. The one of MSYS2 has other paths.
+          path-type: inherit
       - run: sh tools/bootstrap.sh
       - run: build/doom test tests/std tests/language
       - run: build/doom test tests/tools
