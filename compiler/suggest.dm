@@ -186,6 +186,11 @@ extend Compiler {
         if (near.isEmpty() && self.types.kind(type) == TypeKind.Array && grows.iterate().some((name) => word == *name)) {
             return self.unknown(start, `${message}, its length is fixed, use 'Vector.from([...])'`, &word, "");
         }
+        // Bytes and other plain values have functions instead.
+        const module = near.isEmpty() ? self.standardModule(&word) : null;
+        if (module != null && word.bytes()[0] >= 'a') {
+            return self.unknown(start, `${message}, call '${word}(...)' of ${module!}`, &word, "");
+        }
         if (near == word) { return self.unknown(start, `'${word}' needs a slice that can change, ${self.describe(type)} is shared`, &word, ""); }
         self.unknown(start, `${message}${near.isEmpty() ? self.listed(type) : String.new()}`, &word, &near);
         // A field takes the place of the whole call.
@@ -226,6 +231,15 @@ extend Compiler {
         if (!closed.isEmpty()) { return self.unknown(self.memberStart(node), `${message}, ${closed}`, &word, ""); }
         const near = self.familiar(type, &word);
         self.unknown(self.memberStart(node), &message, &word, &near);
+    }
+
+    // The method to call when one gets arguments it does not have.
+    function argumentHint(self: &Compiler, name: u32): str {
+        return match (self.text(name)) {
+            "sort" => ", 'sortBy' takes a comparison",
+            "collect" => ", 'collectResults' and 'collectMap' make other collections",
+            _ => "",
+        };
     }
 
     // How to get to a member of the value in a `Result` or in one that can be null.

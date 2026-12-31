@@ -397,7 +397,7 @@ extend Compiler {
                     return nothing(ERROR);
                 }
                 const name = self.text(self.ast.get(declaration).a);
-                self.errorAt(node, `the type arguments of '${name}' cannot be inferred here`);
+                self.errorAt(node, `the type arguments of '${name}' cannot be inferred here, write them as in '${name}<...>'`);
                 return nothing(ERROR);
             }
             arguments.push(bound!);
@@ -450,7 +450,7 @@ extend Compiler {
         const params = n.b;
         let env = method.env.clone();
         if (types.length > self.ast.count(params) as usize) {
-            self.errorAt(node, `'${self.text(n.a)}' expects ${plural(self.ast.count(params), "type argument")}, found ${types.length}`);
+            self.errorAt(node, `'${self.text(n.a)}' expects ${plural(self.ast.count(params), "type argument")}, found ${types.length}${self.argumentHint(n.a)}`);
             return nothing(ERROR);
         }
         if (!self.checkNumbers(node, params, types)) { return nothing(ERROR); }
@@ -469,7 +469,7 @@ extend Compiler {
         if ((total - skip) as usize != items.length && !isShort && !extra && !isFilled) {
             const least = required.max(skip) - skip;
             const count = plural(total - skip, "argument");
-            self.errorAt(node, `'${self.text(n.a)}' expects ${required < total ? `${least} to ` : String.new()}${count}, found ${items.length}`);
+            self.errorAt(node, `'${self.text(n.a)}' expects ${required < total ? `${least} to ` : String.new()}${count}, found ${items.length}${self.argumentHint(n.a)}`);
             return nothing(ERROR);
         }
         if (want != ANY && items.length == 0 && !self.allBound(params, &env)) {

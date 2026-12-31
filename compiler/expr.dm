@@ -1026,7 +1026,9 @@ extend Compiler {
                 const kind = self.types.kind(raw.type);
                 if (raw.type == ERROR || raw.type == NEVER) { return raw; }
                 if (kind != TypeKind.Reference && kind != TypeKind.Pointer) {
-                    self.errorAt(node, `cannot dereference ${self.describe(raw.type)}`);
+                    const isNumber = self.types.isInteger(raw.type) || self.types.isFloat(raw.type);
+                    const hint = isNumber && self.sources.textOf(n.start - 1, n.start) == "*" ? ", call 'pow' for a power" : "";
+                    self.errorAt(node, `cannot dereference ${self.describe(raw.type)}${hint}`);
                     return nothing(ERROR);
                 }
                 if (kind == TypeKind.Pointer) { self.requireUnsafe(node, "dereferencing a pointer"); }
