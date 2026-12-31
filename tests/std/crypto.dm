@@ -9,6 +9,18 @@ test "digests" {
     assert(encode(&sha1(long.bytes())) == "291e9a6c66994949b57ba5e650361e98fc36b1ba");
     assert(encode(&Sha512.digest(long.bytes()))[..16] == "67ba5535a46e3f86");
     // Pieces of any size give the same digest.
+    // Every length of the last block, compared with the hashes of Python.
+    let (all256, all512, all1) = (Sha256.new(), Sha512.new(), Vector<u8>.new());
+    for (const length of 0..301) {
+        let message = Vector<u8>.new();
+        for (const i of 0..length) { message.push((i * 7 + length & 255) as u8); }
+        all256.update(&Sha256.digest(&message));
+        all512.update(&Sha512.digest(&message));
+        all1.append(&sha1(&message));
+    }
+    assert(encode(&all256.finish()) == "60d63ff40b5558727a9b786ac0be9300f7ca58fd9ddd3b2f3681b369018a87dc");
+    assert(encode(&all512.finish()) == "e1f2f7d5d8fc48db06ec2a0eed639593f549caffa40245747258761214a3ec07134903fde52ace6cfae161a82097ba01f33a97d48dd6a80d4521d96d7401357e");
+    assert(encode(&sha1(&all1)) == "e570432b09ac39935ad256f819b381ba3900dbbd");
     let (small, large) = (Sha256.new(), Sha512.new());
     for (const piece of long.bytes().chunks(77)) {
         small.update(piece);
