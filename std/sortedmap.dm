@@ -21,24 +21,25 @@ export struct SortedMap<K, V> {
     }
 
     // Block and index of the first entry that is not below a key.
-    private function locate(self: &SortedMap<K, V>, key: &K): (usize, usize) {
+    private function locate<Q>(self: &SortedMap<K, V>, key: &Q): (usize, usize) {
         let (low, high) = (0 as usize, self.blocks.length);
         while (low < high) {
             const middle = low + (high - low) / 2;
-            if (self.blocks[middle].last()!.0.compare(key) < 0) { low = middle + 1; } else { high = middle; }
+            if (self.blocks[middle].last()!.0 < *key) { low = middle + 1; } else { high = middle; }
         }
         if (low == self.blocks.length) { return (low, 0); }
         const block = &self.blocks[low];
         let (from, to) = (0 as usize, block.length);
         while (from < to) {
             const middle = from + (to - from) / 2;
-            if (block[middle].0.compare(key) < 0) { from = middle + 1; } else { to = middle; }
+            if (block[middle].0 < *key) { from = middle + 1; } else { to = middle; }
         }
         return (low, from);
     }
 
-    private function holds(self: &SortedMap<K, V>, place: (usize, usize), key: &K): bool {
-        return place.0 < self.blocks.length && self.blocks[place.0][place.1].0.compare(key) == 0;
+    // Whether the entry that `locate` found has the key.
+    private function holds<Q>(self: &SortedMap<K, V>, place: (usize, usize), key: &Q): bool {
+        return place.0 < self.blocks.length && self.blocks[place.0][place.1].0 <= *key;
     }
 
     // Add or replace an entry, also written as `map[key] = value;`. Returns the
@@ -83,34 +84,36 @@ export struct SortedMap<K, V> {
         return index < kept ? (block, index) : (block + 1, index - kept);
     }
 
-    function get(self: &SortedMap<K, V>, key: &K): (&V) | null {
-        const place = self.locate(key);
-        return self.holds(place, key) ? Some(&self.blocks[place.0][place.1].1) : null;
+    // The key can have another type that compares with those of the map, such as
+    // `str` for `String`.
+    function get<Q = K>(self: &SortedMap<K, V>, key: Q): (&V) | null {
+        const place = self.locate(&key);
+        return self.holds(place, &key) ? Some(&self.blocks[place.0][place.1].1) : null;
     }
 
-    function getMut(self: &mut SortedMap<K, V>, key: &K): (&mut V) | null {
-        const place = self.locate(key);
-        return self.holds(place, key) ? Some(&mut self.blocks[place.0][place.1].1) : null;
+    function getMut<Q = K>(self: &mut SortedMap<K, V>, key: Q): (&mut V) | null {
+        const place = self.locate(&key);
+        return self.holds(place, &key) ? Some(&mut self.blocks[place.0][place.1].1) : null;
     }
 
-    // The value of a key that has to be there, also written as `map[&key]`.
+    // The value of a key that has to be there, also written as `map[key]`.
     @caller
-    function at(self: &SortedMap<K, V>, key: &K): &V {
+    function at<Q = K>(self: &SortedMap<K, V>, key: Q): &V {
         return self.get(key) ?? panic("the map has no such key");
     }
 
     @caller
-    function atMut(self: &mut SortedMap<K, V>, key: &K): &mut V {
+    function atMut<Q = K>(self: &mut SortedMap<K, V>, key: Q): &mut V {
         return self.getMut(key) ?? panic("the map has no such key");
     }
 
-    function has(self: &SortedMap<K, V>, key: &K): bool {
-        return self.holds(self.locate(key), key);
+    function has<Q = K>(self: &SortedMap<K, V>, key: Q): bool {
+        return self.holds(self.locate(&key), &key);
     }
 
-    function remove(self: &mut SortedMap<K, V>, key: &K): V | null {
-        const place = self.locate(key);
-        if (!self.holds(place, key)) { return null; }
+    function remove<Q = K>(self: &mut SortedMap<K, V>, key: Q): V | null {
+        const place = self.locate(&key);
+        if (!self.holds(place, &key)) { return null; }
         const (_, value) = self.take(place.0, place.1);
         return Some(value);
     }
@@ -172,8 +175,8 @@ export struct SortedMap<K, V> {
     }
 
     // The entries from a key on. Use `takeWhile` for an upper end.
-    function from(self: &SortedMap<K, V>, key: &K): SortedEntries<K, V> {
-        const (block, index) = self.locate(key);
+    function from<Q = K>(self: &SortedMap<K, V>, key: Q): SortedEntries<K, V> {
+        const (block, index) = self.locate(&key);
         return SortedEntries { map: self, block: block, index: index };
     }
 }

@@ -632,6 +632,13 @@ extend Compiler {
     // The type of a plain number, array, or tuple that is passed for a type
     // parameter with a default, or `ANY`.
     private function literalFor(self: &mut Compiler, item: u32, kind: Kind, type: u32, params: u32, module: u32, env: &Env): u32 {
+        const n = self.ast.get(item);
+        if (kind == Kind.Position) { return self.literalFor(n.a, self.ast.get(n.a).kind, type, params, module, env); }
+        if (kind == Kind.Borrow && n.b == 0) {
+            // `&5` refers to such a value.
+            const target = self.literalFor(n.a, self.ast.get(n.a).kind, type, params, module, env);
+            return target == ANY ? ANY : self.types.reference(target, false);
+        }
         const isNumber = self.isLiteral(item);
         if (!isNumber && kind != Kind.Array && kind != Kind.Tuple || !self.isParamName(type, params)) { return ANY; }
         let filled = env.clone();

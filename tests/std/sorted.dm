@@ -86,3 +86,18 @@ test "sorted maps count, and run backward" {
     assert(some == (990..1000).reverse().collect());
     assert(counts.from(&5000).reverse().next().isNone() && SortedMap<i32, i32>.new().iterate().reverse().next().isNone());
 }
+
+test "keys of other types that compare" {
+    let ages = SortedMap<String, i32>.new();
+    for (const (name, age) of [("eve", 3), ("adam", 1), ("bob", 2)]) { ages.set(name.toString(), *age); }
+    assert(ages.get("bob") == Some(&2) && ages["eve"] == 3 && !ages.has("carol") && ages.has(&"adam".toString()));
+    ages["adam"] += 5;
+    assert(ages.remove("adam") == 6 && ages.length == 2);
+    assert(ages.from("c").next()!.0 == "eve");
+    let bytes = SortedMap<u8, i32>.new();
+    bytes[7] = 1;
+    assert(bytes.get(7) == bytes.get(&7) && bytes[7] == 1 && bytes[&7] == 1 && !bytes.has(255));
+    let places = SortedMap<(u8, u8), i32>.new();
+    places[(1, 2)] = 3;
+    assert(places.get((1, 2)) == Some(&3) && places.get(&(1, 2)) == Some(&3) && places.get((1, 3)) == null);
+}

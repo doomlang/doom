@@ -50,6 +50,8 @@ listed as `std`.
   `iterate().filter(...).cloned()` for all items of an iterator.
 - `std/memory` has `pointerRead`, `pointerWrite`, `sliceFrom`, and the other operations for
   containers that manage their own memory, and the guide shows how to write one.
+- `SortedMap` finds keys of other types that compare with its own, as `Map` does:
+  `ages.get("Eve")` and `ages[5]`, without `&` or `toString()`.
 - Arrays implement `Clone` if their elements do, and arrays, slices, and vectors have an
   order: `[1, 2] < [1, 3]`.
 - `std/zip` reads and writes ZIP archives, and `extractZip` unpacks them safely.

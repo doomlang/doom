@@ -4128,13 +4128,15 @@ export struct SortedMap<K, V> {
   The value of a key, after inserting the given one if there is none.
   
   *counts.getOrSet(word, 0) += 1;
-- `function get(self: &SortedMap<K, V>, key: &K): (&V) | null`
-- `function getMut(self: &mut SortedMap<K, V>, key: &K): (&mut V) | null`
-- `function at(self: &SortedMap<K, V>, key: &K): &V`  
-  The value of a key that has to be there, also written as `map[&key]`.
-- `function atMut(self: &mut SortedMap<K, V>, key: &K): &mut V`
-- `function has(self: &SortedMap<K, V>, key: &K): bool`
-- `function remove(self: &mut SortedMap<K, V>, key: &K): V | null`
+- `function get<Q = K>(self: &SortedMap<K, V>, key: Q): (&V) | null`  
+  The key can have another type that compares with those of the map, such as
+  `str` for `String`.
+- `function getMut<Q = K>(self: &mut SortedMap<K, V>, key: Q): (&mut V) | null`
+- `function at<Q = K>(self: &SortedMap<K, V>, key: Q): &V`  
+  The value of a key that has to be there, also written as `map[key]`.
+- `function atMut<Q = K>(self: &mut SortedMap<K, V>, key: Q): &mut V`
+- `function has<Q = K>(self: &SortedMap<K, V>, key: Q): bool`
+- `function remove<Q = K>(self: &mut SortedMap<K, V>, key: Q): V | null`
 - `function first(self: &SortedMap<K, V>): (&K, &V) | null`  
   The entry with the lowest key.
 - `function last(self: &SortedMap<K, V>): (&K, &V) | null`  
@@ -4152,7 +4154,7 @@ export struct SortedMap<K, V> {
   The values in the order of their keys.
 - `function intoIterator(self: SortedMap<K, V>): SortedElements<K, V>`  
   Consume the map and yield its keys and values in the order of the keys.
-- `function from(self: &SortedMap<K, V>, key: &K): SortedEntries<K, V>`  
+- `function from<Q = K>(self: &SortedMap<K, V>, key: Q): SortedEntries<K, V>`  
   The entries from a key on. Use `takeWhile` for an upper end.
 
 ### `extend<K extends Display, V extends Display> SortedMap<K, V> implements Display`
