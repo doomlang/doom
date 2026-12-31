@@ -860,14 +860,10 @@ methods that return iterators do nothing until those are used.
   An iterator that can show its next item before taking it.
 - `function partition(self: Self, test: (&T) => bool): (Vector<T>, Vector<T>)`  
   The items that pass a test, and all others.
-- `function product(self: Self): T`  
-  Multiply numbers. The product of nothing is one.
 - `function minBy(self: Self, compare: (&T, &T) => i32): T | null`  
   The item that comes first in the order of a comparison.
 - `function maxBy(self: Self, compare: (&T, &T) => i32): T | null`  
   The item that comes last in the order of a comparison.
-- `function sum(self: Self): T`  
-  Add numbers. The sum of nothing is zero.
 - `function min(self: Self): T | null`  
   The smallest and largest item. The first one wins a tie.
 - `function max(self: Self): T | null`
@@ -1425,6 +1421,34 @@ export struct Peekable<I, T> {
 - `function collectMap(self: I): Map<K, V>`  
   A map of keys and values, of which the last one counts for each key.
 
+### `extend<I extends Iterator<T>, T extends Integer> I`
+
+- `function sum(self: I): T`  
+  Add numbers. The sum of nothing is zero.
+- `function product(self: I): T`  
+  Multiply numbers. The product of nothing is one.
+
+### `extend<I extends Iterator<&T>, T extends Integer> I`
+
+- `function sum(self: I): T`  
+  Add numbers. The sum of nothing is zero.
+- `function product(self: I): T`  
+  Multiply numbers. The product of nothing is one.
+
+### `extend<I extends Iterator<T>, T extends Float> I`
+
+- `function sum(self: I): T`  
+  Add numbers. The sum of nothing is zero.
+- `function product(self: I): T`  
+  Multiply numbers. The product of nothing is one.
+
+### `extend<I extends Iterator<&T>, T extends Float> I`
+
+- `function sum(self: I): T`  
+  Add numbers. The sum of nothing is zero.
+- `function product(self: I): T`  
+  Multiply numbers. The product of nothing is one.
+
 ## std/core/numbers
 
 ```doom
@@ -1840,6 +1864,10 @@ export function isUtf8(bytes: []u8): bool
 - `function parseU64(self: str): u64 | null`
 - `function parseU64Base(self: str, base: u32): u64 | null`  
   Parse digits in a base from 2 to 36 without a sign or prefix.
+- `function parseInteger<T extends Integer>(self: str, base: u32 = 10): T | null`  
+  Parse an integer of any type, as in `text.parseInteger<u8>()`. It can start
+  with a sign, and has digits in a base from 2 to 36. Null when the number does
+  not fit.
 - `function parseI32(self: str): i32 | null`
 - `function parseF64(self: str): f64 | null`  
   Parse decimal notation with an optional fraction and exponent.
@@ -1947,6 +1975,92 @@ export const tupleMarker = 0
 ### `extend<A extends Display, B extends Display, C extends Display, D extends Display> (A, B, C, D) implements Display`
 
 - `function format(self: &(A, B, C, D), out: &mut String): void`
+
+## std/core/unicode
+
+Tables of Unicode 17.0.0 for std/unicode, written by tools/unicode.py.
+
+The data comes from the Unicode Character Database, copyright 1991-2025
+Unicode, Inc., under the Unicode License V3: https://www.unicode.org/license.txt
+
+```doom
+export const UPPER: [(u32, u32, u32, i32); 204]
+```
+
+First, last, step, and the way to the upper case.
+
+```doom
+export const LOWER: [(u32, u32, u32, i32); 186]
+```
+
+First, last, step, and the way to the lower case.
+
+```doom
+export const SPECIAL_UPPER: [(u32, str); 102]
+```
+
+Characters with several others as their upper case.
+
+```doom
+export const SPECIAL_LOWER: [(u32, str); 1] = [ (304, "\u{69}\u{307}"), ]
+```
+
+The same for the lower case.
+
+```doom
+export const SPECIAL_FOLD: [(u32, str); 298]
+```
+
+Characters that compare as something other than their lower case.
+
+```doom
+export const IS_UPPER: [(u32, u32, u32, i32); 168]
+```
+
+First, last, and step of upper case letters.
+
+```doom
+export const IS_LOWER: [(u32, u32, u32, i32); 193]
+```
+
+First, last, and step of lower case letters.
+
+```doom
+export const KINDS: [(u32, u32, u32); 1598]
+```
+
+First, last, and 1 for letters, 2 marks, 3 numbers, 4 punctuation, 5 symbols.
+
+```doom
+export const WIDTHS: [(u32, u32, u32); 500]
+```
+
+First, last, and the columns in a terminal, unless it is 1.
+
+```doom
+export const BREAKS: [(u32, u32, u32); 833]
+```
+
+First, last, and the class for the rules about grapheme clusters: the class in
+4 bits, the part of a conjunct in 2, and one for pictures.
+
+```doom
+export const COMBINING: [(u32, u32, u32); 403]
+```
+
+First, last, and combining class.
+
+```doom
+export const PARTS: [(u32, u32, u32); 2081]
+```
+
+Characters with their one or two canonical parts.
+
+```doom
+export const PAIRS: [(u32, u32, u32); 961]
+```
+
+Two parts and the character that they form.
 
 ## std/crypto
 
@@ -2256,6 +2370,17 @@ An open file that closes on destruction.
   Move the position and return its offset from the start.
 - `function sync(self: &mut File): Result<void, IoError>`  
   Flush operating system buffers to storage.
+- `function lock(self: &mut File): Result<void, IoError>`  
+  Wait until no other open file holds a lock on this one, and lock it, for
+  example so that a program runs only once. It ends with `unlock`, or when the
+  file closes. Programs that do not ask for the lock can still use the file on
+  Linux and macOS, but not on Windows.
+- `function lockShared(self: &mut File): Result<void, IoError>`  
+  Like `lock`, but several files can hold a shared lock at the same time.
+- `function tryLock(self: &mut File): Result<bool, IoError>`  
+  Like `lock`, but false at once when another file holds a lock.
+- `function tryLockShared(self: &mut File): Result<bool, IoError>`
+- `function unlock(self: &mut File): Result<void, IoError>`
 - `function close(self: File): Result<void, IoError>`  
   Close and report errors that destruction would ignore.
 - `function drop(self: &mut File): void`
@@ -3161,6 +3286,36 @@ const user = Json.parse(text)?.decode<User>()?;
 ### `extend<V extends FromJson> Map<String, V> implements FromJson`
 
 - `function fromJson(value: &Json): Result<Map<String, V>, String>`
+
+## std/library
+
+Shared libraries that a program opens while it runs, such as plugins, or
+libraries of the system that may be missing.
+
+const library = Library.open("libm.so.6")?;
+const cosine = unsafe { library.symbol<extern "C" (f64) => f64>("cos") };
+if (cosine is Some(call)) { println(unsafe { call(0.0) }); }
+
+`doom build --emit shared` creates such libraries. WebAssembly has none, and
+programs for Linux that are linked statically cannot open any.
+
+### Library
+
+```doom
+export struct Library {}
+```
+
+A library that closes on destruction.
+
+- `function open(path: str): Result<Library, IoError>`  
+  Open the library at a path. A name without a directory is looked up where
+  the system keeps its libraries.
+- `unsafe function symbol<T>(self: &Library, name: str): T | null`  
+  A function or variable with its C name, or null when the library has none.
+  `T` is a C function pointer such as `extern "C" (i32) => i32`, or a raw
+  pointer. Nothing checks that it is the right one, and it must not be used
+  after the library was closed.
+- `function drop(self: &mut Library): void`
 
 ## std/log
 
@@ -5117,6 +5272,119 @@ export function writeKey(key: str, out: &mut String): void
 ```
 
 Append a key, quoted when needed.
+
+## std/unicode
+
+Text of all languages: upper and lower case, kinds of characters, what a
+reader sees as one character, and different spellings of the same text.
+
+println(toUpper("straße"));                          // STRASSE
+println(`${graphemes("👩‍🚀e\u{301}").count()}`);      // 2
+assert(compose("e\u{301}") == "é");
+
+Methods such as `toUpperAscii` are faster and enough for keywords and the names
+of headers. A character is a `u32` here, as `text.chars()` gives it. The rules do
+not depend on a language, so that `toUpper("i")` is always "I", also for Turkish.
+
+```doom
+export function toUpper(text: str): String
+```
+
+```doom
+export function toLower(text: str): String
+```
+
+```doom
+export function foldCase(text: str): String
+```
+
+Text in a form that is the same for upper and lower case, to compare it or to
+use it as a key. It is not meant to be shown.
+
+```doom
+export function equalsIgnoreCase(left: str, right: str): bool
+```
+
+```doom
+export function isUpper(char: u32): bool
+```
+
+```doom
+export function isLower(char: u32): bool
+```
+
+```doom
+export function isLetter(char: u32): bool
+```
+
+A letter of any alphabet, also of those without upper and lower case.
+
+```doom
+export function isNumber(char: u32): bool
+```
+
+A digit or another sign for a number, such as "½" and "Ⅳ".
+
+```doom
+export function isLetterOrNumber(char: u32): bool
+```
+
+```doom
+export function isMark(char: u32): bool
+```
+
+A sign that belongs to the character before it, such as an accent.
+
+```doom
+export function isPunctuation(char: u32): bool
+```
+
+```doom
+export function isSymbol(char: u32): bool
+```
+
+Signs such as "+", "€", and pictures.
+
+```doom
+export function isSpace(char: u32): bool
+```
+
+```doom
+export function graphemes(text: str): Graphemes
+```
+
+The parts of a text that a reader sees as one character each. A picture of a
+family is made of several characters, and so can be a letter with an accent.
+Move a cursor, cut, and count by them.
+
+### Graphemes
+
+```doom
+export struct Graphemes implements Iterator<str> {}
+```
+
+- `function next(self: &mut Graphemes): str | null`
+
+```doom
+export function displayWidth(text: str): usize
+```
+
+The columns that a text takes up in most terminals. Letters of Chinese,
+Japanese, and Korean and most pictures take two, and accents none.
+
+```doom
+export function compose(text: str): String
+```
+
+Write every letter with an accent as one character where there is one. This is
+the form called NFC, in which most text already is. Bring text from different
+sources into it before you compare it, such as the names of files on macOS.
+
+```doom
+export function decompose(text: str): String
+```
+
+Write accents as characters of their own, the form called NFD.
 
 ## std/uri
 

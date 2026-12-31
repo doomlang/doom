@@ -20,6 +20,11 @@ listed as `std`.
 - `Vector` has `dedup` and `dedupBy`, which remove repeated elements that follow each other
 - Iterators have `collectResults`, which gives all values or the first error, and
   `collectMap` for pairs
+- `std/unicode`: upper and lower case, kinds of characters, graphemes, the width of text
+  in a terminal, and the forms NFC and NFD, with the data of Unicode 17
+- `std/library` opens shared libraries while a program runs, such as plugins
+- `File` has `lock`, `tryLock`, and `unlock`, for files that several programs use
+- `text.parseInteger<u8>()` parses integers of every type, in any base up to 36
 - Tuples implement `Clone` if their parts do, and `Result` prints as `Ok(5)`
 - `std/watch`: a `Watcher` tells which files below a directory were added, changed, or
   removed
@@ -47,6 +52,9 @@ listed as `std`.
   `return *names.get(key)!`, no longer count as borrowed from the map itself
 - A mistake inside of a closure that is passed to a function such as `Thread.start` is
   reported itself, instead of `the type arguments cannot be inferred here`
+- `sum` and `product` work with iterators over references, such as `list.iterate().sum()`
+- `library.symbol<extern "C" (f64) => f64>("cos")` and other calls with the type of a C
+  function between `<` and `>` can be parsed
 - An `if` without `else` can be an arm of a `match` whose value nobody uses
 - Closures know the `Result` that the call around them should give, so that
   `return mutex.with((value) => Ok(...))` needs no type

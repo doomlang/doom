@@ -220,6 +220,8 @@ test "parse" {
 | colors, single keys, passwords, size of the window | `std/terminal` |
 | programs, arguments, environment | `std/process`, `std/args` |
 | letters and digits of bytes | `std/ascii` |
+| upper and lower case, letters, and graphemes of all languages | `std/unicode` |
+| shared libraries opened at run time | `std/library` |
 | JSON, TOML, CSV, XML | `std/json`, `std/toml`, `std/csv`, `std/xml`. `implements FromJson, ToJson` gives a type `Json.parse(text)?.decode<T>()?` and `toJson()` |
 | HTTP/1.1 and HTTP/2, WebSockets, encrypted connections, sockets | `std/http` (`Client`, `AsyncClient` for many requests at once, `download` and `Request.stream` for large bodies), `std/websocket`, `std/tls`, `std/net` |
 | WebSockets on a server | `upgradeWebSocket(&request, (socket) => ...)` in `std/websocket` answers a request of `std/http`, `socket.sender()` sends from anywhere |
