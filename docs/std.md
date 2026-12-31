@@ -3960,6 +3960,28 @@ that exist are replaced, and nothing is written through links, as long as
 nobody else changes the directory meanwhile. Entries before the one that
 fails stay.
 
+## std/testing
+
+Checks for tests that show both values when they fail.
+
+```doom
+export function assertEqual<T extends Equal>(actual: &T, expected: &T): void
+```
+
+Fail unless two values are equal. The first is the one the test looks at.
+
+```doom
+export function assertText(actual: str, expected: str): void
+```
+
+Fail unless two texts are equal, and show the first line that differs.
+
+```doom
+export function assertNear(actual: f64, expected: f64, tolerance: f64): void
+```
+
+Fail unless two numbers are at most `tolerance` apart.
+
 ## std/thread
 
 Threads. Functions that run on another thread own what they capture, and

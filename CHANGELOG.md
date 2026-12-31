@@ -9,7 +9,12 @@ listed as `std`.
 
 ## Unreleased
 
-Nothing yet.
+### Added
+
+- Type parameters can stand for numbers: `struct Matrix<T, const ROWS: usize,
+  const COLUMNS: usize>`. Functions infer them from the length of an array.
+- `std/testing` with `assertEqual`, `assertText`, and `assertNear`, which show both
+  values when a test fails.
 
 ## [0.3.2] (2026-12-31)
 
