@@ -6,6 +6,7 @@
 import { Entry } from "./driver.dm";
 import { Options } from "./options.dm";
 import { cacheDirectory } from "./package.dm";
+import { commandWords } from "./paths.dm";
 import { describeFile, prune } from "./toolchain.dm";
 import { createDirectories, currentDirectory, exists, metadata, readText, writeAtomic } from "std/fs";
 import { Fingerprint } from "std/hash";
@@ -44,7 +45,7 @@ export struct Reuse {
             key.update((environment(*name) ?? String.new()).bytes());
         }
         key.update(describeFile(&program!).bytes());
-        key.update(describeFile(options.cc.split(" ").next() ?? "").bytes());
+        key.update(describeFile(&commandWords(&options.cc)[0]).bytes());
         const digest = key.finish();
         reuse.base = `${programs}/${digest[0].toBase(16)}-${digest[1].toBase(16)}`;
         for (const name of ["doom_rt.c", "doom_rt_bare.c", "doom_rt.h"]) { reuse.files.push(`${home}/runtime/${*name}`); }

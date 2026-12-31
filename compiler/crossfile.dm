@@ -5,7 +5,8 @@
 // compiler or its linker cannot do that, a release build is one large file.
 import { Options } from "./options.dm";
 import { cacheDirectory } from "./package.dm";
-import { compilerCommand, describeFile, targetSystem, temporaryDirectory } from "./toolchain.dm";
+import { commandWords } from "./paths.dm";
+import { compilerCommand, describeFile, isMicrosoft, targetSystem, temporaryDirectory } from "./toolchain.dm";
 import { createDirectories, readText, removeTree, writeText } from "std/fs";
 import { Fingerprint } from "std/hash";
 import { System } from "std/os";
@@ -21,7 +22,7 @@ export function crossFileFlags(options: &Options): Vector<String> {
     const cache = cacheDirectory().ok();
     if (cache == null || createDirectories(&cache!).isErr()) { return Vector.new(); }
     let key = Fingerprint.new();
-    key.update(`${options.cc}\0${describeFile(options.cc.split(" ").next() ?? "")}`.bytes());
+    key.update(`${options.cc}\0${describeFile(&commandWords(&options.cc)[0])}`.bytes());
     const digest = key.finish();
     const marker = `${cache!}/lto-${digest[0].toBase(16)}`;
     let known = readText(&marker).ok();
@@ -37,7 +38,8 @@ export function linkCacheFlag(options: &Options): String | null {
     const cache = cacheDirectory().ok();
     if (cache == null) { return null; }
     const directory = `${cache!}/lto`;
-    return targetSystem(options) == System.MacOs ? `-Wl,-cache_path_lto,${directory}` : `-Wl,--thinlto-cache-dir=${directory}`;
+    if (targetSystem(options) == System.MacOs) { return `-Wl,-cache_path_lto,${directory}`; }
+    return isMicrosoft(options) ? `-Wl,/lldltocache:${directory}` : `-Wl,--thinlto-cache-dir=${directory}`;
 }
 
 // The first flags with which a program of two files can be built and run.

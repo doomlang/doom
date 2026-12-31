@@ -5,12 +5,14 @@ import { HeaderReader } from "./cimport.dm";
 import { linkCacheFlag } from "./crossfile.dm";
 import { Options } from "./options.dm";
 import * as packages from "./package.dm";
+import { commandWords, findProgram, placeFrom, withSlashes } from "./paths.dm";
 import {
-    copyFile, createDirectories, exists, metadata, readBytes, readDirectory, readText, removeFile, rename, writeText,
+    copyFile, createDirectories, exists, metadata, readBytes, readDirectory, readText, removeFile, rename, writeAtomic, writeText,
 } from "std/fs";
 import { Fingerprint } from "std/hash";
 import { writeAll } from "std/io";
 import { IoError, System, system } from "std/os";
+import * as path from "std/path";
 import { Child, Command, environment, id, Stream } from "std/process";
 import { processorCount } from "std/thread";
 import { unixNanoseconds } from "std/time";
@@ -75,9 +77,9 @@ function finishTool(child: &mut Child): bool {
 
 // Start a command line from space-separated words.
 function splitCommand(text: str): Command {
-    const words = text.split(" ").collect();
-    let command = Command.new(words[0]);
-    for (const word of words[1..]) { if (word.length > 0) { command.arg(*word); } }
+    const words = commandWords(text);
+    let command = Command.new(&words[0]);
+    for (const word of words[1..]) { command.arg(word); }
     return command;
 }
 
@@ -91,10 +93,47 @@ export function compilerCommand(options: &Options): Command {
     return command;
 }
 
+// What the C compiler says about itself. Every answer is kept until the
+// compiler changes, because asking takes longer than most other steps.
+function compilerAnswer(options: &Options, question: str): String {
+    const words = commandWords(&options.cc);
+    let key = Fingerprint.new();
+    for (const text of [question, options.cc.asStr(), options.target.asStr(), describeFile(&words[0]).asStr()]) { key.update(`${text}\0`.bytes()); }
+    for (const flag of &options.flags) { key.update(`${flag}\0`.bytes()); }
+    const digest = key.finish();
+    const cache = packages.cacheDirectory().ok();
+    const file = cache == null ? String.new() : `${cache!}/compiler-${digest[0].toBase(16)}`;
+    const known = file.isEmpty() ? null : readText(&file).ok();
+    if (known != null) { return known!; }
+    let command = compilerCommand(options);
+    for (const flag of &options.flags) { command.arg(flag); }
+    command.arg(question);
+    command.stderr(Stream.Discard);
+    const result = command.output().ok();
+    if (result == null || result!.status != 0) { return String.new(); }
+    const answer = withSlashes(String.fromUtf8Lossy(&result!.stdout).trim());
+    if (cache != null && createDirectories(&cache!).isOk()) { const _ = writeAtomic(&file, answer.bytes()); }
+    return answer;
+}
+
+// Whether programs for Windows use the libraries and linker of Visual Studio.
+// Clang from llvm.org does, and Clang from MSYS2 or Zig uses those of MinGW.
+export function isMicrosoft(options: &Options): bool {
+    return targetSystem(options) == System.Windows && compilerAnswer(options, "-dumpmachine").contains("msvc");
+}
+
+// Clang for Windows comes with `llvm-ar` only.
+function findArchiver(options: &Options): String {
+    for (const name of ["ar", "llvm-ar"]) { if (findProgram(*name) != null) { return String.from(*name); } }
+    const compiler = findProgram(&commandWords(&options.cc)[0]);
+    const near = compiler == null ? null : findProgram(path.join(path.directory(&compiler!), "llvm-ar"));
+    return near ?? String.from("ar");
+}
+
 // Reads C headers like the generated C would.
 export function headerReader(options: &Options): HeaderReader {
     let reader = HeaderReader.new();
-    reader.command = options.cc.split(" ").filter((word) => !word.isEmpty()).map((word) => word.toString()).collect();
+    reader.command = commandWords(&options.cc);
     if (options.target.length > 0) { reader.command.push(`--target=${options.target}`); }
     for (const flag of &options.flags) { reader.command.push(flag.clone()); }
     reader.windows = targetSystem(options) == System.Windows;
@@ -117,6 +156,7 @@ function compileFlags(options: &Options, home: str): Vector<String> {
     const mode: []str = options.release ? ["-O2"] : ["-O0", "-g", "-gno-column-info"];
     for (const flag of mode) { flags.push(String.from(*flag)); }
     if (options.emit == "shared" && targetSystem(options) != System.Windows) { flags.push(String.from("-fPIC")); }
+    if (options.emit == "shared") { flags.push(String.from("-DDOOM_SHARED")); }
     for (const list of [&options.crossFile, &options.flags]) { for (const flag of *list) { flags.push(flag.clone()); } }
     return flags;
 }
@@ -146,8 +186,7 @@ struct Objects {
     function new(options: &Options, home: str, directory: str): Objects {
         const flags = compileFlags(options, home);
         let context = Fingerprint.new();
-        const command = options.cc.split(" ").next() ?? "";
-        context.update(`${options.cc}\0${options.target}\0${options.freestanding}\0${describeFile(command)}\0`.bytes());
+        context.update(`${options.cc}\0${options.target}\0${options.freestanding}\0${describeFile(&commandWords(&options.cc)[0])}\0`.bytes());
         for (const flag of &flags) { context.update(`${flag}\0`.bytes()); }
         const header = readBytes(`${home}/runtime/doom_rt.h`).ok() ?? Vector<u8>.new();
         context.update(&header);
@@ -222,15 +261,8 @@ struct Objects {
 
 // Size and age of a program, which change when it is updated.
 export function describeFile(command: str): String {
-    if (command.contains("/")) { return describePath(command); }
-    const list = environment("PATH") ?? String.new();
-    for (const directory of list.split(system() == System.Windows ? ";" : ":")) {
-        for (const suffix of ["", ".exe"]) {
-            const text = describePath(`${directory}/${command}${suffix}`);
-            if (!text.isEmpty()) { return text; }
-        }
-    }
-    return String.new();
+    const path = findProgram(command);
+    return path == null ? String.new() : describePath(&path!);
 }
 
 function describePath(path: str): String {
@@ -279,7 +311,7 @@ export function compileC(options: &Options, home: str, units: []String, director
     if (options.emit == "lib") {
         // A static library also carries the runtime and the C parts of packages.
         const _ = removeFile(output);
-        let archive = Command.new(environment("DOOM_AR") ?? String.from("ar"));
+        let archive = Command.new(environment("DOOM_AR") ?? findArchiver(options));
         archive.arg("rcs");
         archive.arg(output);
         for (const file of &objects.files) { archive.arg(file); }
@@ -298,14 +330,26 @@ export function compileC(options: &Options, home: str, units: []String, director
     link.arg("-o");
     link.arg(output);
     for (const file of &objects.files) { link.arg(file); }
-    for (const item of &options.links) { link.arg(item); }
+    const forMicrosoft = !options.freestanding && isMicrosoft(options);
+    for (const item of &options.links) {
+        // These are parts of the C library there.
+        if (forMicrosoft && (item == "-lm" || item == "-lpthread" || item == "-pthread")) { continue; }
+        link.arg(item);
+    }
     // Windows and WebAssembly reserve small stacks unless told otherwise.
     const flags: []str = options.freestanding ? ["-nostdlib"] : match (targetSystem(options)) {
-        Windows => ["-lws2_32", "-lbcrypt", "-ladvapi32", "-Wl,--stack,8388608"],
+        Windows => ["-lws2_32", "-lbcrypt", "-ladvapi32"],
         Wasi => ["-Wl,-z,stack-size=8388608"],
         _ => ["-lm", "-pthread"],
     };
     for (const flag of flags) { link.arg(*flag); }
+    if (!options.freestanding && targetSystem(options) == System.Windows) {
+        link.arg(forMicrosoft ? "-Wl,/STACK:8388608" : "-Wl,--stack,8388608");
+    }
+    if (forMicrosoft) {
+        const builtins = compilerAnswer(options, "-print-libgcc-file-name");
+        if (builtins.endsWith(".lib") && exists(&builtins)) { link.arg(&builtins); }
+    }
     show(options.release ? "optimizing" : "linking");
     const linked = runCommand(&mut link, &options.cc);
     timings.mark("link");
@@ -313,6 +357,6 @@ export function compileC(options: &Options, home: str, units: []String, director
 }
 
 export function temporaryDirectory(): String {
-    const base = environment("TMPDIR") ?? environment("TEMP") ?? String.from("/tmp");
+    const base = placeFrom("TMPDIR") ?? placeFrom("TEMP") ?? String.from("/tmp");
     return `${base.stripSuffix("/") ?? base.asStr()}/doom-${id()}`;
 }
