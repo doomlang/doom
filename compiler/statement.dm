@@ -4,7 +4,7 @@ import { Binding, Cleanup, CleanupKind, Compiler, Loop } from "./compiler.dm";
 import { Tok } from "./lexer.dm";
 import { Value, nothing } from "./lower.dm";
 import { Op, OperandKind, Projection } from "./mir.dm";
-import { EMPTY, FUTURE, ITERATE, NEXT, RESULT } from "./symbols.dm";
+import { AS_MUT_SLICE, AT, EMPTY, FUTURE, ITERATE, NEXT, RESULT, SELF, SET } from "./symbols.dm";
 import { ANY, BOOL, ERROR, NEVER, NULL, TypeKind, USIZE, VOID } from "./types.dm";
 import { replace } from "std/memory";
 
@@ -53,14 +53,19 @@ extend Compiler {
         } else {
             value = self.raw(node, ANY);
         }
+        self.checkUsed(node, value);
+        self.closeScope(mark, node);
+        return nothing(value.type);
+    }
+
+    // Report results that must not be ignored.
+    private function checkUsed(self: &mut Compiler, node: u32, value: Value): void {
         if (value.type != ERROR && value.type != VOID && self.isDeclared(value.type, RESULT)) {
             self.errorAt(node, "this Result is not used, handle it or assign it to '_'");
         }
         if (self.types.kind(value.type) == TypeKind.Struct && self.types.get(value.type).data == self.preludeType(FUTURE)) {
             self.errorAt(node, "this Future never runs, use 'await' or assign it to '_'");
         }
-        self.closeScope(mark, node);
-        return nothing(value.type);
     }
 
     // Lower a condition and destroy its temporaries before branching.
@@ -250,13 +255,13 @@ extend Compiler {
         const p = self.ast.get(pattern);
         if (p.kind == Kind.TuplePattern) {
             for (const i of 0..self.ast.count(p.a)) { self.declareNames(self.ast.item(p.a, i), ERROR); }
+        } else if (p.kind == Kind.StructPattern) {
+            for (const i of 0..self.ast.count(p.a)) { self.declareNames(self.ast.get(self.ast.item(p.a, i)).b, ERROR); }
         } else if (p.kind == Kind.BindPattern) {
             const place = self.local(p.a, type, true, pattern);
             self.frame.bindings.push(Binding { name: p.a, place: place, type: type, narrowed: false });
         }
     }
-        } else if (p.kind == Kind.StructPattern) {
-            for (const i of 0..self.ast.count(p.a)) { self.declareNames(self.ast.get(self.ast.item(p.a, i)).b, ERROR); }
 
     // Bind the parts of a tuple or struct in a place. Mode 0 moves them, and modes 1 and
     // 2 borrow them.
@@ -264,11 +269,6 @@ extend Compiler {
         const p = self.ast.get(pattern);
         const type = self.frame.body.place(place).type;
         if (p.kind == Kind.AnyPattern) { return; }
-        if (p.kind == Kind.TuplePattern) {
-            const ty = self.types.get(type);
-            if (ty.kind != TypeKind.Tuple || ty.count != self.ast.count(p.a)) {
-                self.errorAt(pattern, `this pattern does not match ${self.describe(type)}`);
-                self.declareNames(pattern, ERROR);
         const hasParts = p.kind == Kind.TuplePattern || p.kind == Kind.StructPattern;
         if (hasParts && self.types.kind(type) == TypeKind.Reference) {
             const target = self.dereference(self.placeValue(place), pattern);
@@ -287,6 +287,11 @@ extend Compiler {
             }
             return;
         }
+        if (p.kind == Kind.TuplePattern) {
+            const ty = self.types.get(type);
+            if (ty.kind != TypeKind.Tuple || ty.count != self.ast.count(p.a)) {
+                self.errorAt(pattern, `this pattern does not match ${self.describe(type)}`);
+                self.declareNames(pattern, ERROR);
                 return;
             }
             for (const i of 0..ty.count) {
@@ -341,6 +346,7 @@ extend Compiler {
             self.assignTuple(node, n);
             return;
         }
+        if (n.c == 0 && self.setItem(node, n)) { return; }
         const simple = self.isSimple(n.a);
         let target = nothing(ERROR);
         let type = ERROR;
@@ -376,6 +382,26 @@ extend Compiler {
         if (value.type == NEVER) { return; }
         const operand = self.use(value, n.b);
         self.store(target.place, operand, node);
+    }
+
+    // `map[key] = value;` calls `map.set(key, value);`. Returns whether the
+    // type has such a method.
+    private function setItem(self: &mut Compiler, node: u32, n: Node): bool {
+        const target = self.ast.get(n.a);
+        if (target.kind != Kind.Index || self.ast.get(target.b).kind == Kind.Range) { return false; }
+        const type = self.types.stripReferences(self.typeOfTarget(target.a));
+        if (type == ERROR) { return false; }
+        const method = self.findMethod(type, SET);
+        if (method == null || self.findMethod(type, AS_MUT_SLICE) != null) { return false; }
+        const declaration = self.ast.get(method!.node);
+        const takesItem = self.ast.count(declaration.c) == 3 && self.ast.get(self.ast.item(declaration.c, 0)).a == SELF;
+        // Types that only give access to their items keep doing that.
+        if (!takesItem || self.findMethod(type, AT) == null) { return false; }
+        const base = self.placeOf(target.a, true, ANY);
+        if (base.type == ERROR) { return true; }
+        const result = self.methodCall(node, base, SET, [target.b, n.b], [], ANY);
+        self.checkUsed(node, result);
+        return true;
     }
 
     // Replace the value of an initialized place.

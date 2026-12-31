@@ -3016,15 +3016,19 @@ same way, so a `Map<String, T>` can be searched with a `str`.
 - `function new(): Map<K, V>`
 - `function isEmpty(self: &Map<K, V>): bool`
 - `function set(self: &mut Map<K, V>, key: K, value: V): V | null`  
-  Insert or overwrite a value and return the one it replaced.
+  Insert or overwrite a value and return the one it replaced, also written
+  as `map[key] = value;`.
 - `function getOrSet(self: &mut Map<K, V>, key: K, value: V): &mut V`  
   The value of a key, after inserting the given one if there is none.
   
   *counts.getOrSet(word, 0) += 1;
-- `function get<Q>(self: &Map<K, V>, key: Q): (&V) | null`
-- `function getMut<Q>(self: &mut Map<K, V>, key: Q): (&mut V) | null`
-- `function has<Q>(self: &Map<K, V>, key: Q): bool`
-- `function remove<Q>(self: &mut Map<K, V>, key: Q): V | null`
+- `function get<Q = K>(self: &Map<K, V>, key: Q): (&V) | null`
+- `function getMut<Q = K>(self: &mut Map<K, V>, key: Q): (&mut V) | null`
+- `function at<Q = K>(self: &Map<K, V>, key: Q): &V`  
+  The value of a key that has to be there, also written as `map[key]`.
+- `function atMut<Q = K>(self: &mut Map<K, V>, key: Q): &mut V`
+- `function has<Q = K>(self: &Map<K, V>, key: Q): bool`
+- `function remove<Q = K>(self: &mut Map<K, V>, key: Q): V | null`
 - `function retain(self: &mut Map<K, V>, keep: (&K, &mut V) => bool): void`  
   Remove the entries for which the function returns false.
 - `function clear(self: &mut Map<K, V>): void`
@@ -3832,8 +3836,8 @@ A hash set that iterates in insertion order.
 - `function isEmpty(self: &Set<T>): bool`
 - `function add(self: &mut Set<T>, value: T): bool`  
   Insert a value and return whether it was new.
-- `function has<Q>(self: &Set<T>, value: Q): bool`
-- `function remove<Q>(self: &mut Set<T>, value: Q): bool`  
+- `function has<Q = T>(self: &Set<T>, value: Q): bool`
+- `function remove<Q = T>(self: &mut Set<T>, value: Q): bool`  
   Remove a value and return whether it was present.
 - `function clear(self: &mut Set<T>): void`
 - `function iterate(self: &Set<T>): MapKeys<T, bool>`
@@ -3969,9 +3973,13 @@ export struct SortedMap<K, V> {
 - `function new(): SortedMap<K, V>`
 - `function isEmpty(self: &SortedMap<K, V>): bool`
 - `function set(self: &mut SortedMap<K, V>, key: K, value: V): V | null`  
-  Add or replace an entry. Returns the value it replaces.
+  Add or replace an entry, also written as `map[key] = value;`. Returns the
+  value it replaces.
 - `function get(self: &SortedMap<K, V>, key: &K): (&V) | null`
 - `function getMut(self: &mut SortedMap<K, V>, key: &K): (&mut V) | null`
+- `function at(self: &SortedMap<K, V>, key: &K): &V`  
+  The value of a key that has to be there, also written as `map[&key]`.
+- `function atMut(self: &mut SortedMap<K, V>, key: &K): &mut V`
 - `function has(self: &SortedMap<K, V>, key: &K): bool`
 - `function remove(self: &mut SortedMap<K, V>, key: &K): V | null`
 - `function first(self: &SortedMap<K, V>): (&K, &V) | null`  

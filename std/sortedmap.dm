@@ -41,7 +41,8 @@ export struct SortedMap<K, V> {
         return place.0 < self.blocks.length && self.blocks[place.0][place.1].0.compare(key) == 0;
     }
 
-    // Add or replace an entry. Returns the value it replaces.
+    // Add or replace an entry, also written as `map[key] = value;`. Returns the
+    // value it replaces.
     function set(self: &mut SortedMap<K, V>, key: K, value: V): V | null {
         let (block, index) = self.locate(&key);
         if (self.holds((block, index), &key)) { return Some(replace(&mut self.blocks[block][index].1, value)); }
@@ -74,6 +75,17 @@ export struct SortedMap<K, V> {
     function getMut(self: &mut SortedMap<K, V>, key: &K): (&mut V) | null {
         const place = self.locate(key);
         return self.holds(place, key) ? Some(&mut self.blocks[place.0][place.1].1) : null;
+    }
+
+    // The value of a key that has to be there, also written as `map[&key]`.
+    @caller
+    function at(self: &SortedMap<K, V>, key: &K): &V {
+        return self.get(key) ?? panic("the map has no such key");
+    }
+
+    @caller
+    function atMut(self: &mut SortedMap<K, V>, key: &K): &mut V {
+        return self.getMut(key) ?? panic("the map has no such key");
     }
 
     function has(self: &SortedMap<K, V>, key: &K): bool {

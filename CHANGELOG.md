@@ -16,7 +16,12 @@ listed as `std`.
 - Operators for your own types: `+`, `-`, `*`, `/`, and `%` call the methods of the
   interfaces `Add`, `Subtract`, `Multiply`, `Divide`, `Remainder`, and `Negate`. `Scale`
   is for a factor of another type. `BigInt` and `Duration` have them.
-- The last parameters of a function can have default values, as in `limit: usize = 10`.
+- The last parameters of a function can have default values, as in `limit: usize = 10`,
+  and so can type parameters: `struct Counter<T, N = u64>`.
+- `const { x, y } = point;` takes structs apart, also in loops and in `match`, where
+  fields can be compared: `{ x: 0, y } => y`.
+- `map[key]` reads and changes the entries of `Map` and `SortedMap`, and `map[key] = value`
+  adds them. Your own types get this with the methods `at`, `atMut`, and `set`.
 - `std/testing` with `assertEqual`, `assertText`, and `assertNear`, which show both
   values when a test fails.
 - `std/web` for web applications: a `Router`, forms, uploaded files, cookies, and
@@ -49,13 +54,13 @@ listed as `std`.
   If your program stops compiling because of this, return a copy
 - The compiler notices when a reference that is stored in a `Mutex` through the guard of
   `lock` ends before the mutex
+- `map.get(5)` works for maps whose keys are not `i32`, and `has` and `remove` too
+- Changing items of a `Deque` with brackets, as in `queue[0] = 1`, was always an error
 - `AsyncClient` no longer keeps other tasks waiting while it connects
 - A thread that locks a `Mutex` twice gets a panic instead of waiting forever. On WASI it
   got access twice
 
 ## std 0.3.1 (2026-12-31)
-- `map.get(5)` works for maps whose keys are not `i32`, and `has` and `remove` too
-- Changing items of a `Deque` with brackets, as in `queue[0] = 1`, was always an error
 
 The library of version 0.3.2 as a package, for every compiler since 0.3.0. If your
 `doom.toml` names `std`, run `doom update` to get its security fixes.

@@ -106,7 +106,8 @@ export struct Map<K, V> implements Clone {
         }
     }
 
-    // Insert or overwrite a value and return the one it replaced.
+    // Insert or overwrite a value and return the one it replaced, also written
+    // as `map[key] = value;`.
     function set(self: &mut Map<K, V>, key: K, value: V): V | null {
         const (index, unused) = self.place(key, value);
         if (unused == null) { return null; }
@@ -155,7 +156,7 @@ export struct Map<K, V> implements Clone {
         return (self.entries.length - 1, null);
     }
 
-    function get<Q>(self: &Map<K, V>, key: Q): (&V) | null {
+    function get<Q = K>(self: &Map<K, V>, key: Q): (&V) | null {
         const index = self.find(&key);
         if (index == EMPTY) { return null; }
         return match (&self.entries[index as usize]) {
@@ -164,7 +165,7 @@ export struct Map<K, V> implements Clone {
         };
     }
 
-    function getMut<Q>(self: &mut Map<K, V>, key: Q): (&mut V) | null {
+    function getMut<Q = K>(self: &mut Map<K, V>, key: Q): (&mut V) | null {
         const index = self.find(&key);
         if (index == EMPTY) { return null; }
         return match (&mut self.entries[index as usize]) {
@@ -173,11 +174,22 @@ export struct Map<K, V> implements Clone {
         };
     }
 
-    function has<Q>(self: &Map<K, V>, key: Q): bool {
+    // The value of a key that has to be there, also written as `map[key]`.
+    @caller
+    function at<Q = K>(self: &Map<K, V>, key: Q): &V {
+        return self.get(key) ?? panic("the map has no such key");
+    }
+
+    @caller
+    function atMut<Q = K>(self: &mut Map<K, V>, key: Q): &mut V {
+        return self.getMut(key) ?? panic("the map has no such key");
+    }
+
+    function has<Q = K>(self: &Map<K, V>, key: Q): bool {
         return self.find(&key) != EMPTY;
     }
 
-    function remove<Q>(self: &mut Map<K, V>, key: Q): V | null {
+    function remove<Q = K>(self: &mut Map<K, V>, key: Q): V | null {
         const index = self.find(&key);
         if (index == EMPTY) { return null; }
         self.length -= 1;
