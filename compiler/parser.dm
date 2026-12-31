@@ -1195,7 +1195,7 @@ struct Parser {
             const isFallback = operator == Tok.QuestionQuestion;
             const next = self.kind();
             const leaves = isFallback && (next == Tok.Return || next == Tok.Break || next == Tok.Continue);
-            const right = leaves ? self.armBody()? : self.binary(isFallback ? level : level + 1)?;
+            const right = leaves ? self.armBody(false)? : self.binary(isFallback ? level : level + 1)?;
             left = self.add(Kind.Binary, start, left, right, operator as u32, 0);
         }
         return Ok(left);
@@ -1550,7 +1550,7 @@ struct Parser {
             const guard = self.take(Tok.If) ? self.condition()? : 0;
             self.expect(Tok.Arrow)?;
             const block = self.kind() == Tok.LeftBrace;
-            const body = block ? self.block()? : self.armBody()?;
+            const body = block ? self.block()? : self.armBody(true)?;
             arms.push(self.add(Kind.Arm, start, pattern, guard, body, 0));
             if (!self.take(Tok.Comma) && !block && self.kind() != Tok.RightBrace) {
                 return Err(self.fail("expected ',' or '}' after a match arm"));
@@ -1560,7 +1560,7 @@ struct Parser {
     }
 
     // An expression, assignment, or jump as a match arm, or a jump after `??`.
-    function armBody(self: &mut Parser): Parsed {
+    function armBody(self: &mut Parser, isArm: bool): Parsed {
         const start = self.start();
         let node: u32 = 0;
         if (self.take(Tok.Return)) {
@@ -1575,6 +1575,16 @@ struct Parser {
             const label = self.kind() == Tok.Ident ? self.ident()? : 0;
             node = self.add(Kind.Continue, start, label, 0, 0, 0);
         } else {
+            if (isArm && self.kind() == Tok.If) {
+                // Without an `else`, it is a statement.
+                const at = self.at;
+                self.at += 1;
+                node = self.conditional(start)?;
+                const isWhole = self.kind() == Tok.Comma || self.kind() == Tok.RightBrace;
+                if (isWhole && self.isComplete(node)) { return Ok(node); }
+                if (isWhole) { return Ok(self.add(Kind.Block, start, self.ast.addList([node]), 0, 0, 0)); }
+                self.at = at;
+            }
             node = self.simple()?;
             const statement = self.ast.get(node);
             if (statement.kind == Kind.Evaluate) { return Ok(statement.a); }

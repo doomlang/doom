@@ -265,3 +265,37 @@ test "templates without values are plain texts" {
     const owned: String = `y`;
     assert(owned == "y");
 }
+
+function countdown(start: i32): i32 {
+    let (rest, steps) = (start, 0);
+    while (rest > 0) {
+        match (rest % 3) {
+            0 => if (rest > 5) { rest -= 3; } else if (rest == 3) { rest = 0; },
+            1 => if (rest > 0) { rest -= 1; },
+            _ => rest -= 1,
+        }
+        steps += 1;
+        if (steps > 50) { break; }
+        const half = match (rest) { 0 => if (steps > 1) { 1 } else { 2 }, _ => if (rest > 2) { 3 } else { 4 } + 1 };
+        assert(half > 0);
+    }
+    return steps;
+}
+
+test "an if without else as an arm" {
+    assert(countdown(7) == 3);
+}
+
+function checked(value: i32): Result<void, String> {
+    // The closure knows which result is expected.
+    return withValue(value, (n) => {
+        if (*n > 9) { return Err(`${n} is too large`); }
+        return Ok();
+    });
+}
+
+function withValue<R>(value: i32, use: (&i32) => R): R { return use(&value); }
+
+test "closures know the expected result" {
+    assert(checked(5).isOk() && checked(10).err() == Some("10 is too large".toString()));
+}

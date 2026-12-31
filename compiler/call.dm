@@ -6,7 +6,7 @@ import {
 import { Value, nothing } from "./lower.dm";
 import { Tok } from "./lexer.dm";
 import { Op, OperandKind, Projection } from "./mir.dm";
-import { AS_MUT_SLICE, AS_SLICE, CLONE, DISPLAY, EMPTY, FIELD, FORMAT, SELF_TYPE } from "./symbols.dm";
+import { AS_MUT_SLICE, AS_SLICE, CLONE, DISPLAY, EMPTY, FIELD, FORMAT, RESULT, SELF_TYPE } from "./symbols.dm";
 import { ANY, BOOL, ERROR, I64, NEVER, OWNED, SHAREABLE, STR, TypeKind, USIZE, VOID } from "./types.dm";
 import { bitCast } from "std/core/intrinsics";
 import { replace } from "std/memory";
@@ -441,6 +441,10 @@ extend Compiler {
         operands.resize((total as usize).max(items.length + skip as usize), 0);
         // Literals and closures wait for types inferred from other arguments.
         for (const round of 0 as u32..3) {
+            if (round == 2 && want != ANY && self.isDeclared(want, RESULT)) {
+                // Closures see the errors and values that are expected.
+                self.inferResult(&method, info.result, params, want, &mut env);
+            }
             for (const i of 0..items.length) {
                 const item = items[i];
                 const kind = self.isLiteral(item) ? 1 as u32 : self.ast.get(item).kind == Kind.Closure ? 2 : 0;

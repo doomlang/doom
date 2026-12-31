@@ -141,7 +141,7 @@ condition    = "(" expression ")" ;
 is           = expression "is" pattern ;
 
 match        = "match" condition "{" { arm } "}" ;
-arm          = pattern [ "if" condition ] "=>" ( block [ "," ] | ( simple | jump ) "," ) ;
+arm          = pattern [ "if" condition ] "=>" ( block [ "," ] | ( simple | jump | if ) "," ) ;
 jump         = "return" [ expression ] | ( "break" | "continue" ) [ name ] ;
 pattern      = single { "|" single } ;
 single       = "_" | name | literal | literal ( ".." | "..=" ) literal
