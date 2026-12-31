@@ -146,7 +146,7 @@ export function writeText(path: str, text: str): Result<void, IoError> {
 // file has the permissions of the old one. When several threads or programs
 // replace a file at the same time, one of them is the last.
 export function writeAtomic(path: str, bytes: []u8): Result<void, IoError> {
-    const mode = system() == System.Windows ? null : metadata(path).ok().map((known) => known.mode);
+    const mode = system() == System.Windows || system() == System.Wasi ? null : metadata(path).ok().map((known) => known.mode);
     let random: [u8; 8] = [0; 8];
     secureBytes(&mut random)?;
     const temporary = `${path}.${encode(&random)}.tmp`;
