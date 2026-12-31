@@ -130,6 +130,7 @@ export function unpackTar(bytes: []u8): Vector<Entry> | null {
     let rest = bytes;
     let name: String | null = null;
     let link: String | null = null;
+    let longSize: u64 | null = null;
     while (!rest.isEmpty()) {
         if (rest.length < BLOCK) { return null; }
         const block = rest[..BLOCK];
@@ -138,13 +139,15 @@ export function unpackTar(bytes: []u8): Vector<Entry> | null {
         let sum: u64 = 0;
         for (const i of 0..BLOCK) { sum += i >= 148 && i < 156 ? 32 : block[i] as u64; }
         if (numberAt(block[148..156]) != sum) { return null; }
-        const size = numberAt(block[124..136])?;
+        const type = block[156];
+        const written = numberAt(block[124..136])?;
+        // Large files have their size in the entry before them.
+        const size = type == 'x' || type == 'L' || type == 'K' ? written : longSize.take() ?? written;
         if (size > rest.length as u64) { return null; }
         const content = rest[..size as usize];
         const padded = (size as usize + BLOCK - 1) / BLOCK * BLOCK;
         if (padded > rest.length) { return null; }
         rest = rest[padded..];
-        const type = block[156];
         match (type) {
             'L' => {
                 name = textAt(content)?.toString();
@@ -156,7 +159,9 @@ export function unpackTar(bytes: []u8): Vector<Entry> | null {
             },
             'x' => {
                 for (const (key, value) of extended(content)?.intoIterator()) {
-                    if (key == "path") { name = value; } else if (key == "linkpath") { link = value; }
+                    if (key == "path") { name = value; }
+                    else if (key == "linkpath") { link = value; }
+                    else { longSize = Some(value.parseU64()?); }
                 }
                 continue;
             },
@@ -185,6 +190,94 @@ export function unpackTar(bytes: []u8): Vector<Entry> | null {
     return out.isEmpty() || name != null || link != null ? null : Some(out);
 }
 
+// Unpack an archive from anybody into a directory, which is created if it does
+// not exist. Fails with `InvalidData` for damaged archives, and for entries
+// that would end up outside of the directory, also by way of a link. Files
+// that exist are replaced, and nothing is written through links, as long as
+// nobody else changes the directory meanwhile. Entries before the one that
+// fails stay.
+export function extractTar(bytes: []u8, directory: str): Result<void, IoError> {
+    const entries = unpackTar(bytes).okOr(IoError.InvalidData)?;
+    // Look at everything first, so that most bad archives leave nothing.
+    for (const entry of &entries) {
+        if (!isAllowed(entry)) { return Err(IoError.InvalidData); }
+    }
+    createDirectories(directory)?;
+    // Links come last, so that no other entry can use them.
+    for (const wantsLinks of [false, true]) {
+        for (const entry of &entries) {
+            const isLink = match (&entry.kind) { Link(_) => true, _ => false };
+            if (isLink != *wantsLinks) { continue; }
+            const parts = entry.name.split("/").filter((part) => !part.isEmpty() && *part != ".").collect();
+            const isFolder = entry.kind == EntryKind.Directory;
+            let path = String.from(directory);
+            for (const i of 0..parts.length) {
+                path.push("/");
+                path.push(parts[i]);
+                if (i + 1 < parts.length || isFolder) { enter(&path)?; }
+            }
+            if (isFolder) { continue; }
+            match (linkMetadata(&path)) {
+                Ok(known) => { if (known.kind != FileKind.Directory) { removeFile(&path)?; } },
+                Err(_) => {},
+            }
+            match (&entry.kind) {
+                Link(target) => { symbolicLink(target, &path)?; },
+                _ => {
+                    let file = File.createNew(&path)?;
+                    file.write(&entry.bytes)?;
+                    file.close()?;
+                    // Permissions for special users stay out.
+                    if (hasModes()) { setMode(&path, entry.mode & 0o777)?; }
+                },
+            }
+        }
+    }
+    return Ok();
+}
+
+function hasModes(): bool {
+    return system() != System.Windows && system() != System.Wasi;
+}
+
+// Create a directory unless it exists. A link to one does not count.
+function enter(path: str): Result<void, IoError> {
+    match (linkMetadata(path)) {
+        Ok(known) => { return known.kind == FileKind.Directory ? Ok() : Err(IoError.InvalidData); },
+        Err(_) => { return createDirectory(path); },
+    }
+}
+
+// Whether an entry stays inside of the directory.
+function isAllowed(entry: &Entry): bool {
+    if (!entry.isInside()) { return false; }
+    // Windows ignores dots and spaces at the end, and has names for devices.
+    if (system() == System.Windows && entry.name.split("/").some((part) => part != "." && !isPlainName(part))) { return false; }
+    match (&entry.kind) {
+        Link(target) => {
+            if (target.isEmpty() || target.startsWith("/") || target.contains("\\") || target.contains(":") || target.contains("\0")) { return false; }
+            // Steps up are only allowed at the start. Behind the name of
+            // another link they could lead anywhere.
+            const steps = target.split("/").filter((part) => !part.isEmpty() && *part != ".").collect();
+            const ups = steps.iterate().takeWhile((part) => **part == "..").count();
+            const depth = entry.name.split("/").filter((part) => !part.isEmpty() && *part != ".").count();
+            return ups < depth && !steps[ups..].contains(&"..");
+        },
+        _ => { return true; },
+    }
+}
+
+const DEVICES: [str; 6] = ["con", "prn", "aux", "nul", "conin$", "conout$"];
+
+function isPlainName(part: str): bool {
+    if (part.isEmpty()) { return true; }
+    if (part.endsWith(".") || part.endsWith(" ")) { return false; }
+    for (const byte of part.bytes()) { if (*byte < 32 || "<>\"|?*".bytes().contains(byte)) { return false; } }
+    const stem = part[..part.indexOf(".") ?? part.length].trim().toLowerAscii();
+    const isPort = (stem.startsWith("com") || stem.startsWith("lpt")) && stem.length > 3 && (stem.length > 4 || stem.bytes()[3] >= '0' && stem.bytes()[3] <= '9');
+    return !isPort && !DEVICES.contains(&stem.asStr());
+}
+
 // Records of the form "LENGTH KEY=VALUE\n". Values of keys that are not known
 // here can be binary.
 function extended(bytes: []u8): Vector<(String, String)> | null {
@@ -198,7 +291,7 @@ function extended(bytes: []u8): Vector<(String, String)> | null {
         rest = rest[length as usize..];
         const equals = record.indexOf(&'=')?;
         const key = textOf(record[..equals])?;
-        if (key != "path" && key != "linkpath") { continue; }
+        if (key != "path" && key != "linkpath" && key != "size") { continue; }
         out.push((String.from(key), String.from(textOf(record[equals + 1..])?)));
     }
     return out;
@@ -211,3 +304,5 @@ function textOf(bytes: []u8): str | null {
 
 import { strFrom } from "./core/intrinsics.dm";
 import { isUtf8 } from "./core/text.dm";
+import { createDirectories, createDirectory, File, FileKind, linkMetadata, removeFile, setMode, symbolicLink } from "./fs.dm";
+import { IoError, System, system } from "./os.dm";

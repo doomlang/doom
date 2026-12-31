@@ -2,8 +2,10 @@
 import { IoError, System, checkStatus, system } from "./os.dm";
 import { readSome, writeAll } from "./io.dm";
 import { fromC } from "./c.dm";
-import { Thread } from "./thread.dm";
-import { Duration } from "./time.dm";
+import { replace } from "./memory.dm";
+import { Arc, Atomic, Mutex } from "./sync.dm";
+import { Thread, yieldNow } from "./thread.dm";
+import { Duration, Instant, sleep } from "./time.dm";
 
 extern "C" {
     function doom_rt_argument_count(): i32;
@@ -196,39 +198,70 @@ export struct Command {
 
 extend Command {
     // Collect both outputs, and stop the program when it takes longer than
-    // the limit. Without an input the program reads that of the caller.
+    // the limit. The programs that it started keep running, and what they
+    // write after that is not collected. Without an input the program reads that of the caller.
     function capture(self: &mut Command, input: []u8 | null, limit: Duration): Result<Capture, IoError> {
         self.stdin(input == null ? Stream.Inherit : Stream.Pipe);
         self.stdout(Stream.Pipe);
         self.stderr(Stream.Pipe);
         let child = self.spawn()?;
-        const (output, errors) = (child.streams[1], child.streams[2]);
+        const (into, output, errors) = (child.streams[0], child.streams[1], child.streams[2]);
+        // From here on, the threads close the pipes when they are done.
+        child.streams = [-1, -1, -1];
         // Every pipe needs its own thread, because a full one stops the program.
-        let first = Thread.start(move () => readAll(output))?;
-        let second = Thread.start(move () => readAll(errors))?;
-        const into = child.streams[0];
+        const (first, second) = (Arc.new(Collected.new()), Arc.new(Collected.new()));
+        const (firstOwn, secondOwn) = (first.share(), second.share());
+        const _first = Thread.start(move () => readAll(output, firstOwn.get()))?;
+        const _second = Thread.start(move () => readAll(errors, secondOwn.get()))?;
         const bytes = Vector<u8>.from(input ?? []);
         // A program that ends without reading its input is not an error.
-        let writer = Thread.start(move () => {
+        const _writer = Thread.start(move () => {
             if (into < 0) { return; }
             const _ = writeAll(into, &bytes);
             unsafe { doom_rt_close(into); }
         })?;
-        child.streams[0] = -1;
-        let status = child.waitFor(limit)?;
+        const start = Instant.now();
+        const status = child.waitFor(limit)?;
         if (status == null) {
             child.kill()?;
             const _ = child.wait()?;
         }
-        writer.join();
-        return Ok(Capture { status: status, stdout: first.join(), stderr: second.join() });
+        // Programs that it started can still have the pipes, even when it is
+        // gone. Do not wait for them longer than for the program itself.
+        const rest = Duration.fromNanoseconds((limit.nanoseconds - start.elapsed().nanoseconds).max(100000000));
+        const end = Instant.now();
+        let tries: u32 = 0;
+        while (!(first.get().isDone.load() && second.get().isDone.load()) && end.elapsed() < rest) {
+            // The end of the pipes arrives right away, except in that case.
+            if (tries < 100) { yieldNow(); } else { sleep(Duration.fromMilliseconds(1)); }
+            tries += 1;
+        }
+        return Ok(Capture { status: status, stdout: first.get().take(), stderr: second.get().take() });
     }
 }
 
-function readAll(file: i64): Vector<u8> {
-    let out = Vector<u8>.new();
-    while ((readSome(file, 16384, &mut out).ok() ?? 0) > 0) {}
-    return out;
+// What a thread read so far.
+struct Collected {
+    bytes: Mutex<Vector<u8>>;
+    isDone: Atomic<bool>;
+
+    function new(): Collected {
+        return Collected { bytes: Mutex.new(Vector.new()), isDone: Atomic.new(false) };
+    }
+
+    function take(self: &Collected): Vector<u8> {
+        return self.bytes.with((bytes) => replace(bytes, Vector.new()));
+    }
+}
+
+function readAll(file: i64, out: &Collected): void {
+    while (true) {
+        let part = Vector<u8>.new();
+        if ((readSome(file, 16384, &mut part).ok() ?? 0) == 0) { break; }
+        out.bytes.with((bytes) => bytes.append(&part));
+    }
+    out.isDone.store(true);
+    unsafe { doom_rt_close(file); }
 }
 
 // A running program. Destruction closes its pipes and does not stop it.

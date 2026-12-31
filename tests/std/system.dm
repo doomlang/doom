@@ -8,6 +8,7 @@ import { parallelFor, Thread, yieldNow } from "std/thread";
 import { Duration, Instant, sleep } from "std/time";
 import { measure } from "std/bench";
 import { BufferedWriter } from "std/io";
+import { Entry, EntryKind, extractTar, packTar } from "std/tar";
 
 function scratch(name: str): String {
     const base = environment("TMPDIR") ?? environment("TEMP") ?? String.from("/tmp");
@@ -334,4 +335,57 @@ test "measurements" {
     // Some systems wake up a little early.
     assert(result.fastest >= Duration.fromMilliseconds(1) && result.median >= result.fastest && result.calls >= 5);
     assert(result.toString().contains("median"));
+}
+
+test "a program that leaves others behind" {
+    if (system() == System.Wasi || system() == System.Windows) { return; }
+    // The program that stays keeps the pipe open.
+    let shell = Command.new("sh");
+    shell.arg("-c");
+    shell.arg("echo started; sleep 20 & exit 3");
+    const start = Instant.now();
+    const result = shell.capture([], Duration.fromMilliseconds(400)).expect("start");
+    assert(start.elapsed() < Duration.fromSeconds(10), "the time limit");
+    assert(result.status == 3 && String.fromUtf8(&result.stdout)! == "started\n", "the result");
+}
+
+test "unpacking archives from anybody" {
+    if (system() == System.Wasi) { return; }
+    const root = scratch("tar");
+    const target = `${root}/out`;
+    const link = (name: str, to: str) => Entry { name: String.from(name), kind: EntryKind.Link(String.from(to)), mode: 0o777, modified: 0, bytes: Vector.new() };
+    const folder = (name: str) => Entry { name: String.from(name), kind: EntryKind.Directory, mode: 0o755, modified: 0, bytes: Vector.new() };
+    let program = Entry.file("a/run", "x".bytes());
+    program.mode = 0o4755;
+    const good = packTar([folder("./"), folder("empty/"), program, Entry.file("./a/b/c.txt", "text".bytes())])!;
+    // The second time replaces the files.
+    for (const _ of 0..2) { extractTar(&good, &target).expect("extract"); }
+    assert(fs.readText(&`${target}/a/b/c.txt`)! == "text" && fs.isDirectory(&`${target}/empty`), "files");
+    if (system() == System.Windows) {
+        for (const name of ["aux", "a/NUL.txt", "com1", "x.", "x ", "a?"]) {
+            assert(extractTar(&packTar([Entry.file(*name, "x".bytes())])!, &target).err() == IoError.InvalidData, *name);
+        }
+        fs.removeTree(&root).expect("clean up");
+        return;
+    }
+    assert((fs.metadata(&`${target}/a/run`)!.mode & 0o7777) == 0o755, "permissions");
+    const linked = packTar([link("a/up", "../a/b/c.txt"), link("self", ".")])!;
+    for (const _ of 0..2) { extractTar(&linked, &target).expect("links"); }
+    assert(fs.readText(&`${target}/a/up`)! == "text", "a link inside");
+    const outside = `${root}/outside`;
+    fs.writeText(&outside, "safe").expect("write");
+    for (const bad of [
+        packTar([Entry.file("../outside", "x".bytes())])!, packTar([Entry.file("/tmp/x", "x".bytes())])!,
+        packTar([link("a/x", "../../outside")])!, packTar([link("x", "/etc/passwd")])!, packTar([link("x", "self/../outside")])!,
+        packTar([Entry.file("self/x", "x".bytes())])!, packTar([folder("self/")])!,
+    ]) { assert(extractTar(&bad, &target).err() == IoError.InvalidData, "an entry that leaves the directory"); }
+    // A file in the place of a link replaces the link and not its target.
+    const _ = fs.removeFile(&`${target}/trap`);
+    fs.symbolicLink("../outside", &`${target}/trap`).expect("link");
+    extractTar(&packTar([Entry.file("trap", "new".bytes())])!, &target).expect("replace a link");
+    assert(fs.readText(&outside)! == "safe" && fs.readText(&`${target}/trap`)! == "new", "a link that was there");
+    // Inside of one archive, links come after files.
+    extractTar(&packTar([link("late", "."), Entry.file("late", "x".bytes())])!, &target).expect("both");
+    assert(extractTar("nonsense".bytes(), &target).err() == IoError.InvalidData, "damaged");
+    fs.removeTree(&root).expect("clean up");
 }
