@@ -62,6 +62,13 @@ function formatWide(value: u128, out: &mut String): void {
     out.push(&low);
 }
 
+// Append 128 bits as digits in a base from 2 to 36.
+function formatWideBase(value: u128, base: u128, out: &mut String): void {
+    const rest = value / base;
+    if (rest > 0) { formatWideBase(rest, base, out); }
+    formatUnsigned((value % base) as u64, base as u64, out);
+}
+
 // These come before the methods of all integers and replace them.
 extend u128 implements Display {
     function format(self: &u128, out: &mut String): void {
@@ -135,11 +142,40 @@ extend<T extends Integer> T implements Clone, Display, Ordered, Hashable, Equal 
         return result;
     }
 
+    // Integer power that returns null instead of trapping on overflow.
+    function checkedPow(self: T, exponent: u32): T | null {
+        let result: T = 1;
+        let base = self;
+        let rest = exponent;
+        while (true) {
+            if ((rest & 1) == 1) { result = result.checkedMul(base)?; }
+            rest >>= 1;
+            if (rest == 0) { return Some(result); }
+            base = base.checkedMul(base)?;
+        }
+    }
+
+    function isPowerOfTwo(self: T): bool {
+        return self > 0 && (self & (self - 1)) == 0;
+    }
+
+    // The smallest power of two that is not below the number, or null when it
+    // does not fit into the type.
+    function nextPowerOfTwo(self: T): T | null {
+        let power: T = 1;
+        while (power < self) { power = power.checkedMul(2)?; }
+        return Some(power);
+    }
+
     // Move bits past one end back in at the other.
     function rotateLeft(self: T, count: u32): T {
         const bits = sizeOf<T>() as u32 * 8;
         const shift = count % bits;
         if (shift == 0) { return self; }
+        if (bits > 64) {
+            const whole = truncate<u128, T>(self);
+            return truncate<T, u128>((whole << shift) | (whole >> (bits - shift)));
+        }
         const value = truncate<u64, T>(self) & (maxValue<u64>() >> (64 - bits));
         return truncate<T, u64>((value << shift) | (value >> (bits - shift)));
     }
@@ -169,7 +205,11 @@ extend<T extends Integer> T implements Clone, Display, Ordered, Hashable, Equal 
     function toBase(self: T, base: u32): String {
         assert(base >= 2 && base <= 36, "base must be from 2 to 36");
         let out = String.new();
-        if (self < 0) {
+        if (sizeOf<T>() > 8) {
+            const bits = truncate<u128, T>(self);
+            if (self < 0) { out.pushAscii('-'); }
+            formatWideBase(self < 0 ? wrappingSub(0, bits) : bits, base as u128, &mut out);
+        } else if (self < 0) {
             out.pushAscii('-');
             formatUnsigned(wrappingSub(0, truncate<u64, T>(self)), base as u64, &mut out);
         } else {
@@ -214,6 +254,10 @@ extend<T extends Integer> T implements Clone, Display, Ordered, Hashable, Equal 
 
     function saturatingSub(self: T, other: T): T {
         return self.checkedSub(other) ?? (other < 0 ? maxValue<T>() : minValue<T>());
+    }
+
+    function saturatingMul(self: T, other: T): T {
+        return self.checkedMul(other) ?? ((self < 0) != (other < 0) ? minValue<T>() : maxValue<T>());
     }
 }
 

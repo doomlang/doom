@@ -7,6 +7,13 @@ test "integers" {
     assert((2 as i64).pow(40) == 1099511627776 && (-3).abs() == 3 && (5).clamp(0, 3) == 3, "helpers");
     assert((0x81 as u8).rotateLeft(1) == 3 && (1 as u32).rotateRight(1) == 0x80000000, "rotation");
     assert(gcd(48, -18) == 6 && lcm(4, 6) == 12 && integerSqrt(99) == 9, "number theory");
+    const wide = (1 as u128) << 100;
+    assert(wide.toBase(16) == `1${"0".repeat(25)}` && wide.toBase(10) == wide.toString(), "128 bits in a base");
+    assert((0 - wide as i128).toBase(2) == `-1${"0".repeat(100)}` && wide.rotateLeft(30) == 4 && wide.rotateRight(100) == 1, "128 bits");
+    assert((3 as u8).checkedPow(5) == 243 && (2 as u8).checkedPow(8).isNone() && (0 as i32).checkedPow(0) == 1 && (-2 as i8).checkedPow(7) == -128, "powers");
+    assert((64).isPowerOfTwo() && !(0).isPowerOfTwo() && !(-128 as i8).isPowerOfTwo() && !(6).isPowerOfTwo(), "powers of two");
+    assert((65 as u8).nextPowerOfTwo() == 128 && (129 as u8).nextPowerOfTwo().isNone() && (0).nextPowerOfTwo() == 1, "next power");
+    assert((-100 as i8).saturatingMul(2) == -128 && (-100 as i8).saturatingMul(-2) == 127 && (200 as u8).saturatingMul(2) == 255, "saturation");
     assert((255).toBase(16) == "ff" && (-5).toBase(2) == "-101", "bases");
     assert((250 as u8).saturatingAdd(9) == 255 && (-100 as i8).saturatingSub(100) == -128, "saturation");
 }
@@ -90,6 +97,11 @@ test "durations and dates" {
 }
 
 test "random numbers" {
+    let wide = Random.seeded(3);
+    const (low, high) = (-9223372036854775807 as i64, 9223372036854775807 as i64);
+    let (negative, positive) = (0, 0);
+    for (const _ of 0..100) { if (wide.range(low, high) < 0) { negative += 1; } else { positive += 1; } }
+    assert(negative > 20 && positive > 20, "a wide range");
     let (a, b) = (Random.seeded(1), Random.seeded(1));
     for (const _ of 0..100) { assert(a.next() == b.next(), "deterministic"); }
     let seen: [u32; 6] = [0; 6];

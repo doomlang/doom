@@ -2,7 +2,7 @@
 // keys and tokens.
 import { IoError, checkStatus } from "./os.dm";
 import { mixHash } from "./core/numbers.dm";
-import { wrappingAdd, wrappingMul } from "./core/intrinsics.dm";
+import { truncate, wrappingAdd, wrappingMul, wrappingSub } from "./core/intrinsics.dm";
 
 extern "C" {
     function doom_rt_random(to: *mut u8, count: usize): i64;
@@ -66,7 +66,9 @@ export struct Random {
     @caller
     function range(self: &mut Random, low: i64, high: i64): i64 {
         assert(low < high, "the range is empty");
-        return low + self.below((high - low) as u64) as i64;
+        // The distance can be larger than the largest `i64`.
+        const size = truncate<u64, i64>(wrappingSub(high, low));
+        return wrappingAdd(low, truncate<i64, u64>(self.below(size)));
     }
 
     // From 0 up to, but not including, 1.
