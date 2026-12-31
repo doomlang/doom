@@ -67,6 +67,7 @@ test "the system around the windows" {
 
     const settings = app.settings().expect("settings");
     settings.remove("size").expect("write");
+    settings.remove("color").expect("write");
     assert(app.directory(Directory.Cache).expect("cache").contains("org.doom-lang.gui-test"));
     app.offer(&[Feature.Settings]);
 
