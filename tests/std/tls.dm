@@ -1,5 +1,5 @@
-import { AsyncListener, AsyncStream, both, run, spawn, Workers } from "std/async";
-import { Client, Response, serveAsync, ServerOptions } from "std/http";
+import { all, AsyncListener, AsyncStream, both, run, spawn, Workers } from "std/async";
+import { AsyncClient, Client, Response, serveAsync, ServerOptions } from "std/http";
 import { TcpListener, TcpStream } from "std/net";
 import { IoError, System, system } from "std/os";
 import { environment } from "std/process";
@@ -172,6 +172,14 @@ async function secured(server: TlsServer): Result<void, IoError> {
     const listener = AsyncListener.bind("localhost", 0)?;
     const port = listener.port()?;
     await spawn(serveSecurely(listener, server));
+    for (const isNew of [false, true]) {
+        let client = AsyncClient.new();
+        client.http2 = *isNew;
+        client.certificate = trusting(CURVE_CERTIFICATE, []).certificate;
+        const urls = (0..20).map((i) => `https://localhost:${port}/${i}`).collect();
+        const responses = await all(urls.map((url) => client.get(url)));
+        for (const i of 0..20) { assert(responses[i]!.asText()! == `hello /${i}`, "several requests at once"); }
+    }
     const workers = Workers.start(1)?;
     return await workers.run(move () => visit(port));
 }

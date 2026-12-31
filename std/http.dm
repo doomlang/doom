@@ -1,15 +1,15 @@
 // Messages, a client, and a server for HTTP/1.1 and HTTP/2, with encryption
 // on the systems that `std/tls` supports.
-import { AsyncListener, AsyncStream, sleep, spawn, timeout } from "./async.dm";
+import { AsyncListener, AsyncStream, Signal, sleep, spawn, timeout } from "./async.dm";
 import { Cell, Rc } from "./box.dm";
 import { gunzip } from "./compress.dm";
-import { FutureContext } from "./core/future.dm";
+import { FutureContext, Waker } from "./core/future.dm";
 import { Http2, Http2Event } from "./http2.dm";
 import { FromJson, Json, ToJson } from "./json.dm";
 import { TcpStream } from "./net.dm";
 import { IoError } from "./os.dm";
 import { findBytes } from "./core/text.dm";
-import { drop } from "./memory.dm";
+import { drop, replace } from "./memory.dm";
 import { interrupted } from "./process.dm";
 import { DateTime, Duration, unixNanoseconds } from "./time.dm";
 import { AsyncTlsStream, TlsOptions, TlsServer, TlsStream } from "./tls.dm";
@@ -22,6 +22,9 @@ extern "C" {
 // Larger heads are rejected.
 const HEAD_LIMIT: usize = 65536;
 export const BODY_LIMIT: usize = 67108864;
+
+// The code of a stream that the other side did not begin to handle.
+const REFUSED_STREAM: u32 = 7;
 
 // Headers for one server, which others do not get after a redirect.
 const PRIVATE: [str; 4] = ["Authorization", "Cookie", "Proxy-Authorization", "Host"];
@@ -528,8 +531,8 @@ export struct Client {
     // Headers for every request that does not set them.
     headers: Headers;
     // Use HTTP/2 with servers that offer it for encrypted connections, and
-    // with every server for others. Requests of one client follow each other,
-    // so this is for servers that need it, and not faster.
+    // with every server for others. Requests of this client follow each
+    // other, so it does not get faster. `AsyncClient` sends several at once.
     http2: bool;
     // The only certificate to accept, instead of those that the system trusts.
     certificate: Vector<u8> | null;
@@ -567,22 +570,8 @@ export struct Client {
         let hasLeft = false;
         for (const count of 0..self.redirects + 1) {
             const response = self.exchange(&address, &next, hasLeft)?;
-            const place = response.headers.get("Location");
-            const isRedirect = response.status >= 301 && response.status <= 303 || response.status == 307 || response.status == 308;
-            if (!isRedirect || place == null || count == self.redirects) { return Ok(response); }
-            const following = resolveUri(&address, place!);
-            // Nobody should be led from an encrypted page to an open one.
-            if (following == null || address.startsWith("https:") && !following!.startsWith("https:")) { return Ok(response); }
-            if (response.status == 303 && next.method != "HEAD" || response.status < 303 && next.method == "POST") {
-                next.method = String.from("GET");
-                next.body.clear();
-                for (const name of ["Content-Type", "Content-Length", "Transfer-Encoding"]) { next.headers.remove(*name); }
-            }
-            if (origin(&address) != origin(&following!)) {
-                hasLeft = true;
-                for (const name of PRIVATE) { next.headers.remove(*name); }
-            }
-            next.target = target(&following!);
+            const following = count == self.redirects ? null : redirected(&address, &mut next, &mut hasLeft, &response);
+            if (following == null) { return Ok(response); }
             address = following!;
         }
         return Err(IoError.InvalidData);
@@ -592,14 +581,7 @@ export struct Client {
         const place = origin(url);
         if (place == null) { return Err(IoError.InvalidInput); }
         const place = place!;
-        let own = request.clone();
-        if (request.headers.get("Host") == null) { own.headers.set("Host", &hostHeader(&place)); }
-        for (const (name, value) of self.headers.iterate()) {
-            const isPrivate = hasLeft && PRIVATE.iterate().some((other) => sameName(name, *other));
-            if (!isPrivate && own.headers.get(name) == null) { own.headers.add(name, value); }
-        }
-        const unpacks = own.headers.get("Accept-Encoding") == null;
-        if (unpacks) { own.headers.set("Accept-Encoding", "gzip"); }
+        const (own, unpacks) = completed(&self.headers, &place, request, hasLeft);
         const isHead = own.method == "HEAD";
         const known = self.idle.remove(&place.key);
         if (known != null) {
@@ -649,13 +631,8 @@ export struct Client {
                 reader.started = reader.started || !closed;
                 continue;
             }
-            const status = parseStatus(message!.start());
-            if (status == null) { return Err(IoError.InvalidData); }
-            // Interim responses come before the real one.
-            if (status! < 200) { continue; }
-            const whole = message!;
-            reader.reusable = !closed && whole.start().startsWith("HTTP/1.1") && !closes(&whole.headers);
-            return Ok(Response { status: status!, headers: whole.headers, body: whole.body });
+            const response = responseOf(message!, closed, reader)?;
+            if (response != null) { return Ok(response!); }
         }
     }
 
@@ -664,14 +641,72 @@ export struct Client {
     ): Result<Response, IoError> {
         // Bytes after the response would be taken for the next one.
         if (reader.reusable && reader.buffer.isEmpty()) { self.idle.set(place.key.clone(), connection); }
-        let own = response;
-        if (unpacks && !own.body.isEmpty() && sameName(own.headers.get("Content-Encoding") ?? "", "gzip")) {
-            own.body = gunzip(&own.body, self.bodyLimit).mapErr((_) => IoError.InvalidData)?;
-            own.headers.remove("Content-Encoding");
-            own.headers.remove("Content-Length");
-        }
-        return Ok(own);
+        return unpacks ? unpacked(response, self.bodyLimit) : Ok(response);
     }
+}
+
+// A request with everything that the caller left out, and whether the body of
+// the response needs to be unpacked.
+function completed(defaults: &Headers, place: &Origin, request: &Request, hasLeft: bool): (Request, bool) {
+    let own = request.clone();
+    if (request.headers.get("Host") == null) { own.headers.set("Host", &hostHeader(place)); }
+    for (const (name, value) of defaults.iterate()) {
+        const isPrivate = hasLeft && PRIVATE.iterate().some((other) => sameName(name, *other));
+        if (!isPrivate && own.headers.get(name) == null) { own.headers.add(name, value); }
+    }
+    const unpacks = own.headers.get("Accept-Encoding") == null;
+    if (unpacks) { own.headers.set("Accept-Encoding", "gzip"); }
+    return (own, unpacks);
+}
+
+// The address to which a response leads, or null if it is the result. The
+// request changes to the one that belongs there.
+function redirected(address: str, next: &mut Request, hasLeft: &mut bool, response: &Response): String | null {
+    const place = response.headers.get("Location");
+    const isRedirect = response.status >= 301 && response.status <= 303 || response.status == 307 || response.status == 308;
+    if (!isRedirect || place == null) { return null; }
+    const following = resolveUri(address, place!);
+    // Nobody should be led from an encrypted page to an open one.
+    if (following == null || address.startsWith("https:") && !following!.startsWith("https:")) { return null; }
+    if (response.status == 303 && next.method != "HEAD" || response.status < 303 && next.method == "POST") {
+        next.method = String.from("GET");
+        next.body.clear();
+        for (const name of ["Content-Type", "Content-Length", "Transfer-Encoding"]) { next.headers.remove(*name); }
+    }
+    if (origin(address) != origin(&following!)) {
+        *hasLeft = true;
+        for (const name of PRIVATE) { next.headers.remove(*name); }
+    }
+    next.target = target(&following!);
+    return following;
+}
+
+// The response in a message of HTTP/1.1, or null for one that only announces
+// the real one.
+function responseOf(message: Message, closed: bool, reader: &mut Reader): Result<Response | null, IoError> {
+    const status = parseStatus(message.start());
+    if (status == null) { return Err(IoError.InvalidData); }
+    if (status! < 200) { return Ok(null); }
+    reader.reusable = !closed && message.start().startsWith("HTTP/1.1") && !closes(&message.headers);
+    return Ok(Some(Response { status: status!, headers: message.headers, body: message.body }));
+}
+
+// The response in a message of HTTP/2.
+function responseFrom(headers: Headers, body: Vector<u8>): Response {
+    let own = headers;
+    const status = (own.get(":status") ?? "").parseU64() ?? 0;
+    own.remove(":status");
+    return Response { status: status as u16, headers: own, body: body };
+}
+
+function unpacked(response: Response, limit: usize): Result<Response, IoError> {
+    let own = response;
+    if (!own.body.isEmpty() && sameName(own.headers.get("Content-Encoding") ?? "", "gzip")) {
+        own.body = gunzip(&own.body, limit).mapErr((_) => IoError.InvalidData)?;
+        own.headers.remove("Content-Encoding");
+        own.headers.remove("Content-Length");
+    }
+    return Ok(own);
 }
 
 // Send one request over HTTP/2, and wait for its response.
@@ -700,18 +735,457 @@ function multiplex(connection: &mut Connection, engine: &mut Http2, reader: &mut
         }
         match (event) {
             Message(_, headers, body) => {
-                let own = headers;
-                const status = (own.get(":status") ?? "").parseU64() ?? 0;
-                own.remove(":status");
                 reader.started = true;
                 reader.reusable = engine.hasRoom() && !engine.isBusy();
-                return Ok(Response { status: status as u16, headers: own, body: body });
+                return Ok(responseFrom(headers, body));
             },
             TooLarge(_) => { return Err(IoError.InvalidData); },
             Reset(_, _) => { return Err(IoError.ConnectionReset); },
         }
     }
     return Err(IoError.ConnectionReset);
+}
+
+// Sends requests from async functions, several at the same time:
+//
+//     const client = AsyncClient.new();
+//     const responses = await all(urls.map((url) => client.get(url)));
+//
+// Connections stay open for the next requests. Looking up the name of a
+// server and connecting block the thread, and everything else lets other
+// tasks run.
+export struct AsyncClient {
+    // How long connecting, and each wait for the server, may take.
+    timeout: Duration;
+    // How many redirects to follow before their response is the result.
+    redirects: u32;
+    // Larger bodies are errors.
+    bodyLimit: usize;
+    // Headers for every request that does not set them.
+    headers: Headers;
+    // Use HTTP/2 with servers that offer it for encrypted connections, and
+    // with every server for others. Then one connection carries all requests
+    // to a server.
+    http2: bool;
+    // How many connections to one server can be open with HTTP/1.1. More
+    // requests wait until one is free.
+    connections: usize;
+    // The only certificate to accept, instead of those that the system trusts.
+    certificate: Vector<u8> | null;
+    // Servers by scheme, host, and port.
+    private hosts: Cell<Map<String, Rc<Host>>>;
+
+    function new(): AsyncClient {
+        let headers = Headers.new();
+        headers.set("User-Agent", "doom");
+        headers.set("Accept", "*/*");
+        return AsyncClient {
+            timeout: Duration.fromSeconds(30), redirects: 10, bodyLimit: BODY_LIMIT, headers: headers, http2: false, connections: 6,
+            certificate: null, hosts: Cell.new(Map.new()),
+        };
+    }
+
+    async function get(self: &AsyncClient, url: str): Result<Response, IoError> {
+        return await self.send(url, Request.new("GET", &target(url)));
+    }
+
+    async function post(self: &AsyncClient, url: str, contentType: str, body: []u8): Result<Response, IoError> {
+        let request = Request.new("POST", &target(url));
+        request.headers.set("Content-Type", contentType);
+        request.body.append(body);
+        return await self.send(url, request);
+    }
+
+    // Send a request and wait for the response. Bodies that the server
+    // compressed with gzip are restored.
+    async function send(self: &AsyncClient, url: str, request: Request): Result<Response, IoError> {
+        let next = request;
+        let address = url.toString();
+        let hasLeft = false;
+        for (const count of 0..self.redirects + 1) {
+            const response = (await self.exchange(&address, &next, hasLeft))?;
+            const following = count == self.redirects ? null : redirected(&address, &mut next, &mut hasLeft, &response);
+            if (following == null) { return Ok(response); }
+            address = following!;
+        }
+        return Err(IoError.InvalidData);
+    }
+
+    private async function exchange(self: &AsyncClient, url: str, request: &Request, hasLeft: bool): Result<Response, IoError> {
+        const place = origin(url);
+        if (place == null) { return Err(IoError.InvalidInput); }
+        const place = place!;
+        const (own, unpacks) = completed(&self.headers, &place, request, hasLeft);
+        const host = self.hosts.update((hosts) => {
+            if (hosts.get(&place.key) == null) { hosts.set(place.key.clone(), Rc.new(Host.new())); }
+            return hosts.get(&place.key)!.share();
+        });
+        let attempts: u32 = 0;
+        while (true) {
+            attempts += 1;
+            const route = (await self.connect(&host, &place))?;
+            match (route) {
+                Shared(peer) => {
+                    match (await throughPeer(peer, &own, place.isSecure)) {
+                        Ok(response) => { return unpacks ? unpacked(response, self.bodyLimit) : Ok(response); },
+                        Err(miss) => {
+                            // A request that the server did not look at can
+                            // always be sent again, and others only when
+                            // that changes nothing.
+                            const again = miss.wasRefused ? attempts < 4 : attempts < 2 && miss.error != IoError.TimedOut && isRepeatable(&own.method);
+                            if (!again || miss.error == IoError.InvalidInput || miss.error == IoError.InvalidData) { return Err(miss.error); }
+                        },
+                    }
+                },
+                Single(given) => {
+                    let lease = given;
+                    let reader = Reader.new(self.bodyLimit);
+                    const answer = await throughLink(&mut lease.link!, &mut reader, &own, self.timeout);
+                    match (answer) {
+                        Ok(response) => {
+                            // Bytes after the response would be taken for the next one.
+                            lease.isReusable = reader.reusable && reader.buffer.isEmpty();
+                            return unpacks ? unpacked(response, self.bodyLimit) : Ok(response);
+                        },
+                        // As in `Client`, the server may have closed it.
+                        Err(error) => {
+                            if (!lease.wasUsed || reader.started || error == IoError.TimedOut || !isRepeatable(&own.method)) { return Err(error); }
+                        },
+                    }
+                },
+            }
+        }
+    }
+
+    // Find a connection for a request, or open one.
+    private async function connect(self: &AsyncClient, host: &Rc<Host>, place: &Origin): Result<Route, IoError> {
+        const own = host.get();
+        while (true) {
+            const peer = own.peer.update((known) => match (known) { Some(peer) => peer.get().isOpen() ? Some(peer.share()) : null, None => null });
+            if (peer != null) { return Ok(Route.Shared(peer!)); }
+            const link = own.idle.update((links) => links.pop());
+            if (link != null) { return Ok(Route.Single(Lease { host: host.share(), link: link, wasUsed: true, isReusable: false, isFirst: false })); }
+            // The first connection shows whether one is enough.
+            const isWaiting = self.http2 && own.isConnecting.get();
+            if (!isWaiting && own.open.get() < self.connections.max(1)) { break; }
+            await own.freed.wait();
+        }
+        own.open.update((count) => { *count += 1; });
+        if (self.http2) { own.isConnecting.replace(true); }
+        // This counts the connection as closed again when something fails.
+        let lease = Lease { host: host.share(), link: null, wasUsed: false, isReusable: false, isFirst: self.http2 };
+        const stream = AsyncStream.from(TcpStream.connectWithin(&place.host, place.port, self.timeout)?)?;
+        let isNew = self.http2;
+        if (place.isSecure) {
+            let options = TlsOptions.new();
+            options.certificate = self.certificate.clone();
+            if (self.http2) { options.protocols = Vector.from([String.from("h2"), String.from("http/1.1")]); }
+            const attempt = await timeout(AsyncTlsStream.over(stream, place.host.clone(), options), self.timeout);
+            const secure = (attempt.okOr(IoError.TimedOut)?)?;
+            isNew = self.http2 && secure.protocol() == "h2";
+            lease.link = Some(Link.Secure(secure));
+        } else {
+            lease.link = Some(Link.Plain(stream));
+        }
+        if (!isNew) {
+            lease.settle();
+            return Ok(Route.Single(lease));
+        }
+        const peer = Rc.new(Peer.new(self.bodyLimit));
+        const driver = Driver { peer: peer.share(), link: lease.link.take()!, out: Vector.new(), sent: 0, limit: self.timeout, deadline: -1, failure: IoError.ConnectionReset };
+        own.peer.replace(Some(peer.share()));
+        await spawn(driving(driver));
+        return Ok(Route.Shared(peer));
+    }
+
+    function drop(self: &mut AsyncClient): void {
+        self.hosts.update((hosts) => {
+            for (const host of hosts.values()) {
+                const peer = host.get().peer.replace(null);
+                if (peer != null) { peer!.get().abandon(); }
+            }
+        });
+    }
+}
+
+// What an async client knows about one server.
+struct Host {
+    // Connections of HTTP/1.1 that nobody uses, and the number of all.
+    idle: Cell<Vector<Link>>;
+    open: Cell<usize>;
+    // The connection of HTTP/2.
+    peer: Cell<Rc<Peer> | null>;
+    isConnecting: Cell<bool>;
+    // Something above changed.
+    freed: Signal;
+
+    function new(): Host {
+        return Host { idle: Cell.new(Vector.new()), open: Cell.new(0), peer: Cell.new(null), isConnecting: Cell.new(false), freed: Signal.new() };
+    }
+}
+
+enum Route { Shared(peer: Rc<Peer>), Single(lease: Lease) }
+
+// The right to use a connection of HTTP/1.1. Its end gives the connection
+// back, also when nobody waits for the request any more.
+struct Lease {
+    host: Rc<Host>;
+    link: Link | null;
+    wasUsed: bool;
+    isReusable: bool;
+    // Others wait to hear which version the server speaks.
+    isFirst: bool;
+
+    function settle(self: &mut Lease): void {
+        if (!self.isFirst) { return; }
+        self.isFirst = false;
+        self.host.get().isConnecting.replace(false);
+        self.host.get().freed.notifyAll();
+    }
+
+    function drop(self: &mut Lease): void {
+        const host = self.host.get();
+        let link = self.link.take();
+        if (link != null && self.isReusable) { host.idle.update((links) => links.push(link.take()!)); } else { host.open.update((count) => { *count -= 1; }); }
+        self.settle();
+        self.host.get().freed.notifyAll();
+    }
+}
+
+async function throughLink(link: &mut Link, reader: &mut Reader, request: &Request, limit: Duration): Result<Response, IoError> {
+    (await link.write(&request.encode()?, limit))?;
+    const isHead = request.method == "HEAD";
+    let closed = false;
+    while (true) {
+        const message = reader.next(true, isHead, closed)?;
+        if (message != null) {
+            const response = responseOf(message!, closed, reader)?;
+            if (response != null) { return Ok(response!); }
+            continue;
+        }
+        if (closed) { return Err(IoError.ConnectionReset); }
+        const count = await timeout(link.read(16384, &mut reader.buffer), limit);
+        closed = (count.okOr(IoError.TimedOut)?)? == 0;
+        reader.started = reader.started || !closed;
+    }
+}
+
+// A connection of HTTP/2 that several requests use. A task of its own reads
+// and writes, because only one can wait for a socket.
+struct Peer {
+    engine: Cell<Http2>;
+    replies: Cell<Vector<Rc<Reply>>>;
+    // The task ended, or nobody will send more requests.
+    isOver: Cell<bool>;
+    isAbandoned: Cell<bool>;
+    // Continues the task.
+    waker: Cell<Waker | null>;
+    // There may be room for another request.
+    room: Signal;
+
+    function new(bodyLimit: usize): Peer {
+        return Peer {
+            engine: Cell.new(Http2.client(bodyLimit)), replies: Cell.new(Vector.new()), isOver: Cell.new(false),
+            isAbandoned: Cell.new(false), waker: Cell.new(null), room: Signal.new(),
+        };
+    }
+
+    // Whether the connection takes new requests, now or after others.
+    function isOpen(self: &Peer): bool {
+        return !self.isOver.get() && self.engine.update((engine) => !engine.isOver && !engine.isLeaving);
+    }
+
+    function wake(self: &Peer): void {
+        self.waker.update((waker) => match (waker) { Some(known) => known.wake(), None => {} });
+    }
+
+    function abandon(self: &Peer): void {
+        self.isAbandoned.replace(true);
+        self.wake();
+    }
+
+    // Hand the result of a stream to the request that waits for it.
+    function deliver(self: &Peer, stream: u32, result: Result<Response, Miss>): void {
+        const reply = self.replies.update((replies) => {
+            const at = replies.asSlice().findIndex((item) => item.get().stream == stream);
+            return at == null ? null : Some(replies.swapRemove(at!));
+        });
+        if (reply != null) { reply!.get().settle(result); }
+        self.room.notifyAll();
+    }
+}
+
+// Why a request failed, and whether the server ignored it.
+struct Miss implements Copy {
+    error: IoError;
+    wasRefused: bool;
+}
+
+struct Reply {
+    stream: u32;
+    result: Cell<Result<Response, Miss> | null>;
+    arrived: Signal;
+
+    function settle(self: &Reply, result: Result<Response, Miss>): void {
+        self.result.replace(Some(result));
+        self.arrived.notifyAll();
+    }
+}
+
+// Tells the server when nobody waits for a response any more.
+struct Waiting {
+    peer: Rc<Peer>;
+    reply: Rc<Reply>;
+
+    function drop(self: &mut Waiting): void {
+        const (peer, stream) = (self.peer.get(), self.reply.get().stream);
+        const found = peer.replies.update((replies) => {
+            const at = replies.asSlice().findIndex((item) => item.get().stream == stream);
+            if (at != null) { replies.swapRemove(at!); }
+            return at != null;
+        });
+        if (!found) { return; }
+        peer.engine.update((engine) => engine.cancel(stream));
+        peer.wake();
+        peer.room.notifyAll();
+    }
+}
+
+async function throughPeer(peer: Rc<Peer>, request: &Request, isSecure: bool): Result<Response, Miss> {
+    const own = peer.get();
+    if (!isName(&request.method) || !isTarget(&request.target)) { return Err(Miss { error: IoError.InvalidInput, wasRefused: false }); }
+    while (true) {
+        if (!own.isOpen()) { return Err(Miss { error: IoError.ConnectionReset, wasRefused: true }); }
+        if (own.engine.update((engine) => engine.hasRoom())) { break; }
+        // A connection can run out of numbers for streams.
+        if (own.replies.update((replies) => replies.isEmpty())) {
+            own.engine.update((engine) => engine.leave());
+            own.wake();
+            continue;
+        }
+        await own.room.wait();
+    }
+    const host = request.headers.get("Host") ?? "";
+    const stream = own.engine.update((engine) => {
+        return engine.request(&request.method, isSecure ? "https" : "http", host, &request.target, &request.headers, request.body.clone());
+    });
+    if (stream == null) { return Err(Miss { error: IoError.InvalidInput, wasRefused: false }); }
+    const reply = Rc.new(Reply { stream: stream!, result: Cell.new(null), arrived: Signal.new() });
+    own.replies.update((replies) => replies.push(reply.share()));
+    own.wake();
+    const _waiting = Waiting { peer: peer.share(), reply: reply.share() };
+    while (true) {
+        const result = reply.get().result.replace(null);
+        if (result != null) { return result; }
+        await reply.get().arrived.wait();
+    }
+}
+
+// Reads and writes for all requests of a connection.
+struct Driver {
+    peer: Rc<Peer>;
+    link: Link;
+    // What is being sent. The rest stays the same until it is gone, which
+    // encrypted connections need.
+    out: Vector<u8>;
+    sent: usize;
+    limit: Duration;
+    // When the server must have done something, or -1.
+    deadline: i64;
+    // What the requests get that have no response at the end.
+    failure: IoError;
+
+    // Do what is possible, and return whether the connection is over.
+    function step(self: &mut Driver, context: &mut FutureContext): bool {
+        self.peer.get().waker.replace(Some(context.waker()));
+        while (true) {
+            const wrote = self.write(context);
+            if (wrote == null) { return true; }
+            let progress = wrote!;
+            const link = &mut self.link;
+            const count = self.peer.get().engine.update((engine) => link.tryRead(65536, &mut engine.input, context));
+            if (count != null) {
+                match (count) {
+                    Ok(size) => { if (size == 0) { return true; } },
+                    Err(error) => { self.failure = error; return true; },
+                }
+                progress = true;
+                self.receive();
+            }
+            if (progress) {
+                self.deadline = -1;
+                continue;
+            }
+            const isOver = self.peer.get().engine.update((engine) => engine.isOver);
+            const isIdle = self.peer.get().replies.update((replies) => replies.isEmpty());
+            if (isOver) { return true; }
+            if (isIdle) {
+                self.deadline = -1;
+                return self.peer.get().isAbandoned.get() || !self.peer.get().isOpen();
+            }
+            const now = unsafe { doom_rt_time(true) };
+            if (self.deadline < 0) { self.deadline = now.saturatingAdd(self.limit.nanoseconds); }
+            if (now >= self.deadline) {
+                self.failure = IoError.TimedOut;
+                return true;
+            }
+            context.wakeAt(self.deadline);
+            return false;
+        }
+        return true;
+    }
+
+    // Returns whether something was sent, and null when the connection broke.
+    private function write(self: &mut Driver, context: &mut FutureContext): bool | null {
+        let progress = false;
+        while (true) {
+            if (self.sent == self.out.length) {
+                self.sent = 0;
+                self.out = self.peer.get().engine.update((engine) => {
+                    engine.fill(262144);
+                    return replace(&mut engine.output, Vector.new());
+                });
+                if (self.out.isEmpty()) { return Some(progress); }
+            }
+            const count = self.link.tryWrite(self.out[self.sent..], context);
+            if (count == null) { return Some(progress); }
+            match (count) {
+                Ok(size) => { self.sent += size; },
+                Err(error) => { self.failure = error; return null; },
+            }
+            progress = true;
+        }
+        return null;
+    }
+
+    private function receive(self: &mut Driver): void {
+        const peer = self.peer.get();
+        while (true) {
+            const event = peer.engine.update((engine) => engine.next());
+            if (event == null) { break; }
+            match (event!) {
+                Message(stream, headers, body) => { peer.deliver(stream, Ok(responseFrom(headers, body))); },
+                TooLarge(stream) => { peer.deliver(stream, Err(Miss { error: IoError.InvalidData, wasRefused: false })); },
+                Reset(stream, code) => { peer.deliver(stream, Err(Miss { error: IoError.ConnectionReset, wasRefused: code == REFUSED_STREAM })); },
+            }
+        }
+        // New settings can also make room.
+        peer.room.notifyAll();
+    }
+
+    function drop(self: &mut Driver): void {
+        const peer = self.peer.get();
+        peer.isOver.replace(true);
+        for (const reply of peer.replies.replace(Vector.new()).intoIterator()) {
+            reply.get().settle(Err(Miss { error: self.failure, wasRefused: false }));
+        }
+        peer.room.notifyAll();
+    }
+}
+
+function driving(driver: Driver): Future<void> {
+    let own = driver;
+    return unsafe { Future.fromStep(move (context) => own.step(context) ? Some() : null) };
 }
 
 function isRepeatable(method: str): bool {

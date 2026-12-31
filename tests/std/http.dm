@@ -1,7 +1,8 @@
 import { FromJson, ToJson } from "std/json";
-import { all, AsyncListener, AsyncStream, run, sleep, spawn } from "std/async";
+import { all, AsyncListener, AsyncStream, run, sleep, spawn, timeout } from "std/async";
+import { Cell, Rc } from "std/box";
 import { gzip } from "std/compress";
-import { Client, get, post, Request, Response, send, serve, serveAsync, ServerOptions } from "std/http";
+import { AsyncClient, Client, get, post, Request, Response, send, serve, serveAsync, ServerOptions } from "std/http";
 import { TcpListener, TcpStream } from "std/net";
 import { IoError, System, system } from "std/os";
 import { DateTime, Duration, Instant } from "std/time";
@@ -368,4 +369,70 @@ test "a server gives up on slow clients" {
 
 test "dates in headers" {
     assert(DateTime.fromUnixSeconds(784111777).toHttp() == "Sun, 06 Nov 1994 08:49:37 GMT");
+}
+
+// Answers with the number of requests that run at the same time.
+async function crowded(request: Request, now: Rc<Cell<i32>>): Response {
+    now.get().update((count) => { *count += 1; });
+    await sleep(Duration.fromMilliseconds(request.target == "/slow" ? 5000 : 30));
+    const most = now.get().get();
+    now.get().update((count) => { *count -= 1; });
+    return request.target == "/count" ? Response.text(200, `${most}`) : handle(request);
+}
+
+async function together(http2: bool): void {
+    const listener = AsyncListener.bind("127.0.0.1", 0)!;
+    const port = listener.port()!;
+    const now = Rc.new(Cell.new(0));
+    const given = now.share();
+    await spawn(ignore(serveAsync(listener, ServerOptions.new(), move (request) => crowded(request, given.share()))));
+    const base = `http://127.0.0.1:${port}`;
+    let client = AsyncClient.new();
+    client.http2 = http2;
+    client.connections = 4;
+    client.timeout = Duration.fromMilliseconds(1000);
+    // More than one connection of HTTP/2 takes at once.
+    let urls = Vector<String>.new();
+    for (const _ of 0..250) { urls.push(`${base}/count`); }
+    let most: i64 = 0;
+    for (const response of (await all(urls.map((url) => client.get(url)))).iterate()) {
+        assert(response.isOk(), "a response");
+        most = most.max(String.fromUtf8(&response!.body)!.parseI64()!);
+    }
+    assert(http2 ? most > 50 && most <= 100 : most == 4, `${most} at once`);
+    // The same rules as for the other client.
+    const echo = (await client.post(`${base}/echo`, "text/plain", "x".repeat(300000).bytes()))!;
+    assert(echo.status == 201 && echo.body.length == 300000 && echo.headers.get("X-Type") == "text/plain", "a body");
+    assert((await client.get(`${base}/zip`))!.asText()! == "squeezed".repeat(50), "gzip");
+    assert((await client.get(`${base}/go/x`))!.status == 201, "a redirect");
+    client.headers.set("Authorization", "key");
+    assert((await client.get(`${base}/secret`))!.asText()! == "key", "a header of the client");
+    for (const way of ["away", "away/back"]) {
+        assert((await client.get(`${base}/${*way}`))!.asText()! == "none", *way);
+    }
+    // Nobody waits for the first one any more, and the second gives up.
+    assert((await timeout(client.get(`${base}/slow`), Duration.fromMilliseconds(50))).isNone(), "a canceled request");
+    assert((await client.get(`${base}/slow`)).err() == IoError.TimedOut, "a slow server");
+    assert((await client.get(`${base}/count`))!.status == 200, "after an error");
+    assert((await client.get("nonsense")).err() == IoError.InvalidInput, "a broken address");
+}
+
+test "an async client sends requests at the same time" {
+    if (system() == System.Wasi) { return; }
+    run(together(false));
+    run(together(true));
+}
+
+async function once(client: &AsyncClient, url: String): u16 {
+    return (await client.get(&url))!.status;
+}
+
+test "an async client can be used by one executor after another" {
+    if (system() == System.Wasi) { return; }
+    const address = start();
+    for (const http2 of [false, true]) {
+        let client = AsyncClient.new();
+        client.http2 = *http2;
+        for (const _ of 0..3) { assert(run(once(&client, `http://${address}/hello?x=1`)) == 200); }
+    }
 }
