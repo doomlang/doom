@@ -1,6 +1,7 @@
 // Servers with several threads that are asked to end.
 import { supported, Workspace } from "./workspace.dm";
 import { TcpStream } from "std/net";
+import { System, system } from "std/os";
 import { Command, Stream } from "std/process";
 import { Duration } from "std/time";
 
@@ -32,7 +33,8 @@ function main(): void {
 `;
 
 test "a server with several threads stops" {
-    if (!supported()) { return; }
+    // Windows cannot ask another process to stop.
+    if (!supported() || system() == System.Windows) { return; }
     const space = Workspace.new("stop");
     space.write("server.dm", SERVER);
     assert(space.doom(".", ["build", "server.dm", "-o", "server"]) != null, "build");
