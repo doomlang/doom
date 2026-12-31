@@ -23,7 +23,9 @@ publish the standard library.
 - Changes to the language need a change of the [specification](spec.md).
 
 Dependabot opens pull requests for new versions of the GitHub Actions and of the
-npm packages of the VS Code extension. Merge them when CI passes.
+npm packages of the VS Code extension. For the actions, a passing CI is enough. CI
+does not build the extension, so package it and open a `.dm` file in VS Code before
+you merge those.
 
 ## Releasing the compiler
 
@@ -147,7 +149,7 @@ These settings are not part of the repository, so they are written down here.
 | Where | What |
 |---|---|
 | General | squash merging only, with the title of the pull request as the message. Delete branches after merging. Discussions on, wiki off |
-| Rules > `main` | changes only through pull requests, with CI passing. No force pushes and no deletion |
+| Rules > `main` | changes only through pull requests, with CI passing. No force pushes and no deletion. Admins may skip this |
 | Rules > tags `v*` and `std-v*` | only admins can create, move, or delete them |
 | Actions | read-only token by default. Approval for first-time contributors |
 | Environments > `registry` | a required reviewer, and only tags `std-v*` |
