@@ -1,6 +1,7 @@
 // Commands around the compiler: maintenance, watching files, and setup.
 import { Options, VERSION } from "./options.dm";
 import * as packages from "./package.dm";
+import { placeFrom, userDirectory } from "./paths.dm";
 import * as access from "./access.dm";
 import { collectSources, Session } from "./session.dm";
 import { clear, isInteractive, printProblem, shortTime, show, styleOf } from "./terminal.dm";
@@ -10,7 +11,7 @@ import {
 } from "std/fs";
 import { Json } from "std/json";
 import { System, system } from "std/os";
-import { Command, environment, executablePath } from "std/process";
+import { Command, executablePath } from "std/process";
 import { sleep, DateTime, Duration, Instant } from "std/time";
 
 type Step<T> = Result<T, String>;
@@ -48,7 +49,7 @@ export function skill(options: &Options, home: str): Step<void> {
     // The repository has it next to `std`, an installation above `lib`.
     const text = [home.toString(), `${home}/../..`].iterate().map((root) => readText(`${*root}/skills/doom/SKILL.md`).ok()).find((text) => text != null);
     if (text == null) { return Err(String.from("this installation has no skill, get it from https://github.com/doomlang/doom")); }
-    const root = options.global ? environment("HOME") ?? environment("USERPROFILE") : packages.findRoot(".") ?? String.from(".");
+    const root = options.global ? userDirectory() : packages.findRoot(".") ?? String.from(".");
     if (root == null) { return Err(String.from("cannot find your home directory, set HOME")); }
     for (const place of [".claude", ".agents"]) {
         const directory = `${root!}/${*place}/skills/doom`;
@@ -167,10 +168,11 @@ function applyAll(text: str, changes: &Vector<Json>): String {
 export function install(options: Options, home: str): Step<void> {
     let given = options;
     given.release = true;
-    const bin = environment("DOOM_BIN") ?? `${environment("HOME") ?? String.from(".")}/.local/bin`;
+    const bin = placeFrom("DOOM_BIN") ?? userDirectory().map((user) => `${user}/.local/bin`);
+    if (bin == null) { return Err(String.from("cannot find your home directory, set DOOM_BIN")); }
     const name = given.graph.packages.isEmpty() || !given.paths.isEmpty() ? stem(&given.input) : given.graph.packages[0].name.clone();
-    const target = `${bin}/${name}`;
-    createDirectories(&bin).mapErr((error) => `cannot create '${bin}': ${error}`)?;
+    const target = `${bin!}/${name}${system() == System.Windows ? ".exe" : ""}`;
+    createDirectories(&bin!).mapErr((error) => `cannot create '${bin!}': ${error}`)?;
     // Replacing the file at once keeps running programs intact.
     given.output = `${target}.new`;
     given.emit = String.from("exe");
