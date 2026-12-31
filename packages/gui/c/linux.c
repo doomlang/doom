@@ -120,6 +120,7 @@ typedef void (*gui_callback)(void);
     F(void *, webkit_web_view_new_with_user_content_manager, (void *)) \
     F(void *, webkit_web_view_get_settings, (void *)) \
     F(void, webkit_settings_set_enable_developer_extras, (void *, int)) \
+    F(void, webkit_settings_set_enable_write_console_messages_to_stdout, (void *, int)) \
     F(void, webkit_web_view_load_uri, (void *, const char *)) \
     F(void, webkit_web_view_reload, (void *)) \
     F(const char *, webkit_web_view_get_uri, (void *)) \
@@ -318,6 +319,8 @@ void doom_gui_respond(int64_t request, int32_t status, const uint8_t *type, cons
     void *stream = g_memory_input_stream_new_from_data(copy, (ptrdiff_t)length, g_free);
     void *response = webkit_uri_scheme_response_new(stream, (int64_t)length);
     void *headers = soup_message_headers_new(1);
+    // With headers, the type below is only a fallback.
+    soup_message_headers_append(headers, "Content-Type", (const char *)type);
     soup_message_headers_append(headers, "Cache-Control", "no-cache");
     soup_message_headers_append(headers, "X-Content-Type-Options", "nosniff");
     if (*policy) soup_message_headers_append(headers, "Content-Security-Policy", (const char *)policy);
@@ -434,7 +437,11 @@ bool doom_gui_open(int64_t number, const uint8_t *title, int32_t width, int32_t 
     webkit_user_script_unref(code);
     own->view = webkit_web_view_new_with_user_content_manager(manager);
     g_object_unref(manager);
-    if (flags & GUI_INSPECTOR) webkit_settings_set_enable_developer_extras(webkit_web_view_get_settings(own->view), 1);
+    if (flags & GUI_INSPECTOR) {
+        void *settings = webkit_web_view_get_settings(own->view);
+        webkit_settings_set_enable_developer_extras(settings, 1);
+        webkit_settings_set_enable_write_console_messages_to_stdout(settings, 1);
+    }
     gtk_box_pack_start(box, own->view, 1, 1, 0);
     own->next = windows;
     windows = own;
