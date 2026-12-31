@@ -131,3 +131,17 @@ test "'is' can still be a name" {
     const is = 4;
     assert(is - 1 == 3 && is is 4);
 }
+
+function parse(text: str): Result<i32 | null, String> {
+    return text.isEmpty() ? Ok(null) : Ok(text.parseI32());
+}
+
+function isLarge(text: str): Result<bool, String> {
+    return Ok(parse(text)? is Some(n) && n > 9);
+}
+
+test "'is' follows a question mark" {
+    assert(isLarge("12")! && !isLarge("3")! && !isLarge("")!);
+    const is = 1;
+    assert((true ? is : 2) == 1);
+}

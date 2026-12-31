@@ -1312,7 +1312,7 @@ struct Parser {
                 },
                 Question => {
                     // A question mark followed by an operand starts a ternary.
-                    if (self.startsOperand(1)) { break; }
+                    if (self.startsOperand(1) && !self.isBeforeIs()) { break; }
                     self.at += 1;
                     node = self.add(Kind.Try, start, node, 0, 0, 0);
                 },
@@ -1378,6 +1378,16 @@ struct Parser {
         }
         self.expect(Tok.RightBrace)?;
         return Ok(self.add(Kind.StructLiteral, start, ty, self.ast.addList(&items), 0, 0));
+    }
+
+    // Whether `is` and a pattern follow, as in `next()? is Some(x)`. In
+    // `c ? is : x`, it is the name of a value.
+    private function isBeforeIs(self: &Parser): bool {
+        if (self.ahead(1) != Tok.Ident || self.tokens[self.at + 1].symbol != IS) { return false; }
+        return match (self.ahead(2)) {
+            Ident | Int | Float | Char | Str | True | False | Null | LeftBrace => true,
+            _ => false,
+        };
     }
 
     function primary(self: &mut Parser): Parsed {
