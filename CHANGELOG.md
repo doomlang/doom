@@ -9,8 +9,21 @@ listed as `std`.
 
 ## Unreleased
 
+## std 0.4.1 (2026-12-31)
+
+The library of version 0.4.1 as a package. `std/embed` needs that compiler.
+
+## [0.4.1] (2026-12-31)
+
+DOOM can build desktop applications, and put files into programs.
+
 ### Added
 
+- The package [`gui`](packages/gui/README.md) opens windows with pages in HTML, CSS, and
+  JavaScript on macOS, Windows, and Linux. It is the first package that this project
+  maintains next to `std`.
+- `doom docs` describes the packages that yours depends on, for example with
+  `doom docs pkg/gui`.
 - `[build.windows]`, `[build.macos]`, `[build.linux]`, and `[build.wasi]` in `doom.toml`
   hold C files and flags for one system.
 - `console = false` under `[build]` makes programs that open no console on Windows.
@@ -432,6 +445,7 @@ it. The [status page](docs/status.md) has the known limits.
 The compiler is written in DOOM and builds itself. It needs Clang 14 or GCC 11, or
 newer versions of them.
 
+[0.4.1]: https://github.com/doomlang/doom/releases/tag/v0.4.1
 [0.4.0]: https://github.com/doomlang/doom/releases/tag/v0.4.0
 [0.3.3]: https://github.com/doomlang/doom/releases/tag/v0.3.3
 [0.3.2]: https://github.com/doomlang/doom/releases/tag/v0.3.2
