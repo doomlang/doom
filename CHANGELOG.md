@@ -9,6 +9,21 @@ listed as `std`.
 
 ## Unreleased
 
+### Added
+
+- A block can stand on the right of `??`, for example to print a message before it
+  returns.
+- Constants keep what their literals borrow. A table such as
+  `const COMMANDS: []Command = &[Command { name: "add", words: &["a", "add"] }];` works,
+  and so do calls inside of it, such as `embedText`.
+- Methods with functions of a `void` value work, such as `andThen` and `map` of a
+  `Result<void, E>`: `save().andThen(() => close())`.
+
+### Fixed
+
+- Constants must be `ThreadSafe`. Before, two threads could change an `Rc` or a `Cell` in
+  a constant at the same time. Use `Arc`, `Mutex`, or an atomic number there.
+
 ## std 0.4.1 (2026-12-31)
 
 The library of version 0.4.1 as a package. `std/embed` needs that compiler.

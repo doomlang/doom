@@ -390,7 +390,8 @@ A value can only be missing if its type says so: `T | null`. The compiler makes 
 check before you use it. There are several ways:
 
 - `value ?? other` uses `other` if the value is missing. In place of `other` you can
-  also leave: `value ?? return Err("missing")`, `?? break`, or `?? continue`.
+  also leave: `value ?? return Err("missing")`, `?? break`, or `?? continue`. If there is
+  more to do first, write a block: `value ?? { println("missing"); return; }`.
 - `if (value != null)` lets you use a `const` as an ordinary value inside.
 - `if (find() is Some(value))` does it in one step, without a `const` before.
 - `value!` stops the program if the value is missing. Use it when you are sure.

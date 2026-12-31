@@ -310,7 +310,13 @@ with an `else`, `match`, and `unsafe` blocks give values in the same way, also
 where an expression is expected: `const sign = if (x < 0) { "-" } else { "+" };`.
 
 `return`, `break`, or `continue` can stand on the right of `??`, as in
-`const port = text.parseU64() ?? return Err("no port");`.
+`const port = text.parseU64() ?? return Err("no port");`. So can a block, which
+gives a value or leaves.
+
+A `const` or `let` outside of functions exists while the program runs. So does what the
+literals in its value borrow, as in `const SIZES: []Size = &[Size { names: &["s"] }];`.
+Every thread can use a constant, so its type must be `ThreadSafe`. Functions, `&dyn`
+values, and raw pointers can also be constants.
 
 `for (const x of items)` accepts slices, iterators, and types with an
 `iterate` method. For a slice, `x` is a reference to the element. `a..b`
@@ -404,6 +410,9 @@ A closure `(x) => x + offset` borrows what it uses and allocates nothing. It
 cannot outlive what it borrows. `move (x) => x + offset` owns what it uses, in
 one heap allocation, and can be returned or stored. `(A) => B & ThreadSafe`
 also requires that other threads may call it.
+
+A type parameter that stands for `void` passes nothing: `(T) => U` is then the type
+`() => U`.
 
 `main` takes no parameters. It returns `void`, an `i32` that becomes the exit
 status, or a `Result`. An error is printed and ends the program with status 1.
