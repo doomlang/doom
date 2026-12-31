@@ -24,7 +24,7 @@ trap 'rm -r "$work"' EXIT
 mkdir -p "$work/$name/bin" "$work/$name/lib/doom"
 cp "build/doom$suffix" "$work/$name/bin/"
 git archive HEAD std runtime | tar -xf - -C "$work/$name/lib/doom"
-git archive HEAD README.md CHANGELOG.md assets docs examples editors tools/debugger.py | tar -xf - -C "$work/$name"
+git archive HEAD README.md CHANGELOG.md assets docs skills examples editors tools/debugger.py | tar -xf - -C "$work/$name"
 [ ! -f LICENSE ] || cp LICENSE "$work/$name/"
 
 # The archive must work without the repository.
@@ -38,6 +38,8 @@ unset DOOM_HOME
     [ "$("$name/bin/doom" eval '6 * 7')" = 42 ]
     "$name/bin/doom" init sample
     cd sample
+    "../$name/bin/doom" skill
+    test -s .claude/skills/doom/SKILL.md
     "../$name/bin/doom" build --release
     "../$name/bin/doom" test
     "../$name/bin/doom" run
