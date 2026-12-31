@@ -1,6 +1,6 @@
-# Uses the text editor of the examples like a person would, and keeps pictures of
-# the screen. Run it in packages/gui with the path of a built editor.
-param([string]$Program, [string]$Pictures = "pictures")
+# Uses the examples like a person would, and keeps pictures of the screen. Run it
+# in packages/gui with the paths of the built examples.
+param([string]$Editor, [string]$Progress, [string]$Pictures = "pictures")
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 New-Item -ItemType Directory -Force $Pictures | Out-Null
 $saved = Join-Path (Resolve-Path $Pictures) "saved.txt"
@@ -16,7 +16,7 @@ function Send-Keys($keys) {
     Start-Sleep 2
 }
 
-$editor = Start-Process $Program -PassThru
+$running = Start-Process $Editor -PassThru
 Start-Sleep 8
 Send-Keys "hello world"
 Save-Screen "text"
@@ -29,5 +29,11 @@ Send-Keys $saved
 Send-Keys "{ENTER}"
 Save-Screen "saved"
 Send-Keys "%{F4}"
-if (-not $editor.HasExited) { $editor.Kill(); throw "the editor did not close" }
+if (-not $running.HasExited) { $running.Kill(); throw "the editor did not close" }
 if ((Get-Content $saved) -ne "hello world") { throw "the file is wrong" }
+
+$running = Start-Process $Progress -PassThru
+Start-Sleep 6
+Send-Keys "{TAB} "
+Save-Screen "progress"
+$running.Kill()
