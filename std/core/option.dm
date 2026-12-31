@@ -51,6 +51,22 @@ export enum Option<T> implements Clone {
         return keeps ? self : null;
     }
 
+    // A reference to the value inside, as in `node.next.asRef().map((next) => next.value)`.
+    function asRef(self: &Option<T>): (&T) | null {
+        return match (self) {
+            Some(value) => Some(value),
+            None => null,
+        };
+    }
+
+    // A reference that can change the value inside.
+    function asMut(self: &mut Option<T>): (&mut T) | null {
+        return match (self) {
+            Some(value) => Some(value),
+            None => null,
+        };
+    }
+
     // Move the value out and leave null behind.
     function take(self: &mut Option<T>): T | null {
         return replace(self, null);
