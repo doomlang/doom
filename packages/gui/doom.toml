@@ -1,0 +1,12 @@
+[package]
+name = "gui"
+version = "0.1.0"
+description = "Desktop applications with HTML, CSS, and JavaScript in the web view of the system"
+license = "MIT"
+repository = "https://github.com/doomlang/doom"
+homepage = "https://doom-lang.org"
+keywords = ["gui", "desktop", "webview", "window"]
+doom = "^0.4"
+
+[build]
+native = ["c/macos.c", "c/linux.c", "c/windows.c"]
