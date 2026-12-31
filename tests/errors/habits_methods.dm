@@ -8,7 +8,7 @@ function main(): void {
     println(byte.isDigit()); //! u8 has no method 'isDigit', call 'isDigit(...)' of std/ascii
     println(items[0] ** 2); //! cannot dereference i32, call 'pow' for a power
     let later = Vector.new(); //! the type arguments of 'Vector' cannot be inferred here, write them as in 'Vector<...>'
-    later.push(1);
+    println(later.length);
 }
 
 interface Shape { function area(self: &Self): f64; }

@@ -377,6 +377,7 @@ extend Compiler {
                 if (shareable) { out.push(") & ThreadSafe"); }
             },
             Number => out.push(`${ty.data}`),
+            Open => out.push("_"),
             Simd => out.push(`simd<${self.describe(self.types.argument(id, 0))}, ${ty.data}>`),
             Struct | Enum | Dyn => {
                 if (ty.kind == TypeKind.Dyn) { out.push("dyn "); }
@@ -837,6 +838,7 @@ extend Compiler {
 
     function implementsInterface(self: &mut Compiler, id: u32, contract: u32, items: []u32): bool {
         const name = self.ast.get(contract).a;
+        if (self.types.kind(id) == TypeKind.Open) { return true; }
         if (self.isMarker(contract)) {
             if (name == SIMD) {
                 return self.types.kind(id) == TypeKind.Simd && (items.length == 0 || self.types.argument(id, 0) == items[0]);

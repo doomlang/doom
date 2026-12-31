@@ -14,7 +14,12 @@ extend Compiler {
         const n = self.ast.get(node);
         const mark = self.frame.cleanups.length;
         const names = self.frame.bindings.length;
-        for (const i of 0..self.ast.count(n.a)) { self.statement(self.ast.item(n.a, i)); }
+        for (const i of 0..self.ast.count(n.a)) {
+            const item = self.ast.item(n.a, i);
+            const first = self.ast.get(item);
+            const canWait = first.kind == Kind.Let && first.b == 0 && first.c != 0 && !self.frame.trial;
+            if (canWait) { self.lateDeclaration(item, n, i + 1, want); } else { self.statement(item); }
+        }
         let result = nothing(VOID);
         if (n.b != 0) {
             if (want == VOID) {
@@ -114,6 +119,7 @@ extend Compiler {
     }
 
     function statement(self: &mut Compiler, node: u32): void {
+        if (self.frame.trial && self.isSettled) { return; }
         const n = self.ast.get(node);
         match (n.kind) {
             Block => { self.block(node, VOID); },
@@ -208,7 +214,14 @@ extend Compiler {
             self.frame.bindings.push(Binding { name: pattern.a, place: place, type: want, narrowed: false, node: n.a });
             return;
         }
-        const value = self.expr(n.c, want);
+        const waiting = self.frame.waiting;
+        self.frame.waiting = n.b == 0 && !self.frame.decided;
+        let value = self.expr(n.c, want);
+        if (value.type == NULL && pattern.kind == Kind.BindPattern) {
+            const later = self.laterType(n.c, 0);
+            if (later != null) { value = self.coerce(n.c, value, self.isOption(later!) ? later! : self.optionOf(later!)); }
+        }
+        self.frame.waiting = waiting;
         if (value.type == NEVER || value.type == ERROR || !self.checkInitializer(n, pattern, value.type)) {
             // Declare the names anyway to avoid follow-up errors.
             self.declareNames(n.a, value.type == NEVER && want != ANY ? want : ERROR);

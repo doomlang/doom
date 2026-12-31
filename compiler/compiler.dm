@@ -3,6 +3,7 @@ import { ASYNC, Ast, CALLER, EXPORTED, Kind } from "./ast.dm";
 import { HeaderReader } from "./cimport.dm";
 import { Machine } from "./comptime.dm";
 import { KernelText } from "./kernel.dm";
+import { Opening } from "./infer.dm";
 import { Graph } from "./package.dm";
 import { derive, importJson } from "./derive.dm";
 import { parse, parseTokens } from "./parser.dm";
@@ -180,6 +181,11 @@ export struct Compiler {
     dropped: Map<u32, bool>;
     frame: Frame;
     outer: Vector<Frame>;
+    openings: Vector<Opening>;
+    openingIds: Map<u64, u32>;
+    // How many of them are known in any case, and whether these are all.
+    certain: usize;
+    isSettled: bool;
     // Unsaved files by path.
     overlays: Map<String, String>;
     // A program that imports the root file and has extensions for it, or
@@ -238,6 +244,10 @@ export struct Compiler {
             dropped: Map.new(),
             frame: Frame.new(0, Env.new(), 0),
             outer: Vector.new(),
+            openings: Vector.new(),
+            openingIds: Map.new(),
+            certain: 0,
+            isSettled: false,
             overlays: Map.new(),
             companion: String.new(),
             observing: false,
@@ -251,7 +261,7 @@ export struct Compiler {
 
     // Record what a node means. `name` narrows the text to the end of the node.
     function observe(self: &mut Compiler, node: u32, name: u32, type: u32, target: u32): void {
-        if (!self.observing) { return; }
+        if (!self.observing || self.frame.trial) { return; }
         const at = self.ast.get(node);
         const start = name == 0 ? at.start : at.end - self.text(name).length.min((at.end - at.start) as usize) as u32;
         self.facts.push(Fact { start: start, end: at.end, type: type, target: target });
@@ -259,7 +269,7 @@ export struct Compiler {
 
     // Record what the name at the start of a node means.
     function observeName(self: &mut Compiler, node: u32, name: u32, type: u32, target: u32): void {
-        if (!self.observing) { return; }
+        if (!self.observing || self.frame.trial) { return; }
         const start = self.ast.get(node).start;
         self.facts.push(Fact { start: start, end: start + self.text(name).length as u32, type: type, target: target });
     }
@@ -267,7 +277,7 @@ export struct Compiler {
     // Record a variant that an expression or a pattern names, maybe after the
     // name of its enum.
     function observeVariant(self: &mut Compiler, node: u32, type: u32, variant: u32): void {
-        if (!self.observing) { return; }
+        if (!self.observing || self.frame.trial) { return; }
         const target = self.ast.item(self.ast.get(self.types.get(type).data).c, variant);
         const name = self.text(self.ast.get(target).a);
         const text = self.sourceText(node);
@@ -882,6 +892,14 @@ export struct Frame {
     lasting: bool;
     // The same for the variant that a call might build.
     building: bool;
+    // Whether the value of a variable without a type is being lowered, whose
+    // type later code may decide.
+    waiting: bool;
+    // Nothing more can be learned about the current variable.
+    decided: bool;
+    // The code is only lowered to learn types, see `infer.dm`.
+    trial: bool;
+    learned: Map<u64, u32>;
 
     function new(module: u32, env: Env, result: u32): Frame {
         return Frame {
@@ -903,6 +921,10 @@ export struct Frame {
             deferDepth: 0,
             lasting: false,
             building: false,
+            waiting: false,
+            decided: false,
+            trial: false,
+            learned: Map.new(),
         };
     }
 

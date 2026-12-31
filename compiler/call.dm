@@ -124,7 +124,16 @@ extend Compiler {
     private function memberCall(self: &mut Compiler, node: u32, callee: Node, items: []u32, types: []u32, want: u32): Value {
         const state = self.snapshot();
         const base = self.placeOf(callee.a, false, ANY);
-        if (base.type == ERROR || base.type == NEVER) { return base; }
+        if (base.type == ERROR) {
+            // The arguments can have mistakes of their own.
+            for (const item of items) {
+                const kind = self.ast.get(*item).kind;
+                const needsNothing = kind == Kind.Name || kind == Kind.Template || kind == Kind.Binary || kind == Kind.Index;
+                if (needsNothing) { const _ = self.raw(*item, ANY); }
+            }
+            return base;
+        }
+        if (base.type == NEVER) { return base; }
         if (self.hasIndex(callee.a) && self.takesMutable(base.type, callee.b)) {
             self.rollback(state);
             const exclusive = self.placeOf(callee.a, true, ANY);
@@ -389,7 +398,7 @@ extend Compiler {
         self.useDefaults(params, method.module, &mut env);
         let arguments = Vector<u32>.new();
         for (const i of 0..self.ast.count(params)) {
-            const bound = env.get(self.ast.get(self.ast.item(params, i)).a);
+            const bound = env.get(self.ast.get(self.ast.item(params, i)).a) ?? self.laterType(broken == 0 ? node : 0, i);
             if (bound == null) {
                 if (broken != 0) {
                     // The mistake inside of the argument is the reason.
@@ -517,11 +526,12 @@ extend Compiler {
         let bound = Vector<u32>.new();
         for (const i of 0..self.ast.count(params)) {
             const name = self.ast.get(self.ast.item(params, i)).a;
-            const type = env.get(name);
+            const type = env.get(name) ?? self.laterType(node, i);
             if (type == null) {
                 self.errorAt(node, `type argument '${self.text(name)}' of '${self.text(n.a)}' cannot be inferred`);
                 return nothing(ERROR);
             }
+            if (env.get(name) == null) { env.add(name, type!); }
             bound.push(type!);
         }
         if (!self.checkMethodBounds(node, params, &method, &env)) { return nothing(ERROR); }
@@ -798,6 +808,8 @@ extend Compiler {
 
     // The compiled form of a function for one set of type arguments.
     private function instanceFor(self: &mut Compiler, use: u32, node: u32, module: u32, env: Env): u32 {
+        // Code on trial calls nothing.
+        if (self.frame.trial) { return 0; }
         const isGeneric = !env.isEmpty();
         const count = self.instances.length;
         const isEndless = env.items.iterate().some((item) => self.types.depth(item.type) > MAX_NESTING);
@@ -1105,8 +1117,10 @@ extend Compiler {
         const module = self.frame.module;
         const env = self.frame.env.clone();
         const (diagnostics, errors) = (self.sources.diagnostics.length, self.sources.errors);
+        const trial = self.frame.trial;
         self.begin(Frame.new(module, env.clone(), result));
         self.frame.isClosure = true;
+        self.frame.trial = trial;
         self.frame.inferResult = result == ANY;
         for (const i of 0..count) { self.parameter(self.ast.item(n.a, i), params[i as usize]); }
         if (self.ast.get(n.c).kind == Kind.Block) {
@@ -1129,6 +1143,11 @@ extend Compiler {
         if (result == ANY && self.sources.errors != errors) { return nothing(ERROR); }
         const final_ = frame.body.result == ANY ? VOID : frame.body.result;
         const captures = frame.captures;
+        if (trial) {
+            params.push(final_);
+            const type = self.types.add(TypeKind.Function, (n.d == 1 ? OWNED : 0) | flags, &params);
+            return self.placeValue(self.local(EMPTY, type, true, node));
+        }
         self.instances.push(Instance {
             kind: InstanceKind.Closure,
             node: node,
@@ -1248,6 +1267,7 @@ extend Compiler {
     }
 
     private function methodTable(self: &mut Compiler, node: u32, type: u32, dynamic: u32): u32 {
+        if (self.frame.trial) { return 0; }
         for (const i of 0..self.tables.length) {
             const table = &self.tables[i];
             if (table.type == type && table.contract == dynamic) { return i as u32; }

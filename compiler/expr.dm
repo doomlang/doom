@@ -12,6 +12,9 @@ import { ANY, BOOL, ERROR, F64, I32, I64, NEVER, NULL, STR, TypeKind, U8, USIZE,
 import { wrappingSub } from "std/core/intrinsics";
 import { replace } from "std/memory";
 
+// The number of the type that the elements of a literal leave open.
+const PART = 100 as u32;
+
 extend Compiler {
     // Lower an expression and convert it to a type.
     function expr(self: &mut Compiler, node: u32, want: u32): Value {
@@ -35,6 +38,7 @@ extend Compiler {
         const lasting = self.frame.lasting;
         if (!lasting && !self.frame.building) {
             const value = self.lowerRaw(node, want);
+            if (self.frame.trial && self.types.isOpen(value.type)) { return self.refined(value, node); }
             self.observe(node, 0, value.type, 0);
             return value;
         }
@@ -98,9 +102,10 @@ extend Compiler {
                 let operands = Vector<u32>.new();
                 const count = self.ast.count(n.a);
                 const known = type != ANY && self.types.get(type).count == count;
+                const isOpen = self.frame.trial && self.types.kind(want) == TypeKind.Open;
                 for (const i of 0..count) {
                     const item = self.ast.item(n.a, i);
-                    const value = self.expr(item, known ? self.types.argument(type, i) : ANY);
+                    const value = self.expr(item, known ? self.types.argument(type, i) : isOpen ? self.laterType(item, PART) ?? ANY : ANY);
                     if (!self.requireValue(item, value.type)) { return nothing(ERROR); }
                     types.push(value.type);
                     operands.push(self.hold(value, i + 1 < count, item));
@@ -587,6 +592,9 @@ extend Compiler {
         }
         const other = self.raw(right, guide);
         const second = self.follow(other, right);
+        if (self.frame.trial && (self.types.isOpen(first.type) || self.types.isOpen(second.type))) {
+            return self.pairOpen(left, right, first, second);
+        }
         return (first, second);
     }
 
@@ -1426,7 +1434,7 @@ extend Compiler {
         self.useDefaults(params, self.owner(declaration!), &mut env);
         let items = Vector<u32>.new();
         for (const i of 0..self.ast.count(params)) {
-            const bound = env.get(self.ast.get(self.ast.item(params, i)).a);
+            const bound = env.get(self.ast.get(self.ast.item(params, i)).a) ?? self.laterType(node, i);
             if (bound == null) {
                 self.errorAt(node, "the type arguments of this literal cannot be inferred");
                 return ERROR;
@@ -1441,6 +1449,7 @@ extend Compiler {
         const kind = self.types.kind(inner);
         const count = self.ast.count(n.a);
         let element = kind == TypeKind.Array || kind == TypeKind.Slice ? self.types.argument(inner, 0) : ANY;
+        if (kind == TypeKind.Open) { element = self.laterType(node, PART) ?? ANY; }
         if (element == ANY) {
             // Literals adopt the type of the first other element.
             for (const i of 0..count) {
@@ -1455,7 +1464,7 @@ extend Compiler {
             // An empty slice borrows nothing.
             return self.constant(OperandKind.Zero, inner, 0);
         }
-        if (kind == TypeKind.Slice && !self.types.isMutable(inner) && self.isConstantList(n, element == STR)) {
+        if (!self.frame.trial && kind == TypeKind.Slice && !self.types.isMutable(inner) && self.isConstantList(n, element == STR)) {
             // Slices of literals live as long as the program.
             const type = self.types.add(TypeKind.Array, count, [element]);
             const instance = self.comptimeInstance(node, self.frame.env.clone(), self.frame.module, type);

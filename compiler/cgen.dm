@@ -114,7 +114,7 @@ struct Emitter {
     function typeName(self: &Emitter, id: u32): String {
         const ty = self.compiler.types.get(id);
         const simple = match (ty.kind) {
-            Void | Never | Error | Null => "void",
+            Void | Never | Error | Null | Open => "void",
             Bool => "bool",
             I8 => "int8_t",
             I16 => "int16_t",
@@ -1442,6 +1442,7 @@ struct Emitter {
 
     // Types with errors or without values have no C definition.
     private function isComplete(self: &Emitter, id: u32): bool {
+        if (self.compiler.types.isOpen(id)) { return false; }
         const ty = self.compiler.types.get(id);
         const isFunction = ty.kind == TypeKind.ForeignFunction;
         for (const i of 0..ty.count) {

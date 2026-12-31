@@ -151,7 +151,7 @@ extend Writer {
     function typeName(self: &mut Writer, id: u32, space: u8, node: u32): Result<String, Problem> {
         const ty = self.compiler.types.get(id);
         const name = match (ty.kind) {
-            Void | Never | Error | Null => "void",
+            Void | Never | Error | Null | Open => "void",
             Bool => "uchar",
             I8 => "char",
             I16 => "short",

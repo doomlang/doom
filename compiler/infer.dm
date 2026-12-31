@@ -1,0 +1,204 @@
+// Types that a later use decides, as in `let list = Vector.new();`.
+//
+// Such a variable starts with open types. The statements after it are lowered
+// on trial until their uses settle the types. Then everything since the
+// variable is undone and lowered again with the types that were found.
+import { Kind, Node } from "./ast.dm";
+import { Compiler } from "./compiler.dm";
+import { EMPTY } from "./symbols.dm";
+import { Snapshot, Value } from "./lower.dm";
+import { ANY, ERROR, F64, NEVER, NULL, TypeKind, VOID } from "./types.dm";
+
+// A type that the expression at `node` leaves open.
+export struct Opening {
+    key: u64;
+    // The type found so far, or `ANY`.
+    found: u32;
+    // Only numbers without a suffix were found, which adopt other types.
+    isWeak: bool;
+}
+
+// Expressions with several open types number them.
+function keyOf(node: u32, index: u32): u64 { return node as u64 << 32 | index as u64; }
+
+extend Compiler {
+    // The type that `node` leaves open, or null when the code after it cannot
+    // decide.
+    function laterType(self: &mut Compiler, node: u32, index: u32): u32 | null {
+        const key = keyOf(node, index);
+        const known = self.frame.learned.get(&key);
+        if (known != null) { return *known!; }
+        if (!self.frame.waiting && !self.frame.trial) { return null; }
+        self.frame.trial = true;
+        const before = self.openingIds.get(&key);
+        if (before != null) { return *before!; }
+        const type = self.types.add(TypeKind.Open, self.openings.length as u32, []);
+        self.openings.push(Opening { key: key, found: ANY, isWeak: true });
+        self.openingIds.set(key, type);
+        self.isSettled = false;
+        return type;
+    }
+
+    // Lower a variable, and look ahead when its type stays open. `next` is the
+    // position of the following statement in the block `n`.
+    function lateDeclaration(self: &mut Compiler, node: u32, n: Node, next: u32, want: u32): void {
+        const state = self.snapshot();
+        const names = self.frame.bindings.length;
+        self.statement(node);
+        if (!self.frame.trial) { return; }
+        self.lookAhead(n, next, want, state, names);
+        self.frame.decided = true;
+        self.statement(node);
+        self.frame.decided = false;
+    }
+
+    private function lookAhead(self: &mut Compiler, n: Node, next: u32, want: u32, state: Snapshot, names: usize): void {
+        const matches = self.frame.matches.length;
+        const label = self.frame.label;
+        const (result, infers, later) = (self.frame.body.result, self.frame.inferResult, self.frame.laterResult);
+        for (const i of next..self.ast.count(n.a)) { self.statement(self.ast.item(n.a, i)); }
+        if (n.b != 0 && !self.isSettled) {
+            if (want == VOID) { self.discard(n.b); } else { self.expr(n.b, want); }
+        }
+        for (const i of 0..self.openings.length) {
+            const type = self.closed(self.types.add(TypeKind.Open, i as u32, []));
+            if (type != ANY) { self.frame.learned.set(self.openings[i].key, type); }
+        }
+        self.openings.clear();
+        self.openingIds.clear();
+        self.certain = 0;
+        self.isSettled = false;
+        self.rollback(state);
+        self.frame.bindings.truncate(names);
+        self.frame.matches.truncate(matches);
+        self.frame.label = label;
+        if (self.frame.body.result != result) { self.setResult(result); }
+        self.frame.inferResult = infers;
+        self.frame.laterResult = later;
+        self.frame.trial = false;
+    }
+
+    // Convert a value on trial. What one side knows settles the other.
+    function coerceOpen(self: &mut Compiler, node: u32, value: Value, want: u32): Value {
+        self.learn(value.type, want, self.adopts(node));
+        return self.placeValue(self.local(EMPTY, want, true, node));
+    }
+
+    // Both sides of an operator have one type.
+    function pairOpen(self: &mut Compiler, left: u32, right: u32, first: Value, second: Value): (Value, Value) {
+        self.learn(first.type, second.type, self.adopts(left) || self.adopts(right));
+        const type = self.types.kind(first.type) == TypeKind.Open ? second.type : first.type;
+        const place = self.local(EMPTY, type, true, left);
+        return (self.placeValue(place), self.placeValue(place));
+    }
+
+    // Fill in what is known about the type of a value on trial, so that its
+    // fields and methods are found.
+    function refined(self: &mut Compiler, value: Value, node: u32): Value {
+        const type = self.known(value.type);
+        return type == value.type ? value : self.placeValue(self.local(EMPTY, type, true, node));
+    }
+
+    private function known(self: &mut Compiler, type: u32): u32 {
+        const top = self.knownType(type);
+        if (!self.types.isOpen(top)) { return top; }
+        const ty = self.types.get(top);
+        if (ty.kind == TypeKind.Open) { return top; }
+        let items = Vector<u32>.new();
+        for (const i of 0..ty.count) { items.push(self.known(self.types.argument(top, i))); }
+        return self.types.add(ty.kind, ty.data, &items);
+    }
+
+    // Numbers without a suffix, and indexes, accept several types.
+    private function adopts(self: &Compiler, node: u32): bool {
+        return self.isLiteral(node) || self.ast.get(node).kind == Kind.Position;
+    }
+
+    private function learn(self: &mut Compiler, from: u32, to: u32, isWeak: bool): void {
+        const (left, right) = (self.knownType(from), self.knownType(to));
+        if (left == right || isNothing(left) || isNothing(right)) { return; }
+        const (a, b) = (self.types.get(left), self.types.get(right));
+        if (b.kind == TypeKind.Open) {
+            self.settle(b.data as usize, left, isWeak);
+        } else if (a.kind == TypeKind.Open) {
+            // `T | null` also takes a plain value.
+            self.settle(a.data as usize, right, isWeak || self.isOption(right));
+        } else if (a.kind == b.kind && a.count == b.count && (a.data == b.data || a.kind == TypeKind.Reference || a.kind == TypeKind.Slice)) {
+            for (const i of 0..a.count) { self.learn(self.types.argument(left, i), self.types.argument(right, i), isWeak); }
+        } else if (self.isOption(right)) {
+            self.learn(left, self.types.argument(right, 0), isWeak);
+        } else if (a.kind == TypeKind.Reference) {
+            self.learn(self.types.argument(left, 0), right, isWeak);
+        } else if (b.kind == TypeKind.Reference) {
+            self.learn(left, self.types.argument(right, 0), isWeak);
+        } else if (b.kind == TypeKind.Slice && a.count > 0) {
+            // Vectors and arrays can be viewed as slices.
+            self.learn(self.types.argument(left, 0), self.types.argument(right, 0), isWeak);
+        }
+    }
+
+    private function settle(self: &mut Compiler, at: usize, type: u32, isWeak: bool): void {
+        const known = self.openings[at];
+        if (known.found != ANY && isWeak && !(type == F64 && known.isWeak)) { return; }
+        if (self.contains(type, at)) { return; }
+        self.openings[at].found = type;
+        self.openings[at].isWeak = isWeak;
+        self.checkSettled();
+    }
+
+    private function checkSettled(self: &mut Compiler): void {
+        while (self.certain < self.openings.length) {
+            const opening = self.openings[self.certain];
+            if (opening.isWeak || !self.isCertain(opening.found)) { return; }
+            self.certain += 1;
+        }
+        self.isSettled = true;
+    }
+
+    // Whether nothing can change a type any more.
+    private function isCertain(self: &Compiler, type: u32): bool {
+        if (!self.types.isOpen(type)) { return type != ANY; }
+        const top = self.knownType(type);
+        const ty = self.types.get(top);
+        return ty.kind != TypeKind.Open && (0..ty.count).every((i) => self.isCertain(self.types.argument(top, i)));
+    }
+
+    // What is known for sure about an open type.
+    private function knownType(self: &Compiler, type: u32): u32 {
+        let known = type;
+        while (self.types.kind(known) == TypeKind.Open) {
+            const opening = self.openings[self.types.get(known).data as usize];
+            if (opening.isWeak) { break; }
+            known = opening.found;
+        }
+        return known;
+    }
+
+    private function contains(self: &Compiler, type: u32, at: usize): bool {
+        if (!self.types.isOpen(type)) { return false; }
+        const ty = self.types.get(type);
+        if (ty.kind == TypeKind.Open) {
+            const found = self.openings[ty.data].found;
+            return ty.data as usize == at || found != ANY && self.contains(found, at);
+        }
+        for (const i of 0..ty.count) { if (self.contains(self.types.argument(type, i), at)) { return true; } }
+        return false;
+    }
+
+    // A type with everything filled in that was found, or `ANY` when a part
+    // is still open.
+    private function closed(self: &mut Compiler, type: u32): u32 {
+        if (type == ANY || !self.types.isOpen(type)) { return type; }
+        const ty = self.types.get(type);
+        if (ty.kind == TypeKind.Open) { return self.closed(self.openings[ty.data].found); }
+        let items = Vector<u32>.new();
+        for (const i of 0..ty.count) {
+            const item = self.closed(self.types.argument(type, i));
+            if (item == ANY) { return ANY; }
+            items.push(item);
+        }
+        return self.types.add(ty.kind, ty.data, &items);
+    }
+}
+
+function isNothing(type: u32): bool { return type == ERROR || type == NULL || type == NEVER || type == VOID; }

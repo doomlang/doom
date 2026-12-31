@@ -86,7 +86,7 @@ extend Compiler {
 
     // Compile the `drop` methods that destroying a type calls.
     function requireDrop(self: &mut Compiler, type: u32): void {
-        if (self.dropped.has(type) || !self.needsDrop(type)) { return; }
+        if (self.frame.trial || self.dropped.has(type) || !self.needsDrop(type)) { return; }
         self.dropped.set(type, true);
         const method = self.dropMethod(type);
         if (method != null) { self.instance(method!.node, method!.module, method!.env); }
@@ -358,6 +358,7 @@ extend Compiler {
         const from = value.type;
         if (want == ANY || from == want || from == ERROR) { return value; }
         if (from == NEVER) { return nothing(want); }
+        if (self.frame.trial && (self.types.isOpen(from) || self.types.isOpen(want))) { return self.coerceOpen(node, value, want); }
         if (want == VOID) { return self.mismatch(node, from, want); }
         const target = self.types.get(want);
         const kind = self.types.kind(from);
