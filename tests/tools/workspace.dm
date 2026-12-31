@@ -62,5 +62,5 @@ export struct Workspace {
 }
 
 export function supported(): bool {
-    return system() == System.MacOs || system() == System.Linux;
+    return system() != System.Wasi && system() != System.Other;
 }

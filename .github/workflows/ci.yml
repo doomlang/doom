@@ -108,6 +108,22 @@ jobs:
       - run: sh tools/bootstrap.sh
       - run: build/doom test tests/std tests/language
 
+  # Clang from llvm.org, which uses the libraries of Visual Studio.
+  windows-llvm:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - run: clang --version
+      - run: sh tools/bootstrap.sh
+      - run: build/doom doctor
+      - run: build/doom test tests/std tests/language
+      - run: build/doom test tests/tools
+        if: ${{ !cancelled() }}
+
   installers:
     runs-on: windows-2022
     timeout-minutes: 10
