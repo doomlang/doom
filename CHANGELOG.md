@@ -9,6 +9,10 @@ listed as `std`.
 
 ## Unreleased
 
+Nothing yet.
+
+## [0.3.2] (2026-12-31)
+
 This version closes security holes in the standard library. Please update, and build your
 programs again.
 
@@ -225,5 +229,6 @@ it. The [status page](docs/status.md) has the known limits.
 The compiler is written in DOOM and builds itself. It needs Clang 14 or GCC 11, or
 newer versions of them.
 
+[0.3.2]: https://github.com/doomlang/doom/releases/tag/v0.3.2
 [0.3.1]: https://github.com/doomlang/doom/releases/tag/v0.3.1
 [0.3.0]: https://github.com/doomlang/doom/releases/tag/v0.3.0
