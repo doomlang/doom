@@ -18,3 +18,4 @@ function operators(): void {
     const _i = sum(p, p); //! Plain does not implement Add
     const _j = sum("a", "b"); //! str does not implement Add
 }
+function bits(flags: u32): bool { return flags & 4 != 0; } //! found u32 and bool, comparisons come first, use parentheses

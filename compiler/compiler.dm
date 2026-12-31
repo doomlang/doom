@@ -13,7 +13,7 @@ import { SELF_TYPE, Symbols } from "./symbols.dm";
 import { Timings } from "./timings.dm";
 import { ANY, Types } from "./types.dm";
 import { Body, Operand, Projection } from "./mir.dm";
-import { canonicalPath, currentDirectory, readDirectory, readText } from "std/fs";
+import { canonicalPath, currentDirectory, exists, readDirectory, readText } from "std/fs";
 import { replace } from "std/memory";
 import { IoError } from "std/os";
 import { isAbsolute, relative } from "std/path";
@@ -483,6 +483,14 @@ export struct Compiler {
                 continue;
             }
             let found = self.moduleIds.get(&target!.0).map((id) => *id);
+            if (found == null && !isPackage && !specifier.startsWith(".") && !specifier.startsWith("std/") && !self.overlays.has(&target!.0) && !exists(&target!.0)) {
+                // Other package managers import dependencies by their names alone.
+                const path = `pkg/${specifier}`;
+                const isKnown = self.locatePackage(index, &path) != null;
+                const advice = isKnown ? `the package is '${path}'` : `write './${specifier}' for a file, or 'pkg/${specifier}' for a package`;
+                self.sources.error(node.start, node.end, `nothing is called '${specifier}', ${advice}`);
+                continue;
+            }
             if (found == null) {
                 // Files belong to the root when they are reached by relative paths from it.
                 const root = self.modules[index].root && !specifier.startsWith("std/") && !isPackage;

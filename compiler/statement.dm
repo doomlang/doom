@@ -64,7 +64,7 @@ extend Compiler {
             self.errorAt(node, "this Result is not used, handle it or assign it to '_'");
         }
         if (self.types.kind(value.type) == TypeKind.Struct && self.types.get(value.type).data == self.preludeType(FUTURE)) {
-            self.errorAt(node, "this Future never runs, use 'await' or assign it to '_'");
+            self.errorAt(node, "this Future never runs, write 'await' before it");
         }
     }
 

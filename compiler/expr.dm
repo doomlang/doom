@@ -580,7 +580,10 @@ extend Compiler {
             }
             if (left.type != right.type) {
                 const types = `${self.describe(left.type)} and ${self.describe(right.type)}`;
-                self.errorAt(node, `operator '${symbol}' needs operands of one type, found ${types}`);
+                // `flags & 4 != 0` compares first.
+                const isBits = symbol == "&" || symbol == "|" || symbol == "^";
+                const advice = isBits && (left.type == BOOL || right.type == BOOL) ? ", comparisons come first, use parentheses" : "";
+                self.errorAt(node, `operator '${symbol}' needs operands of one type, found ${types}${advice}`);
                 return nothing(ERROR);
             }
         }
