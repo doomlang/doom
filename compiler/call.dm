@@ -876,10 +876,11 @@ extend Compiler {
     // Lower the body of an instance.
     function lowerInstance(self: &mut Compiler, index: u32): void {
         const errors = self.sources.errors;
+        const first = self.sources.diagnostics.length;
         const outer = replace(&mut self.current, index);
         self.lowerBody(index);
         self.current = outer;
-        if (self.sources.errors != errors) { self.explainUse(index); }
+        if (self.sources.errors != errors && !self.blameCaller(index, first)) { self.explainUse(index); }
     }
 
     private function lowerBody(self: &mut Compiler, index: u32): void {

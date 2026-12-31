@@ -289,6 +289,51 @@ export struct Compiler {
         self.sources.error(at.start, at.end, String.from(message));
     }
 
+    // A generic function of a library that does not work with some types is a
+    // mistake of the program that calls it. Report the errors since an index
+    // there, unless some of them are in the program itself.
+    function blameCaller(self: &mut Compiler, instance: u32, first: usize): bool {
+        if (self.isInProgram(self.ast.get(self.instances[instance].node).start)) { return false; }
+        for (const i of first..self.sources.diagnostics.length) {
+            if (self.isInProgram(self.sources.diagnostics[i].start)) { return false; }
+        }
+        let id = instance;
+        for (const _ of 0..20) {
+            const (node, origin) = *(self.uses.get(id) ?? return false);
+            const at = self.ast.get(node);
+            if (!self.isInProgram(at.start)) { id = origin; continue; }
+            const item = &self.instances[id];
+            const name = self.text(self.ast.get(item.node).a);
+            const problem = &self.sources.diagnostics[first];
+            const (start, end) = (problem.start, problem.end);
+            const hint = name == "from" && item.name.startsWith("Vector") ? ", 'of' moves the values instead" : "";
+            const message = `'${name}' does not work with ${self.typesOf(id)}: ${problem.message}${hint}`;
+            while (self.sources.diagnostics.length > first) {
+                const last = self.sources.diagnostics.pop()!;
+                if (last.severity == Severity.Error) { self.sources.errors -= 1; }
+            }
+            self.sources.error(at.start, at.end, message);
+            self.sources.report(Severity.Note, start, end, String.from("this part of the library needs it"));
+            return true;
+        }
+        return false;
+    }
+
+    private function isInProgram(self: &Compiler, position: u32): bool {
+        const file = self.sources.fileOf(position);
+        return self.modules.iterate().some((module) => module.root && module.file as usize == file);
+    }
+
+    // The type arguments of an instance, such as "T = i32".
+    private function typesOf(self: &Compiler, instance: u32): String {
+        const item = &self.instances[instance];
+        let types = Vector<String>.new();
+        for (const entry of &item.env.items) {
+            if (entry.name != SELF_TYPE) { types.push(`${self.text(entry.name)} = ${shortened(self.describe(entry.type))}`); }
+        }
+        return types.isEmpty() ? item.name.clone() : types.join(", ");
+    }
+
     // Tell how a program got to an error inside of a generic function.
     function explainUse(self: &mut Compiler, instance: u32): void {
         let id = instance;
@@ -301,11 +346,7 @@ export struct Compiler {
             if (node == last) { id = origin; continue; }
             last = node;
             const item = &self.instances[id];
-            let types = Vector<String>.new();
-            for (const entry of &item.env.items) {
-                if (entry.name != SELF_TYPE) { types.push(`${self.text(entry.name)} = ${shortened(self.describe(entry.type))}`); }
-            }
-            const message = `'${self.text(self.ast.get(item.node).a)}' is used here with ${types.isEmpty() ? item.name.clone() : types.join(", ")}`;
+            const message = `'${self.text(self.ast.get(item.node).a)}' is used here with ${self.typesOf(id)}`;
             const at = self.ast.get(node);
             self.sources.report(Severity.Note, at.start, at.end, message);
             id = origin;
