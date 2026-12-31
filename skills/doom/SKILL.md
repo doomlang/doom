@@ -192,6 +192,8 @@ test "parse" {
 - `value is pattern` is a condition: `if (map.get(key) is Some(x) && *x > 2) { }`,
   `while (list.pop() is Some(item)) { }`, `if (!(shape is Circle(r))) { return; }` with
   `r` usable afterwards. `&value is ...` does not move the value.
+- `Vector.of([a, b])` moves values into a vector, `Vector.from` copies them.
+  `Map.from([(key, value)])` works the same way for pairs.
 - Lists match by their elements: `match (args) { [] => ..., ["add", name] => ...,
   [first, ..rest] => ... }`. The names are references.
 - `match` must cover every case. A name of a constant compares with its value,
@@ -213,13 +215,13 @@ test "parse" {
 
 | Need | Module |
 |---|---|
-| files and directories | `std/fs`, `std/path` |
+| files and directories, changes to them | `std/fs`, `std/path`, `std/watch` |
 | standard input and output, buffers | `std/io` |
 | colors, single keys, passwords, size of the window | `std/terminal` |
 | programs, arguments, environment | `std/process`, `std/args` |
 | letters and digits of bytes | `std/ascii` |
 | JSON, TOML, CSV, XML | `std/json`, `std/toml`, `std/csv`, `std/xml`. `implements FromJson, ToJson` gives a type `Json.parse(text)?.decode<T>()?` and `toJson()` |
-| HTTP/1.1 and HTTP/2, WebSockets, encrypted connections, sockets | `std/http` (`Client`, `AsyncClient` for many requests at once), `std/websocket`, `std/tls`, `std/net` |
+| HTTP/1.1 and HTTP/2, WebSockets, encrypted connections, sockets | `std/http` (`Client`, `AsyncClient` for many requests at once, `download` and `Request.stream` for large bodies), `std/websocket`, `std/tls`, `std/net` |
 | WebSockets on a server | `upgradeWebSocket(&request, (socket) => ...)` in `std/websocket` answers a request of `std/http`, `socket.sender()` sends from anywhere |
 | routes, forms, uploads, cookies, static files | `std/web` |
 | archives, compression | `std/zip`, `std/tar`, `std/compress` |
