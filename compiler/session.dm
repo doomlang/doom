@@ -18,6 +18,7 @@ import { canonicalPath, createDirectories, currentDirectory, exists, isDirectory
 import { printError, writeAll } from "std/io";
 import { Json } from "std/json";
 import { System } from "std/os";
+import { extension } from "std/path";
 import { args, Child, Command, executablePath, Stream } from "std/process";
 import { processorCount } from "std/thread";
 import { Duration, Instant } from "std/time";
@@ -184,7 +185,11 @@ export struct Session {
 
     private function outputPath(self: &Session): String {
         const options = &self.options;
-        if (options.output.length > 0) { return options.output.clone(); }
+        if (options.output.length > 0) {
+            // Windows only starts programs with an extension.
+            const isProgram = options.emit == "exe" && targetSystem(options) == System.Windows;
+            return isProgram && extension(&options.output).isEmpty() ? `${options.output}.exe` : options.output.clone();
+        }
         const inPackage = options.graph.packages.length > 0 && options.paths.length == 0;
         const name = inPackage ? options.graph.packages[0].name.clone() : stem(&options.input);
         const target = options.target.asStr();
