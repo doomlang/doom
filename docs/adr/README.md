@@ -43,3 +43,4 @@ recent record and take the next number.
 - [0062 Patterns for lists](0062-list-patterns.md)
 - [0063 WebSockets on the async server](0063-websockets-and-upgrades.md)
 - [0064 Taking arrays apart](0064-array-patterns.md)
+- [0065 Holders lend their value](0065-holders.md)

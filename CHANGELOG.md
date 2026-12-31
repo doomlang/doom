@@ -19,6 +19,11 @@ listed as `std`.
 - `Point { ...point, x: 1.0 }` takes the other fields from `point`.
 - `const size = isKnown ? 5 : null;` needs no type. A branch that is `null` makes the value
   optional, also in `match` and to the right of `??`.
+- The value in a `Box`, `Rc`, `Arc`, `Owned`, or in the guard of a `Mutex` needs no `get()`
+  any more: `box.name`, `shape.area()`, `list[0]`, `*mutex.lock() += 1`, and `&box` for a
+  function that takes a reference to the value. Your own types can do the same with
+  `implements Holder<T>`.
+- `Owned.new` does the same as `Owned.from`.
 - `async function main()` works, and tests and `doom eval` can use `await`.
 
 ## std 0.5.0 (2027-01-01)

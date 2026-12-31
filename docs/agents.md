@@ -227,7 +227,7 @@ test "parse" {
 | encryption, signatures, passwords, identifiers | `std/crypto`, `std/uuid` |
 | big integers | `std/bigint` |
 | sets, queues, heaps, sorted maps | `std/set`, `std/bitset`, `std/deque`, `std/heap`, `std/sortedmap` |
-| shared ownership | `std/box` |
+| shared ownership | `std/box`; `Box`, `Rc`, `Arc`, and `Owned` need no `get()` for fields, methods, and `&T` arguments |
 | text for any value, tests that show values | `std/debug` `std/testing` |
 | measuring functions | `std/bench` |
 

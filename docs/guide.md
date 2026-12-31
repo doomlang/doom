@@ -530,6 +530,32 @@ Sometimes one owner is not enough. `Rc` from `std/box` lets several parts of a
 program own a value, and `Cell` changes a value behind a shared reference. Between
 threads, use `Arc` and `Mutex` from `std/sync`.
 
+You use the value in a `Box`, `Rc`, `Arc`, or `Owned` as if it stood there itself:
+
+```typescript
+import { Rc } from "std/box";
+
+struct Settings {
+    title: String;
+    size: i32;
+}
+
+function describe(settings: &Settings): String {
+    return `${settings.title} at ${settings.size}`;
+}
+
+function main(): void {
+    const settings = Rc.new(Settings { title: "Editor".toString(), size: 14 });
+    const other = settings.share();
+    println(settings.size);
+    println(other.title.toUpperAscii());
+    println(describe(&other));
+}
+```
+
+The holder's own methods come first. When both have one with the same name, `get()`
+gives you the value: `box.get().get(key)`.
+
 Raw pointers and calls to C need an `unsafe` block. Inside it, you are responsible
 for the pointers. All other checks stay on.
 
@@ -804,10 +830,10 @@ function main(): void {
     let threads = Vector<Thread<void>>.new();
     for (const i of 1..=4) {
         const shared = total.share();
-        threads.push(Thread.start(move () => shared.get().with((sum) => { *sum += i; })).expect("thread"));
+        threads.push(Thread.start(move () => shared.with((sum) => { *sum += i; })).expect("thread"));
     }
     for (const thread of threads.asMutSlice()) { thread.join(); }
-    println(*total.get().lock().get());
+    println(*total.lock());
     println(parallelMap([1, 2, 3], (value) => *value * 10));
 }
 ```
@@ -890,9 +916,9 @@ type Room = Arc<Mutex<Vector<WebSocketSender>>>;
 
 async function chat(given: AsyncWebSocket, room: Room): void {
     let socket = given;
-    room.get().with((members) => members.push(socket.sender()));
+    room.with((members) => members.push(socket.sender()));
     while (await socket.receive() is Ok(Some(Text(text)))) {
-        room.get().with((members) => {
+        room.with((members) => {
             members.retain((member) => member.isOpen());
             for (const member of members.iterate()) { const _ = member.send(&text); }
         });

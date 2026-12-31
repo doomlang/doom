@@ -455,7 +455,7 @@ goes away, the value is destroyed.
 - Variables are destroyed in the reverse order of their declaration, and
   temporary values at the end of their statement. If a declaration makes a
   variable that can hold references, the temporary values of its initializer live
-  as long as the variable: `const text = lock.lock().get().asStr();` keeps the
+  as long as the variable: `const text = lock.lock().asStr();` keeps the
   lock.
 
 `&x` borrows a value and `&mut x` borrows it exclusively. Two rules hold at any
@@ -477,6 +477,26 @@ reference to a captured variable that it changes.
 If a parameter has the type `&T` and `T` is a type parameter of the function,
 an argument that is not a reference is borrowed. That is why `println(list)`
 does not need `&`. Other functions need it at the call.
+
+### Holders
+
+A type that implements `Holder<T>` keeps a value and lends it with `get`. `Box`, `Rc`,
+`Arc`, `Owned`, and the guard of a `Mutex` do. The compiler calls `get` where the
+holder itself does not fit:
+
+- `box.name` and `box.area()` use the field or the method of the value if the
+  holder has none of that name. Private fields of the holder do not count
+  outside its module. `clone` is never looked up in the value.
+- `*box` is the value, and `box[i]` and `box[a..b]` use its items.
+- `&box` can be passed as `&T`, and as `&dyn` of an interface that only the
+  value implements. If the value can be viewed as `str` or as a slice, so can
+  the holder.
+
+To change the value, the compiler calls `getMut` instead, so the holder must be
+declared with `let`. `getMut` must have the type `(self: &mut Self) => &mut T`.
+That of `Rc` does not, and `Arc` has none, so both share their value only for
+reading. A holder in a holder is opened as often as necessary. The value never
+leaves its holder this way, because `get` returns a reference.
 
 ### Unsafe code
 
