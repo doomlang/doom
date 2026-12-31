@@ -5,7 +5,7 @@ import { unknownOption } from "./usage.dm";
 import { environment } from "std/process";
 import { Duration } from "std/time";
 
-export const VERSION = "0.3.0";
+export const VERSION = "0.3.1";
 
 export struct Options implements Clone {
     command: String;
