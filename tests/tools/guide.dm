@@ -43,6 +43,9 @@ function examine(file: str, least: usize): void {
     const space = Workspace.new("guide");
     const found = blocks(file);
     assert(found.length >= least, "blocks");
+    // Files that some blocks embed.
+    space.write("help.txt", "help");
+    space.write("templates/page.html", "<p></p>");
     for (const block of &found) { space.write(&block.name, &block.text); }
     const wrong = parallelMap(found.asSlice(), (block) => space.doom(".", ["check", block.name.asStr()]) == null);
     for (const (block, failed) of found.iterate().zip(wrong.iterate())) { assert(!*failed, `${file} ${block.name}`); }

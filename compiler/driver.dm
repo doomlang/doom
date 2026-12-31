@@ -11,6 +11,7 @@ import * as typing from "./typing.dm";
 import * as lower from "./lower.dm";
 import * as expr from "./expr.dm";
 import * as call from "./call.dm";
+import * as embed from "./embed.dm";
 import * as pattern from "./pattern.dm";
 import { Severity } from "./source.dm";
 import * as statement from "./statement.dm";

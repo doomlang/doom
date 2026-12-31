@@ -521,7 +521,7 @@ extend Compiler {
             if (value.type == ERROR) { return value; }
             operands[0] = self.use(value, node);
         }
-        if ((info.flags & INTRINSIC) != 0) { return self.intrinsic(node, n.a, &bound, &operands, result); }
+        if ((info.flags & INTRINSIC) != 0) { return self.intrinsic(node, method.node, &bound, &operands, result); }
         if (isFilled) {
             for (const i of items.length as u32 + skip..total) {
                 const param = self.ast.get(self.ast.item(n.c, i));
@@ -1359,7 +1359,8 @@ extend Compiler {
 
     // Intrinsics
 
-    private function intrinsic(self: &mut Compiler, node: u32, name: u32, types: []u32, operands: []u32, result: u32): Value {
+    private function intrinsic(self: &mut Compiler, node: u32, declaration: u32, types: []u32, operands: []u32, result: u32): Value {
+        const name = self.ast.get(declaration).a;
         const text = self.text(name).toString();
         if (text == "needsDrop") { return self.integer(BOOL, self.needsDrop(types[0]) ? 1 : 0); }
         if (text == "assert") {
@@ -1383,6 +1384,7 @@ extend Compiler {
             const place = self.project(pointer, Projection.Dereference, 0, 0, types[0]);
             return self.duplicate(self.placeValue(place), node);
         }
+        if (text.startsWith("embed")) { return self.embed(node, &text, declaration, self.frame.body.operand(operands[0])); }
         if (text == "visitFields") { return self.visitFields(node, types, operands); }
         if (text == "variantName") { return self.variantName(node, types[0], operands[0]); }
         if (text == "pointerRead" || text == "pointerWrite" || text == "dropInPlace") {

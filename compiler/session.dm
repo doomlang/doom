@@ -180,6 +180,7 @@ export struct Session {
         for (const module of &compiler.modules) {
             if (self.text == null || module.path != self.options.input) { reuse.add(&module.path); }
         }
+        for (const path of &compiler.embedded) { reuse.add(path); }
         return units;
     }
 

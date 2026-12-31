@@ -2327,6 +2327,38 @@ export struct DequeElements<T> implements Iterator<T> {}
 
 - `function format(self: &Deque<T>, out: &mut String): void`
 
+## std/embed
+
+Files that become part of the program while it is compiled, such as pages,
+templates, and icons. The program needs none of them when it runs.
+
+import { embedDirectory, embedText } from "std/embed";
+
+const LICENSE = embedText("../LICENSE");
+
+Paths are literals, and start at the directory of the source file that has
+the call.
+
+```doom
+function embedText(path: str): str
+```
+
+The contents of a file with text.
+
+```doom
+function embedBytes(path: str): []u8
+```
+
+The contents of any file.
+
+```doom
+function embedDirectory(path: str): Vector<(str, []u8)>
+```
+
+All files below a directory with their paths, such as "images/logo.png", in
+the order of these paths. Files and directories whose names start with a dot
+are left out.
+
 ## std/fs
 
 Files and directories. Paths are UTF-8 text, and every failure is an IoError.

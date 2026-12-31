@@ -146,6 +146,8 @@ export struct Compiler {
     uses: Map<u32, (u32, u32)>;
     // A type and the interface it lacked for the last extension.
     failedBound: (u32, u32) | null;
+    // Files and directories that calls of std/embed made part of the program.
+    embedded: Vector<String>;
     // Extensions that are being compared with a type, which ends the search
     // when two of them ask for each other.
     matching: Vector<(u32, u32)>;
@@ -212,6 +214,7 @@ export struct Compiler {
             instanceKeys: Map.new(),
             uses: Map.new(),
             failedBound: null,
+            embedded: Vector.new(),
             matching: Vector.new(),
             current: 0xFFFFFFFF,
             foreign: Map.new(),

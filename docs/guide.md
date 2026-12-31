@@ -745,6 +745,21 @@ comptime const SQUARES: [u32; 8] = comptime { squares() };
 function main(): void { println(SQUARES[7]); }
 ```
 
+To put files into your program, use `std/embed`. The compiler reads them, so the
+program works without them, wherever it is copied to. A path starts at the
+directory of your source file.
+
+```typescript
+import { embedDirectory, embedText } from "std/embed";
+
+const HELP = embedText("help.txt");
+
+function main(): void {
+    println(HELP);
+    for (const (path, bytes) of embedDirectory("templates")) { println(`${path}: ${bytes.length} bytes`); }
+}
+```
+
 ## Threads
 
 Two threads that change the same value at the same time are a compile error. To

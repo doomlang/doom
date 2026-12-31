@@ -540,6 +540,10 @@ of the target.
 Code that runs for more than 200 million steps, uses more than 256 MiB, or
 nests more than 400 calls is an error.
 
+The functions of `std/embed` read files while the program is compiled. Their
+argument is a literal with a path that starts at the directory of the source
+file. The result is constant, so `comptime` code can use it.
+
 ## Vectors
 
 `simd<T, N>` has `N` lanes, a power of two from 2 to 64, of integers up to 64
