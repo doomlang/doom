@@ -89,6 +89,8 @@ export enum Kind {
     StructPattern,  // FieldPattern list
     FieldPattern,   // name, pattern
     OrPattern,      // alternatives
+    ListPattern,    // elements, at most one of them a RestPattern
+    RestPattern,    // pattern for the name of the other elements
 }
 
 export struct Node {

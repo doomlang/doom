@@ -1,11 +1,11 @@
 // Lowering of `match` expressions and patterns.
 import { Kind, MUTABLE, Node, PRIVATE } from "./ast.dm";
-import { Binding, Compiler, EntityKind, Matched } from "./compiler.dm";
+import { Binding, Compiler, EntityKind, Matched, plural } from "./compiler.dm";
 import { Tok } from "./lexer.dm";
 import { Value, nothing } from "./lower.dm";
 import { Op, OperandKind, Projection } from "./mir.dm";
-import { EMPTY } from "./symbols.dm";
-import { ANY, BOOL, ERROR, I64, NEVER, STR, TypeKind, VOID } from "./types.dm";
+import { AS_SLICE, AS_STR, EMPTY } from "./symbols.dm";
+import { ANY, BOOL, ERROR, I64, NEVER, STR, TypeKind, USIZE, VOID } from "./types.dm";
 import { FieldInfo } from "./typing.dm";
 import { truncate } from "std/core/intrinsics";
 
@@ -104,8 +104,9 @@ extend Compiler {
         return match (p.kind) {
             BindPattern => inside,
             VariantPattern => self.ast.itemsOf(p.c).iterate().some((item) => self.hasNames(*item, true)),
-            TuplePattern | StructPattern => self.ast.itemsOf(p.a).iterate().some((item) => self.hasNames(*item, true)),
+            TuplePattern | StructPattern | ListPattern => self.ast.itemsOf(p.a).iterate().some((item) => self.hasNames(*item, true)),
             FieldPattern => self.hasNames(p.b, true),
+            RestPattern => p.a != 0,
             _ => false,
         };
     }
@@ -208,10 +209,11 @@ extend Compiler {
             VariantPattern => {
                 for (const item of &self.ast.itemsOf(p.c)) { self.declareAll(*item); }
             },
-            TuplePattern | StructPattern => {
+            TuplePattern | StructPattern | ListPattern => {
                 for (const item of &self.ast.itemsOf(p.a)) { self.declareAll(*item); }
             },
             FieldPattern => { self.declareAll(p.b); },
+            RestPattern => { if (p.a != 0) { self.declareAll(p.a); } },
             _ => {},
         }
     }
@@ -414,6 +416,28 @@ extend Compiler {
                     self.test(*inner, part, otherwise);
                 }
             },
+            ListPattern => {
+                const element = self.elementType(type);
+                const list = element == null ? null : self.sliceOf(value, false, pattern);
+                if (list == null) {
+                    self.errorAt(pattern, `this pattern does not match ${self.describe(type)}`);
+                    return;
+                }
+                const (before, after, isOpen) = self.listShape(p);
+                const needed = before + after;
+                const ty = self.types.get(type);
+                if (ty.kind == TypeKind.Array && (needed > ty.data || !isOpen && needed != ty.data)) {
+                    self.errorAt(pattern, `this pattern does not match ${self.describe(type)}`);
+                    return;
+                }
+                const view = self.materialize(list!, pattern);
+                const length = self.placeValue(self.project(view, Projection.Field, 1, 0, USIZE));
+                const wanted = self.integer(USIZE, needed as u64).operand;
+                if (!isOpen || needed > 0) {
+                    self.require(pattern, length, isOpen ? Tok.GreaterEqual : Tok.EqualEqual, wanted, otherwise);
+                }
+                for (const (item, part) of &self.listParts(p, view, pattern)) { self.test(*item, *part, otherwise); }
+            },
             LiteralPattern => {
                 const literal = self.ast.get(p.a);
                 if (literal.kind == Kind.Range) {
@@ -465,6 +489,50 @@ extend Compiler {
         }
     }
 
+    // The type of the elements that a list pattern sees.
+    private function elementType(self: &mut Compiler, type: u32): u32 | null {
+        const kind = self.types.kind(type);
+        if (kind == TypeKind.Slice || kind == TypeKind.Array) { return self.types.argument(type, 0); }
+        if (kind != TypeKind.Struct || self.viewMethod(type, AS_STR) != null) { return null; }
+        const method = self.viewMethod(type, AS_SLICE) ?? return null;
+        const n = self.ast.get(method.node);
+        const saved = self.enter(method.module, method.env.clone());
+        const result = self.resolve(self.ast.functionInfo(n).result);
+        self.leave(saved);
+        return self.types.kind(result) == TypeKind.Slice ? Some(self.types.argument(result, 0)) : null;
+    }
+
+    // The number of elements before and after `..`, and whether there is one.
+    private function listShape(self: &Compiler, p: Node): (u32, u32, bool) {
+        const count = self.ast.count(p.a);
+        for (const i of 0..count) {
+            if (self.ast.get(self.ast.item(p.a, i)).kind == Kind.RestPattern) { return (i, count - i - 1, true); }
+        }
+        return (count, 0, false);
+    }
+
+    // The patterns of single elements, and their places in a slice that is
+    // long enough.
+    private function listParts(self: &mut Compiler, p: Node, view: u32, node: u32): Vector<(u32, u32)> {
+        const (before, after, _) = self.listShape(p);
+        const element = self.types.argument(self.frame.body.place(view).type, 0);
+        const count = self.ast.count(p.a);
+        let parts = Vector<(u32, u32)>.new();
+        for (const i of 0..count) {
+            if (i >= before && i < count - after) { continue; }
+            const at = i < before ? self.integer(USIZE, i as u64).operand : self.fromEnd(view, count - i, node);
+            parts.push((self.ast.item(p.a, i), self.project(view, Projection.Index, at, 0, element)));
+        }
+        return parts;
+    }
+
+    // An index that counts from the end of a slice.
+    private function fromEnd(self: &mut Compiler, view: u32, count: u32, node: u32): u32 {
+        const length = self.use(self.placeValue(self.project(view, Projection.Field, 1, 0, USIZE)), node);
+        const distance = self.integer(USIZE, count as u64).operand;
+        return self.use(self.compute(Op.Binary, Tok.Minus as u32, USIZE, length, distance, 0, node), node);
+    }
+
     // The form of a value that patterns compare with `==`.
     private function comparable(self: &mut Compiler, node: u32, value: Value, what: str): Value {
         const type = value.type;
@@ -505,6 +573,13 @@ extend Compiler {
                     if (self.namesParts(*part, field.type)) { return true; }
                 }
             },
+            ListPattern => {
+                const element = self.elementType(inner) ?? return false;
+                for (const item of &self.ast.itemsOf(p.a)) {
+                    const part = self.ast.get(*item);
+                    if (part.kind == Kind.RestPattern ? part.a != 0 : self.namesParts(*item, element)) { return true; }
+                }
+            },
             _ => {},
         }
         return false;
@@ -514,7 +589,11 @@ extend Compiler {
     private function bind(self: &mut Compiler, pattern: u32, start: u32, mode: u32): void {
         const p = self.ast.get(pattern);
         const kind = p.kind;
-        if (kind != Kind.BindPattern && kind != Kind.VariantPattern && kind != Kind.TuplePattern && kind != Kind.StructPattern) { return; }
+        const hasParts = match (kind) {
+            BindPattern | VariantPattern | TuplePattern | StructPattern | ListPattern => true,
+            _ => false,
+        };
+        if (!hasParts) { return; }
         const first = self.placeValue(start);
         const value = self.follow(first, pattern);
         const type = value.type;
@@ -543,6 +622,10 @@ extend Compiler {
             }
             return;
         }
+        if (kind == Kind.ListPattern) {
+            self.bindList(pattern, p, first, value, inner);
+            return;
+        }
         if (variant == null || kind == Kind.BindPattern) { return; }
         const payload = self.payload(type, variant!);
         if (payload.length < self.ast.count(p.c) as usize) {
@@ -556,6 +639,36 @@ extend Compiler {
         for (const i of 0..payload.length.min(self.ast.count(p.c) as usize)) {
             const part = self.project(value.place, Projection.Payload, i as u32, variant!, payload[i]);
             self.bind(self.ast.item(p.c, i as u32), part, inner);
+        }
+    }
+
+    // Name elements of a list. The names are references, as in loops.
+    private function bindList(self: &mut Compiler, pattern: u32, p: Node, first: Value, value: Value, mode: u32): void {
+        if (self.elementType(value.type) == null) {
+            self.declareAll(pattern);
+            return;
+        }
+        if (!self.namesParts(pattern, value.type)) { return; }
+        const kind = self.types.kind(value.type);
+        const isView = kind == TypeKind.Slice && self.types.isMutable(value.type);
+        const exclusive = isView ? mode != SHARED : mode == EXCLUSIVE;
+        let source = value;
+        if (exclusive && !isView) {
+            source = self.types.kind(first.type) == TypeKind.Reference ? first : self.borrow(value.place, true, pattern);
+        }
+        const list = self.sliceOf(source, exclusive, pattern) ?? return;
+        const view = self.materialize(list, pattern);
+        const inner = exclusive ? EXCLUSIVE : SHARED;
+        for (const (item, part) of &self.listParts(p, view, pattern)) { self.bind(*item, *part, inner); }
+        const (before, after, _) = self.listShape(p);
+        for (const item of &self.ast.itemsOf(p.a)) {
+            const rest = self.ast.get(*item);
+            if (rest.kind != Kind.RestPattern || rest.a == 0) { continue; }
+            const from = self.integer(USIZE, before as u64).operand;
+            const to = self.fromEnd(view, after, pattern);
+            const whole = self.use(self.placeValue(view), pattern);
+            const others = self.compute(Op.Slice, 0, list.type, whole, from, to, pattern);
+            self.bindName(rest.a, self.ast.get(rest.a).a, others.place, BY_VALUE);
         }
     }
 
@@ -663,6 +776,8 @@ extend Compiler {
             }
             return self.uncovered(&matching, &rest);
         }
+        const element = flat.iterate().some((row) => self.ast.get(row[0]).kind == Kind.ListPattern) ? self.elementType(type) : null;
+        if (element != null) { return self.uncoveredList(&flat, type, element!, types[1..]); }
         let rest = Vector<u32>.from(types[1..]);
         if (type == BOOL) {
             for (const answer of 0 as u32..2) {
@@ -684,6 +799,49 @@ extend Compiler {
             if (!self.comparesValue(self.ast.get(row[0]), type)) { matching.push(Vector<u32>.from(row[1..])); }
         }
         if (self.uncovered(&matching, &rest) != null) { return String.from("every value, add a '_' arm"); }
+        return null;
+    }
+
+    // The same for lists: every length up to the longest pattern is a case of
+    // its own, and all longer lists are one more.
+    private function uncoveredList(self: &mut Compiler, rows: &Vector<Vector<u32>>, type: u32, element: u32, types: []u32): String | null {
+        let longest: u32 = 0;
+        for (const row of rows) {
+            const p = self.ast.get(row[0]);
+            if (p.kind != Kind.ListPattern) { continue; }
+            const (before, after, _) = self.listShape(p);
+            longest = longest.max(before + after);
+        }
+        const ty = self.types.get(type);
+        const isArray = ty.kind == TypeKind.Array;
+        const lengths = isArray ? ty.data..=ty.data : 0..=longest + 1;
+        for (const length of lengths) {
+            // Patterns do not look at more elements of an array than they name.
+            const columns = length.min(longest + 1);
+            let rest = Vector<u32>.new();
+            rest.resize(columns as usize, element);
+            rest.append(types);
+            let matching = Vector<Vector<u32>>.new();
+            for (const row of rows) {
+                const p = self.ast.get(row[0]);
+                let next = Vector<u32>.new();
+                next.resize(columns as usize, 0);
+                if (p.kind == Kind.ListPattern) {
+                    const (before, after, isOpen) = self.listShape(p);
+                    if (isOpen ? before + after > length : before != length) { continue; }
+                    const count = self.ast.count(p.a);
+                    for (const i of 0..before) { next[i as usize] = self.ast.item(p.a, i); }
+                    for (const i of 0..after) { next[(columns - 1 - i) as usize] = self.ast.item(p.a, count - 1 - i); }
+                } else if (self.comparesValue(p, type)) {
+                    continue;
+                }
+                next.append(row[1..]);
+                matching.push(next);
+            }
+            if (self.uncovered(&matching, &rest) == null) { continue; }
+            if (isArray) { return String.from("every value, add a '_' arm"); }
+            return length > longest ? `lists with more than ${plural(longest, "element")}` : `every list with ${plural(length, "element")}`;
+        }
         return null;
     }
 

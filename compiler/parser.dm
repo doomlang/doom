@@ -1561,6 +1561,28 @@ struct Parser {
         return Ok(self.ast.addList(&items));
     }
 
+    // `[first, .., last]`, where `..rest` names the elements between others.
+    private function listPattern(self: &mut Parser, start: u32): Parsed {
+        let items = Vector<u32>.new();
+        let hasRest = false;
+        while (self.kind() != Tok.RightBracket) {
+            const start = self.start();
+            if (self.take(Tok.DotDot)) {
+                if (hasRest) { return Err(self.fail("a pattern can have one '..' only")); }
+                hasRest = true;
+                const place = self.start();
+                const name = self.isName(0) ? self.ident()? : UNDERSCORE;
+                const pattern = name == UNDERSCORE ? 0 : self.add(Kind.BindPattern, place, name, 0, 0, 0);
+                items.push(self.add(Kind.RestPattern, start, pattern, 0, 0, 0));
+            } else {
+                items.push(self.pattern()?);
+            }
+            if (!self.take(Tok.Comma)) { break; }
+        }
+        self.expect(Tok.RightBracket)?;
+        return Ok(self.add(Kind.ListPattern, start, self.ast.addList(&items), 0, 0, 0));
+    }
+
     function patternOperand(self: &mut Parser): Parsed {
         const start = self.start();
         if (self.take(Tok.LeftParen)) {
@@ -1568,6 +1590,7 @@ struct Parser {
             return Ok(self.add(Kind.TuplePattern, start, items, 0, 0, 0));
         }
         if (self.take(Tok.LeftBrace)) { return self.structPattern(start, true); }
+        if (self.take(Tok.LeftBracket)) { return self.listPattern(start); }
         const isRange = self.ahead(1) == Tok.DotDot || self.ahead(1) == Tok.DotDotEqual;
         if (!self.isName(0) || isRange) {
             let value = self.unary()?;
