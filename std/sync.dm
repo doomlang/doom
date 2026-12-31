@@ -3,8 +3,10 @@ import {
     atomicAdd, atomicAnd, atomicCompareSwap, atomicLoad, atomicOr, atomicStore, atomicSub, atomicSwap, dropInPlace, maxValue,
     pointerWrite,
 } from "./core/intrinsics.dm";
-import { allocate, release } from "./memory.dm";
+import { allocate, drop, release } from "./memory.dm";
 import { Deque } from "./deque.dm";
+import { IoError } from "./os.dm";
+import { Duration, Instant } from "./time.dm";
 
 extern "C" {
     function doom_rt_mutex_new(): *mut void;
@@ -14,6 +16,7 @@ extern "C" {
     function doom_rt_condition_new(): *mut void;
     function doom_rt_condition_free(condition: *mut void): void;
     function doom_rt_condition_wait(condition: *mut void, mutex: *mut void): void;
+    function doom_rt_condition_wait_for(condition: *mut void, mutex: *mut void, nanoseconds: i64): bool;
     function doom_rt_condition_notify(condition: *mut void, all: bool): void;
 }
 
@@ -181,6 +184,11 @@ export struct Condition {
         unsafe { doom_rt_condition_wait(self.handle, (*guard.mutex.place).lock); }
     }
 
+    // Like `wait`, but at most for a time. Returns false when it is over.
+    function waitFor<T>(self: &Condition, guard: &mut MutexGuard<T>, limit: Duration): bool {
+        return unsafe { doom_rt_condition_wait_for(self.handle, (*guard.mutex.place).lock, limit.nanoseconds) };
+    }
+
     function notifyOne(self: &Condition): void {
         unsafe { doom_rt_condition_notify(self.handle, false); }
     }
@@ -195,6 +203,116 @@ export struct Condition {
 }
 
 unsafe extend Condition implements ThreadSafe {}
+
+struct Access<T> {
+    turn: Mutex<Turn>;
+    free: Condition;
+    value: T;
+}
+
+struct Turn {
+    readers: usize;
+    waiting: usize;
+    isWriting: bool;
+}
+
+// Lets many threads read a value at the same time, or one change it. Worth it
+// when reading takes long, otherwise a `Mutex` is faster. Threads that wait
+// for a change go first. A function that runs with access must not ask for
+// access to the same value again.
+export struct ReadWriteLock<T> {
+    private place: *mut Access<T>;
+
+    function new(value: T): ReadWriteLock<T> {
+        const place = allocate<Access<T>>(1);
+        const turn = Mutex.new(Turn { readers: 0, waiting: 0, isWriting: false });
+        unsafe { pointerWrite(place, Access<T> { turn: turn, free: Condition.new(), value: value }); }
+        return ReadWriteLock<T> { place: place };
+    }
+
+    // Run a function that reads the value.
+    function read<R>(self: &ReadWriteLock<T>, use: (&T) => R): R {
+        const access = unsafe { &*self.place };
+        let turn = access.turn.lock();
+        while (turn.get().isWriting || turn.get().waiting > 0) { access.free.wait(&mut turn); }
+        turn.getMut().readers += 1;
+        drop(turn);
+        const result = use(&access.value);
+        const isLast = access.turn.with((turn) => {
+            turn.readers -= 1;
+            return turn.readers == 0;
+        });
+        if (isLast) { access.free.notifyAll(); }
+        return result;
+    }
+
+    // Run a function that can change the value.
+    function write<R>(self: &ReadWriteLock<T>, change: (&mut T) => R): R {
+        const access = unsafe { &*self.place };
+        let turn = access.turn.lock();
+        turn.getMut().waiting += 1;
+        while (turn.get().isWriting || turn.get().readers > 0) { access.free.wait(&mut turn); }
+        turn.getMut().waiting -= 1;
+        turn.getMut().isWriting = true;
+        drop(turn);
+        const result = unsafe { change(&mut (*self.place).value) };
+        access.turn.with((turn) => { turn.isWriting = false; });
+        access.free.notifyAll();
+        return result;
+    }
+
+    function drop(self: &mut ReadWriteLock<T>): void {
+        unsafe {
+            dropInPlace(self.place);
+            release(self.place, 1);
+        }
+    }
+}
+
+unsafe extend<T extends ThreadSafe> ReadWriteLock<T> implements ThreadSafe {}
+
+struct Later<T> {
+    // 1 once the value is there. It never changes after that.
+    isReady: usize;
+    turn: Mutex<bool>;
+    value: T | null;
+}
+
+// A value that the first thread that needs it creates, such as a table or a
+// parsed file.
+export struct Once<T> {
+    private place: *mut Later<T>;
+
+    function new(): Once<T> {
+        const place = allocate<Later<T>>(1);
+        unsafe { pointerWrite(place, Later<T> { isReady: 0, turn: Mutex.new(false), value: null }); }
+        return Once<T> { place: place };
+    }
+
+    // The value, created by the function if nobody did before. Other threads
+    // wait meanwhile. The function must not ask for the same value.
+    function get(self: &Once<T>, create: () => T): &T {
+        unsafe {
+            if (atomicLoad(&mut (*self.place).isReady) == 0) {
+                const _guard = (*self.place).turn.lock();
+                if (atomicLoad(&mut (*self.place).isReady) == 0) {
+                    (*self.place).value = Some(create());
+                    atomicStore(&mut (*self.place).isReady, 1);
+                }
+            }
+            return &(*self.place).value!;
+        }
+    }
+
+    function drop(self: &mut Once<T>): void {
+        unsafe {
+            dropInPlace(self.place);
+            release(self.place, 1);
+        }
+    }
+}
+
+unsafe extend<T extends ThreadSafe> Once<T> implements ThreadSafe {}
 
 struct Queue<T> {
     items: Deque<T>;
@@ -266,6 +384,21 @@ export struct Receiver<T> implements Iterator<T> {
         const value = queue.getMut().items.popFront();
         pipe.drained.notifyOne();
         return value;
+    }
+
+    // Like `receive`, but fails with `TimedOut` when no value arrives in time.
+    function receiveWithin(self: &Receiver<T>, limit: Duration): Result<T | null, IoError> {
+        const pipe = self.pipe.get();
+        const start = Instant.now();
+        let queue = pipe.queue.lock();
+        while (queue.get().items.isEmpty() && queue.get().senders > 0) {
+            const left = limit.minus(start.elapsed());
+            if (left.nanoseconds <= 0) { return Err(IoError.TimedOut); }
+            const _ = pipe.filled.waitFor(&mut queue, left);
+        }
+        const value = queue.getMut().items.popFront();
+        pipe.drained.notifyOne();
+        return Ok(value);
     }
 
     // Return null at once when no value is ready.

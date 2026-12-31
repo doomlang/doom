@@ -209,7 +209,7 @@ test "parse" {
 | time, random numbers, hashes | `std/time`, `std/random`, `std/hash` |
 | graphics cards | `kernel` functions, see the guide, and `std/gpu` |
 | time zones | `std/timezone` |
-| encryption, passwords, identifiers | `std/crypto`, `std/uuid` |
+| encryption, signatures, passwords, identifiers | `std/crypto`, `std/uuid` |
 | big integers | `std/bigint` |
 | sets, queues, heaps, sorted maps | `std/set`, `std/bitset`, `std/deque`, `std/heap`, `std/sortedmap` |
 | shared ownership | `std/box` |

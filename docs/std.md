@@ -733,6 +733,18 @@ methods that return iterators do nothing until those are used.
   The first item that passes a test.
 - `function findIndex(self: Self, test: (T) => bool): usize | null`  
   Position of the first item that passes a test.
+- `function filterMap<U>(self: Self, change: (T) => U | null): Selected<Self, T, U>`  
+  The items that a function returns, without the missing ones.
+- `function skipWhile(self: Self, test: (&T) => bool): SkippedWhile<Self, T>`  
+  The items from the first one on that fails a test.
+- `function peekable(self: Self): Peekable<Self, T>`  
+  An iterator that can show its next item before taking it.
+- `function partition(self: Self, test: (&T) => bool): (Vector<T>, Vector<T>)`  
+  The items that pass a test, and all others.
+- `function product(self: Self): T`  
+  Multiply numbers. The product of nothing is one.
+- `function minBy(self: Self, compare: (&T, &T) => i32): T | null`  
+  The item that comes first in the order of a comparison.
 - `function sum(self: Self): T`  
   Add numbers. The sum of nothing is zero.
 - `function min(self: Self): T | null`  
@@ -1195,6 +1207,49 @@ The items of the iterators that a function returns, one after the other.
 ### `extend<I extends Iterator<T>, T, J extends Iterator<U>, U> Flattened<I, T, J> implements Iterator<U>`
 
 - `function next(self: &mut Flattened<I, T, J>): U | null`
+
+### Selected
+
+```doom
+export struct Selected<I, T, U> {
+    source: I;
+    change: (T) => U | null;
+}
+```
+
+### `extend<I extends Iterator<T>, T, U> Selected<I, T, U> implements Iterator<U>`
+
+- `function next(self: &mut Selected<I, T, U>): U | null`
+
+### SkippedWhile
+
+```doom
+export struct SkippedWhile<I, T> {
+    source: I;
+    test: (&T) => bool;
+    started: bool;
+}
+```
+
+### `extend<I extends Iterator<T>, T> SkippedWhile<I, T> implements Iterator<T>`
+
+- `function next(self: &mut SkippedWhile<I, T>): T | null`
+
+### Peekable
+
+```doom
+export struct Peekable<I, T> {
+    source: I;
+    ahead: T | null;
+    isLoaded: bool;
+}
+```
+
+### `extend<I extends Iterator<T>, T> Peekable<I, T> implements Iterator<T>`
+
+- `function next(self: &mut Peekable<I, T>): T | null`
+- `function peek(self: &mut Peekable<I, T>): (&T) | null`  
+  The next item, which stays in the iterator.
 
 ## std/core/numbers
 
@@ -1687,8 +1742,9 @@ export const tupleMarker = 0
 
 ## std/crypto
 
-Message authentication, keys from passwords, and encryption with a shared
-key. The time of these functions does not depend on secret values.
+Message authentication, passwords, encryption with a shared key, signatures,
+and keys that two sides agree on. The time of these functions does not
+depend on secret values, except for scrypt, whose memory accesses do.
 
 For connections use `std/tls`, and for random keys `secureBytes` from
 `std/random`.
@@ -1718,7 +1774,8 @@ export function keyFromPassword(password: []u8, salt: []u8, rounds: u32, out: []
 ```
 
 Fill a key from a password: PBKDF2 with HMAC and SHA-256. Use a random salt
-of 16 bytes for each password, and at least 600000 rounds.
+of 16 bytes for each password, and at least 600000 rounds. To store
+passwords, use `hashPassword`.
 
 ```doom
 export function deriveKey(secret: []u8, salt: []u8, purpose: []u8, out: []mut u8): void
@@ -1767,6 +1824,58 @@ export function writeRecord(fields: []String, out: &mut String): void
 ```
 
 Append one record with a CRLF ending. Fields are quoted when needed.
+
+## std/curve25519
+
+Signatures and shared keys with public keys: Ed25519 from RFC 8032 and
+X25519 from RFC 7748. `std/crypto` exports what programs need. The time of
+functions with secrets does not depend on them.
+
+### SigningKey
+
+```doom
+export struct SigningKey {}
+```
+
+A key that signs messages. Others check them with its public key.
+
+- `function new(): Result<SigningKey, IoError>`  
+  A new random key.
+- `function fromSecret(secret: &[u8; 32]): SigningKey`  
+  The key that belongs to 32 secret bytes, which must be random.
+- `function secret(self: &SigningKey): [u8; 32]`  
+  The bytes to keep secret, for `fromSecret`.
+- `function publicKey(self: &SigningKey): [u8; 32]`  
+  The bytes that others need for `checkSignature`.
+- `function sign(self: &SigningKey, message: []u8): [u8; 64]`
+
+```doom
+export function checkSignature(publicKey: []u8, message: []u8, signature: []u8): bool
+```
+
+Whether the owner of a public key signed exactly this message.
+
+### ExchangeKey
+
+```doom
+export struct ExchangeKey {}
+```
+
+A key with which two sides agree on a secret. Each side sends its public
+key, and both get the same result from `agree`.
+
+- `function new(): Result<ExchangeKey, IoError>`  
+  A new random key.
+- `function fromSecret(secret: &[u8; 32]): ExchangeKey`  
+  The key that belongs to 32 secret bytes, which must be random.
+- `function secret(self: &ExchangeKey): [u8; 32]`  
+  The bytes to keep secret, for `fromSecret`.
+- `function publicKey(self: &ExchangeKey): [u8; 32]`
+- `function agree(self: &ExchangeKey, other: []u8): [u8; 32] | null`  
+  The secret that both sides share, or null when the other public key is
+  not a proper one. Do not use the result as a key: pass it to
+  `deriveKey`, with both public keys as a part of the purpose. This does
+  not tell who the other side is.
 
 ## std/debug
 
@@ -2082,7 +2191,43 @@ paths lead to the same file, which would be empty afterwards.
 export function readDirectory(path: str): Result<Vector<String>, IoError>
 ```
 
-Entry names in operating system order, without `.` and `..`.
+Entry names in operating system order, without `.` and `..`. Names that are
+not valid Unicode are left out.
+
+### WalkEntry
+
+```doom
+export struct WalkEntry {
+    path: String;
+    kind: FileKind;
+    depth: usize;
+}
+```
+
+```doom
+export function walkDirectory(path: str): Walk
+```
+
+Everything inside of a directory, sorted by name, with directories before
+their contents. Symbolic links are listed, not followed. A directory that
+cannot be read gives an error, and the walk goes on after it.
+
+### Walk
+
+```doom
+export struct Walk implements Iterator<Result<WalkEntry, IoError>> {}
+```
+
+- `function skipContents(self: &mut Walk): void`  
+  Leave out the contents of the directory that was returned last.
+- `function next(self: &mut Walk): Result<WalkEntry, IoError> | null`
+
+```doom
+export function createTemporaryDirectory(prefix: str): Result<String, IoError>
+```
+
+Create an empty directory with a new name that only this user can open, in
+the place for temporary files. Remove it with `removeTree`.
 
 ```doom
 export function canonicalPath(path: str): Result<String, IoError>
@@ -3140,6 +3285,35 @@ The system this program was built for.
 export function processor(): Processor
 ```
 
+## std/password
+
+Storing passwords, and keys from passwords with scrypt from RFC 7914.
+`std/crypto` exports what programs need.
+
+```doom
+export function scrypt(password: []u8, salt: []u8, logarithm: u32, blockSize: u32, rounds: u32, out: []mut u8): void
+```
+
+Fill a key from a password with scrypt. The work takes
+`128 * blockSize << logarithm` bytes of memory, which makes guessing
+expensive, and repeats `rounds` times. To store passwords, use
+`hashPassword`.
+
+```doom
+export function hashPassword(password: str): Result<String, IoError>
+```
+
+Text to store instead of a password, for `checkPassword`. It contains a
+random salt and the limits of scrypt, which are 32 MiB of memory and three
+rounds now, so that they can grow later.
+
+```doom
+export function checkPassword(password: str, stored: str): bool
+```
+
+Whether a password belongs to a text from `hashPassword`. False when the
+text is something else.
+
 ## std/path
 
 Textual path handling with `/` separators. Windows accepts them too, and
@@ -3860,9 +4034,44 @@ Lets threads wait until another thread changes a guarded value.
 - `function wait<T>(self: &Condition, guard: &mut MutexGuard<T>): void`  
   Release the lock while waiting. Wakeups can be spurious, so call this
   in a loop that tests the awaited state.
+- `function waitFor<T>(self: &Condition, guard: &mut MutexGuard<T>, limit: Duration): bool`  
+  Like `wait`, but at most for a time. Returns false when it is over.
 - `function notifyOne(self: &Condition): void`
 - `function notifyAll(self: &Condition): void`
 - `function drop(self: &mut Condition): void`
+
+### ReadWriteLock
+
+```doom
+export struct ReadWriteLock<T> {}
+```
+
+Lets many threads read a value at the same time, or one change it. Worth it
+when reading takes long, otherwise a `Mutex` is faster. Threads that wait
+for a change go first. A function that runs with access must not ask for
+access to the same value again.
+
+- `function new(value: T): ReadWriteLock<T>`
+- `function read<R>(self: &ReadWriteLock<T>, use: (&T) => R): R`  
+  Run a function that reads the value.
+- `function write<R>(self: &ReadWriteLock<T>, change: (&mut T) => R): R`  
+  Run a function that can change the value.
+- `function drop(self: &mut ReadWriteLock<T>): void`
+
+### Once
+
+```doom
+export struct Once<T> {}
+```
+
+A value that the first thread that needs it creates, such as a table or a
+parsed file.
+
+- `function new(): Once<T>`
+- `function get(self: &Once<T>, create: () => T): &T`  
+  The value, created by the function if nobody did before. Other threads
+  wait meanwhile. The function must not ask for the same value.
+- `function drop(self: &mut Once<T>): void`
 
 ```doom
 export function channel<T>(): (Sender<T>, Receiver<T>)
@@ -3897,6 +4106,8 @@ export struct Receiver<T> implements Iterator<T> {}
 - `function receive(self: &Receiver<T>): T | null`  
   Wait for a value. Returns null after every sender is gone and the
   queue is empty.
+- `function receiveWithin(self: &Receiver<T>, limit: Duration): Result<T | null, IoError>`  
+  Like `receive`, but fails with `TimedOut` when no value arrives in time.
 - `function tryReceive(self: &Receiver<T>): T | null`  
   Return null at once when no value is ready.
 - `function next(self: &mut Receiver<T>): T | null`

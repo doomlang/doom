@@ -141,3 +141,29 @@ test "options and results continue" {
     const small = (n: i32): Result<i32, str> => n < 10 ? Ok(n * 3) : Err("large");
     assert(small(2).andThen(small).ok() == 18 && small(5).andThen(small).err() == "large");
 }
+
+test "more ways to change iterators" {
+    const words = ["1", "x", "3"];
+    assert(words.iterate().filterMap((word) => word.parseI32()).collect() == [1, 3].toVector());
+    assert((0..6).skipWhile((n) => *n != 3).collect() == [3, 4, 5].toVector());
+    assert((0..3).skipWhile((_) => true).count() == 0);
+    const (even, odd) = (0..5).partition((n) => *n % 2 == 0);
+    assert(even == [0, 2, 4].toVector() && odd == [1, 3].toVector());
+    assert((1..=5).product() == 120 && (0..0).product() == 1);
+    assert((-3..3).minBy((a, b) => (a * a).compare(&(b * b))) == 0);
+    assert((0..0).minBy((a, b) => a.compare(b)) == null);
+    // Items that are missing values themselves.
+    const holes: [i32 | null; 3] = [1, null, 3];
+    assert(holes.iterate().map((item) => *item).partition((item) => item.isSome()).1.length == 1);
+}
+
+test "looking at the next item" {
+    let items = "12+3".chars().peekable();
+    let number: u32 = 0;
+    while (items.peek().map((char) => *char >= '0' && *char <= '9') ?? false) { number = number * 10 + items.next()! - '0'; }
+    assert(number == 12);
+    assert(*items.peek()! == '+' && *items.peek()! == '+');
+    assert(items.collect().length == 2);
+    let none = (0..0).peekable();
+    assert(none.peek() == null && none.next() == null && none.peek() == null);
+}

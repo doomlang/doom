@@ -2,6 +2,8 @@
 import { encode } from "./hex.dm";
 import { IoError, System, checkStatus, system } from "./os.dm";
 import { readSome, writeAll } from "./io.dm";
+import { join } from "./path.dm";
+import { environment } from "./process.dm";
 import { secureBytes } from "./random.dm";
 import { Duration, sleep } from "./time.dm";
 
@@ -13,6 +15,7 @@ extern "C" {
     function doom_rt_stat(path: *const u8, length: usize, follow: bool, out: *mut i64): i64;
     function doom_rt_set_mode(path: *const u8, length: usize, mode: u32): i64;
     function doom_rt_make_directory(path: *const u8, length: usize): i64;
+    function doom_rt_make_private_directory(path: *const u8, length: usize): i64;
     function doom_rt_remove(path: *const u8, length: usize, directory: bool): i64;
     function doom_rt_remove_tree(path: *const u8, length: usize): i64;
     function doom_rt_rename(path: *const u8, length: usize, target: *const u8, targetLength: usize): i64;
@@ -328,7 +331,8 @@ export function copyFile(from: str, to: str): Result<u64, IoError> {
     return Ok(total);
 }
 
-// Entry names in operating system order, without `.` and `..`.
+// Entry names in operating system order, without `.` and `..`. Names that are
+// not valid Unicode are left out.
 export function readDirectory(path: str): Result<Vector<String>, IoError> {
     let state = 0 as *mut void;
     checkStatus(unsafe { doom_rt_directory_open(path.pointer, path.length, &mut state) })?;
@@ -350,6 +354,67 @@ export function readDirectory(path: str): Result<Vector<String>, IoError> {
     }
     unsafe { doom_rt_directory_close(state); }
     return Ok(names);
+}
+
+export struct WalkEntry {
+    // Starts with the path that was given to `walkDirectory`.
+    path: String;
+    kind: FileKind;
+    // 1 for entries of the directory itself.
+    depth: usize;
+}
+
+// Everything inside of a directory, sorted by name, with directories before
+// their contents. Symbolic links are listed, not followed. A directory that
+// cannot be read gives an error, and the walk goes on after it.
+export function walkDirectory(path: str): Walk {
+    return Walk { pending: Vector.new(), open: Some((String.from(path), 0)) };
+}
+
+export struct Walk implements Iterator<Result<WalkEntry, IoError>> {
+    // Paths that are still to come, the first one at the end.
+    private pending: Vector<(String, usize)>;
+    // A directory whose contents come next.
+    private open: (String, usize) | null;
+
+    // Leave out the contents of the directory that was returned last.
+    function skipContents(self: &mut Walk): void { self.open = null; }
+
+    function next(self: &mut Walk): Result<WalkEntry, IoError> | null {
+        const open = self.open.take();
+        if (open != null) {
+            const (directory, depth) = open!;
+            match (readDirectory(&directory)) {
+                Ok(names) => {
+                    let sorted = names;
+                    sorted.asMutSlice().sortBy((left, right) => right.compare(left));
+                    for (const name of &sorted) { self.pending.push((join(&directory, name), depth + 1)); }
+                },
+                Err(error) => { return Some(Err(error)); },
+            }
+        }
+        const entry = self.pending.pop();
+        if (entry == null) { return null; }
+        const (path, depth) = entry!;
+        match (linkMetadata(&path)) {
+            Ok(info) => {
+                if (info.kind == FileKind.Directory) { self.open = Some((path.clone(), depth)); }
+                return Some(Ok(WalkEntry { path: path, kind: info.kind, depth: depth }));
+            },
+            Err(error) => { return Some(Err(error)); },
+        }
+    }
+}
+
+// Create an empty directory with a new name that only this user can open, in
+// the place for temporary files. Remove it with `removeTree`.
+export function createTemporaryDirectory(prefix: str): Result<String, IoError> {
+    const base = environment("TMPDIR") ?? environment("TEMP") ?? String.from("/tmp");
+    let random: [u8; 8] = [0; 8];
+    secureBytes(&mut random)?;
+    const path = join(&base, &`${prefix}${encode(&random)}`);
+    checkStatus(unsafe { doom_rt_make_private_directory(path.asStr().pointer, path.length) })?;
+    return Ok(path);
 }
 
 // Resolve symbolic links and relative parts of an existing path.

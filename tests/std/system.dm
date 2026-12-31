@@ -392,3 +392,35 @@ test "unpacking archives from anybody" {
     assert(extractTar("nonsense".bytes(), &target).err() == IoError.InvalidData, "damaged");
     fs.removeTree(&root).expect("clean up");
 }
+
+test "walking through directories" {
+    const root = scratch("walk");
+    fs.createDirectories(&`${root}/b/c`).expect("directories");
+    for (const name of ["a.txt", "b/z", "b/c/x", "d"]) { fs.writeText(&`${root}/${name}`, "x").expect("file"); }
+    let found = Vector<String>.new();
+    for (const entry of fs.walkDirectory(&root)) {
+        const own = entry.expect("entry");
+        found.push(`${own.path[root.length + 1..]}:${own.depth}`);
+    }
+    assert(found.join(" ") == "a.txt:1 b:1 b/c:2 b/c/x:3 b/z:2 d:1");
+    let walk = fs.walkDirectory(&root);
+    let count = 0;
+    while (true) {
+        const entry = walk.next();
+        if (entry.isNone()) { break; }
+        count += 1;
+        if (entry!.ok()!.path.endsWith("b")) { walk.skipContents(); }
+    }
+    assert(count == 3);
+    let missing = fs.walkDirectory(&`${root}/missing`);
+    assert(missing.next()!.err() == IoError.NotFound && missing.next().isNone());
+    fs.removeTree(&root).expect("cleanup");
+}
+
+test "temporary directories" {
+    if (system() == System.Wasi) { return; }
+    const (one, two) = (fs.createTemporaryDirectory("doom-").expect("one"), fs.createTemporaryDirectory("doom-").expect("two"));
+    assert(one != two && fs.isDirectory(&one));
+    if (system() != System.Windows) { assert((fs.metadata(&one).expect("metadata").mode & 511) == 448); }
+    for (const path of [&one, &two]) { fs.removeTree(*path).expect("cleanup"); }
+}

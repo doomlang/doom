@@ -19,6 +19,11 @@ listed as `std`.
   `fileResponse` for files of a directory.
 - `std/crypto`: signatures with `SigningKey` (Ed25519), shared secrets with
   `ExchangeKey` (X25519), and `hashPassword`, `checkPassword`, and `scrypt`.
+- `std/sync`: `ReadWriteLock`, `Once` for values that the first thread creates,
+  `waitFor` on `Condition`, and `receiveWithin` on `Receiver`.
+- Iterators have `filterMap`, `skipWhile`, `peekable`, `partition`, `product`, and
+  `minBy`.
+- `std/fs`: `walkDirectory` and `createTemporaryDirectory`.
 
 ## [0.3.2] (2026-12-31)
 

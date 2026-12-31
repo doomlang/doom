@@ -251,3 +251,68 @@ extend<I extends Iterator<T>, T, J extends Iterator<U>, U> Flattened<I, T, J> im
         }
     }
 }
+
+export struct Selected<I, T, U> {
+    source: I;
+    change: (T) => U | null;
+}
+
+extend<I extends Iterator<T>, T, U> Selected<I, T, U> implements Iterator<U> {
+    function next(self: &mut Selected<I, T, U>): U | null {
+        while (true) {
+            const item = self.source.next();
+            if (item.isNone()) { return null; }
+            const changed = (self.change)(item!);
+            if (changed.isSome()) { return changed; }
+        }
+    }
+}
+
+export struct SkippedWhile<I, T> {
+    source: I;
+    test: (&T) => bool;
+    started: bool;
+}
+
+extend<I extends Iterator<T>, T> SkippedWhile<I, T> implements Iterator<T> {
+    function next(self: &mut SkippedWhile<I, T>): T | null {
+        while (true) {
+            const item = self.source.next();
+            if (self.started) { return item; }
+            const isSkipped = match (&item) {
+                Some(value) => (self.test)(value),
+                None => false,
+            };
+            if (isSkipped) { continue; }
+            self.started = true;
+            return item;
+        }
+    }
+}
+
+export struct Peekable<I, T> {
+    source: I;
+    // The next item, once `peek` has loaded it.
+    ahead: T | null;
+    isLoaded: bool;
+}
+
+extend<I extends Iterator<T>, T> Peekable<I, T> implements Iterator<T> {
+    function next(self: &mut Peekable<I, T>): T | null {
+        if (!self.isLoaded) { return self.source.next(); }
+        self.isLoaded = false;
+        return self.ahead.take();
+    }
+
+    // The next item, which stays in the iterator.
+    function peek(self: &mut Peekable<I, T>): (&T) | null {
+        if (!self.isLoaded) {
+            self.ahead = self.source.next();
+            self.isLoaded = true;
+        }
+        return match (&self.ahead) {
+            Some(value) => Some(value),
+            None => null,
+        };
+    }
+}

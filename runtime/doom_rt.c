@@ -761,6 +761,16 @@ int64_t doom_rt_make_directory(const uint8_t *path, uintptr_t length) {
     return mkdir(name, 0777) < 0 ? status_of(errno) : 0;
 #endif
 }
+// Create a directory that other users cannot open. On Windows, the rights come
+// from the parent, which is private for temporary files.
+int64_t doom_rt_make_private_directory(const uint8_t *path, uintptr_t length) {
+#if defined(_WIN32)
+    return doom_rt_make_directory(path, length);
+#else
+    WITH_PATH(name);
+    return mkdir(name, 0700) < 0 ? status_of(errno) : 0;
+#endif
+}
 int64_t doom_rt_remove(const uint8_t *path, uintptr_t length, bool directory) {
     WITH_PATH(name);
 #if defined(_WIN32)
@@ -1790,6 +1800,13 @@ void doom_rt_condition_wait(void *condition, void *mutex) {
     (void)mutex;
     doom_rt_trap("waiting would deadlock without threads", "runtime");
 }
+// Nobody can wake the only thread, so the time just passes.
+bool doom_rt_condition_wait_for(void *condition, void *mutex, int64_t nanoseconds) {
+    (void)condition;
+    (void)mutex;
+    doom_rt_sleep(nanoseconds);
+    return false;
+}
 void doom_rt_condition_notify(void *condition, bool all) {
     (void)condition;
     (void)all;
@@ -1899,6 +1916,13 @@ void *doom_rt_condition_new(void) {
 }
 void doom_rt_condition_free(void *condition) { free(condition); }
 void doom_rt_condition_wait(void *condition, void *mutex) { SleepConditionVariableSRW(condition, mutex, INFINITE, 0); }
+// Returns false when the time is over.
+bool doom_rt_condition_wait_for(void *condition, void *mutex, int64_t nanoseconds) {
+    if (nanoseconds < 0) nanoseconds = 0;
+    int64_t milliseconds = nanoseconds / 1000000 + (nanoseconds % 1000000 != 0);
+    if (milliseconds > INFINITE - 1) milliseconds = INFINITE - 1;
+    return SleepConditionVariableSRW(condition, mutex, (DWORD)milliseconds, 0) != 0;
+}
 void doom_rt_condition_notify(void *condition, bool all) {
     if (all) WakeAllConditionVariable(condition);
     else WakeConditionVariable(condition);
@@ -1918,7 +1942,17 @@ void doom_rt_mutex_lock(void *mutex) { pthread_mutex_lock(mutex); }
 void doom_rt_mutex_unlock(void *mutex) { pthread_mutex_unlock(mutex); }
 void *doom_rt_condition_new(void) {
     pthread_cond_t *condition = malloc(sizeof *condition);
-    if (condition) pthread_cond_init(condition, NULL);
+    if (!condition) return NULL;
+#if defined(__APPLE__)
+    pthread_cond_init(condition, NULL);
+#else
+    // Changes of the clock must not change how long a wait takes.
+    pthread_condattr_t attributes;
+    pthread_condattr_init(&attributes);
+    pthread_condattr_setclock(&attributes, CLOCK_MONOTONIC);
+    pthread_cond_init(condition, &attributes);
+    pthread_condattr_destroy(&attributes);
+#endif
     return condition;
 }
 void doom_rt_condition_free(void *condition) {
@@ -1926,6 +1960,26 @@ void doom_rt_condition_free(void *condition) {
     free(condition);
 }
 void doom_rt_condition_wait(void *condition, void *mutex) { pthread_cond_wait(condition, mutex); }
+// Returns false when the time is over.
+bool doom_rt_condition_wait_for(void *condition, void *mutex, int64_t nanoseconds) {
+    if (nanoseconds < 0) nanoseconds = 0;
+    // A century is as good as forever, and fits into every clock.
+    if (nanoseconds > 3153600000000000000) nanoseconds = 3153600000000000000;
+    struct timespec limit = {(time_t)(nanoseconds / 1000000000), (long)(nanoseconds % 1000000000)};
+#if defined(__APPLE__)
+    return pthread_cond_timedwait_relative_np(condition, mutex, &limit) == 0;
+#else
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    limit.tv_sec += now.tv_sec;
+    limit.tv_nsec += now.tv_nsec;
+    if (limit.tv_nsec >= 1000000000) {
+        limit.tv_nsec -= 1000000000;
+        limit.tv_sec += 1;
+    }
+    return pthread_cond_timedwait(condition, mutex, &limit) == 0;
+#endif
+}
 void doom_rt_condition_notify(void *condition, bool all) {
     if (all) pthread_cond_broadcast(condition);
     else pthread_cond_signal(condition);

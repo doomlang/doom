@@ -1,6 +1,8 @@
-import { System, system } from "std/os";
-import { Arc, Atomic, Mutex, Receiver, Sender, boundedChannel, channel } from "std/sync";
+import { IoError, System, system } from "std/os";
+import { drop } from "std/memory";
+import { Arc, Atomic, Condition, Mutex, Once, ReadWriteLock, Receiver, Sender, boundedChannel, channel } from "std/sync";
 import { Thread, parallelFor, parallelMap, processorCount } from "std/thread";
+import { Duration, Instant, sleep } from "std/time";
 
 test "threads return results" {
     if (system() == System.Wasi) { return; }
@@ -73,4 +75,72 @@ test "parallel loops" {
     assert(parallelMap(&items, (x) => `<${*x * 2}>`).join("") == "<2><4><6><8><10>", "order");
     parallelFor(0, (_) => panic("no work"));
     assert(processorCount() > 0, "processors");
+}
+
+test "waiting has a limit" {
+    const lock = Mutex.new(0);
+    const changed = Condition.new();
+    let guard = lock.lock();
+    const start = Instant.now();
+    // Wakeups without a reason are allowed.
+    while (start.elapsed() < Duration.fromMilliseconds(20)) {
+        const _ = changed.waitFor(&mut guard, Duration.fromMilliseconds(20).minus(start.elapsed()));
+    }
+    drop(guard);
+
+    const (sender, receiver) = channel<i32>();
+    const none = receiver.receiveWithin(Duration.fromMilliseconds(5));
+    assert(none.err() == IoError.TimedOut);
+    sender.send(1).expect("send");
+    assert(receiver.receiveWithin(Duration.fromSeconds(5)).ok()! == 1);
+    drop(sender);
+    assert(receiver.receiveWithin(Duration.fromSeconds(5)).ok()!.isNone());
+}
+
+test "a value wakes a thread before its limit" {
+    if (system() == System.Wasi) { return; }
+    const (sender, receiver) = channel<i32>();
+    let thread = Thread.start(move () => {
+        sleep(Duration.fromMilliseconds(10));
+        const _ = sender.send(7);
+    }).expect("start");
+    assert(receiver.receiveWithin(Duration.fromSeconds(60)).ok()! == 7);
+    thread.join();
+}
+
+test "many readers and one writer" {
+    const lock = ReadWriteLock.new((0, 0));
+    const wrong = Atomic<usize>.new(0);
+    const together = Atomic<usize>.new(0);
+    const most = Atomic<usize>.new(0);
+    parallelFor(400, (i) => {
+        if (i % 8 == 0) {
+            lock.write((pair) => {
+                pair.0 += 1;
+                pair.1 += 1;
+            });
+            return;
+        }
+        lock.read((pair) => {
+            const count = together.add(1) + 1;
+            if (count > most.load()) { most.store(count); }
+            if (pair.0 != pair.1) { wrong.add(1); }
+            together.subtract(1);
+        });
+    });
+    assert(wrong.load() == 0 && lock.read((pair) => pair.0) == 50);
+}
+
+test "a value is created once" {
+    const calls = Atomic<usize>.new(0);
+    const table = Once<Vector<i32>>.new();
+    parallelFor(100, (_) => {
+        const found = table.get(() => {
+            calls.add(1);
+            return [1, 2, 3].toVector();
+        });
+        assert(found.length == 3);
+    });
+    assert(calls.load() == 1);
+    const _unused = Once<String>.new();
 }

@@ -1,6 +1,8 @@
 import { String } from "../string.dm";
 import { Vector } from "../vector.dm";
-import { Chained, Counted, Filtered, Flattened, Mapped, Skipped, Stepped, Taken, TakenWhile, Zipped } from "./iterators.dm";
+import {
+    Chained, Counted, Filtered, Flattened, Mapped, Peekable, Selected, Skipped, SkippedWhile, Stepped, Taken, TakenWhile, Zipped,
+} from "./iterators.dm";
 
 // Append readable text. Template literals and `println` use this.
 export interface Display {
@@ -158,6 +160,51 @@ export interface Iterator<T> {
             if (test(item!)) { return index; }
             index += 1;
         }
+    }
+
+    // The items that a function returns, without the missing ones.
+    function filterMap<U>(self: Self, change: (T) => U | null): Selected<Self, T, U> {
+        return Selected<Self, T, U> { source: self, change: change };
+    }
+
+    // The items from the first one on that fails a test.
+    function skipWhile(self: Self, test: (&T) => bool): SkippedWhile<Self, T> {
+        return SkippedWhile<Self, T> { source: self, test: test, started: false };
+    }
+
+    // An iterator that can show its next item before taking it.
+    function peekable(self: Self): Peekable<Self, T> {
+        return Peekable<Self, T> { source: self, ahead: null, isLoaded: false };
+    }
+
+    // The items that pass a test, and all others.
+    function partition(self: Self, test: (&T) => bool): (Vector<T>, Vector<T>) {
+        let source = self;
+        let (passed, others) = (Vector<T>.new(), Vector<T>.new());
+        while (true) {
+            const item = source.next();
+            if (item.isNone()) { return (passed, others); }
+            const value = item!;
+            if (test(&value)) { passed.push(value); } else { others.push(value); }
+        }
+    }
+
+    // Multiply numbers. The product of nothing is one.
+    function product(self: Self): T {
+        return self.reduce(1 as T, (total, item) => total * item);
+    }
+
+    // The item that comes first in the order of a comparison.
+    function minBy(self: Self, compare: (&T, &T) => i32): T | null {
+        let source = self;
+        let best = source.next();
+        while (best.isSome()) {
+            const item = source.next();
+            if (item.isNone()) { break; }
+            const value = item!;
+            if (compare(&value, &best!) < 0) { best = Some(value); }
+        }
+        return best;
     }
 
     // Add numbers. The sum of nothing is zero.
