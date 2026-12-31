@@ -9,11 +9,25 @@ The pages run in the web view that comes with the system: WebKit on macOS,
 WebKitGTK on Linux, and WebView2 (Edge) on Windows. You ship one small file
 instead of a browser.
 
+You need [DOOM](https://doom-lang.org) and its command `gui`:
+
 ```sh
-doom new hello
-cd hello
-doom add gui
+doom install gui
+gui new notes --template react
+cd notes
+gui dev
 ```
+
+That gives you a program with React, TypeScript, and Vite. The templates `vue`,
+`svelte`, `solid`, `preact`, and `vite` work the same way and need
+[Node.js](https://nodejs.org). Without `--template`, the pages are plain HTML, CSS,
+and JavaScript, and nothing else is needed. While `gui dev` runs, a change to a
+page shows up at once, and a change to the program starts it again.
+
+`gui build` makes what you give to others: a disk image for macOS, a setup for
+Windows, and packages for Linux.
+
+The package also works without the command. This is a whole program:
 
 ```typescript
 import { App, Assets } from "pkg/gui";
@@ -38,18 +52,25 @@ function main(): void {
 }
 ```
 
-There are three programs in [examples](https://github.com/doomlang/doom/tree/main/packages/gui/examples):
-`hello.dm`, a text editor with files, menus, and dialogs (`editor.dm`), and a
-window with its own title bar that shows the progress of work (`progress.dm`).
+There are more programs in [examples](https://github.com/doomlang/doom/tree/main/packages/gui/examples):
+a text editor with files, menus, and dialogs (`editor.dm`), a window with its own
+title bar that shows the progress of work (`progress.dm`), and a program that lives
+next to the clock (`reminder.dm`).
 
 - [Pages](#pages)
 - [Calling the program](#calling-the-program)
 - [Telling the page something](#telling-the-page-something)
 - [Windows](#windows)
 - [Menus and dialogs](#menus-and-dialogs)
+- [Next to the clock](#next-to-the-clock)
+- [Notifications and shortcuts](#notifications-and-shortcuts)
+- [Printing and pictures](#printing-and-pictures)
+- [Files, settings, and secrets](#files-settings-and-secrets)
+- [Features for pages](#features-for-pages)
 - [Working with Vite and other tools](#working-with-vite-and-other-tools)
 - [What pages may do](#what-pages-may-do)
 - [Giving the program to others](#giving-the-program-to-others)
+- [Updates](#updates)
 - [Good to know](#good-to-know)
 
 ## Pages
@@ -68,8 +89,9 @@ with `<script src="app.js">` or `<img src="/images/logo.png">`. An address
 without an ending that has no file, such as `/settings`, shows `index.html`, so
 routers of React, Vue, or Svelte work.
 
-`Assets.directory("web")` reads the files again for every request. Use it while
-you work on the pages, and reload to see a change without building.
+`Assets.made` asks a function for each file, for pictures or data that the program
+makes itself, and `Assets.several` looks in one place after the other. Both answer
+requests for a part of a file, so a `<video>` can jump to any place.
 
 ## Calling the program
 
@@ -122,7 +144,7 @@ const stop = doom.on('saved', (path) => { status.textContent = `Saved ${path}`; 
 Windows belong to the main thread. On another one, use `app.remote()`. It has
 `emit`, `run` for a function that has to run on the main thread, and `quit`.
 
-If you write TypeScript, copy
+If you write TypeScript and did not start with `gui new`, copy
 [`doom.d.ts`](https://github.com/doomlang/doom/blob/main/packages/gui/doom.d.ts)
 into your sources for the types.
 
@@ -134,7 +156,8 @@ const window = app.open(WindowOptions { title: "Settings", path: "/settings.html
 
 `WindowOptions` also has the smallest size, `isResizable`, `isOnTop`,
 `isHidden`, and `hasInspector`, which adds the tools for developers to the menu
-of the right mouse button. A `Window` can be moved, resized, hidden, zoomed,
+of the right mouse button. With `remember: "main"`, the window opens the next time
+where the user left it. A `Window` can be moved, resized, hidden, zoomed,
 minimized, maximized, and made fullscreen. `share()` gives you another handle of
 the same window.
 
@@ -148,6 +171,15 @@ window.onClose(move () => editor.get().isSaved() || own.confirm("Discard your ch
 With `isFrameless`, a window has no title bar. Give a part of the page the
 attribute `data-drag` to move the window with it, and use `doom.window.close()`,
 `minimize()`, and `toggleMaximize()` for your own buttons.
+
+A title bar over the page (`hasOverlayTitle`), a window that shows what is behind
+it (`isTransparent`), and the blurred material of the system (`hasMaterial`) are
+options as well. Linux has no such material, and shows it as a plain background.
+
+There is more for single cases: `setProgress` for the bar on the icon in the
+taskbar, `requestAttention`, `setProtected` against screenshots,
+`setIgnoresMouse`, `setOpacity`, and `parent` for a window that belongs to another
+one.
 
 `app.run()` returns when the last window is closed. Call
 `app.setStaysOpen(true)` if the program should go on without one.
@@ -164,28 +196,119 @@ app.setMenus(Vector.of([file]));
 
 `Main` is the command key on macOS and the control key elsewhere. macOS shows
 menus at the top of the screen, and adds those for the program, for editing, and
-for windows. Other systems show them in every window that you open afterwards.
+for windows. Other systems show them in every window. Call `setMenus` again to
+change them. `check` adds an entry with a check mark, `submenu` another menu, and
+`role` one that the system knows, such as `Role.Copy`. `window.showMenu(menu)` opens
+a menu at the mouse, for example after a click with the right button.
 
 A window has `chooseFile`, `chooseFiles`, `chooseDirectory`, `chooseNewFile`,
 `showMessage`, `showWarning`, and `confirm`. They are the dialogs of the system,
 and return when the user is done. `app.clipboard()` and `app.setClipboard(text)`
 read and write text.
 
-## Working with Vite and other tools
-
-Let the tool serve the pages while you develop, so that changes show up at once.
-A finished build goes into the program:
+## Next to the clock
 
 ```text
-if (environment("DEV").isSome()) {
-    app.useServer("http://localhost:5173");
-} else {
-    app.setAssets(Assets.files(&embedDirectory("../web/dist")));
-}
+let menu = Menu.new();
+menu.item("Open", "", move () => window.focus());
+menu.item("Quit", "", move () => own.stop());
+app.setTray(Tray { icon: embedBytes("../icon.png"), tooltip: "Notes", menu: Some(menu) });
 ```
 
-Leave `useServer` out of what you give to others: whatever answers at that
-address can call your functions.
+The icon is in the menu bar on macOS. A program that only lives there calls
+`app.setStaysOpen(true)`, and hides its window instead of closing it:
+`window.onClose(move () => { own.hide(); return false; })`. Set `background = true`
+under `[gui.macos]` to keep it out of the dock.
+
+GNOME shows such icons only with an extension, which Ubuntu has from the start.
+`setTray` returns false when there is no place for the icon.
+
+## Notifications and shortcuts
+
+```text
+app.notify("Export finished", "All 12 pages are in your documents.", Some(move () => window.focus()));
+app.addShortcut("Main+Shift+Space", move () => window.focus());
+```
+
+A shortcut works whichever program has the focus. `addShortcut` returns false when
+another program already uses it. Wayland does not allow such shortcuts.
+
+macOS asks the user once whether notifications are welcome, and only shows those of
+programs in a bundle, which `gui build` makes.
+
+## Printing and pictures
+
+`window.print()`, or `window.print()` of the page itself, opens the dialog of the
+system. `window.savePdf(path, done)` writes the page to a file without a question,
+and `window.savePicture(path, done)` writes what the window shows as a PNG. Style
+the pages for paper with `@media print`.
+
+## Files, settings, and secrets
+
+- `app.directory(Directory.Data)` is the place for files of the program. There are
+  others for settings, for what can be made again, and for logs.
+- `app.settings()` keeps values in a JSON file: `settings.set("color", &color)` and
+  `settings.get<String>("color")`.
+- `app.setSecret("token", token)` keeps a password in the keychain of macOS, the
+  credentials of Windows, or the secret service of Linux.
+- `app.onOpen` hears of files and addresses that somebody opens with the program,
+  and `WindowEvent.Dropped` of files that somebody drops on a window.
+- `app.isFirst()` is false when the program already runs. End it then, and the
+  first one hears in `onOpen` what the second one was asked to open.
+- `app.openPath`, `revealPath`, and `trashPath` pass a file to the system.
+- `app.setStartsAtLogin(true)` starts the program when the user logs in.
+- `app.setKeepsAwake(true)` keeps the screen on.
+- `app.isDark()` and `app.onThemeChange` follow the colors of the system. Pages have
+  `prefers-color-scheme` for that.
+
+## Features for pages
+
+Pages can use some of this directly, without a handler for each function. The
+program says which:
+
+```text
+app.offer([Feature.Notifications, Feature.Dialogs, Feature.Clipboard, Feature.Settings]);
+```
+
+```js
+await doom.notify('Export finished', 'All 12 pages are in your documents.');
+const path = await doom.dialog.chooseFile({ filters: { Pictures: ['png', 'jpg'] } });
+await doom.clipboard.write(path);
+await doom.settings.set('last', path);
+const color = await doom.settings.get('color', 'blue');
+```
+
+Only name what your pages need. A script from elsewhere that gets into a page could
+use it too.
+
+## Working with Vite and other tools
+
+`gui new` prepares all of this. For a program that you already have, tell the
+command about your tool in `doom.toml`:
+
+```toml
+[gui.web]
+directory = "web"
+develop = "npm run dev -- --port 5173 --strictPort"
+server = "http://localhost:5173"
+build = "npm run build"
+output = "web/dist"
+```
+
+The tool serves the pages while `gui dev` runs, so hot reloading works. Otherwise the
+finished pages are part of the program:
+
+```text
+const app = App.fromPackage(embedText("../doom.toml")).expect("start");
+if (!app.useDevelopment()) { app.setAssets(Assets.files(&embedDirectory("../web/dist"))); }
+```
+
+`useDevelopment` only accepts a server on your own computer, and only while the
+variable `DOOM_GUI_PAGES` names it, which `gui dev` does.
+
+Any tool that writes HTML, CSS, and JavaScript into a directory works, for example
+Angular, Astro, or Next.js with `output: 'export'`. There is no Node.js in the
+finished program, so what needs a server at runtime belongs into DOOM.
 
 ## What pages may do
 
@@ -211,44 +334,172 @@ a function that runs any command or reads any path that the page asks for.
 
 ## Giving the program to others
 
-`doom build --release` makes one file with everything in it.
+`gui build` makes these files in `target/bundle`. Each system makes its own, so
+[build on all three](#building-on-github) for all three.
 
-**Windows.** Add `console = false` under `[build]` in your `doom.toml`, or a
-console opens next to the window. WebView2 is part of Windows 11, and of Windows
-10 with its updates. On a system without it, `App.new` returns
-`GuiError.NoWebView`, and the user needs the
-[runtime](https://developer.microsoft.com/microsoft-edge/webview2/) of Microsoft.
-For an icon, link a resource file with the number 1: `link = ["icon.res"]` under
-`[build.windows]`.
+| System | Files |
+| --- | --- |
+| macOS | `.dmg` to install from, and `.app.tar.gz` for updates |
+| Windows | `-setup.exe`, and `-portable.zip` for those who want no setup |
+| Linux | `.deb`, `.rpm` if `rpmbuild` is there, and `.tar.gz` |
 
-**macOS.** Put the program into a bundle, which is a directory:
+A small program with React takes about 500 KB.
 
-```text
-Hello.app/Contents/Info.plist
-Hello.app/Contents/MacOS/hello
-Hello.app/Contents/Resources/hello.icns
+`doom.toml` describes the program:
+
+```toml
+[gui]
+name = "Notes"
+identifier = "com.example.notes"
+icon = "icon.png"
+publisher = "Example <mail@example.com>"
+copyright = "© 2027 Example"
+category = "Office"
+resources = ["dictionaries"]
+schemes = ["notes"]
+
+[[gui.files]]
+name = "Note"
+extensions = ["note"]
 ```
 
-```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-    <key>CFBundleName</key><string>Hello</string>
-    <key>CFBundleIdentifier</key><string>com.example.hello</string>
-    <key>CFBundleExecutable</key><string>hello</string>
-    <key>CFBundleIconFile</key><string>hello</string>
-    <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.1.0</string>
-    <key>NSHighResolutionCapable</key><true/>
-</dict></plist>
+- The `identifier` names the directories of the program and tells the systems which
+  one it is. Never change it after the first version.
+- The `icon` is a square PNG with a side of 1024 dots. All other sizes and formats
+  are made from it.
+- `resources` are files that come along without being part of the program.
+  `app.resources()` is the directory with them.
+- `schemes` are kinds of addresses that open the program, such as `notes://today`,
+  and `[[gui.files]]` are kinds of files. Both arrive in `app.onOpen`.
+- The `category` is Utility, Development, Graphics, Photo, Music, Video, Game,
+  Education, Finance, Office, Network, News, Science, or Health.
+
+**Windows.** The setup asks nothing. It installs the program for the current user,
+adds it to the start menu, and starts it. If WebView2 is missing, which can happen on
+Windows 10, it gets that from Microsoft. `/S` installs without windows. Users remove the program in
+the settings of Windows. Without a signature, Windows warns about new programs. If
+you have a certificate, name the command that signs a file:
+
+```toml
+[gui.windows]
+sign = "signtool sign /a /fd sha256 /tr http://timestamp.digicert.com /td sha256 %1"
 ```
 
-To open it on other computers without a warning, it has to be signed and
-notarized with an Apple developer account.
+Leave `console = false` under `[build]`, or a console opens next to the window.
 
-**Linux.** Users need WebKitGTK, which most desktops already have. The package is
-`libwebkit2gtk-4.1-0` on Debian and Ubuntu, `webkit2gtk4.1` on Fedora, and
-`webkit2gtk-4.1` on Arch.
+**macOS.** Without a signature of a registered developer, other computers refuse to
+open the program at first. With an Apple developer account, set your certificate and
+the profile that `xcrun notarytool store-credentials` made:
+
+```toml
+[gui.macos]
+identity = "Developer ID Application: Example (TEAM123456)"
+profile = "notary"
+```
+
+`gui build` then signs the program, sends it to Apple, and waits for the answer. The
+variables `DOOM_GUI_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, and `APPLE_TEAM_ID` do
+the same on other machines. Further settings are `minimum` for the oldest version of
+macOS, `universal = true` for Macs with processors of Intel and Apple at once,
+`entitlements`, and `plist` for more values of Info.plist, which the camera and the
+microphone need:
+
+```toml
+plist = { NSCameraUsageDescription = "Scans documents" }
+```
+
+**Linux.** The packages ask for WebKitGTK, which most desktops already have. They need
+at least the version of glibc on the machine that built them, so build on an old
+system, such as Ubuntu 22.04. More packages go into `deb = ["ffmpeg"]` and `rpm = ["ffmpeg"]`
+under `[gui.linux]`.
+
+### Building on GitHub
+
+```yaml
+on:
+  push:
+    tags: ["v*"]
+
+env:
+  # Where `doom install` puts the command
+  DOOM_BIN: ${{ github.workspace }}/bin
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: doomlang/setup-doom@v1
+      - run: doom install gui
+      - run: bin/gui build
+        env:
+          DOOM_GUI_KEY: ${{ secrets.DOOM_GUI_KEY }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.os }}
+          path: |
+            target/bundle/*.*
+            !target/bundle/*.app/**
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: doomlang/setup-doom@v1
+      - run: doom install gui
+      - uses: actions/download-artifact@v7
+        with:
+          path: files
+          merge-multiple: true
+      # Only for programs with updates
+      - run: bin/gui updates files/update-*.json --output files/latest.json
+      - run: |
+          shopt -s nullglob
+          gh release create "$GITHUB_REF_NAME" files/*.{dmg,exe,zip,deb,rpm,gz,json} --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+```
+
+## Updates
+
+A program can replace itself with its next version. The new one comes from any web
+server, such as the releases on GitHub, and carries your signature, so that nobody
+else can send one.
+
+1. `gui key` makes a pair of keys. Put the public one into `doom.toml`, together
+   with the address where programs look:
+
+   ```toml
+   [gui.updates]
+   address = "https://github.com/you/notes/releases/latest/download/latest.json"
+   key = "…"
+   ```
+
+2. Set the secret one as `DOOM_GUI_KEY` for `gui build`. Keep a copy in a safe place.
+   Without it, you cannot update programs that are already out there.
+3. `gui updates update-*.json` joins what each system wrote into `latest.json`. Upload
+   it together with the other files.
+
+In the program, `app.offer([Feature.Updates])` lets a page do the rest:
+
+```js
+const update = await doom.updates.check();
+if (update && confirm(`Install version ${update.version}?`)) {
+    await doom.updates.install((percent) => { bar.value = percent; });
+}
+```
+
+The program starts again when the update is in place. In DOOM, `app.updater()` has
+the same functions `check` and `install`. Programs from a package of Linux ask for
+the password of an administrator, all others do not, unless an administrator
+installed them on macOS. An update that is older, damaged, or signed by somebody else
+is refused.
 
 ## Good to know
 
@@ -258,7 +509,6 @@ notarized with an Apple developer account.
 - Files of the program have the origin `app://localhost`, and
   `https://app.localhost` on Windows. `localStorage` works, but belongs to the
   web view. Keep what matters in files of your own.
-- Icons next to the clock, notifications, and printing are missing so far.
 - macOS 11, Windows 10, and Ubuntu 22.04 are the oldest systems this is meant
   for. The tests open real windows on macOS 15, Windows Server 2022 and 2025,
   and Ubuntu 22.04 and 24.04.
