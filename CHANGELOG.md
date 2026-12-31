@@ -40,6 +40,8 @@ DOOM can build desktop applications, and put files into programs.
 
 - The compiler no longer crashes on `extend<T extends A> T implements B` when a type is
   tested for `A`, and it explains generic functions that would need endless copies.
+- `createDirectories` creates missing parents on Windows for paths with `\`, and accepts
+  paths that start with the name of a computer.
 
 ## std 0.4.0 (2026-12-31)
 

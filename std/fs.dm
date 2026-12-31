@@ -276,17 +276,19 @@ export function createDirectory(path: str): Result<void, IoError> {
 
 // Create a directory and any missing parents.
 export function createDirectories(path: str): Result<void, IoError> {
+    const isWindows = system() == System.Windows;
+    let problem: IoError | null = null;
     let end: usize = 0;
     while (end < path.length) {
         end += 1;
-        while (end < path.length && path[end] != '/') { end += 1; }
+        while (end < path.length && path[end] != '/' && !(isWindows && path[end] == '\\')) { end += 1; }
         const part = path[..end];
         if (isDirectory(part)) { continue; }
-        const made = createDirectory(part);
-        // Another process may have created it first.
-        if (made.isErr() && !isDirectory(part)) { return made; }
+        // The start of a path can be a computer, which is no directory. Another
+        // process may also have created it first.
+        if (createDirectory(part) is Err(error)) { problem = problem ?? error; }
     }
-    return Ok();
+    return problem is Some(error) && !isDirectory(path) ? Err(error) : Ok();
 }
 
 export function removeFile(path: str): Result<void, IoError> {

@@ -60,6 +60,16 @@ test "buffered output" {
     fs.removeTree(&root).expect("remove");
 }
 
+test "directories with the separators of Windows" {
+    const root = scratch("separators");
+    const name = system() == System.Windows ? `${root.replace("/", "\\")}\\a\\b` : `${root}/a/b`;
+    fs.createDirectories(&name).expect("create");
+    assert(fs.isDirectory(&`${root}/a/b`) && fs.createDirectories(&name).isOk());
+    fs.writeText(&`${root}/file`, "").expect("write");
+    assert(fs.createDirectories(&`${root}/file/a`).isErr() && fs.createDirectories(&`${root}/file`).isErr());
+    fs.removeTree(&root).expect("remove");
+}
+
 test "names in every script" {
     const root = scratch("größe-日本");
     const path = `${root}/naïve 🎉.txt`;
