@@ -288,7 +288,8 @@ function render(text: str, pieces: []Piece): String {
 }
 
 // Format a source text. Syntax errors are reported to `sources`.
-export function format(sources: &mut Sources, path: str, text: str): String | null {
+export function format(sources: &mut Sources, path: str, given: str): String | null {
+    const text = given.stripPrefix("\u{FEFF}") ?? given;
     let symbols = Symbols.new();
     const file = sources.add(String.from(path), String.from(path), String.from(text));
     const pieces = split(sources, &mut symbols, file);
@@ -303,5 +304,13 @@ export function format(sources: &mut Sources, path: str, text: str): String | nu
         sources.error(base, base + 1, String.from("the formatter would change the meaning of this file"));
         return null;
     }
-    return out;
+    const end = text.indexOf("\n");
+    if (end == null || end! == 0 || text.bytes()[end! - 1] != '\r') { return out; }
+    // Files with the line endings of Windows keep them. Templates that mix
+    // both kinds would change, so such a file gets the usual ones.
+    const wide = out.replace("\r\n", "\n").replace("\n", "\r\n");
+    let last = Sources.new();
+    const place = last.add(String.from(path), String.from(path), wide.clone());
+    const pieces = split(&mut last, &mut symbols, place);
+    return pieces != null && sameTokens(&again!, &out, &pieces!, &wide) ? wide : out;
 }

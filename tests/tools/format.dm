@@ -61,3 +61,9 @@ test "comments and blank lines" {
 test "invalid input is left alone" {
     assert(formatted("const a = \"x") == "failed", "syntax errors must be reported");
 }
+
+test "files from Windows" {
+    check("a();  \r\n\r\n\r\n// b \r\nc();", "a();\r\n\r\n// b\r\nc();\r\n");
+    check("a(`x\r\ny`);\r\nb();\r\n", "a(`x\r\ny`);\r\nb();\r\n");
+    check("\u{FEFF}a();", "a();\n");
+}
