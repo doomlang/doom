@@ -28,3 +28,9 @@ function main(): void {
     const _a = run(wrong());
     const _b = run(missing());
 }
+async function text(): Result<String, String> { return Ok("a".toString()); }
+async function habits(): Result<void, String> {
+    const _ = await text().map((value) => value.length); //! has no method 'map', wait for its value first, as in '(await ...).map'
+    const _ = text()?; //! operator '?' needs an optional value or a Result, found Future<Result<String, String>>, write 'await' before it
+    return Ok();
+}

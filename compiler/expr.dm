@@ -111,7 +111,7 @@ extend Compiler {
             Ternary | If => { return self.ternary(node, n, want); },
             Match => { return self.matching(node, n, want, false); },
             Is => { return self.decided(node); },
-            Try => { return self.propagate(node, n); },
+            Try => { return self.propagate(node, n.a, self.raw(n.a, ANY)); },
             Template => {
                 // Without values, it is as good as a plain text.
                 if (want == STR && self.ast.count(n.a) == 1) { return self.raw(self.ast.item(n.a, 0), want); }
@@ -1601,13 +1601,13 @@ extend Compiler {
     }
 
     // `value?` returns early with null or the error.
-    private function propagate(self: &mut Compiler, node: u32, n: Node): Value {
-        const raw = self.raw(n.a, ANY);
+    function propagate(self: &mut Compiler, node: u32, item: u32, raw: Value): Value {
         if (raw.type == ERROR || raw.type == NEVER) { return raw; }
-        const value = self.follow(raw, n.a);
+        const value = self.follow(raw, item);
         const optional = self.isOption(value.type);
         if (!optional && !self.isDeclared(value.type, RESULT)) {
-            self.errorAt(node, `operator '?' needs an optional value or a Result, found ${self.describe(value.type)}`);
+            const hint = self.isFuture(value.type) ? ", write 'await' before it" : "";
+            self.errorAt(node, `operator '?' needs an optional value or a Result, found ${self.describe(value.type)}${hint}`);
             return nothing(ERROR);
         }
         if (self.frame.deferDepth > 0) {
@@ -1621,7 +1621,7 @@ extend Compiler {
             self.errorAt(node, `operator '?' requires a function that returns ${kind}`);
             return nothing(ERROR);
         }
-        const place = self.materialize(value, n.a);
+        const place = self.materialize(value, item);
         const present = self.isPresent(place, node);
         const good = self.label();
         const bad = self.label();

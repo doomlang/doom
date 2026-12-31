@@ -1,6 +1,7 @@
 // Lowering of async functions and `await`. Calling an async function creates a
 // future that owns a resumable closure. Its locals live in the heap block of
 // the closure, so they keep their addresses while the function waits.
+import { Kind } from "./ast.dm";
 import { Binding, Compiler, Frame, Instance, InstanceKind } from "./compiler.dm";
 import { nothing, Value } from "./lower.dm";
 import { Op, OperandKind, Projection } from "./mir.dm";
@@ -90,10 +91,21 @@ extend Compiler {
 
     // Poll a future until it finishes, and leave the function in between.
     function awaitFuture(self: &mut Compiler, node: u32, item: u32): Value {
-        const raw = self.raw(item, ERROR);
+        const n = self.ast.get(item);
+        if (n.kind != Kind.Try) { return self.awaitValue(node, item, self.raw(item, ERROR)); }
+        // `await load()?` waits for the Result and then takes its value.
+        const first = self.raw(n.a, ERROR);
+        if (self.isFuture(first.type)) { return self.propagate(item, n.a, self.awaitValue(node, n.a, first)); }
+        return self.awaitValue(node, item, self.propagate(item, n.a, first));
+    }
+
+    function isFuture(self: &Compiler, type: u32): bool {
+        return self.types.kind(type) == TypeKind.Struct && self.types.get(type).data == self.preludeType(FUTURE);
+    }
+
+    private function awaitValue(self: &mut Compiler, node: u32, item: u32, raw: Value): Value {
         if (raw.type == ERROR || raw.type == NEVER) { return raw; }
-        const isFuture = self.types.kind(raw.type) == TypeKind.Struct && self.types.get(raw.type).data == self.preludeType(FUTURE);
-        if (!isFuture) {
+        if (!self.isFuture(raw.type)) {
             self.errorAt(item, `'await' needs a Future, found ${self.describe(raw.type)}`);
             return nothing(ERROR);
         }

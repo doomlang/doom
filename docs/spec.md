@@ -531,6 +531,9 @@ operations are sequentially consistent.
 
 ## Async functions
 
+`await load()?` waits for a `Result` and then takes its value or returns its error, like
+`(await load())?`. For a `Result` with a future inside, `?` comes first.
+
 Calling an `async` function gives a `Future<T>` and runs nothing. `await` runs
 a future to its end and lets other tasks run while it waits. It is only
 allowed in `async` functions. Destroying an unfinished future cancels it and

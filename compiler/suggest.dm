@@ -257,6 +257,10 @@ extend Compiler {
     private function closedHint(self: &mut Compiler, type: u32, word: str): String {
         const isResult = self.isDeclared(type, RESULT);
         if (!isResult && !self.isOption(type)) {
+            if (self.isFuture(type)) {
+                const later = self.types.stripReferences(self.types.argument(type, 0));
+                return String.from(self.memberNamed(later, word).isEmpty() ? "" : `wait for its value first, as in '(await ...).${word}'`);
+            }
             // Holders such as `Box` and `Arc` lend their value.
             const lent = self.lentBy(type, self.symbols.add("get"));
             const isInside = lent != ERROR && !self.memberNamed(self.types.stripReferences(lent), word).isEmpty();

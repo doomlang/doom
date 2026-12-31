@@ -790,6 +790,7 @@ Async functions suit programs that wait a lot, such as servers with many
 connections. As in TypeScript, you write `async` and `await`. One difference:
 calling an async function does not start it. It starts when you await it. To run
 two at once, await both of them with `both`.
+For a function that can fail, `await load()?` takes the value or returns the error.
 
 `std/async` has timers, sockets, and tasks, and runs everything on one thread.
 

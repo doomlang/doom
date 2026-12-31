@@ -182,3 +182,25 @@ async function readAll(): i32 {
 test "a finished future releases what it borrows" {
     assert(run(readAll()) == 1 + 4 + 9 + 4);
 }
+
+async function number(text: str): Result<i32, String> {
+    await yieldNow();
+    return Ok(text.parseI32() ?? return Err(`no number: ${text}`));
+}
+
+async function added(left: str, right: str): Result<i32, String> {
+    const first = await number(left)?;
+    return Ok(first + await number(right)? + (await number("1"))?);
+}
+
+function chosen(isFine: bool): Result<Future<i32>, String> {
+    return isFine ? Ok(readAll()) : Err("none".toString());
+}
+
+async function inside(isFine: bool): Result<i32, String> { return Ok(await chosen(isFine)?); }
+
+test "a question mark after await applies to the value" {
+    assert(run(added("2", "3")).ok() == 6);
+    assert(run(added("2", "x")).err() == "no number: x");
+    assert(run(inside(true)).ok() == 18 && run(inside(false)).isErr());
+}

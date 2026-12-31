@@ -41,7 +41,8 @@ extend Compiler {
             const (node, result, count) = (instance.node, instance.result, instance.parameters.length);
             const reports = self.isDeclared(result, RESULT);
             if (count != 0 || result != I32 && result != VOID && !reports) {
-                self.errorAt(node, "'main' takes no parameters and returns i32, a Result, or nothing");
+                const hint = self.isFuture(result) ? ", start a Future with 'run' of std/async" : "";
+                self.errorAt(node, `'main' takes no parameters and returns i32, a Result, or nothing${hint}`);
             }
             if (reports) { self.finisher = self.finishMain(node, result); }
         } else if (self.sources.errors == 0) {
