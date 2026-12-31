@@ -321,6 +321,25 @@ extend str implements Clone, Display, Equal, Ordered, Hashable {
         return value;
     }
 
+    // Parse an integer of any type, as in `text.parseInteger<u8>()`. It can start
+    // with a sign, and has digits in a base from 2 to 36. Null when the number does
+    // not fit.
+    function parseInteger<T extends Integer>(self: str, base: u32 = 10): T | null {
+        const negative = self.startsWith("-");
+        const digits = negative || self.startsWith("+") ? self[1..] : self;
+        if (digits.length == 0) { return null; }
+        // Bases above 10 and digits fit into every type of integer.
+        const factor = base as T;
+        let value = 0 as T;
+        for (const byte of digits.bytes()) {
+            const digit = digitValue(byte);
+            if (digit >= base) { return null; }
+            const scaled = value.checkedMul(factor) ?? return null;
+            value = (negative ? scaled.checkedSub(digit as T) : scaled.checkedAdd(digit as T)) ?? return null;
+        }
+        return value;
+    }
+
     function parseI32(self: str): i32 | null {
         const value = self.parseI64();
         if (value == null || value! < -2147483648 || value! > 2147483647) { return null; }

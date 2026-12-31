@@ -12,6 +12,7 @@ extern "C" {
     function doom_rt_close(file: i64): i64;
     function doom_rt_seek(file: i64, offset: i64, from: i32): i64;
     function doom_rt_sync(file: i64): i64;
+    function doom_rt_lock(file: i64, mode: u32, wait: bool): i64;
     function doom_rt_stat(path: *const u8, length: usize, follow: bool, out: *mut i64): i64;
     function doom_rt_set_mode(path: *const u8, length: usize, mode: u32): i64;
     function doom_rt_make_directory(path: *const u8, length: usize): i64;
@@ -103,6 +104,43 @@ export struct File {
     // Flush operating system buffers to storage.
     function sync(self: &mut File): Result<void, IoError> {
         checkStatus(unsafe { doom_rt_sync(self.handle) })?;
+        return Ok();
+    }
+
+    // Wait until no other open file holds a lock on this one, and lock it, for
+    // example so that a program runs only once. It ends with `unlock`, or when the
+    // file closes. Programs that do not ask for the lock can still use the file on
+    // Linux and macOS, but not on Windows.
+    function lock(self: &mut File): Result<void, IoError> {
+        checkStatus(unsafe { doom_rt_lock(self.handle, 2, true) })?;
+        return Ok();
+    }
+
+    // Like `lock`, but several files can hold a shared lock at the same time.
+    function lockShared(self: &mut File): Result<void, IoError> {
+        checkStatus(unsafe { doom_rt_lock(self.handle, 1, true) })?;
+        return Ok();
+    }
+
+    // Like `lock`, but false at once when another file holds a lock.
+    function tryLock(self: &mut File): Result<bool, IoError> {
+        return self.tryLockWith(2);
+    }
+
+    function tryLockShared(self: &mut File): Result<bool, IoError> {
+        return self.tryLockWith(1);
+    }
+
+    private function tryLockWith(self: &mut File, mode: u32): Result<bool, IoError> {
+        return match (checkStatus(unsafe { doom_rt_lock(self.handle, mode, false) })) {
+            Ok(_) => Ok(true),
+            Err(WouldBlock) => Ok(false),
+            Err(error) => Err(error),
+        };
+    }
+
+    function unlock(self: &mut File): Result<void, IoError> {
+        checkStatus(unsafe { doom_rt_lock(self.handle, 0, true) })?;
         return Ok();
     }
 

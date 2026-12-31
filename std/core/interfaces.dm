@@ -222,11 +222,6 @@ export interface Iterator<T> {
         }
     }
 
-    // Multiply numbers. The product of nothing is one.
-    function product(self: Self): T {
-        return self.reduce(1 as T, (total, item) => total * item);
-    }
-
     // The item that comes first in the order of a comparison.
     function minBy(self: Self, compare: (&T, &T) => i32): T | null {
         let source = self;
@@ -243,11 +238,6 @@ export interface Iterator<T> {
     // The item that comes last in the order of a comparison.
     function maxBy(self: Self, compare: (&T, &T) => i32): T | null {
         return self.minBy((left, right) => compare(right, left));
-    }
-
-    // Add numbers. The sum of nothing is zero.
-    function sum(self: Self): T {
-        return self.reduce(0 as T, (total, item) => total + item);
     }
 
     // The smallest and largest item. The first one wins a tie.

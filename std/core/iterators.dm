@@ -1,7 +1,7 @@
 // Iterators that change the items of other iterators, and ranges.
 import { String } from "../string.dm";
 import { copyOf } from "./intrinsics.dm";
-import { Clone, Display, Equal, Hashable, Integer, Iterator } from "./interfaces.dm";
+import { Clone, Display, Equal, Float, Hashable, Integer, Iterator } from "./interfaces.dm";
 
 // The integers of `start..end`, or of `start..=end` with the end.
 export struct Range<T> implements Clone, Equal {
@@ -359,5 +359,53 @@ extend<I extends Iterator<(K, V)>, K extends Hashable, V> I {
         let out = Map<K, V>.new();
         while (source.next() is Some((key, value))) { const _ = out.set(key, value); }
         return out;
+    }
+}
+
+extend<I extends Iterator<T>, T extends Integer> I {
+    // Add numbers. The sum of nothing is zero.
+    function sum(self: I): T {
+        return self.reduce(0 as T, (total, item) => total + item);
+    }
+
+    // Multiply numbers. The product of nothing is one.
+    function product(self: I): T {
+        return self.reduce(1 as T, (total, item) => total * item);
+    }
+}
+
+extend<I extends Iterator<&T>, T extends Integer> I {
+    // Add numbers. The sum of nothing is zero.
+    function sum(self: I): T {
+        return self.reduce(0 as T, (total, item) => total + *item);
+    }
+
+    // Multiply numbers. The product of nothing is one.
+    function product(self: I): T {
+        return self.reduce(1 as T, (total, item) => total * *item);
+    }
+}
+
+extend<I extends Iterator<T>, T extends Float> I {
+    // Add numbers. The sum of nothing is zero.
+    function sum(self: I): T {
+        return self.reduce(0 as T, (total, item) => total + item);
+    }
+
+    // Multiply numbers. The product of nothing is one.
+    function product(self: I): T {
+        return self.reduce(1 as T, (total, item) => total * item);
+    }
+}
+
+extend<I extends Iterator<&T>, T extends Float> I {
+    // Add numbers. The sum of nothing is zero.
+    function sum(self: I): T {
+        return self.reduce(0 as T, (total, item) => total + *item);
+    }
+
+    // Multiply numbers. The product of nothing is one.
+    function product(self: I): T {
+        return self.reduce(1 as T, (total, item) => total * *item);
     }
 }

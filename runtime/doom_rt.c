@@ -49,6 +49,7 @@
 #include <pthread.h>
 #include <signal.h>
 #include <spawn.h>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/select.h>
 #include <sys/socket.h>
@@ -708,6 +709,28 @@ int64_t doom_rt_sync(int64_t file) {
     return _commit((int)file) < 0 ? status_of(errno) : 0;
 #else
     return fsync((int)file) < 0 ? status_of(errno) : 0;
+#endif
+}
+// Mode 0 gives a lock back, 1 shares it, and 2 excludes everyone else.
+int64_t doom_rt_lock(int64_t file, uint32_t mode, bool wait) {
+#if defined(_WIN32)
+    HANDLE handle = (HANDLE)_get_osfhandle((int)file);
+    OVERLAPPED at = {0};
+    // Another lock of the same file would come on top of the old one.
+    BOOL held = UnlockFileEx(handle, 0, MAXDWORD, MAXDWORD, &at);
+    if (!mode) return held || GetLastError() == ERROR_NOT_LOCKED ? 0 : windows_status(GetLastError());
+    DWORD flags = (mode == 2 ? LOCKFILE_EXCLUSIVE_LOCK : 0) | (wait ? 0 : LOCKFILE_FAIL_IMMEDIATELY);
+    if (LockFileEx(handle, flags, 0, MAXDWORD, MAXDWORD, &at)) return 0;
+    DWORD error = GetLastError();
+    return error == ERROR_LOCK_VIOLATION || error == ERROR_IO_PENDING ? -RT_WOULD_BLOCK : windows_status(error);
+#elif defined(__wasi__)
+    (void)file, (void)mode, (void)wait;
+    return -RT_UNSUPPORTED;
+#else
+    int action = mode == 0 ? LOCK_UN : (mode == 1 ? LOCK_SH : LOCK_EX) | (wait ? 0 : LOCK_NB);
+    int result;
+    do { result = flock((int)file, action); } while (result < 0 && errno == EINTR && wait);
+    return result < 0 ? (errno == EWOULDBLOCK ? -RT_WOULD_BLOCK : status_of(errno)) : 0;
 #endif
 }
 int64_t doom_rt_is_terminal(int64_t file) { return isatty((int)file) ? 1 : 0; }
@@ -4442,3 +4465,56 @@ void doom_rt_dispatch(doom_kernel *kernel, uintptr_t count, const doom_kernel_ar
     __atomic_fetch_add(&kernel->spent, (uint64_t)(doom_rt_time(true) - start), __ATOMIC_RELAXED);
 }
 #endif
+
+// Shared libraries that a program opens while it runs.
+
+#if defined(__APPLE__)
+#include <dlfcn.h>
+#elif !defined(_WIN32) && !defined(__wasi__)
+extern void *dlopen(const char *path, int mode) __attribute__((weak));
+extern void *dlsym(void *library, const char *name) __attribute__((weak));
+extern int dlclose(void *library) __attribute__((weak));
+#endif
+
+int64_t doom_rt_library_open(const uint8_t *path, uintptr_t length, void **out) {
+#if defined(__wasi__)
+    (void)path, (void)length, (void)out;
+    return -RT_UNSUPPORTED;
+#else
+    WITH_PATH(name);
+#if defined(_WIN32)
+    *out = (void *)LoadLibraryW(name);
+    return *out ? 0 : GetLastError() == ERROR_MOD_NOT_FOUND ? -RT_NOT_FOUND : windows_status(GetLastError());
+#else
+#if !defined(__APPLE__)
+    if (!dlopen || !dlsym || !dlclose) return -RT_UNSUPPORTED;
+#endif
+    // 2 is RTLD_NOW on every system.
+    *out = dlopen(name, 2);
+    if (*out) return 0;
+    // The path of a file that exists leads to something that is no library.
+    return access(name, F_OK) == 0 ? -RT_INVALID_DATA : -RT_NOT_FOUND;
+#endif
+#endif
+}
+
+void *doom_rt_library_symbol(void *library, const uint8_t *name) {
+#if defined(__wasi__)
+    (void)library, (void)name;
+    return NULL;
+#elif defined(_WIN32)
+    return (void *)GetProcAddress((HMODULE)library, (const char *)name);
+#else
+    return dlsym(library, (const char *)name);
+#endif
+}
+
+void doom_rt_library_close(void *library) {
+#if defined(__wasi__)
+    (void)library;
+#elif defined(_WIN32)
+    FreeLibrary((HMODULE)library);
+#else
+    dlclose(library);
+#endif
+}

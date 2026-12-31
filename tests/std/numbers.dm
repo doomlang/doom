@@ -55,3 +55,12 @@ test "laws of big integers" {
         assert(quotient.times(&b).plus(&rest) == a && rest.abs() < b.abs() && (rest.isZero() || rest.isNegative() == a.isNegative()));
     }
 }
+
+test "text as integers of every type" {
+    assert("255".parseInteger<u8>() == Some(255) && "256".parseInteger<u8>().isNone() && "-1".parseInteger<u8>().isNone());
+    assert("-128".parseInteger<i8>() == Some(-128) && "128".parseInteger<i8>().isNone() && "+7".parseInteger<i8>() == Some(7));
+    const port: u16 | null = "8080".parseInteger();
+    assert(port == Some(8080) && "ff".parseInteger<u8>(16) == Some(255) && "zz".parseInteger<i64>(36) == Some(1295));
+    assert("340282366920938463463374607431768211455".parseInteger<u128>().isSome() && "340282366920938463463374607431768211456".parseInteger<u128>().isNone());
+    for (const text of ["", "-", "+", "1a", " 1", "--1", "1_0"]) { assert(text.parseInteger<i32>().isNone(), *text); }
+}

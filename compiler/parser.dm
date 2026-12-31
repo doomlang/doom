@@ -1300,7 +1300,9 @@ struct Parser {
                     if (parens < 0) { return 0; }
                 },
                 Ident | Int | LeftBracket | RightBracket | Comma | Dot | Amp | AmpAmp | Star | Pipe | Arrow | Semicolon
-                    | Mut | Const | Null | Dyn | Colon => {},
+                    | Mut | Const | Null | Dyn | Colon | Extern => {},
+                // As in `extern "C" (i32) => i32`.
+                Str => { if (ahead == 0 || self.ahead(ahead - 1) != Tok.Extern) { return 0; } },
                 _ => { return 0; },
             }
             ahead += 1;

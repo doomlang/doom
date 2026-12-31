@@ -197,3 +197,9 @@ test "collecting results and maps" {
     assert(ages.length == 2 && ages.get("eve") == Some(&5));
     assert(["a", "b"].iterate().map((word) => (word.toString(), word.length)).collectMap()["b"] == 1);
 }
+
+test "sums of values and of references" {
+    assert([1.5, 2.5].iterate().sum() == 4.0 && [2, 3, 4].iterate().filter((x) => **x > 2).product() == 12);
+    assert(down(4).sum() == 6 && (1..=5).product() == 120);
+    assert(Vector<u8>.new().iterate().sum() == 0 && ["a", "bc"].iterate().map((x) => x.length).sum() == 3);
+}

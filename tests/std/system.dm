@@ -1,5 +1,6 @@
 import { cBytes, CString, fromC } from "std/c";
 import * as fs from "std/fs";
+import { Library } from "std/library";
 import { catchInterrupts, Command, Stream, environment, id, interrupted } from "std/process";
 import { IoError, System, system } from "std/os";
 import { Interest, TcpListener, TcpStream, poll } from "std/net";
@@ -423,4 +424,38 @@ test "temporary directories" {
     assert(one != two && fs.isDirectory(&one));
     if (system() != System.Windows) { assert((fs.metadata(&one).expect("metadata").mode & 511) == 448); }
     for (const path of [&one, &two]) { fs.removeTree(*path).expect("cleanup"); }
+}
+
+test "locks of files" {
+    if (system() == System.Wasi) { return; }
+    const root = scratch("locks");
+    const path = `${root}/lock`;
+    let one = fs.File.openReadWrite(&path).expect("one");
+    let two = fs.File.openReadWrite(&path).expect("two");
+    one.lock().expect("lock");
+    assert(!two.tryLock().expect("try") && !two.tryLockShared().expect("try shared"));
+    one.lockShared().expect("share");
+    assert(two.tryLockShared().expect("shared twice") && !two.tryLock().expect("still shared"));
+    one.unlock().expect("unlock");
+    assert(two.tryLock().expect("free"));
+    drop(two);
+    assert(one.tryLock().expect("closed"));
+    drop(one);
+    fs.removeTree(&root).expect("cleanup");
+}
+
+test "libraries of the system" {
+    const name = match (system()) { Windows => "ucrtbase.dll", MacOs => "/usr/lib/libSystem.B.dylib", _ => "libc.so.6" };
+    const opened = Library.open(name);
+    if (system() == System.Wasi) {
+        assert(opened.err() == IoError.Unsupported);
+        return;
+    }
+    assert(Library.open("no-such-library.so").err() == IoError.NotFound);
+    // Alpine has another C library.
+    if (opened is Ok(library)) {
+        const absolute = unsafe { library.symbol<extern "C" (i32) => i32>("abs") };
+        assert(unsafe { absolute!(-5) } == 5);
+        assert(unsafe { library.symbol<extern "C" () => i32>("no_such_function") }.isNone());
+    }
 }
