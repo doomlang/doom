@@ -19,8 +19,6 @@ The [status page](status.md) has what already works.
 
 - Data that stays on the graphics card between two kernels
 - The number type `f16`
-- Icons next to the clock, notifications, and installers for programs with
-  windows
 - Allocators that you pass to collections
 
 ## Before 1.0

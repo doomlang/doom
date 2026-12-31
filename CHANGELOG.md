@@ -20,8 +20,11 @@ DOOM can build desktop applications, and put files into programs.
 ### Added
 
 - The package [`gui`](packages/gui/README.md) opens windows with pages in HTML, CSS, and
-  JavaScript on macOS, Windows, and Linux. It is the first package that this project
-  maintains next to `std`.
+  JavaScript on macOS, Windows, and Linux, with menus, dialogs, icons next to the
+  clock, notifications, printing, and updates. Its command `gui` starts projects with
+  React, Vue, Svelte, Solid, or plain HTML, and makes installers for all three systems.
+  It is the first package that this project maintains next to `std`.
+- `doom install NAME` installs a program from the registry, such as `doom install gui`.
 - `doom docs` describes the packages that yours depends on, for example with
   `doom docs pkg/gui`.
 - `[build.windows]`, `[build.macos]`, `[build.linux]`, and `[build.wasi]` in `doom.toml`

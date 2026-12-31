@@ -233,7 +233,7 @@ test "parse" {
 | threads, locks, channels | `std/thread`, `std/sync` |
 | `async` and `await` | `std/async` |
 | time, random numbers, hashes | `std/time`, `std/random`, `std/hash` |
-| windows for macOS, Windows, and Linux | the package `gui` (`doom add gui`): pages in HTML, CSS, and JavaScript that call functions of the program. `doom docs pkg/gui` has the details |
+| windows for macOS, Windows, and Linux | the package `gui` (`doom add gui`): pages in HTML, CSS, and JavaScript, also with React or Vue, that call functions of the program. `doom install gui` gives you `gui new`, `gui dev`, and `gui build` for installers. `doom docs pkg/gui` has the details |
 | graphics cards | `kernel` functions, see the guide, and `std/gpu` |
 | time zones | `std/timezone` |
 | encryption, signatures, passwords, identifiers | `std/crypto`, `std/uuid` |
