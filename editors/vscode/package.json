@@ -2,7 +2,7 @@
   "name": "doom-language",
   "displayName": "DOOM",
   "description": "Syntax, diagnostics, navigation, completion, and formatting for the DOOM language",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "publisher": "doomlang",
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/doomlang/doom.git" },

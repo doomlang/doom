@@ -9,6 +9,16 @@ listed as `std`.
 
 ## Unreleased
 
+Nothing yet.
+
+## [0.3.3] (2026-12-31)
+
+Patterns work in more places, your own types can have operators, and the library covers web
+applications, async WebSockets, XML, ZIP archives, and programs for the terminal.
+
+The compiler also finds more references that would outlive their value. A program that
+stops compiling because of this had a bug, and the message names the place.
+
 ### Added
 
 - Type parameters can stand for numbers: `struct Matrix<T, const ROWS: usize,
@@ -337,6 +347,7 @@ it. The [status page](docs/status.md) has the known limits.
 The compiler is written in DOOM and builds itself. It needs Clang 14 or GCC 11, or
 newer versions of them.
 
+[0.3.3]: https://github.com/doomlang/doom/releases/tag/v0.3.3
 [0.3.2]: https://github.com/doomlang/doom/releases/tag/v0.3.2
 [0.3.1]: https://github.com/doomlang/doom/releases/tag/v0.3.1
 [0.3.0]: https://github.com/doomlang/doom/releases/tag/v0.3.0
