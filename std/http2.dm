@@ -87,6 +87,8 @@ export struct Http2 {
     readonly isOver: bool;
     // No new streams, because the other side is about to leave.
     readonly isLeaving: bool;
+    // The other side does not answer later streams.
+    private lastAnswered: u32;
     private isClient: bool;
     private used: usize;
     private bodyLimit: usize;
@@ -123,7 +125,7 @@ export struct Http2 {
 
     private function start(isClient: bool, bodyLimit: usize): Http2 {
         let own = Http2 {
-            input: Vector.new(), output: Vector.new(), isOver: false, isLeaving: false, isClient: isClient, used: 0, bodyLimit: bodyLimit,
+            input: Vector.new(), output: Vector.new(), isOver: false, isLeaving: false, lastAnswered: 0xFFFFFFFF, isClient: isClient, used: 0, bodyLimit: bodyLimit,
             started: isClient, configured: false, streams: Vector.new(), lastStream: 0, nextStream: 1, turn: 0, received: 0,
             receiveWindow: CONNECTION_WINDOW, sendWindow: DEFAULT_WINDOW, patience: PATIENCE, frameLimit: FRAME_LIMIT,
             streamWindow: DEFAULT_WINDOW, streamLimit: STREAM_LIMIT, block: Vector.new(), blockStream: 0, blockFlags: 0,
@@ -203,6 +205,9 @@ export struct Http2 {
         if (at != null) { self.streams.removeAt(at!); }
         self.frame(4, RESET, 0, stream);
         self.number(code);
+        // Requests that are broken on purpose make a server start work that
+        // nobody waits for, just like requests that are canceled.
+        if (!self.isClient && code != NO_ERROR && code != REFUSED && code != CANCEL) { for (const _ of 0..10) { self.tire(); } }
     }
 
     // Count something that costs work without leading anywhere.
@@ -214,6 +219,11 @@ export struct Http2 {
     // The next complete message, or null when more bytes are needed.
     function next(self: &mut Http2): Http2Event | null {
         while (!self.isOver) {
+            if (self.lastAnswered != 0xFFFFFFFF) {
+                // These streams can be repeated on another connection.
+                const at = self.streams.asSlice().findIndex((item) => item.id > self.lastAnswered);
+                if (at != null) { return Some(Http2Event.Reset(self.streams.removeAt(at).id, REFUSED)); }
+            }
             const ready = self.input.length - self.used;
             if (!self.started) {
                 const count = ready.min(PREFACE.length);
@@ -282,12 +292,7 @@ export struct Http2 {
             7 => {
                 if (end - start < 8) { self.fail(SIZE_ERROR); return null; }
                 self.isLeaving = true;
-                // Streams that the other side did not look at can be repeated.
-                const last = self.readNumber(start, 4) & 0x7FFFFFFF;
-                if (!self.isClient) { return null; }
-                for (const i of 0..self.streams.length) {
-                    if (self.streams[i].id > last) { return Http2Event.Reset(self.streams.removeAt(i).id, REFUSED); }
-                }
+                if (self.isClient) { self.lastAnswered = self.lastAnswered.min(self.readNumber(start, 4) & 0x7FFFFFFF); }
             },
             8 => { self.widen(stream, start, end); },
             9 => { return self.addToHead(flags, start, end); },
@@ -611,6 +616,10 @@ function isForConnection(name: str): bool {
     };
 }
 
+function isMethod(text: str): bool {
+    return !text.isEmpty() && text.bytes().every((byte) => match (*byte) { 'a'..='z' | 'A'..='Z' | '0'..='9' | '-' | '_' => true, _ => false });
+}
+
 // Check the headers of a message and give them the form of the older version.
 // Returns the length of the body, -1 when it is not known, and null for
 // headers that break the rules.
@@ -622,9 +631,9 @@ function checkHead(headers: &mut Headers, isResponse: bool): i64 | null {
         if (name.startsWith(":")) {
             if (isPlain) { return null; }
             match (name) {
-                ":method" => { method += value == "CONNECT" ? 2 : 1; },
+                ":method" => { method += value == "CONNECT" || !isMethod(value) ? 2 : 1; },
                 ":scheme" => { scheme += 1; },
-                ":path" => { path += value.isEmpty() ? 2 : 1; },
+                ":path" => { path += value.isEmpty() || value.contains(" ") ? 2 : 1; },
                 ":authority" => { authority += 1; },
                 ":status" => {
                     const isNumber = value.length == 3 && value.bytes().every((byte) => *byte >= '0' && *byte <= '9');

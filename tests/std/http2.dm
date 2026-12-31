@@ -224,6 +224,36 @@ async function ignore(listener: AsyncListener): void {
     const _ = await serveAsync(listener, limited(), move (request) => answer(request));
 }
 
+test "streams that the other side refuses" {
+    let (client, _server) = connected();
+    for (const _ of 0..4) { assert(client.request("GET", "https", "example.com", "/", &Headers.new(), Vector.new()) != null); }
+    // The other side leaves, and the second stream is the last one it looked at.
+    frame(&mut client, 7, 0, 0, [0, 0, 0, 3, 0, 0, 0, 0]);
+    let refused = Vector<u32>.new();
+    while (true) {
+        const event = client.next();
+        if (event == null) { break; }
+        match (event) { Reset(stream, code) if (code == 7) => { refused.push(stream); }, _ => panic("another event") }
+    }
+    assert(refused.asSlice() == [5, 7] && client.isBusy() && !client.hasRoom());
+}
+
+test "requests that are broken on purpose" {
+    let (client, server) = connected();
+    let count: usize = 0;
+    while (!server.isOver && count < 1000) {
+        const id = client.request("POST", "https", "example.com", "/", &Headers.new(), Vector.from("x".bytes()))!;
+        client.fill(100000);
+        // A window that grows by nothing is an error of the stream.
+        client.output.append([0, 0, 4, 8, 0, 0, 0, (id >> 8 & 255) as u8, (id & 255) as u8, 0, 0, 0, 0]);
+        pass(&mut client, &mut server);
+        client.cancel(id);
+        client.output.clear();
+        count += 1;
+    }
+    assert(server.isOver && count < 200, `${count}`);
+}
+
 test "a client and a server" {
     if (system() == System.Wasi) { return; }
     const listener = AsyncListener.bind("127.0.0.1", 0).expect("a port");
