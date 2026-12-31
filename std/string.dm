@@ -113,6 +113,35 @@ export struct String implements Clone {
         }
     }
 
+    // Remove the last character and return it, or null when there is none.
+    function pop(self: &mut String): u32 | null {
+        let start = self.length;
+        while (start > 0) {
+            start -= 1;
+            if ((self.asStr().bytes()[start] & 0xC0) != 0x80) { break; }
+        }
+        const last = self.asStr()[start..].chars().next();
+        self.length = start;
+        return last;
+    }
+
+    // Insert text at a position, which must be a character boundary.
+    @caller
+    function insert(self: &mut String, at: usize, text: str): void {
+        const rest = String.from(self.asStr()[at..]);
+        self.length = at;
+        self.push(text);
+        self.push(&rest);
+    }
+
+    // Remove a range, which must begin and end on character boundaries.
+    @caller
+    function removeRange(self: &mut String, start: usize, end: usize): void {
+        const rest = String.from(self.asStr()[start..][end - start..]);
+        self.length = start;
+        self.push(&rest);
+    }
+
     // Keep the first `length` bytes, which must end on a character boundary.
     function truncate(self: &mut String, length: usize): void {
         if (length < self.length) {

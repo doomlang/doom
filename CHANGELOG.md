@@ -28,6 +28,11 @@ listed as `std`.
 - `std/http`: `Response.stream` sends a body part by part, and `receive` on `Client` hands
   out a download while it arrives. Both work for bodies that do not fit into the memory.
   `serverEvent` in `std/web` writes events for browsers.
+- `std/terminal` for programs that people use in a terminal: colors, single keys with
+  `Keyboard`, `readPassword`, `windowSize`, and `textWidth`.
+- `std/net`: `connectLocal` and `bindLocal` connect programs on one computer through a path,
+  known as Unix domain sockets. Servers of `std/http` accept them with `AsyncListener.from`.
+- `String` has `pop`, `insert`, and `removeRange`.
 - `std/async`: `connectWithin` connects without keeping other tasks waiting, also while
   it looks up the name, and `inThread` runs work on a thread of its own.
 

@@ -1,9 +1,11 @@
-// TCP connections. Names resolve to IPv4 and IPv6 addresses.
+// Connections over TCP and between programs on one computer, and datagrams.
+// Names resolve to IPv4 and IPv6 addresses.
 import { IoError, checkStatus } from "./os.dm";
 import { Duration } from "./time.dm";
 
 extern "C" {
     function doom_rt_socket_open(host: *const u8, length: usize, port: u16, mode: u32, milliseconds: i64): i64;
+    function doom_rt_socket_local(path: *const u8, length: usize, listens: bool): i64;
     function doom_rt_socket_accept(socket: i64): i64;
     function doom_rt_socket_port(socket: i64): i64;
     function doom_rt_socket_read(socket: i64, to: *mut u8, count: usize): i64;
@@ -36,6 +38,12 @@ export struct TcpStream {
     function connectWithin(host: str, port: u16, limit: Duration): Result<TcpStream, IoError> {
         const milliseconds = limit.milliseconds().max(1);
         return Ok(TcpStream { handle: checkStatus(unsafe { doom_rt_socket_open(host.pointer, host.length, port, 0, milliseconds) })? });
+    }
+
+    // Connect to a program on the same computer that listens at a path, which
+    // Unix calls a domain socket.
+    function connectLocal(path: str): Result<TcpStream, IoError> {
+        return Ok(TcpStream { handle: checkStatus(unsafe { doom_rt_socket_local(path.pointer, path.length, false) })? });
     }
 
     // Append up to `limit` bytes. Zero means that the peer finished sending.
@@ -101,6 +109,15 @@ export struct TcpListener {
         return Ok(TcpListener { handle: checkStatus(unsafe { doom_rt_socket_open(host.pointer, host.length, port, 1, 0) })? });
     }
 
+    // Listen at a path of the file system, for programs on the same computer.
+    // The rights of the directory decide who can connect. Paths can have about
+    // 100 bytes. The file stays after the end, and the next listener replaces
+    // it, except on Windows, where the program has to remove it.
+    function bindLocal(path: str): Result<TcpListener, IoError> {
+        return Ok(TcpListener { handle: checkStatus(unsafe { doom_rt_socket_local(path.pointer, path.length, true) })? });
+    }
+
+    // Fails with `Unsupported` for a listener at a path.
     function port(self: &TcpListener): Result<u16, IoError> {
         return Ok(checkStatus(unsafe { doom_rt_socket_port(self.handle) })? as u16);
     }

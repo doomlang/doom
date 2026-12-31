@@ -121,6 +121,7 @@ export struct AsyncListener {}
 A listener whose `accept` lets other tasks run.
 
 - `function bind(host: str, port: u16): Result<AsyncListener, IoError>`
+- `function from(listener: TcpListener): Result<AsyncListener, IoError>`
 - `function share(self: &AsyncListener): AsyncListener`  
   Accept connections of the same address in another task or thread.
 - `function port(self: &AsyncListener): Result<u16, IoError>`
@@ -3150,7 +3151,8 @@ Destroy a value before the end of its scope.
 
 ## std/net
 
-TCP connections. Names resolve to IPv4 and IPv6 addresses.
+Connections over TCP and between programs on one computer, and datagrams.
+Names resolve to IPv4 and IPv6 addresses.
 
 ### TcpStream
 
@@ -3166,6 +3168,9 @@ A connection that closes on destruction.
 - `function connectWithin(host: str, port: u16, limit: Duration): Result<TcpStream, IoError>`  
   Connect within a time. The limit does not include the time to look up
   the name, and applies to each address that belongs to it.
+- `function connectLocal(path: str): Result<TcpStream, IoError>`  
+  Connect to a program on the same computer that listens at a path, which
+  Unix calls a domain socket.
 - `function read(self: &mut TcpStream, limit: usize, out: &mut Vector<u8>): Result<usize, IoError>`  
   Append up to `limit` bytes. Zero means that the peer finished sending.
 - `function readToEnd(self: &mut TcpStream, out: &mut Vector<u8>): Result<void, IoError>`
@@ -3192,7 +3197,13 @@ export struct TcpListener {
 
 - `function bind(host: str, port: u16): Result<TcpListener, IoError>`  
   Port zero picks a free port.
-- `function port(self: &TcpListener): Result<u16, IoError>`
+- `function bindLocal(path: str): Result<TcpListener, IoError>`  
+  Listen at a path of the file system, for programs on the same computer.
+  The rights of the directory decide who can connect. Paths can have about
+  100 bytes. The file stays after the end, and the next listener replaces
+  it, except on Windows, where the program has to remove it.
+- `function port(self: &TcpListener): Result<u16, IoError>`  
+  Fails with `Unsupported` for a listener at a path.
 - `function accept(self: &TcpListener): Result<TcpStream, IoError>`  
   Wait for the next connection.
 - `function setBlocking(self: &TcpListener, blocking: bool): Result<void, IoError>`  
@@ -3988,6 +3999,12 @@ Owned, growable UTF-8 text. Every `str` method is available on a String.
   Append one ASCII character.
 - `function pushChar(self: &mut String, scalar: u32): void`  
   Append a Unicode scalar value.
+- `function pop(self: &mut String): u32 | null`  
+  Remove the last character and return it, or null when there is none.
+- `function insert(self: &mut String, at: usize, text: str): void`  
+  Insert text at a position, which must be a character boundary.
+- `function removeRange(self: &mut String, start: usize, end: usize): void`  
+  Remove a range, which must begin and end on character boundaries.
 - `function truncate(self: &mut String, length: usize): void`  
   Keep the first `length` bytes, which must end on a character boundary.
 - `function clear(self: &mut String): void`
@@ -4227,6 +4244,176 @@ export function extractEntries(entries: []Entry, directory: str): Result<void, I
 
 Write entries of any archive into a directory, with the same rules as
 `extractTar`.
+
+## std/terminal
+
+Programs that people use in a terminal: colors, single keys, passwords, and
+the size of the window.
+
+### Style
+
+```doom
+export struct Style implements Copy {
+    isEnabled: bool;
+}
+```
+
+Surrounds text with the codes for colors, or leaves it alone:
+
+const style = Style.of(1);
+println(style.red("wrong"));
+
+- `function of(file: i64): Style`  
+  The style for a file, which is 1 for the output and 2 for errors. It has
+  colors when that is a terminal. The variables NO_COLOR and
+  CLICOLOR_FORCE decide otherwise.
+- `function plain(): Style`
+- `function bold(self: Style, text: str): String`
+- `function dim(self: Style, text: str): String`
+- `function italic(self: Style, text: str): String`
+- `function underline(self: Style, text: str): String`
+- `function inverse(self: Style, text: str): String`
+- `function red(self: Style, text: str): String`
+- `function green(self: Style, text: str): String`
+- `function yellow(self: Style, text: str): String`
+- `function blue(self: Style, text: str): String`
+- `function magenta(self: Style, text: str): String`
+- `function cyan(self: Style, text: str): String`
+- `function color(self: Style, red: u8, green: u8, blue: u8, text: str): String`  
+  Any color, which not every terminal can show.
+- `function with(self: Style, codes: str, text: str): String`  
+  Codes as in "1;31", for everything else.
+
+### WindowSize
+
+```doom
+export struct WindowSize implements Copy, Equal, Display {
+    columns: u32;
+    rows: u32;
+}
+```
+
+```doom
+export function windowSize(): WindowSize | null
+```
+
+The size of the window, or null when the output is no terminal.
+
+```doom
+export function textWidth(text: str): usize
+```
+
+How many columns text needs in a terminal. Most letters of Chinese,
+Japanese, and Korean, and emojis, need two. Codes for colors need none.
+
+### Key
+
+```doom
+export enum Key implements Copy, Equal {
+    Letter(letter: u32),
+    Control(letter: u8),
+    Alternate(letter: u32),
+    Enter,
+    Tab,
+    BackTab,
+    Backspace,
+    Delete,
+    Insert,
+    Escape,
+    Up,
+    Down,
+    Left,
+    Right,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    Function(number: u8),
+    Other,
+}
+```
+
+A key that somebody pressed. Terminals do not tell all combinations apart:
+Control and "i" is Tab, for example, and Control and "m" is Enter.
+
+### Keyboard
+
+```doom
+export struct Keyboard {}
+```
+
+Gives a program every key at once, instead of whole lines, and does not show
+what is typed. Keys such as Control and "c" do not end the program any more.
+The terminal goes back to normal when the value is destroyed, at the end of
+the program, and after a panic.
+
+let keyboard = Keyboard.open()?;
+let text = String.new();
+while (true) {
+match (keyboard.read()?) {
+Letter(letter) => text.pushChar(letter),
+Backspace => { text.pop(); },
+Escape | Control(_) => { break; },
+_ => {},
+}
+}
+
+- `function open(): Result<Keyboard, IoError>`  
+  Fails with `Unsupported` when the input is no terminal.
+- `function read(self: &mut Keyboard): Result<Key, IoError>`  
+  Wait for the next key. Fails with `BrokenPipe` when the terminal is gone.
+- `function readWithin(self: &mut Keyboard, limit: Duration): Result<Key | null, IoError>`  
+  Wait for a key, but at most for a time, for example until a game draws
+  its next picture. Returns null when it is over.
+- `function drop(self: &mut Keyboard): void`
+
+```doom
+export function decodeKey(bytes: []u8): (Key, usize) | null
+```
+
+The first key in what a terminal sent, and its number of bytes. Null means
+that more bytes could follow.
+
+```doom
+export function readPassword(question: str): Result<String | null, IoError>
+```
+
+Ask for something secret, which the terminal does not show. The question
+goes to the errors, so that it is no part of the output. Returns null at the
+end of the input. Without a terminal, this reads an ordinary line.
+
+```doom
+export const CLEAR_SCREEN = "\x1b[2J\x1b[H"
+```
+
+Codes for programs that use the whole window. Print them, then the text.
+Rows and columns begin at 1.
+
+```doom
+export const CLEAR_LINE = "\r\x1b[2K"
+```
+
+```doom
+export const HIDE_CURSOR = "\x1b[?25l"
+```
+
+```doom
+export const SHOW_CURSOR = "\x1b[?25h"
+```
+
+```doom
+export const ENTER_SCREEN = "\x1b[?1049h"
+```
+
+A second screen, so that what was there before comes back at the end.
+
+```doom
+export const LEAVE_SCREEN = "\x1b[?1049l"
+```
+
+```doom
+export function moveTo(row: u32, column: u32): String
+```
 
 ## std/testing
 

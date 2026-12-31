@@ -316,9 +316,12 @@ export struct AsyncListener {
     private inner: Arc<TcpListener>;
 
     function bind(host: str, port: u16): Result<AsyncListener, IoError> {
-        const inner = TcpListener.bind(host, port)?;
-        inner.setBlocking(false)?;
-        return Ok(AsyncListener { inner: Arc.new(inner) });
+        return AsyncListener.from(TcpListener.bind(host, port)?);
+    }
+
+    function from(listener: TcpListener): Result<AsyncListener, IoError> {
+        listener.setBlocking(false)?;
+        return Ok(AsyncListener { inner: Arc.new(listener) });
     }
 
     // Accept connections of the same address in another task or thread.

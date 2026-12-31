@@ -1,8 +1,10 @@
 import { all, AsyncListener, AsyncStream, both, inThread, race, run, Signal, sleep, spawn, timeout, Workers, yieldNow } from "std/async";
 import { Cell, Rc } from "std/box";
-import { UdpSocket } from "std/net";
+import { drop } from "std/memory";
+import { exists, removeFile } from "std/fs";
+import { TcpListener, TcpStream, UdpSocket } from "std/net";
 import { IoError, System, system } from "std/os";
-import { Duration, Instant, sleep as pause } from "std/time";
+import { Duration, Instant, sleep as pause, unixNanoseconds } from "std/time";
 
 function ms(count: i64): Duration { return Duration.fromMilliseconds(count); }
 
@@ -240,4 +242,34 @@ test "connecting without blocking" {
     assert(stream.isOk());
     const missing = run(AsyncStream.connectWithin("name.invalid", port, Duration.fromSeconds(20)));
     assert(missing.isErr());
+}
+
+async function echoOnce(listener: AsyncListener): void {
+    let stream = (await listener.accept()).expect("accept");
+    let bytes = Vector<u8>.new();
+    (await stream.read(100, &mut bytes)).expect("read");
+    (await stream.write(&bytes)).expect("write");
+}
+
+test "sockets with a path" {
+    if (system() == System.Wasi) { return; }
+    const path = `doom-${unixNanoseconds()}.sock`;
+    assert(TcpStream.connectLocal(&path).isErr() && TcpListener.bindLocal("x".repeat(200)).isErr());
+    const first = TcpListener.bindLocal(&path).expect("bind");
+    assert(first.port().isErr());
+    // Somebody listens there.
+    assert(TcpListener.bindLocal(&path).isErr());
+    drop(first);
+    if (system() == System.Windows) { removeFile(&path).expect("remove"); }
+    const listener = AsyncListener.from(TcpListener.bindLocal(&path).expect("bind again")).expect("listener");
+    let stream = AsyncStream.from(TcpStream.connectLocal(&path).expect("connect")).expect("stream");
+    let bytes = Vector<u8>.new();
+    assert(run(alongside(echoOnce(listener), greetOver(&mut stream, &mut bytes))) && bytes.asSlice() == "hello".bytes());
+    assert(exists(&path));
+    removeFile(&path).expect("remove");
+}
+
+async function greetOver(stream: &mut AsyncStream, out: &mut Vector<u8>): bool {
+    (await stream.write("hello".bytes())).expect("write");
+    return (await stream.read(100, out)).expect("read") == 5;
 }

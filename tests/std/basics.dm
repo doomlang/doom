@@ -135,3 +135,15 @@ test "invalid UTF-8 is replaced" {
     assert(String.fromUtf8Lossy([65, 255, 66, 195]) == "A\u{FFFD}B\u{FFFD}");
     assert(String.fromUtf8Lossy([]).isEmpty());
 }
+
+test "changing text in the middle" {
+    let text = String.from("aé😀");
+    assert(text.pop() == 0x1F600 && text.pop() == 0xE9 && text == "a");
+    assert(text.pop() == 'a' as u32 && text.pop() == null && text.isEmpty());
+    text.push("né");
+    text.insert(1, "ou");
+    text.insert(text.length, "!");
+    assert(text == "noué!");
+    text.removeRange(1, 5);
+    assert(text == "n!");
+}
