@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang='en'>
+<head>
+    <meta charset='utf-8'>
+    <meta name='color-scheme' content='light dark'>
+    <title>Editor</title>
+    <link rel='stylesheet' href='style.css'>
+    <script src='editor.js' defer></script>
+</head>
+<body>
+    <header>
+        <button data-do='open'>Open</button>
+        <button data-do='save'>Save</button>
+        <span id='name'>Untitled</span>
+    </header>
+    <textarea id='text' spellcheck='false' autofocus placeholder='Write something, or open a file.'></textarea>
+    <footer><span id='count'></span><span id='status' role='status'></span></footer>
+</body>
+</html>
