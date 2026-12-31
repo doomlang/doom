@@ -3276,8 +3276,8 @@ A connection that closes on destruction.
 
 - `function connect(host: str, port: u16): Result<TcpStream, IoError>`
 - `function connectWithin(host: str, port: u16, limit: Duration): Result<TcpStream, IoError>`  
-  Connect within a time. The limit does not include the time to look up
-  the name, and applies to each address that belongs to it.
+  Connect within a time, which does not include looking up the name. If
+  it has several addresses, the first one that answers wins.
 - `function connectLocal(path: str): Result<TcpStream, IoError>`  
   Connect to a program on the same computer that listens at a path, which
   Unix calls a domain socket.

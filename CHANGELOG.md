@@ -70,6 +70,9 @@ listed as `std`.
 - `map.get(5)` works for maps whose keys are not `i32`, and `has` and `remove` too
 - Changing items of a `Deque` with brackets, as in `queue[0] = 1`, was always an error
 - `AsyncClient` no longer keeps other tasks waiting while it connects
+- Connecting to a name with several addresses tries the next one after a moment instead of
+  waiting for the first to fail, which took seconds for `localhost` on Windows
+- `metadata` and `exists` work for sockets with a path on Windows
 - A thread that locks a `Mutex` twice gets a panic instead of waiting forever. On WASI it
   got access twice
 

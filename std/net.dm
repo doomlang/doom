@@ -33,8 +33,8 @@ export struct TcpStream {
         return Ok(TcpStream { handle: checkStatus(unsafe { doom_rt_socket_open(host.pointer, host.length, port, 0, 0) })? });
     }
 
-    // Connect within a time. The limit does not include the time to look up
-    // the name, and applies to each address that belongs to it.
+    // Connect within a time, which does not include looking up the name. If
+    // it has several addresses, the first one that answers wins.
     function connectWithin(host: str, port: u16, limit: Duration): Result<TcpStream, IoError> {
         const milliseconds = limit.milliseconds().max(1);
         return Ok(TcpStream { handle: checkStatus(unsafe { doom_rt_socket_open(host.pointer, host.length, port, 0, milliseconds) })? });
