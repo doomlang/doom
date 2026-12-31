@@ -16,6 +16,15 @@ struct Square implements Shape { side: f64; function area(self: &Square): f64 { 
 function first(shapes: &Vector<Box<dyn Shape>>): f64 { return 0.0; } //! 'Box' needs one type of a known size, 'Owned<dyn Shape>' of std/box holds any that implements the interface
 function boxed(square: &Box<Square>): f64 { return square.aera(); } //! Square has no method 'aera', did you mean 'area'?
 function field(square: &Rc<Square>): f64 { return square.sides; } //! Square has no field 'sides', did you mean 'side'?
+struct Text { content: String; function of(size: u32, content: str): Text { return Text { content: content.toString() }; } function asOf(self: &Text): str { return &self.content; } }
+function shown(text: &Text): void {
+    println(text.of()); //! 'of' has no 'self', call it on the type as in 'Text.of(...)', or did you mean 'asOf'?
+}
+function names(items: Vector<String>): Vector<String> {
+    let out = Vector<String>.new();
+    for (const item of items) { out.push(item); } //! cannot move String out of a reference, loop over 'items.intoIterator()' to own the items
+    return out;
+}
 function grow(): void {
     let line = String.new();
     line += "a"; //! operator '+' does not accept String, add to text with 'push(...)'

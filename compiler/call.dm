@@ -6,7 +6,7 @@ import {
 import { Value, nothing } from "./lower.dm";
 import { Tok } from "./lexer.dm";
 import { Op, OperandKind, Projection } from "./mir.dm";
-import { AS_MUT_SLICE, AS_SLICE, CLONE, DISPLAY, EMPTY, FIELD, FORMAT, GET, GET_MUT, HOLDER, RESULT, SELF_TYPE } from "./symbols.dm";
+import { AS_MUT_SLICE, AS_SLICE, CLONE, DISPLAY, EMPTY, FIELD, FORMAT, GET, GET_MUT, HOLDER, OK, RESULT, SELF, SELF_TYPE } from "./symbols.dm";
 import { ANY, BOOL, ERROR, I64, NEVER, OWNED, SHAREABLE, STR, TypeKind, USIZE, VOID } from "./types.dm";
 import { bitCast } from "std/core/intrinsics";
 import { replace } from "std/memory";
@@ -533,6 +533,7 @@ extend Compiler {
         const required = self.required(n.c);
         const isFilled = items.length + skip as usize >= required as usize && items.length + (skip as usize) < total as usize;
         if ((total - skip) as usize != items.length && !isShort && !extra && !isFilled) {
+            if (receiver != null && self.ast.get(self.ast.item(n.c, 0)).a != SELF) { return self.staticOnValue(node, n.a, receiver!.type); }
             const least = required.max(skip) - skip;
             const count = plural(total - skip, "argument");
             self.errorAt(node, `'${self.text(n.a)}' expects ${required < total ? `${least} to ` : String.new()}${count}, found ${items.length}${self.argumentHint(n.a)}`);
@@ -618,6 +619,19 @@ extend Compiler {
         const instance = self.instanceFor(node, method.node, method.module, env);
         const list = self.frame.body.addList(&operands);
         return self.finishCall(Op.Call, node, instance, list, 0, result);
+    }
+
+    // Report a call such as `response.text()` where `text` makes a new value.
+    private function staticOnValue(self: &mut Compiler, node: u32, name: u32, type: u32): Value {
+        const word = self.text(name).toString();
+        const other = `as${word[..1].toUpperAscii()}${word[1..]}`;
+        const owner = self.types.stripReferences(type);
+        const isKnown = self.findMethod(owner, self.symbols.add(&other)) != null;
+        const isNamed = self.types.kind(owner) == TypeKind.Struct || self.types.kind(owner) == TypeKind.Enum;
+        const place = isNamed ? self.text(self.ast.get(self.types.get(owner).data).a).toString() : self.describe(owner);
+        const hint = isKnown ? `, or did you mean '${other}'?` : String.new();
+        self.errorAt(node, `'${word}' has no 'self', call it on the type as in '${place}.${word}(...)'${hint}`);
+        return nothing(ERROR);
     }
 
     // How many parameters have no default value.
@@ -732,6 +746,7 @@ extend Compiler {
             return self.pointsToValue(value.type) ? self.coerce(item, value, want) : self.adapt(item, value, want);
         }
         const n = self.ast.get(item);
+        const state = self.snapshot();
         let value = nothing(ERROR);
         if (n.kind == Kind.Closure && shape.kind == Kind.TypeFunction) {
             const saved = self.enter(module, env.clone());
@@ -758,6 +773,12 @@ extend Compiler {
         const complete = self.isResolvable(type, params, env);
         const want = complete ? self.resolveValue(type) : ANY;
         self.leave(saved);
+        const isNamed = n.kind == Kind.Name || n.kind == Kind.Member;
+        if (isNamed && complete && value.type != want && shape.kind == Kind.TypeFunction && self.types.kind(value.type) == TypeKind.Function) {
+            // A declared function takes the form that is expected.
+            self.rollback(state);
+            return self.expr(item, want);
+        }
         return borrows ? self.adapt(item, value, want) : self.coerce(item, value, want);
     }
 
@@ -1096,12 +1117,20 @@ extend Compiler {
         }
         if (!self.frame.live) { return; }
         const result = self.frame.body.result;
+        const done = self.success(result, node);
+        if (done != null) { return self.leaveFunction(done!, node); }
         if (result != VOID && result != ERROR) {
             self.errorAt(node, `'${self.text(self.ast.get(node).a)}' can end without returning ${self.describe(result)}`);
         }
         self.unwind(0, node);
         self.emit(Op.Return, 0, 0, 0, 0, 0, node);
         self.frame.live = false;
+    }
+
+    // `Ok()` for functions that only report failures, which can end without it.
+    function success(self: &mut Compiler, result: u32, node: u32): Value | null {
+        if (!self.isDeclared(result, RESULT) || self.types.argument(result, 0) != VOID) { return null; }
+        return self.construct(node, result, OK, 0);
     }
 
     // Return a value from the current position.
@@ -1302,6 +1331,8 @@ extend Compiler {
         if (!self.frame.live) { return; }
         if (self.frame.inferResult) { self.setResult(VOID); }
         const result = self.frame.body.result;
+        const done = self.success(result, node);
+        if (done != null) { return self.leaveFunction(done!, node); }
         if (result != VOID && result != ERROR) {
             self.errorAt(node, `this function can end without returning ${self.describe(result)}`);
         }

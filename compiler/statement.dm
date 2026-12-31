@@ -4,7 +4,7 @@ import { Binding, Cleanup, CleanupKind, Compiler, Loop } from "./compiler.dm";
 import { Tok } from "./lexer.dm";
 import { Value, nothing } from "./lower.dm";
 import { Op, OperandKind, Projection } from "./mir.dm";
-import { AS_MUT_SLICE, AT, EMPTY, FUTURE, ITERATE, NEXT, RESULT, SELF, SET } from "./symbols.dm";
+import { AS_MUT_SLICE, AT, EMPTY, FUTURE, INTO_ITERATOR, ITERATE, NEXT, RESULT, SELF, SET } from "./symbols.dm";
 import { ANY, BOOL, ERROR, NEVER, NULL, TypeKind, USIZE, VOID } from "./types.dm";
 import { replace } from "std/memory";
 
@@ -175,6 +175,8 @@ extend Compiler {
         const result = self.returnType();
         if (n.a == 0) {
             if (infer) { self.setResult(VOID); }
+            const done = infer ? null : self.success(result, node);
+            if (done != null) { return self.returnValue(done!, node); }
             if (!infer && result != VOID && result != ERROR) {
                 self.errorAt(node, `expected a value of type ${self.describe(result)}`);
             }
@@ -684,6 +686,15 @@ extend Compiler {
         }
         const mutableSlice = self.types.kind(raw.type) == TypeKind.Reference && self.types.isMutable(raw.type)
             || self.types.kind(raw.type) == TypeKind.Slice && self.types.isMutable(raw.type);
+        while (true) {
+            const type = self.types.stripReferences(raw.type);
+            if (self.heldBy(type) == ERROR || self.findMethod(type, NEXT) != null || self.findMethod(type, ITERATE) != null) { break; }
+            raw = self.lend(n.b, raw, mutableSlice)!;
+            if (raw.type == ERROR) { return self.declareNames(n.a, ERROR); }
+        }
+        if (self.types.kind(raw.type) == TypeKind.Struct && self.findMethod(raw.type, INTO_ITERATOR) != null) {
+            self.frame.lenders.set(n.a, n.b);
+        }
         const slice = self.sliceOf(raw, mutableSlice, n.b);
         const exit = self.label();
         const next = self.label();

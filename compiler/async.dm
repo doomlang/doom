@@ -40,11 +40,12 @@ extend Compiler {
             self.wantReturn(tail, "function");
         }
         if (self.frame.live) {
-            if (self.types.argument(future, 0) != VOID) {
+            const done = self.success(self.types.argument(future, 0), node);
+            if (done == null && self.types.argument(future, 0) != VOID) {
                 const name = self.text(self.ast.get(node).a);
                 self.errorAt(node, `'${name}' can end without returning ${self.describe(self.types.argument(future, 0))}`);
             }
-            self.returnValue(nothing(VOID), node);
+            self.returnValue(done ?? nothing(VOID), node);
         }
         const frame = self.finish();
 

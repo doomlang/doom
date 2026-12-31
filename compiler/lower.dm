@@ -159,6 +159,15 @@ extend Compiler {
         return self.frame.body.addOperand(OperandKind.Move, value.type, value.place as u64);
     }
 
+    // Report a move out of the variable of a loop that only borrows its items.
+    private function isLent(self: &mut Compiler, local: u32, node: u32, type: str): bool {
+        const lender = *(self.frame.lenders.get(self.frame.body.locals[local as usize].node) ?? return false);
+        const (start, end) = (self.ast.get(node).start, self.ast.get(lender).end);
+        self.errorAt(node, `cannot move ${type} out of a reference, loop over '${self.sourceText(lender)}.intoIterator()' to own the items`);
+        self.sources.suggest(start, end, end, ".intoIterator()".toString());
+        return true;
+    }
+
     private function checkMove(self: &mut Compiler, id: u32, node: u32): void {
         const place = self.frame.body.place(id);
         const type = self.describe(place.type);
@@ -176,6 +185,7 @@ extend Compiler {
                 return;
             }
             if (step.kind == Projection.Dereference) {
+                if (self.isLent(place.local, node, &type)) { return; }
                 self.errorAt(node, `cannot move ${type} out of a reference, ${advice}`);
                 return;
             }
@@ -427,6 +437,8 @@ extend Compiler {
                 return self.coerce(node, self.dereference(value, node), want);
             }
             if (inner == want) {
+                const place = value.place == 0 ? null : Some(self.frame.body.place(value.place));
+                if (place != null && !place!.isGlobal && self.isLent(place!.local, node, &self.describe(inner))) { return nothing(want); }
                 self.errorAt(node, `cannot move ${self.describe(inner)} out of a reference, pass a copy instead`);
                 return nothing(want);
             }

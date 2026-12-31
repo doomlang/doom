@@ -313,3 +313,21 @@ test "a branch that is null makes the value optional" {
     assert((given(false) ?? (yes ? given(true) : null) ?? 1) == 7);
     assert((given(false) ?? match (yes) { true => null, _ => 3 } ?? 2) == 2);
 }
+
+function positive(value: i32): Result<void, String> {
+    if (value == 0) { return; }
+    if (value < 0) { return Err(`${value} is negative`); }
+}
+
+test "a function that only reports failures needs no Ok at its end" {
+    assert(positive(0).isOk() && positive(1).isOk() && positive(-1).isErr());
+    const check: (i32) => Result<void, String> = (value) => { positive(value)?; };
+    assert(check(1).isOk() && check(-1).isErr());
+}
+
+function twice<R>(run: move (i32) => R): (R, R) { return (run(1), run(2)); }
+function halved(value: i32): f64 { return value as f64 / 2.0; }
+
+test "a function stands for an owned function of any result" {
+    assert(twice(halved) == (0.5, 1.0));
+}

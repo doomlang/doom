@@ -112,6 +112,10 @@ test "items of lists in holders" {
     nested.push(2);
     nested[1] = 7;
     assertEqual(nested[1], 7);
+    let total = 0;
+    for (const item of &mut nested) { *item += 1; }
+    for (const item of nested) { total += *item; }
+    assertEqual(total, 10);
 }
 
 struct Meters { place: i32; }

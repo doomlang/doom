@@ -211,3 +211,13 @@ test "a test can await" {
     for (const text of ["4", "5"]) { values.push((await number(text)).ok()!); }
     assert(values == [4, 5]);
 }
+
+async function checkLater(value: i32): Result<void, String> {
+    await yieldNow();
+    if (value == 0) { return; }
+    if (value < 0) { return Err("negative".toString()); }
+}
+
+test "an async function that only reports failures needs no Ok at its end" {
+    assert((await checkLater(0)).isOk() && (await checkLater(1)).isOk() && (await checkLater(-1)).isErr());
+}

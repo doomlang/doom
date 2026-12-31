@@ -927,6 +927,8 @@ export struct Frame {
     // Temporary variables with the value of a holder that cannot change, such
     // as `Rc`, and the type of the holder.
     readers: Map<u32, u32>;
+    // Patterns of loops that borrow from a value of their own, and the value.
+    lenders: Map<u32, u32>;
 
     function new(module: u32, env: Env, result: u32): Frame {
         return Frame {
@@ -950,6 +952,7 @@ export struct Frame {
             building: false,
             waiting: false,
             readers: Map.new(),
+            lenders: Map.new(),
             decided: false,
             trial: false,
             learned: Map.new(),
