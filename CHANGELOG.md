@@ -11,6 +11,11 @@ listed as `std`.
 
 Nothing yet.
 
+## std 0.3.3 (2026-12-31)
+
+The library of version 0.3.3 as a package. It uses new parts of the language, so it needs
+that compiler or a newer one.
+
 ## [0.3.3] (2026-12-31)
 
 Patterns work in more places, your own types can have operators, and the library covers web
