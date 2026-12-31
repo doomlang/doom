@@ -19,6 +19,7 @@ const FAMILIAR = [
     ("toLowerCase", "toLowerAscii"), ("toLower", "toLowerAscii"), ("splice", "removeRange"), ("remove", "removeAt"),
     ("sort_by", "sortBy"), ("any", "some"), ("all", "every"), ("fold", "reduce"), ("recv", "receive"), ("parseInt", "parseI64"),
     ("parseFloat", "parseF64"), ("peek", "last"), ("collect", "toVector"),
+    ("position", "findIndex"), ("unwrapOr", "ok"), ("unwrap_or", "ok"), ("getOrDefault", "getOrSet"), ("getOrInsert", "getOrSet"), ("rev", "reverse"),
 ];
 
 // Types and values of other languages, and what to use instead.
@@ -33,6 +34,8 @@ const FOREIGN = [
     ("char", "'u8' for a byte or 'u32' for a character"), ("Vec", "'Vector'"), ("HashMap", "'Map'"), ("Dict", "'Map'"), ("Record", "'Map'"),
     ("HashSet", "'Set'"), ("BTreeMap", "'SortedMap'"), ("BigInteger", "'BigInt'"), ("RegExp", "'Regex'"), ("setTimeout", "'sleep' of std/time or std/async"),
     ("require", "'import'"), ("fetch", "'Client' of std/http"), ("process", "the functions of std/process"),
+    ("unreachable", "'panic(...)' with a reason"), ("todo", "'panic(...)' with a reason"), ("unimplemented", "'panic(...)' with a reason"),
+    ("assert_eq", "'assertEqual' of std/testing"),
 ];
 
 // The most similar name that is close enough to be a typo.
@@ -64,6 +67,21 @@ extend Compiler {
         const start = self.ast.get(node).start;
         if (nearest.distance > 1 && self.explainName(start, "name", &word)) { return; }
         self.unknown(start, `unknown name '${word}'`, &word, &nearest.name);
+    }
+
+    // Report a name in an import that its module does not have.
+    function notExported(self: &mut Compiler, start: u32, path: u32, module: u32, name: u32): void {
+        const word = self.text(name).toString();
+        const message = `'${self.text(path)}' does not export '${word}'`;
+        const isStandard = self.text(path).startsWith("std/");
+        const place = isStandard ? self.standardModule(&word) : null;
+        if (place != null) {
+            self.sources.error(start, start + word.length as u32, `${message}, import it from "${place}"`);
+            return;
+        }
+        let nearest = Nearest.new(&word);
+        for (const known of self.modules[module as usize].exports.keys()) { nearest.consider(self.text(*known)); }
+        self.unknown(start, &message, &word, &nearest.name);
     }
 
     function unknownType(self: &mut Compiler, node: u32, word: str): void {

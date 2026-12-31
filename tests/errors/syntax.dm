@@ -11,7 +11,7 @@ function third() i32 { //! expected ';'
 }
 function untyped(i32) {} //! parameter 'i32' needs a type
 enum Untyped {
-    Case(value), //! parameter 'value' needs a type
+    Case(value), //! the values of a variant have names
 }
 struct Twice {
     x: i32;

@@ -614,8 +614,7 @@ export struct Compiler {
                 const position = self.ast.item(node.b, n * 3 + 2);
                 const found = self.modules[target as usize].exports.get(name);
                 if (found == null) {
-                    const message = `'${self.text(node.a)}' does not export '${self.text(name)}'`;
-                    self.sources.error(position, position + self.text(name).length as u32, message);
+                    self.notExported(position, node.a, target, name);
                     continue;
                 }
                 const entity = *found!;

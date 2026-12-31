@@ -982,6 +982,8 @@ extend Compiler {
             self.sources.errors = errors;
             return self.closure(node, n, known, frame.laterResult, flags);
         }
+        // The function that takes the closure would only repeat the error.
+        if (result == ANY && self.sources.errors != errors) { return nothing(ERROR); }
         const final_ = frame.body.result == ANY ? VOID : frame.body.result;
         const captures = frame.captures;
         self.instances.push(Instance {

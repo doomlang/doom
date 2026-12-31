@@ -35,15 +35,15 @@ extend Compiler {
             None => { return VOID; },
             TypeReference => {
                 const inner = self.resolve(n.a);
-                return self.types.reference(inner, n.b == 1);
+                return inner == ERROR ? ERROR : self.types.reference(inner, n.b == 1);
             },
             TypePointer => {
                 const inner = self.resolve(n.a);
-                return self.types.pointer(inner, n.b == 1);
+                return inner == ERROR ? ERROR : self.types.pointer(inner, n.b == 1);
             },
             TypeSlice => {
                 const inner = self.resolveValue(n.a);
-                return self.types.slice(inner, n.b == 1);
+                return inner == ERROR ? ERROR : self.types.slice(inner, n.b == 1);
             },
             TypeArray => {
                 const inner = self.resolveValue(n.a);
@@ -60,11 +60,12 @@ extend Compiler {
             },
             TypeOption => {
                 const inner = self.resolve(n.a);
-                return self.optionOf(inner);
+                return inner == ERROR ? ERROR : self.optionOf(inner);
             },
             TypeTuple => {
                 let items = Vector<u32>.new();
                 for (const i of 0..self.ast.count(n.a)) { items.push(self.resolveValue(self.ast.item(n.a, i))); }
+                if (items.contains(&ERROR)) { return ERROR; }
                 return items.length == 0 ? VOID : self.types.add(TypeKind.Tuple, 0, &items);
             },
             TypeFunction => {
@@ -103,7 +104,7 @@ extend Compiler {
             return ERROR;
         }
         if (kind == TypeKind.Dyn) {
-            self.errorAt(node, "dynamic interface values live behind a reference such as '&dyn'");
+            self.errorAt(node, "dynamic interface values live behind a reference such as '&dyn', or in 'Owned' of std/box");
             return ERROR;
         }
         return ty;

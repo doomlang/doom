@@ -57,10 +57,10 @@ listed as `std`.
   `Keyboard`, `readPassword`, `windowSize`, and `textWidth`.
 - `std/net`: `connectLocal` and `bindLocal` connect programs on one computer through a path,
   known as Unix domain sockets. Servers of `std/http` accept them with `AsyncListener.from`.
-- `String` has `pop`, `insert`, and `removeRange`, and `padStart` and `padEnd` can fill with
-  other characters than spaces.
 - `DateTime` has `plus`, `plusMonths`, `since`, `fromDate`, `startOfDay`, and `dayOfYear`, and
   `toText` and `parseText` for forms such as `"%d %b %Y"`.
+- `String` has `pop`, `insert`, and `removeRange`, and `padStart` and `padEnd` can fill with
+  other characters than spaces.
 - `std/websocket` for async programs: `upgradeWebSocket` answers a request of a server from
   `std/http`, `AsyncWebSocket.connect` is the client, and a `WebSocketSender` sends from
   any thread. Pages of other websites are refused unless you allow them.
@@ -83,6 +83,10 @@ listed as `std`.
 - Calls through `&mut dyn` no longer keep their arguments borrowed when no type behind the
   interface keeps them
 - Assigning to a borrowed variable is reported once, not twice
+- Clearer errors for variants without names for their values, `..` in patterns for structs,
+  and names that other languages use, such as `unwrapOr` and `position`
+- An import from the wrong module of the library names the right one
+- An error in a closure no longer leads to more errors where it is used
 - Errors in a type no longer lead to more errors inside of the library
 - The compiler notices when a reference that is stored in a `Mutex` through the guard of
   `lock` ends before the mutex

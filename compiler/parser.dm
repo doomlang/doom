@@ -481,6 +481,14 @@ struct Parser {
                 continue;
             }
             const name = self.ident()?;
+            if (self.kind() == Tok.LeftBrace) {
+                const text = self.symbols.text(name).toString();
+                return Err(self.fail(&`the values of a variant stand in parentheses, such as '${text}(value: i32)'`));
+            }
+            if (self.kind() == Tok.LeftParen && self.ahead(1) != Tok.RightParen && self.ahead(2) != Tok.Colon) {
+                self.at += 1;
+                return Err(self.fail("the values of a variant have names, such as 'value: i32'"));
+            }
             const payload = self.take(Tok.LeftParen) ? self.parameters(true, false)? : 0;
             const value = self.take(Tok.Equal) ? self.expression()? : 0;
             variants.push(self.add(Kind.Variant, start, name, payload, value, 0));
@@ -994,6 +1002,7 @@ struct Parser {
         let items = Vector<u32>.new();
         while (self.kind() != Tok.RightBrace) {
             const start = self.start();
+            if (self.kind() == Tok.DotDot) { return Err(self.fail("leave out '..', fields without a name are ignored")); }
             const name = self.ident()?;
             // `{ name }` is short for `{ name: name }`.
             const inner = !self.take(Tok.Colon) ? self.add(Kind.BindPattern, start, name, 0, 0, 0)

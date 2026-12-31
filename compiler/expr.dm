@@ -1385,7 +1385,7 @@ extend Compiler {
             operands.push(self.hold(value, i + 1 < count, item));
         }
         if (element == ANY) {
-            self.errorAt(node, "the element type of an empty array cannot be inferred here");
+            if (want != ERROR) { self.errorAt(node, "the element type of an empty array cannot be inferred here"); }
             return nothing(ERROR);
         }
         const type = self.types.add(TypeKind.Array, count, [element]);
