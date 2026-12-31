@@ -94,7 +94,7 @@ function     = [ "extern" "\"C\"" ] [ "async" ] [ "unsafe" ] ( "function" | "ker
 signature    = name [ typeParams ] "(" [ params ] ")" [ ":" type ] ;
 params       = name ":" type { "," name ":" type } ;
 typeParams   = "<" typeParam { "," typeParam } ">" ;
-typeParam    = name [ "extends" type { "&" type } ] ;
+typeParam    = name [ "extends" type { "&" type } ] | "const" name ":" "usize" ;
 struct       = "struct" name [ typeParams ] [ implements ] "{" { field | method } "}" ;
 field        = [ "private" ] [ "readonly" ] name ":" type ";" ;
 method       = { "private" | "unsafe" | "async" | "@" "caller" } "function" signature ( block | ";" ) ;
@@ -108,7 +108,7 @@ global       = [ "comptime" ] ( "let" | "const" ) name [ ":" type ] "=" expressi
 externBlock  = "extern" "\"C\"" "{" { "function" signature ";" | ( "let" | "const" ) name ":" type ";" } "}" ;
 
 type         = primaryType { "|" "null" } ;
-primaryType  = [ name "." ] name [ "<" type { "," type } ">" ]
+primaryType  = [ name "." ] name [ "<" typeArg { "," typeArg } ">" ]
              | "&" [ "mut" ] primaryType
              | "*" ( "const" | "mut" ) primaryType
              | "[" type ";" expression "]"
@@ -116,6 +116,7 @@ primaryType  = [ name "." ] name [ "<" type { "," type } ">" ]
              | "(" type "," type { "," type } ")"
              | [ "move" ] [ "extern" "\"C\"" ] "(" [ type { "," type } ] ")" "=>" type
              | "dyn" primaryType ;
+typeArg      = type | integer | "{" expression "}" ;
 
 block        = "{" { statement } [ expression ] "}" ;
 statement    = binding ";" | assignment ";" | expression ";" | block | "unsafe" block
@@ -145,8 +146,7 @@ single       = "_" | name | literal | literal ( ".." | "..=" ) literal
 closure      = [ "move" ] ( name | "(" [ closureParams ] ")" [ ":" type ] ) "=>" ( block | expression ) ;
 ```
 
-A type argument may also be an integer literal, which is how `simd<f32, 8>`
-names its lanes. Function declarations in an `extern "C"` block can end their
+Function declarations in an `extern "C"` block can end their
 parameters with `...`.
 
 In an expression, `<` after a name starts type arguments when a matching `>`
@@ -396,6 +396,15 @@ implements `Ordered`. Several bounds are joined with `&`. Generic code is
 compiled for each type it is used with. Type arguments are inferred or
 written: `parse<i32>(text)`.
 
+A type parameter can also stand for a number: `struct Grid<T, const N: usize>`.
+Inside, `N` is a constant of the type `usize`, for example for the length of an
+array. As an argument, write an integer literal, the name of a constant or of
+another such parameter, or a constant expression in braces, as in
+`Grid<i32, { N * 2 }>`. The numbers go up to 2^32 - 1. `Grid<i32, 2>` and
+`Grid<i32, 3>` are different types. A number is inferred from the length of an
+array, the lanes of a vector, or another type argument, as long as the parameter
+stands there on its own and not inside of an expression.
+
 `&dyn Shape` picks the method while the program runs. Methods with type
 parameters, or that take `self` by value, are not available through it.
 
@@ -491,5 +500,4 @@ These belong to the design but do not work yet:
 | `f16` | use `f32` |
 | Allocators as parameters | one allocator for the program, and arenas in `std/arena` |
 | Giving fields of an empty variable their values one by one | `let x: T;` gets a complete value |
-| Numbers as type parameters of your own types | only `simd<T, N>` has them |
 | Identifiers with letters outside of ASCII | |

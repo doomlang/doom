@@ -531,7 +531,19 @@ struct Parser {
         let items = Vector<u32>.new();
         while (true) {
             const start = self.start();
+            const isNumber = self.take(Tok.Const);
             const name = self.ident()?;
+            if (isNumber) {
+                self.expect(Tok.Colon)?;
+                const type = self.type()?;
+                const written = self.ast.get(type);
+                if (written.kind != Kind.TypeName || self.symbols.text(written.b) != "usize") {
+                    self.sources.error(written.start, written.end, String.from("a parameter that is a number has the type 'usize'"));
+                }
+                items.push(self.add(Kind.TypeParam, start, name, 0, type, 0));
+                if (!self.take(Tok.Comma)) { break; }
+                continue;
+            }
             let bounds = Vector<u32>.new();
             if (self.take(Tok.Extends)) {
                 while (true) {
@@ -743,8 +755,13 @@ struct Parser {
     function typeArguments(self: &mut Parser): Parsed {
         let items = Vector<u32>.new();
         while (true) {
-            // The number of lanes in `simd<f32, 4>`.
-            items.push(self.kind() == Tok.Int ? self.primary()? : self.type()?);
+            // A number such as the lanes in `simd<f32, 4>`, or `{ N + 1 }`.
+            if (self.take(Tok.LeftBrace)) {
+                items.push(self.expression()?);
+                self.expect(Tok.RightBrace)?;
+            } else {
+                items.push(self.kind() == Tok.Int ? self.primary()? : self.type()?);
+            }
             if (!self.take(Tok.Comma)) { break; }
         }
         self.closeAngle()?;
@@ -1117,6 +1134,15 @@ struct Parser {
         let ahead: usize = 0;
         while (true) {
             match (self.ahead(ahead)) {
+                LeftBrace => {
+                    // A computed number such as `{ N + 1 }`.
+                    const before = ahead == 0 ? Tok.None : self.ahead(ahead - 1);
+                    if (before != Tok.Less && before != Tok.Comma) { return 0; }
+                    while (self.ahead(ahead) != Tok.RightBrace) {
+                        if (self.ahead(ahead) == Tok.Eof) { return 0; }
+                        ahead += 1;
+                    }
+                },
                 Less => { angles += 1; },
                 Greater => { angles -= 1; },
                 GreaterGreater => { angles -= 2; },

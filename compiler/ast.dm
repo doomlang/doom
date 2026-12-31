@@ -13,7 +13,7 @@ export enum Kind {
     Alias,      // name, type parameters, type, flags
     Global,     // name, type, initializer, flags
     Test,       // name text, body
-    TypeParam,  // name, interface bounds
+    TypeParam,  // name, interface bounds, type of a parameter that is a number
     Param,      // name, type
     Field,      // name, type, flags
     Variant,    // name, payload parameters, discriminant

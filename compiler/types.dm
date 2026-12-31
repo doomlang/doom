@@ -6,6 +6,8 @@ export enum TypeKind {
     I8, I16, I32, I64, Isize, U8, U16, U32, U64, Usize,
     F32, F64, Str, I128, U128,
     Reference, Pointer, Slice, Array, Simd, Tuple, Function, ForeignFunction, Dyn, Struct, Enum,
+    // A type argument that is a number.
+    Number,
 }
 
 export const ERROR = 0 as u32;
@@ -45,7 +47,7 @@ export struct Type {
     kind: TypeKind;
     // 1 for mutable references, pointers, and slices. Array length, vector lanes.
     // Declaration node of structs, enums, and dynamic interfaces.
-    // OWNED and SHAREABLE flags of functions.
+    // OWNED and SHAREABLE flags of functions. The value of numbers.
     data: u32;
     // Range in the argument buffer. Functions store their result last.
     first: u32;

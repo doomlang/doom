@@ -1,7 +1,7 @@
 // Type expressions, layout properties, method lookup, and conformance.
 import { Kind, MUTABLE, Node, UNION } from "./ast.dm";
-import { Compiler, EntityKind, Env, Method, plural } from "./compiler.dm";
-import { CLONE, COPY, DROP, FLOAT, INTEGER, OPTION, SELF_TYPE, SIMD, SIMD_TYPE, THREAD_SAFE } from "./symbols.dm";
+import { Compiler, Entity, EntityKind, Env, Method, plural } from "./compiler.dm";
+import { CLONE, COPY, DROP, FLOAT, INTEGER, OPTION, SELF_TYPE, SIMD, SIMD_TYPE, THREAD_SAFE, UNDERSCORE } from "./symbols.dm";
 import { Tok } from "./lexer.dm";
 import { ERROR, I32, NEVER, NULL, OWNED, PRIMITIVES, SHAREABLE, Type, TypeKind, U32, VOID } from "./types.dm";
 
@@ -18,6 +18,18 @@ const NO: u8 = 2;
 extend Compiler {
     // Resolve a type expression in the current module and environment.
     function resolve(self: &mut Compiler, node: u32): u32 {
+        const type = self.resolveArgument(node);
+        if (self.types.kind(type) != TypeKind.Number) { return type; }
+        self.errorAt(node, "expected a type, found a number");
+        return ERROR;
+    }
+
+    function numberType(self: &mut Compiler, value: u32): u32 {
+        return self.types.add(TypeKind.Number, value, []);
+    }
+
+    // Resolve a type argument, which can also be a number.
+    private function resolveArgument(self: &mut Compiler, node: u32): u32 {
         const n = self.ast.get(node);
         match (n.kind) {
             None => { return VOID; },
@@ -73,7 +85,10 @@ extend Compiler {
             },
             TypeName => { return self.resolveName(node, n); },
             _ => {
-                self.errorAt(node, "expected a type");
+                const value = self.constantInteger(node);
+                if (value != null && value! <= 0xFFFFFFFF) { return self.numberType(value! as u32); }
+                const problem = value == null ? "must be a type or a constant integer" : "is out of range";
+                self.errorAt(node, `a type argument ${problem}`);
                 return ERROR;
             },
         }
@@ -96,7 +111,7 @@ extend Compiler {
 
     function resolveList(self: &mut Compiler, list: u32): Vector<u32> {
         let items = Vector<u32>.new();
-        for (const i of 0..self.ast.count(list)) { items.push(self.resolve(self.ast.item(list, i))); }
+        for (const i of 0..self.ast.count(list)) { items.push(self.resolveArgument(self.ast.item(list, i))); }
         return items;
     }
 
@@ -129,6 +144,8 @@ extend Compiler {
         }
         const builtin = n.a == 0 && items.length == 0 ? self.primitiveNamed(n.b) : null;
         if (builtin != null) { return builtin!; }
+        const value = items.length == 0 ? self.constantInteger(node) : null;
+        if (value != null && value! <= 0xFFFFFFFF) { return self.numberType(value! as u32); }
         const name = self.text(n.b).toString();
         if (!self.missingImport(node, &name, "type")) { self.unknownType(node, &name); }
         return ERROR;
@@ -206,6 +223,7 @@ extend Compiler {
     // Verify `T extends Interface` constraints.
     function checkBounds(self: &mut Compiler, node: u32, params: u32, declaration: u32, items: []u32): bool {
         if (self.ast.count(params) == 0) { return true; }
+        if (!self.checkNumbers(node, params, items)) { return false; }
         let ok = true;
         const env = self.bindParams(params, items);
         const saved = self.enter(self.owner(declaration), env);
@@ -223,6 +241,20 @@ extend Compiler {
         }
         self.leave(saved);
         return ok;
+    }
+
+    // Verify that numbers and types are where the parameters want them.
+    function checkNumbers(self: &mut Compiler, node: u32, params: u32, items: []u32): bool {
+        for (const i of 0..items.length) {
+            const param = self.ast.get(self.ast.item(params, i as u32));
+            const isNumber = self.types.kind(items[i]) == TypeKind.Number;
+            if (items[i] == ERROR && param.c != 0) { return false; }
+            if (items[i] == ERROR || isNumber == (param.c != 0)) { continue; }
+            const wanted = isNumber ? "a type" : "a number";
+            self.errorAt(node, `'${self.text(param.a)}' stands for ${wanted}, found ${self.describe(items[i])}`);
+            return false;
+        }
+        return true;
     }
 
     function bindParams(self: &Compiler, params: u32, items: []u32): Env {
@@ -296,6 +328,7 @@ extend Compiler {
                 if (!isTuple) { out.push(` => ${self.describe(self.types.argument(id, ty.count - 1))}`); }
                 if (shareable) { out.push(") & ThreadSafe"); }
             },
+            Number => out.push(`${ty.data}`),
             Simd => out.push(`simd<${self.describe(self.types.argument(id, 0))}, ${ty.data}>`),
             Struct | Enum | Dyn => {
                 if (ty.kind == TypeKind.Dyn) { out.push("dyn "); }
@@ -654,7 +687,8 @@ extend Compiler {
             }
         }
         self.frame.env = env.clone();
-        if (!blanket && target.kind != Kind.TypeArray && self.resolve(extension.a) != id) { return null; }
+        const isOpen = target.kind == Kind.TypeArray && self.ast.get(target.b).a == UNDERSCORE;
+        if (!blanket && !isOpen && self.resolve(extension.a) != id) { return null; }
         env.add(SELF_TYPE, id);
         return env;
     }
@@ -845,7 +879,10 @@ extend Compiler {
                 const entity = self.namedEntity(n);
                 if (entity == null) {
                     const isVector = n.a == 0 && n.b == SIMD_TYPE && ty.kind == TypeKind.Simd && self.ast.count(n.c) == 2;
-                    if (isVector) { self.unify(self.ast.item(n.c, 0), self.types.argument(actual, 0), params, env); }
+                    if (isVector) {
+                        self.unify(self.ast.item(n.c, 0), self.types.argument(actual, 0), params, env);
+                        self.unify(self.ast.item(n.c, 1), self.numberType(ty.data), params, env);
+                    }
                     return;
                 }
                 const declaration = self.ast.get(entity!);
@@ -876,7 +913,13 @@ extend Compiler {
                 }
             },
             TypeArray => {
-                if (ty.kind == TypeKind.Array) { self.unify(n.a, self.types.argument(actual, 0), params, env); }
+                if (ty.kind == TypeKind.Array) {
+                    self.unify(n.a, self.types.argument(actual, 0), params, env);
+                    self.unify(n.b, self.numberType(ty.data), params, env);
+                }
+            },
+            Name => {
+                if (self.isParam(params, n.a) && env.get(n.a) == null && actual != ERROR) { env.add(n.a, actual); }
             },
             TypeSlice => {
                 if (ty.kind == TypeKind.Slice || ty.kind == TypeKind.Array) {
@@ -918,7 +961,10 @@ extend Compiler {
                 if (n.a == 0 && self.isParam(params, n.b)) { return env.get(n.b) != null; }
                 self.allResolvable(n.c, params, env)
             },
-            TypeReference | TypePointer | TypeSlice | TypeArray | TypeOption | TypeDyn => self.isResolvable(n.a, params, env),
+            // Numbers in the length of an array or in type arguments.
+            Name => !self.isParam(params, n.a) || env.get(n.a) != null,
+            TypeArray | Binary => self.isResolvable(n.a, params, env) && self.isResolvable(n.b, params, env),
+            Unary | Cast | TypeReference | TypePointer | TypeSlice | TypeOption | TypeDyn => self.isResolvable(n.a, params, env),
             TypeTuple => self.allResolvable(n.a, params, env),
             TypeFunction => self.allResolvable(n.a, params, env) && self.isResolvable(n.b, params, env),
             _ => true,
@@ -947,9 +993,22 @@ extend Compiler {
                 return n.b == Tok.Tilde as u32 ? Some(~value!) : null;
             },
             Name | TypeName => {
-                // The lanes of a vector type can be named by a constant.
-                if (n.kind == Kind.TypeName && (n.a != 0 || self.ast.count(n.c) > 0)) { return null; }
-                const entity = self.lookup(n.kind == Kind.Name ? n.a : n.b);
+                // Type arguments can name a constant.
+                if (n.kind == Kind.TypeName && self.ast.count(n.c) > 0) { return null; }
+                const name = n.kind == Kind.Name ? n.a : n.b;
+                let entity: Entity | null = null;
+                if (n.kind == Kind.TypeName && n.a != 0) {
+                    const space = self.lookup(n.a);
+                    if (space == null || space!.kind != EntityKind.Module) { return null; }
+                    entity = self.exported(space!.id, name);
+                } else {
+                    const bound = self.frame.env.get(name);
+                    if (bound != null) {
+                        const type = self.types.get(bound!);
+                        return type.kind == TypeKind.Number ? Some(type.data as u64) : null;
+                    }
+                    entity = self.lookup(name);
+                }
                 if (entity == null || entity!.kind != EntityKind.Global) { return null; }
                 const global = self.ast.get(entity!.id);
                 if ((global.d & MUTABLE) != 0) { return null; }

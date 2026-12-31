@@ -463,6 +463,31 @@ fast version for each type you use. `&dyn Animal` accepts different types in one
 list and finds the right method while the program runs. `Owned<dyn Animal>` from
 `std/box` owns such a value.
 
+A type parameter can also be a number. The compiler then knows sizes, so that a
+multiplication of matrices that do not fit together does not compile:
+
+```typescript
+struct Matrix<const ROWS: usize, const COLUMNS: usize> {
+    cells: [[f64; COLUMNS]; ROWS];
+
+    function times<const N: usize>(self: &Self, other: &Matrix<COLUMNS, N>): Matrix<ROWS, N> {
+        let result = Matrix<ROWS, N> { cells: [[0.0; N]; ROWS] };
+        for (const row of 0..ROWS) {
+            for (const column of 0..N) {
+                for (const i of 0..COLUMNS) { result.cells[row][column] += self.cells[row][i] * other.cells[i][column]; }
+            }
+        }
+        return result;
+    }
+}
+
+function main(): void {
+    const left = Matrix<1, 2> { cells: [[1.0, 2.0]] };
+    const right = Matrix<2, 1> { cells: [[3.0], [4.0]] };
+    println(left.times(&right).cells[0][0]);
+}
+```
+
 ## Text and collections
 
 There are two types for text. A `String` owns its text and can grow. A `str` is a

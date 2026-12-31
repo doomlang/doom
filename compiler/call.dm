@@ -370,6 +370,7 @@ extend Compiler {
             self.errorAt(node, `'${self.text(n.a)}' expects ${plural(self.ast.count(params), "type argument")}, found ${types.length}`);
             return nothing(ERROR);
         }
+        if (!self.checkNumbers(node, params, types)) { return nothing(ERROR); }
         for (const i of 0..types.length) { env.add(self.ast.get(self.ast.item(params, i as u32)).a, types[i]); }
         const skip: u32 = receiver != null ? 1 : 0;
         const total = self.ast.count(n.c);
@@ -472,6 +473,9 @@ extend Compiler {
     }
 
     private function checkMethodBounds(self: &mut Compiler, node: u32, params: u32, method: &Method, env: &Env): bool {
+        let items = Vector<u32>.new();
+        for (const i of 0..self.ast.count(params)) { items.push(env.get(self.ast.get(self.ast.item(params, i)).a)!); }
+        if (!self.checkNumbers(node, params, &items)) { return false; }
         let ok = true;
         const saved = self.enter(method.module, env.clone());
         for (const i of 0..self.ast.count(params)) {

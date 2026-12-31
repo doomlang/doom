@@ -212,6 +212,10 @@ extend Compiler {
             self.observe(node, 0, place.type, declared);
             return self.placeValue(bound!);
         }
+        const number = self.frame.env.get(n.a);
+        if (number != null && self.types.kind(number!) == TypeKind.Number) {
+            return self.integer(USIZE, self.types.get(number!).data as u64);
+        }
         const entity = self.lookup(n.a);
         if (entity == null) {
             const variant = self.bareVariant(node, n.a, 0, want);
@@ -967,7 +971,7 @@ extend Compiler {
         if (n.kind == Kind.Name) {
             if (self.findBinding(n.a) != null) { return null; }
             const bound = self.frame.env.get(n.a);
-            if (bound != null) { return bound; }
+            if (bound != null) { return self.types.kind(bound!) == TypeKind.Number ? null : bound; }
             if (entity == null) { return self.primitiveNamed(n.a); }
         } else if (n.kind == Kind.Member) {
             const space = self.moduleNamed(n.a);
