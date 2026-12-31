@@ -7,5 +7,5 @@ contact_links:
     url: https://github.com/doomlang/doom/security/advisories/new
     about: Report it in private, please.
   - name: Problem with doompkg.org
-    url: https://github.com/doomlang/registry-server/issues
+    url: https://doompkg.org/report
     about: For the package registry and its website.
