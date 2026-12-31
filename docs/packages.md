@@ -33,8 +33,9 @@ cflags = ["-DFAST"]        # C compiler arguments
 link = ["-luser32"]
 ```
 
-Only `name` is required. `doom = "^0.4"` under `[package]` names the compilers
-that the package works with, and others refuse to build it.
+Only `name` is required. `doom = "^0.4"` under `[package]` names the oldest
+compiler that the package works with, and older ones refuse to build it. Newer ones
+try it. If you know that it does not work with them, write `doom = ">=0.4 <0.6"`.
 
 The other systems are `[build.macos]`, `[build.linux]`, and `[build.wasi]`. If
 your program has windows, set `console = false` under `[build]`. Windows then

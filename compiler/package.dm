@@ -4,6 +4,7 @@ import { placeFrom } from "./paths.dm";
 import { show } from "./terminal.dm";
 import * as registry from "./registry.dm";
 import { System } from "std/os";
+import { isDigit } from "std/ascii";
 import { encode } from "std/hex";
 import { Sha256 } from "std/hash";
 import { Json, writeJsonText } from "std/json";
@@ -203,6 +204,19 @@ struct Manifest {
     dependencies: Vector<(String, Json)>;
 }
 
+// Most packages work with newer compilers too. So for the compiler "^0.4" means
+// 0.4 or newer, and only "<" and "=" exclude newer ones.
+function oldestOf(requirement: str): String {
+    let result = String.new();
+    for (const part of requirement.words()) {
+        if (!result.isEmpty()) { result.push(" "); }
+        const rest = part.stripPrefix("^") ?? part.stripPrefix("~") ?? part;
+        const isPlain = rest.length > 0 && isDigit(rest.bytes()[0]);
+        result.push(isPlain ? `>=${rest}` : String.from(part));
+    }
+    return result;
+}
+
 function readManifest(root: str, source: Source): Step<Manifest> {
     const file = `${root}/doom.toml`;
     const text = readText(&file).mapErr((error) => `cannot read '${file}': ${error}`)?;
@@ -221,7 +235,7 @@ function readManifest(root: str, source: Source): Step<Manifest> {
     }
     const needed = field(about, "doom", &file)?;
     if (needed != null) {
-        const wanted = Requirement.parse(&needed!);
+        const wanted = Requirement.parse(&oldestOf(&needed!));
         if (wanted == null) { return Err(`${file}: '${needed!}' is not a version requirement`); }
         if (!wanted!.accepts(&Version.parse(VERSION)!)) {
             return Err(`package '${name!}'${number == null ? String.new() : ` ${number!}`} needs doom ${needed!}, but this is ${VERSION}`);

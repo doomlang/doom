@@ -43,6 +43,11 @@ listed as `std`.
   when another file of the same program adds them.
 - When two borrows are in conflict, the note points to the latest one.
 
+### Changed
+
+- `doom = "^0.4"` in `doom.toml` names the oldest compiler that a package works with.
+  Newer ones no longer refuse to build it. To exclude them, write `<0.6` behind it.
+
 ## std 0.4.1 (2026-12-31)
 
 The library of version 0.4.1 as a package. `std/embed` needs that compiler.

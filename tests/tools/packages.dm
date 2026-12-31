@@ -182,6 +182,11 @@ test "the standard library as a package" {
     space.write("new/doom.toml", "[package]\nname = \"new\"\ndoom = \">=99\"\n");
     space.write("new/src/main.dm", "function main(): void {}\n");
     assert(space.errors("new/src/main.dm").contains("needs doom >=99, but this is"), "newer compiler");
+    // Packages for an older compiler work, unless they exclude newer ones.
+    for (const (doom, works) of [("^0.1", true), ("~0.1.2", true), ("0.1", true), (">=0.1 <0.2", false), ("=0.1.0", false)]) {
+        space.write("new/doom.toml", &`[package]\nname = "new"\ndoom = "${doom}"\n`);
+        assert((space.doom("new", ["check"]) != null) == works, doom);
+    }
     space.write("new/doom.toml", "[package]\nname = \"std\"\nversion = \"0.3.0\"\n");
     assert(space.errors("new/src/main.dm").contains("is not the standard library"), "another package");
 }
