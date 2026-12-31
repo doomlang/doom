@@ -905,7 +905,7 @@ struct Parser {
             While => {
                 self.at += 1;
                 const condition = self.condition()?;
-                const body = self.block()?;
+                const body = self.body("while")?;
                 return Ok(self.add(Kind.While, start, condition, body, 0, 0));
             },
             For => {
@@ -1055,14 +1055,30 @@ struct Parser {
     function conditional(self: &mut Parser, start: u32): Parsed {
         self.enter()?;
         const condition = self.condition()?;
-        const yes = self.block()?;
+        const yes = self.body("if")?;
         let no: u32 = 0;
         if (self.take(Tok.Else)) {
             const start = self.start();
-            no = self.take(Tok.If) ? self.conditional(start)? : self.block()?;
+            no = self.take(Tok.If) ? self.conditional(start)? : self.body("else")?;
         }
         self.depth -= 1;
         return Ok(self.add(Kind.If, start, condition, yes, no, 0));
+    }
+
+    // The block after a condition. A single statement without braces is
+    // reported and then used, so that the rest is checked too.
+    private function body(self: &mut Parser, word: str): Parsed {
+        const next = self.kind();
+        if (next == Tok.LeftBrace || next == Tok.RightBrace || next == Tok.Semicolon || next == Tok.Eof) { return self.block(); }
+        const start = self.start();
+        self.sources.error(start, self.tokens[self.at].end, `write braces around what follows '${word}'`);
+        const known = self.sources.diagnostics.length;
+        const item = self.statement(false)?;
+        const end = self.tokens[self.at - 1].end;
+        if (self.sources.diagnostics.length == known) {
+            self.sources.suggest(start, start, end, `{ ${self.sources.textOf(start, end)} }`);
+        }
+        return Ok(self.add(Kind.Block, start, self.ast.addList([item]), 0, 0, 0));
     }
 
     function forLoop(self: &mut Parser, start: u32): Parsed {
@@ -1076,7 +1092,7 @@ struct Parser {
             if (self.take(Tok.Of)) {
                 const items = self.expression()?;
                 self.expect(Tok.RightParen)?;
-                const body = self.block()?;
+                const body = self.body("for")?;
                 self.distinctNames(pattern);
                 return Ok(self.add(Kind.ForOf, start, pattern, items, body, mutable));
             }
@@ -1088,7 +1104,7 @@ struct Parser {
         self.expect(Tok.Semicolon)?;
         const update = self.kind() == Tok.RightParen ? 0 : self.simple()?;
         self.expect(Tok.RightParen)?;
-        const body = self.block()?;
+        const body = self.body("for")?;
         return Ok(self.add(Kind.For, start, first, condition, update, body));
     }
 
