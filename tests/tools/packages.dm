@@ -16,6 +16,19 @@ test "a new package builds and runs" {
     assert(space.doom("tool", ["test"]) != null, "library tests");
 }
 
+test "one file of a package sees the extensions of its program" {
+    if (!supported()) { return; }
+    const space = Workspace.new("part");
+    space.write("doom.toml", "[package]\nname = \"sample\"\n");
+    space.write("src/point.dm", "export struct Point { x: i32; }\n");
+    space.write("src/half.dm", "import { Point } from \"./point.dm\";\nextend Point { function half(self: &Point): i32 { return self.x / 2; } }\n");
+    space.write("src/part.dm", "import { Point } from \"./point.dm\";\nexport function part(): i32 { return Point { x: 4 }.half(); }\n");
+    space.write("src/main.dm", "import * as half from \"./half.dm\";\nimport { part } from \"./part.dm\";\nfunction main(): void { println(part()); }\n");
+    assert(space.doom(".", ["check", "src/part.dm"]) != null, "from the package");
+    assert(space.doom("src", ["check", "part.dm"]) != null, "from inside of it");
+    assert(space.doom(".", ["run"]) == "2\n", "run");
+}
+
 test "path dependencies" {
     if (!supported()) { return; }
     const space = Workspace.new("path");

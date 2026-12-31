@@ -6,6 +6,7 @@ import * as driver from "./driver.dm";
 import { Entry } from "./driver.dm";
 import * as lint from "./lint.dm";
 import { Options } from "./options.dm";
+import { Project } from "./project.dm";
 import { Reuse } from "./reuse.dm";
 import { describe } from "./report.dm";
 import { describeFile } from "./results.dm";
@@ -18,7 +19,7 @@ import { canonicalPath, createDirectories, currentDirectory, exists, isDirectory
 import { printError, writeAll } from "std/io";
 import { Json } from "std/json";
 import { System } from "std/os";
-import { extension } from "std/path";
+import { extension, isAbsolute, normalize, relative } from "std/path";
 import { args, Child, Command, executablePath, Stream } from "std/process";
 import { processorCount } from "std/thread";
 import { Duration, Instant } from "std/time";
@@ -154,6 +155,10 @@ export struct Session {
         show("checking");
         const start = Instant.now();
         let compiler = self.prepare();
+        if (self.text == null) {
+            // Extensions in other files of the program are visible to this one.
+            compiler.companion = programAround(&self.options.input) ?? String.new();
+        }
         const ok = compiler.load(&self.options.input) && compiler.translate(Entry.Library, false, false) != null;
         const passed = self.report(&mut compiler) && ok;
         const isClean = compiler.sources.diagnostics.isEmpty();
@@ -667,4 +672,15 @@ export function collectSources(path: str, tests: bool, out: &mut Vector<String>)
             if (text != null && (text!.startsWith("test \"") || text!.contains("\ntest \""))) { out.push(child); }
         }
     }
+}
+
+// The program of a package that imports one of its files, named so that its
+// imports lead to the same path as the one given.
+function programAround(path: str): String | null {
+    if (path != normalize(path)) { return null; }
+    const full = canonicalPath(path).ok()?.replace("\\", "/");
+    const program = Project.around(&full, [], &Map.new())?.programOf(&full)?;
+    if (isAbsolute(path)) { return path == &full ? Some(program) : null; }
+    const near = relative(&currentDirectory().ok()?, &program);
+    return near.startsWith("..") || path.startsWith("..") ? null : Some(near);
 }
