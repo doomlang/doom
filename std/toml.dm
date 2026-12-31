@@ -2,6 +2,8 @@
 import { Json, writeJsonText } from "./json.dm";
 import { Set } from "./set.dm";
 
+const MAX_DEPTH: usize = 128;
+
 export struct TomlError implements Display {
     message: String;
     line: u32;
@@ -184,6 +186,8 @@ struct Parser {
     function keyPath(self: &mut Parser): Step<Vector<String>> {
         let path = Vector<String>.new();
         while (true) {
+            // Every key is a table inside of the last one.
+            if (path.length == MAX_DEPTH) { return fail("the document is nested too deeply"); }
             self.blanks();
             path.push(self.key()?);
             self.blanks();
@@ -207,7 +211,7 @@ struct Parser {
 
     function value(self: &mut Parser): Step<Json> {
         self.depth += 1;
-        if (self.depth > 128) { return fail("the document is nested too deeply"); }
+        if (self.depth > MAX_DEPTH as u32) { return fail("the document is nested too deeply"); }
         const result = match (self.peek()) {
             '"' | '\'' => self.string(true).map((text) => Json.Text(text)),
             '[' => self.array(),

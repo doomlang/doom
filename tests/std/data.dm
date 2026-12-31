@@ -90,6 +90,8 @@ one \\
         "a = 1\na = 2", "[a]\n[a]", "a", "a =", "a = 01", "a = 1 b = 2", "a = \"x", "[a", "a = [1", "a = 1__0", "= 1", "a = 1\n[a.b]",
     ];
     for (const bad of cases) { assert(toml.parse(*bad).isErr(), *bad); }
+    const deep = "a.".repeat(100000);
+    assert(toml.parse(&`${deep}a = 1`).isErr() && toml.parse(&`[${deep}a]`).isErr());
     match (toml.parse("a = 1\nb = ?")) {
         Ok(_) => panic("accepted"),
         Err(error) => assert(error.line == 2, "line"),
