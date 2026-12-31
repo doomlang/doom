@@ -82,6 +82,21 @@ function main(): void {
 }
 ```
 
+Its type can wait too. An empty list gets it from what you put in, and a variable that
+starts with `null` from its first value:
+
+```typescript
+function main(): void {
+    let words = Vector.new();
+    let longest = null;
+    for (const word of "a list of words".words()) {
+        words.push(word);
+        if (longest == null || word.length > longest!) { longest = word.length; }
+    }
+    println(`${words.length} words, at most ${longest!} letters`);
+}
+```
+
 | Types | |
 |---|---|
 | `i8` `i16` `i32` `i64` `i128` `isize` | signed integers |

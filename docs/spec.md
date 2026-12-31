@@ -237,6 +237,23 @@ Types of parameters, results, and fields are always written. Types of
 variables, closures, and most type arguments are inferred inside one function.
 Inference never crosses the border of a function.
 
+A variable without a written type can leave type arguments open, or start with
+`null`. Statements after it in the same block then decide:
+
+```typescript
+function main(): void {
+    let sizes = Vector.new();
+    sizes.push(4 as u8);        // Vector<u8>
+    let last = null;
+    if (sizes.length > 0) { last = sizes[0]; }   // u8 | null
+    println(`${sizes.length} ${last!}`);
+}
+```
+
+The first use that needs a certain type decides, and other uses have to fit. A
+number without a suffix leaves the choice to later uses, and is an `i32` or `f64`
+if there are none. It is an error if no use decides.
+
 ### Numbers
 
 - `+`, `-`, `*`, `/`, `%`, unary `-`, and shifts are checked in every build. A

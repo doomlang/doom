@@ -13,6 +13,9 @@ listed as `std`.
 
 - `doom upgrade` installs the newest version of DOOM, or the one that you name.
   `doom upgrade --check` only says whether there is one.
+- `let list = Vector.new();` needs no type when a later line decides it, such as
+  `list.push(1)`. The same goes for `Map`, your own generic types, and variables that
+  start with `null`.
 
 ## std 0.5.0 (2027-01-01)
 
