@@ -15,7 +15,7 @@ export enum Kind {
     Test,       // name text, body
     TypeParam,  // name, interface bounds, type of a parameter that is a number, default
     Param,      // name, type, default value
-    Field,      // name, type, flags
+    Field,      // name, type, flags, default value
     Variant,    // name, payload parameters, discriminant
 
     // Types

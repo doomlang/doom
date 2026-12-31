@@ -1294,8 +1294,15 @@ extend Compiler {
         const fields = self.ast.get(self.types.get(type).data).c;
         for (const i of 0..count) {
             if (operands[i as usize] != 0) { continue; }
+            const field = self.ast.get(self.ast.item(fields, i));
+            if (field.d != 0) {
+                const value = self.defaultValue(field.b, field.d, self.owner(self.types.get(type).data), &self.typeEnv(type));
+                if (value.type == ERROR || value.type == NEVER) { return value; }
+                operands[i as usize] = self.hold(value, i + 1 < count, node);
+                continue;
+            }
             if (missing.length > 0) { missing.push(", "); }
-            missing.push(self.text(self.ast.get(self.ast.item(fields, i)).a));
+            missing.push(self.text(field.a));
         }
         if (missing.length > 0) {
             self.errorAt(node, `missing fields: ${missing}`);

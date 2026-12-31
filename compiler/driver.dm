@@ -143,6 +143,7 @@ extend Compiler {
                     Struct | Enum => {
                         const info = self.ast.typeInfo(node);
                         if ((info.flags & UNION) != 0) { self.checkUnion(item, node.b); }
+                        if (node.kind == Kind.Struct && node.b == 0) { self.checkFieldDefaults(item, module as u32); }
                         if (info.interfaces == 0) { continue; }
                         const type = node.b == 0 ? self.apply(item, item, []) : ERROR;
                         self.checkImplements(item, module as u32, info.interfaces, info.methods, type);
@@ -215,6 +216,20 @@ extend Compiler {
         return self.namedEntity(target).map((id) => id as u64) ?? 0;
     }
 
+    // Report mistakes in the default values of fields, even if no literal uses
+    // them.
+    private function checkFieldDefaults(self: &mut Compiler, item: u32, module: u32): void {
+        const fields = self.ast.get(item).c;
+        for (const i of 0..self.ast.count(fields)) {
+            const field = self.ast.get(self.ast.item(fields, i));
+            if (field.d == 0) { continue; }
+            self.begin(Frame.new(module, Env.new(), VOID));
+            const type = self.resolveValue(field.b);
+            if (type != ERROR) { self.expr(field.d, type); }
+            self.finish();
+        }
+    }
+
     // Nothing knows which field of a union to destroy or to look for borrows.
     private function checkUnion(self: &mut Compiler, item: u32, params: u32): void {
         if (params != 0) {
@@ -224,6 +239,8 @@ extend Compiler {
         const type = self.apply(item, item, []);
         for (const i of 0..self.fieldCount(type)) {
             const inner = self.fieldType(type, i);
+            const field = self.ast.get(self.ast.item(self.ast.get(item).c, i));
+            if (field.d != 0) { self.errorAt(field.d, "fields of a union have no default values"); }
             if (self.isCopyable(inner) && !self.holdsBorrow(inner)) { continue; }
             self.errorAt(self.ast.item(self.ast.get(item).c, i), "union fields must be plain values or pointers");
         }

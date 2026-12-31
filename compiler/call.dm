@@ -455,7 +455,8 @@ extend Compiler {
         if ((info.flags & INTRINSIC) != 0) { return self.intrinsic(node, n.a, &bound, &operands, result); }
         if (isFilled) {
             for (const i of items.length as u32 + skip..total) {
-                const value = self.defaultValue(self.ast.item(n.c, i), &method, &env);
+                const param = self.ast.get(self.ast.item(n.c, i));
+                const value = self.defaultValue(param.b, param.c, method.module, &env);
                 if (value.type == ERROR || value.type == NEVER) { return value; }
                 operands[i] = self.use(value, node);
             }
@@ -472,16 +473,16 @@ extend Compiler {
         return count;
     }
 
-    // Lower the default value of a parameter for one call. It sees the names
-    // around the function, but not those around the call.
-    private function defaultValue(self: &mut Compiler, param: u32, method: &Method, env: &Env): Value {
-        const n = self.ast.get(param);
+    // Lower the default value of a parameter for one call, or of a field for
+    // one literal. It sees the names around the declaration, but not those
+    // around its use.
+    function defaultValue(self: &mut Compiler, declared: u32, node: u32, module: u32, env: &Env): Value {
         const bindings = replace(&mut self.frame.bindings, Vector.new());
         const isClosure = replace(&mut self.frame.isClosure, false);
         const depth = replace(&mut self.frame.unsafeDepth, 0);
-        const saved = self.enter(method.module, env.clone());
-        const type = self.resolveValue(n.b);
-        const value = type == ERROR ? nothing(ERROR) : self.expr(n.c, type);
+        const saved = self.enter(module, env.clone());
+        const type = self.resolveValue(declared);
+        const value = type == ERROR ? nothing(ERROR) : self.expr(node, type);
         self.leave(saved);
         self.frame.unsafeDepth = depth;
         self.frame.isClosure = isClosure;

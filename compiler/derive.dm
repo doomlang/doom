@@ -16,6 +16,8 @@ struct Shape {
     // Names and types of the fields of a struct, or of the payload of each
     // variant, as written in the source.
     parts: Vector<Vector<(String, String)>>;
+    // Default values of the fields, empty for those without one.
+    defaults: Vector<String>;
 }
 
 // The name under which derived methods know `Json` from the module that
@@ -137,15 +139,19 @@ function fromJsonText(shape: &Shape): String {
     const read = (from: str, parts: &Vector<(String, String)>): Vector<String> => {
         return parts.map((part) => `${from}.field<${part.1}>("${part.0}")?`);
     };
-    let out = `function fromJson(value: &${JSON_ALIAS}): Result<${shape.full}, String> { `;
+    let out = `function fromJson(_json: &${JSON_ALIAS}): Result<${shape.full}, String> { `;
     if (shape.variants.length == 0) {
-        const values = read("value", &shape.parts[0]);
+        const values = read("_json", &shape.parts[0]);
         let fields = Vector<String>.new();
-        for (const i of 0..values.length) { fields.push(`${shape.fields[i]}: ${values[i]}`); }
+        for (const i of 0..values.length) {
+            const fallback = &shape.defaults[i];
+            const known = fallback.isEmpty() ? values[i].clone() : `_json.get("${shape.fields[i]}") == null ? ${fallback} : ${values[i]}`;
+            fields.push(`${shape.fields[i]}: ${known}`);
+        }
         out.push(`return Ok(${shape.full} { ${fields.join(", ")} }); }`);
         return out;
     }
-    out.push("const (name, body) = value.variant()?; ");
+    out.push("const (name, body) = _json.variant()?; ");
     for (const i of 0..shape.variants.length) {
         const (name, count) = &shape.variants[i];
         const payload = *count == 0 ? String.new() : `(${read("body", &shape.parts[i]).join(", ")})`;
@@ -175,6 +181,7 @@ function shapeOf(ast: &Ast, sources: &Sources, symbols: &Symbols, item: u32): Sh
         fields: Vector.new(),
         variants: Vector.new(),
         parts: Vector.new(),
+        defaults: Vector.new(),
     };
     if (node.kind == Kind.Struct) { shape.parts.push(partsOf(ast, sources, symbols, node.c)); }
     for (const i of 0..ast.count(node.c)) {
@@ -182,6 +189,8 @@ function shapeOf(ast: &Ast, sources: &Sources, symbols: &Symbols, item: u32): Sh
         const text = symbols.text(part.a).toString();
         if (node.kind == Kind.Struct) {
             shape.fields.push(text);
+            const value = ast.get(part.d);
+            shape.defaults.push(part.d == 0 ? String.new() : sources.textOf(value.start, value.end).toString());
         } else {
             shape.variants.push((text, ast.count(part.b) as usize));
             shape.parts.push(partsOf(ast, sources, symbols, part.b));

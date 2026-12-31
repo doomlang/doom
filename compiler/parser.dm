@@ -452,8 +452,9 @@ struct Parser {
             const name = self.ident()?;
             self.expect(Tok.Colon)?;
             const ty = self.type()?;
+            const value = self.take(Tok.Equal) ? self.expression()? : 0;
             self.expect(Tok.Semicolon)?;
-            fields.push(self.add(Kind.Field, position, name, ty, flags, 0));
+            fields.push(self.add(Kind.Field, position, name, ty, flags, value));
         }
         self.distinct(&fields);
         const fieldList = self.ast.addList(&fields);
@@ -843,13 +844,13 @@ struct Parser {
         };
     }
 
-    function statement(self: &mut Parser, inBlock: bool): Parsed {
     // Whether every `if` of a chain has an `else`.
     private function isComplete(self: &Parser, node: u32): bool {
         const n = self.ast.get(node);
         return n.kind != Kind.If || n.c != 0 && self.isComplete(n.c);
     }
 
+    function statement(self: &mut Parser, inBlock: bool): Parsed {
         const start = self.start();
         self.habit()?;
         match (self.kind()) {
@@ -1410,13 +1411,13 @@ struct Parser {
                 self.at += 1;
                 return self.matchExpression(start);
             },
-            Comptime => {
             If => {
                 self.at += 1;
                 const node = self.conditional(start)?;
                 if (!self.isComplete(node)) { return Err(self.fail("an 'if' that gives a value needs an 'else'")); }
                 return Ok(node);
             },
+            Comptime => {
                 self.at += 1;
                 const body = self.kind() == Tok.LeftBrace ? self.block()? : self.cast()?;
                 return Ok(self.add(Kind.Comptime, start, body, 0, 0, 0));
