@@ -1,5 +1,6 @@
 import { Box, Rc } from "std/box";
 import { readText } from "std/fs";
+import { Match } from "std/regex";
 import { Json } from "std/json";
 
 struct Item { name: String; }
@@ -37,4 +38,16 @@ function takes(item: &Item): void {}
 function holders(box: Box<Item>, shared: &Rc<Item>): void {
     takes(&box); //! expected &Item, found &Box<Item>, call 'get()'
     const _ = shared.clone(); //! Rc<Item> has no method 'clone', did you mean 'share'?
+}
+function sent(value: u32): u32 { return value; }
+struct Lazy<T> {
+    run: () => T;
+    function start(run: () => T): Lazy<T> { return Lazy<T> { run: run }; }
+}
+function reasons(count: i32): void {
+    const _ = Lazy.start(() => sent(count)); //! expected u32, found i32, convert it with 'as u32'
+    const _ = Lazy.start(() => absent(count)); //! unknown name 'absent'
+}
+function found(text: &Match): void {
+    const _ = text.text(); //! Match has no method 'text', it has 'start', 'end', 'value', 'group'
 }

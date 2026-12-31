@@ -17,6 +17,7 @@ listed as `std`.
   `fileRequest` in `std/web` uploads a file this way
 - `Vector.of([a, b])` moves values into a vector, also those that cannot be cloned, and
   `Map.from`, `Deque.from`, and `Heap.from` create collections of given items
+- `Vector` has `dedup` and `dedupBy`, which remove repeated elements that follow each other
 - Iterators have `collectResults`, which gives all values or the first error, and
   `collectMap` for pairs
 - Tuples implement `Clone` if their parts do, and `Result` prints as `Ok(5)`
@@ -44,6 +45,8 @@ listed as `std`.
   `Vector<Owned<dyn Shape>>` compile without further types
 - Text and references that are read through a value of a map or list, such as
   `return *names.get(key)!`, no longer count as borrowed from the map itself
+- A mistake inside of a closure that is passed to a function such as `Thread.start` is
+  reported itself, instead of `the type arguments cannot be inferred here`
 - An `if` without `else` can be an arm of a `match` whose value nobody uses
 - Closures know the `Result` that the call around them should give, so that
   `return mutex.with((value) => Ok(...))` needs no type

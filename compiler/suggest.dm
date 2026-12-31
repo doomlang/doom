@@ -20,6 +20,7 @@ const FAMILIAR = [
     ("sort_by", "sortBy"), ("any", "some"), ("all", "every"), ("fold", "reduce"), ("recv", "receive"), ("parseInt", "parseI64"),
     ("parseFloat", "parseF64"), ("peek", "last"), ("collect", "toVector"),
     ("position", "findIndex"), ("isMatch", "matches"), ("is_match", "matches"), ("test", "matches"), ("unwrapOr", "ok"), ("unwrap_or", "ok"), ("getOrDefault", "getOrSet"), ("getOrInsert", "getOrSet"), ("rev", "reverse"),
+    ("create", "new"), ("compile", "parse"), ("spawn", "start"), ("unique", "dedup"),
 ];
 
 // Types and values of other languages, and what to use instead.
@@ -181,9 +182,16 @@ extend Compiler {
             return self.unknown(start, `${message}, its length is fixed, use 'Vector.from([...])'`, &word, "");
         }
         if (near == word) { return self.unknown(start, `'${word}' needs a slice that can change, ${self.describe(type)} is shared`, &word, ""); }
-        self.unknown(start, &message, &word, &near);
+        self.unknown(start, `${message}${near.isEmpty() ? self.listed(type) : String.new()}`, &word, &near);
         // A field takes the place of the whole call.
         if (!near.isEmpty() && self.fieldNames(type).contains(&near)) { self.sources.suggest(start, start, self.ast.get(node).end, near); }
+    }
+
+    // The members of a type with few of them, for a message.
+    private function listed(self: &mut Compiler, type: u32): String {
+        const names = self.memberNames(type);
+        if (names.isEmpty() || names.length > 6) { return String.new(); }
+        return `, it has ${names.iterate().map((known) => `'${known}'`).collect().join(", ")}`;
     }
 
     // The interface that a part of a type misses for a method.
@@ -266,7 +274,11 @@ extend Compiler {
         if (ty.kind == TypeKind.Slice || ty.kind == TypeKind.Array || ty.kind == TypeKind.Str) { names.push(String.from("length")); }
         if (ty.kind != TypeKind.Struct) { return names; }
         const node = self.ast.get(ty.data);
-        for (const i of 0..self.ast.count(node.c)) { names.push(self.text(self.ast.get(self.ast.item(node.c, i)).a).toString()); }
+        const isForeign = self.owner(ty.data) != self.frame.module;
+        for (const i of 0..self.ast.count(node.c)) {
+            const field = self.ast.get(self.ast.item(node.c, i));
+            if (!isForeign || (field.c & PRIVATE) == 0) { names.push(self.text(field.a).toString()); }
+        }
         return names;
     }
 

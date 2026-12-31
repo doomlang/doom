@@ -333,6 +333,13 @@ extend Compiler {
 
     // Generic calls
 
+    // Whether an expression needs no types from outside, unlike `(x) => x`.
+    private function isTyped(self: &Compiler, item: u32): bool {
+        const n = self.ast.get(item);
+        if (n.kind != Kind.Closure) { return n.kind != Kind.Array || self.ast.count(n.a) > 0; }
+        return (0..self.ast.count(n.a)).every((i) => self.ast.get(self.ast.item(n.a, i)).b != 0);
+    }
+
     // Call a function of a generic type whose arguments are still open.
     private function invokeGeneric(
         self: &mut Compiler, node: u32, method: Method, params: u32, declaration: u32, extension: u32, items: []u32, types: []u32, want: u32,
@@ -346,10 +353,14 @@ extend Compiler {
             return self.invoke(node, found!, null, items, [], want);
         }
         let env = Env.new();
+        let broken: u32 = 0;
         for (const i of 0..items.length.min(self.ast.count(n.c) as usize)) {
             const param = self.ast.get(self.ast.item(n.c, i as u32));
             if (self.allBound(params, &env)) { break; }
-            const type = self.typeOf(items[i], ANY);
+            const state = self.snapshot();
+            const type = self.raw(items[i], ANY).type;
+            if (broken == 0 && self.sources.errors != state.errors && self.isTyped(items[i])) { broken = items[i]; }
+            self.rollback(state);
             const saved = self.enter(method.module, env.clone());
             self.unify(param.b, type, params, &mut env);
             self.leave(saved);
@@ -359,6 +370,11 @@ extend Compiler {
         for (const i of 0..self.ast.count(params)) {
             const bound = env.get(self.ast.get(self.ast.item(params, i)).a);
             if (bound == null) {
+                if (broken != 0) {
+                    // The mistake inside of the argument is the reason.
+                    const _ = self.raw(broken, ANY);
+                    return nothing(ERROR);
+                }
                 const name = self.text(self.ast.get(declaration).a);
                 self.errorAt(node, `the type arguments of '${name}' cannot be inferred here`);
                 return nothing(ERROR);

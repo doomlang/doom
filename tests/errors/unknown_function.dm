@@ -18,6 +18,6 @@ function main() {
     const _ = Color.Rad; //! Color has no variant 'Rad', did you mean 'Red'?
     const _ = Matcher.new("a"); //! Matcher has no function 'new', it has 'parse', 'escape'
     const _ = Matcher.pars("a"); //! Matcher has no function 'pars', did you mean 'parse'?
-    const _ = Vector.create([1]); //! 'Vector' has no function 'create', it has 'new', 'withCapacity', 'of', 'from', 'fromRaw'
+    const _ = Vector.create([1]); //! 'Vector' has no function 'create', did you mean 'new'?
     const _ = Map<str, i32>.new().entries(); //! Map<str, i32> has no method 'entries', did you mean 'iterate'?
 }
