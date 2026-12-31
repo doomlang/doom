@@ -51,6 +51,8 @@ struct Loan {
     // Whether guards can change what the place holds.
     opens: bool;
     node: u32;
+    // Where the same was borrowed again.
+    latest: u32;
     // Previous loan of the same local, or NONE.
     next: u32;
 }
@@ -571,12 +573,16 @@ extend Checker {
 
     private function loan(self: &mut Checker, key: u64, path: Path, type: u32, exclusive: bool, node: u32): u32 {
         const known = self.loanIds.get(key);
-        if (known != null) { return *known!; }
+        if (known != null) {
+            const id = *known!;
+            if (self.report) { self.loans[(id - self.firstLoan()) as usize].latest = node; }
+            return id;
+        }
         const index = self.loans.length as u32;
         const next = path.isGlobal ? NONE : replace(&mut self.borrowed[path.root], index);
         const holds = self.compiler.shapes.holdsBorrow(type);
         const opens = holds && self.compiler.shapes.opens(type);
-        self.loans.push(Loan { path: path, exclusive: exclusive, holds: holds, opens: opens, node: node, next: next });
+        self.loans.push(Loan { path: path, exclusive: exclusive, holds: holds, opens: opens, node: node, latest: node, next: next });
         const id = self.firstLoan() + index;
         self.loanIds.set(key, id);
         return id;
@@ -914,7 +920,7 @@ extend Checker {
         const action = write ? "changed, moved, or mutably borrowed" : "used";
         const kind = loan.exclusive ? "mutably borrowed" : "borrowed";
         self.fail(node, `${name} cannot be ${action} while it is ${kind}`);
-        if (loan.node != node) { self.note(loan.node, "it is borrowed here"); }
+        if (loan.latest != node) { self.note(loan.latest, "it is borrowed here"); }
     }
 
     private function tooShort(self: &mut Checker, body: &Body, path: Path, node: u32): void {
