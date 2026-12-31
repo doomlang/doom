@@ -74,6 +74,15 @@ test "archives" {
     assert(back[2].kind == EntryKind.Directory && back[2].modified == 1700000000);
     assert(back[3].kind == EntryKind.Link(String.from("a.txt")));
     assert(unpackTar(archive[..600]).isNone() && unpackTar([]).isNone());
+    // Some programs leave out the empty blocks at the end.
+    const short = archive[..archive.length - 1024];
+    assert(unpackTar(short)!.length == 4 && unpackTar(archive[..archive.length - 512])!.length == 4);
+    for (const cut of [1, 511, 513, 1024]) {
+        const found = unpackTar(short[..short.length - *cut as usize]);
+        assert(found.isNone() || found!.length < 4);
+    }
+    // Only the entry with a long name, without what it belongs to.
+    assert(unpackTar(packTar([Entry.file(&long, [])])![..1024]).isNone());
     let bad = archive.clone();
     bad[3] = 'y';
     assert(unpackTar(&bad).isNone());
