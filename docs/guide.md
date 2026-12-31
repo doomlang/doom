@@ -365,6 +365,9 @@ function main(): void {
 }
 ```
 
+Arrays work in the same way: `const [first, .., last] = [1, 2, 3, 4];`. For lists of any
+length, use `is` or `match`.
+
 Fields can have default values, so that only the interesting ones have to be written.
 `FromJson` uses them too if a field is missing:
 

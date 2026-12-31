@@ -1035,7 +1035,12 @@ extend Checker {
                 if (self.compiler.text(i.a) == "requireStatic") { self.outliveAll(&values[0].inner); }
                 const reference = self.unknownReference();
                 const value = self.unknownValue();
-                if (i.dest != 0) { held = Held { outer: Vector.from([reference]), inner: Vector.from([value]) }; }
+                if (i.kind == 1) {
+                    // The parts of an array that is taken apart.
+                    held = values[0].clone();
+                } else if (i.dest != 0) {
+                    held = Held { outer: Vector.from([reference]), inner: Vector.from([value]) };
+                }
             },
             Aggregate => {
                 // A slice made from a reference refers to the same place.

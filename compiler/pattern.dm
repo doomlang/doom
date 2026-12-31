@@ -490,7 +490,7 @@ extend Compiler {
     }
 
     // The type of the elements that a list pattern sees.
-    private function elementType(self: &mut Compiler, type: u32): u32 | null {
+    function elementType(self: &mut Compiler, type: u32): u32 | null {
         const kind = self.types.kind(type);
         if (kind == TypeKind.Slice || kind == TypeKind.Array) { return self.types.argument(type, 0); }
         if (kind != TypeKind.Struct || self.viewMethod(type, AS_STR) != null) { return null; }
@@ -503,7 +503,7 @@ extend Compiler {
     }
 
     // The number of elements before and after `..`, and whether there is one.
-    private function listShape(self: &Compiler, p: Node): (u32, u32, bool) {
+    function listShape(self: &Compiler, p: Node): (u32, u32, bool) {
         const count = self.ast.count(p.a);
         for (const i of 0..count) {
             if (self.ast.get(self.ast.item(p.a, i)).kind == Kind.RestPattern) { return (i, count - i - 1, true); }

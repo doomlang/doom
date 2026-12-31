@@ -149,7 +149,7 @@ extend Compiler {
 function bindings(ast: &Ast, pattern: u32, out: &mut Vector<u32>): void {
     const node = ast.get(pattern);
     if (node.kind == Kind.BindPattern) { out.push(pattern); }
-    if (node.kind == Kind.TuplePattern) {
+    if (node.kind == Kind.TuplePattern || node.kind == Kind.ListPattern) {
         for (const i of 0..ast.count(node.a)) { bindings(ast, ast.item(node.a, i), out); }
     }
     if (node.kind == Kind.StructPattern) {

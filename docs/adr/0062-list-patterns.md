@@ -20,5 +20,5 @@ index can panic.
 
 ## Consequences
 
-- `const [a, b] = pair;` does not exist yet. It would only work for arrays, whose length is
-  part of the type.
+- `const [a, b] = pair;` was left out here, and [0064](0064-array-patterns.md) adds it for
+  arrays, whose length is part of the type.

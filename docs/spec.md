@@ -133,7 +133,8 @@ simple       = binding | assignment | expression ;
 binding      = [ "comptime" ] ( "let" | "const" ) target [ ":" type ] "=" expression
              | "let" name ":" type ;
 target       = name | "_" | "(" target { "," target } ")"
-             | "{" [ name [ ":" target ] { "," name [ ":" target ] } [ "," ] ] "}" ;
+             | "{" [ name [ ":" target ] { "," name [ ":" target ] } [ "," ] ] "}"
+             | "[" [ ( target | ".." ) { "," ( target | ".." ) } [ "," ] ] "]" ;
 assignment   = expression ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ) expression
              | expression ( "++" | "--" ) ;
 condition    = "(" expression ")" ;
@@ -362,6 +363,10 @@ the fields of a struct. `{ x: left }` gives a field another name, and a pattern 
 stand in place of that name, as in `{ home: { city } }`. Fields that the pattern
 does not mention are ignored. The same patterns work in `for (const ... of items)`
 and in `match`, where a field can also be compared: `{ x: 0, y } => y`.
+
+`const [first, .., last] = array;` names elements of an array. The pattern has to fit
+the length, which is part of the type, and `..` stands for all other elements. Slices
+and vectors can have any length, so they need `is` or `match`.
 
 Taking a value apart moves it, and parts without a name are freed. If the value is
 a reference, the names are references to its parts. A field cannot move out of a

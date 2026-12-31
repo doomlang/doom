@@ -20,6 +20,7 @@ listed as `std`.
   and so can type parameters: `struct Counter<T, N = u64>`.
 - `const { x, y } = point;` takes structs apart, also in loops and in `match`, where
   fields can be compared: `{ x: 0, y } => y`.
+- `const [first, .., last] = array;` takes arrays apart, and moves the elements out.
 - `value is pattern` compares with a pattern in any condition and names the parts:
   `while (queue.pop() is Some(job))`. After `if (!(shape is Circle(radius))) { return; }`,
   `radius` can be used.
@@ -49,6 +50,8 @@ listed as `std`.
   `iterate().filter(...).cloned()` for all items of an iterator.
 - `std/memory` has `pointerRead`, `pointerWrite`, `sliceFrom`, and the other operations for
   containers that manage their own memory, and the guide shows how to write one.
+- Arrays implement `Clone` if their elements do, and arrays, slices, and vectors have an
+  order: `[1, 2] < [1, 3]`.
 - `std/zip` reads and writes ZIP archives, and `extractZip` unpacks them safely.
 - `std/ascii` tells letters, digits, and spaces apart, byte by byte.
 - `std/xml` reads and writes XML, such as feeds, SVG images, and the files in office
@@ -94,11 +97,13 @@ listed as `std`.
 - A wrong function or variant gets a suggestion, or the list of what the type has:
   `Regex has no function 'new', it has 'parse', 'escape'`
 - An import from the wrong module of the library names the right one
+- An unknown type for a type parameter could crash the compiler
 - An error in a closure no longer leads to more errors where it is used
 - Errors in a type no longer lead to more errors inside of the library
 - The compiler notices when a reference that is stored in a `Mutex` through the guard of
   `lock` ends before the mutex
-- `map.get(5)` works for maps whose keys are not `i32`, and `has` and `remove` too
+- `map.get(5)` works for maps whose keys are not `i32`, and `has` and `remove` too.
+  Arrays and tuples adapt in the same way, as in `map.get((1, 2))`
 - Changing items of a `Deque` with brackets, as in `queue[0] = 1`, was always an error
 - `AsyncClient` no longer keeps other tasks waiting while it connects
 - Connecting to a name with several addresses tries the next one after a moment instead of

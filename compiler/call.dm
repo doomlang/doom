@@ -110,10 +110,10 @@ extend Compiler {
 
     private function openType(self: &mut Compiler, node: u32): u32 | null {
         const n = self.ast.get(node);
-        if (n.kind == Kind.Name) { return self.lookup(n.a)!.id; }
+        if (n.kind == Kind.Name) { return self.lookup(n.a).map((entity) => entity.id); }
         if (n.kind == Kind.Member) {
             const space = self.moduleNamed(n.a);
-            if (space != null) { return self.exported(space!, n.b)!.id; }
+            if (space != null) { return self.exported(space!, n.b).map((entity) => entity.id); }
         }
         return null;
     }
@@ -615,7 +615,7 @@ extend Compiler {
             value = self.closure(item, n, &known, result, shape.d);
         } else {
             // Pass on the known shape, such as `&T` for `&value`.
-            value = self.raw(item, self.isLiteral(item) ? self.numberFor(type, params, module, env) : ANY);
+            value = self.raw(item, self.literalFor(item, n.kind, type, params, module, env));
         }
         if (value.type == ERROR || value.type == NEVER) { return value; }
         if (!self.requireValue(item, value.type)) { return nothing(ERROR); }
@@ -629,14 +629,20 @@ extend Compiler {
         return borrows ? self.adapt(item, value, want) : self.coerce(item, value, want);
     }
 
-    // The type of a plain number that is passed for a type parameter with a
-    // default, or `ANY`.
-    private function numberFor(self: &mut Compiler, type: u32, params: u32, module: u32, env: &Env): u32 {
-        if (!self.isParamName(type, params)) { return ANY; }
+    // The type of a plain number, array, or tuple that is passed for a type
+    // parameter with a default, or `ANY`.
+    private function literalFor(self: &mut Compiler, item: u32, kind: Kind, type: u32, params: u32, module: u32, env: &Env): u32 {
+        const isNumber = self.isLiteral(item);
+        if (!isNumber && kind != Kind.Array && kind != Kind.Tuple || !self.isParamName(type, params)) { return ANY; }
         let filled = env.clone();
         self.useDefaults(params, module, &mut filled);
         const found = filled.get(self.ast.get(type).b) ?? ANY;
-        return self.types.isInteger(found) || self.types.isFloat(found) ? found : ANY;
+        const fits = match (self.types.kind(found)) {
+            Array => kind == Kind.Array,
+            Tuple => kind == Kind.Tuple,
+            _ => isNumber && (self.types.isInteger(found) || self.types.isFloat(found)),
+        };
+        return fits ? found : ANY;
     }
 
     private function isParamName(self: &Compiler, type: u32, params: u32): bool {

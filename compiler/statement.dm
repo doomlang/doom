@@ -223,7 +223,7 @@ extend Compiler {
         }
         // Temporaries live as long as a variable that can borrow from them.
         const extended = self.holdsBorrow(value.type);
-        if (pattern.kind == Kind.TuplePattern || pattern.kind == Kind.StructPattern) {
+        if (hasParts(pattern.kind)) {
             const source = self.types.kind(value.type) == TypeKind.Reference ? self.follow(value, n.c) : value;
             const borrowed = source.type != value.type;
             let place = self.materialize(source, n.c);
@@ -254,7 +254,7 @@ extend Compiler {
 
     private function declareNames(self: &mut Compiler, pattern: u32, type: u32): void {
         const p = self.ast.get(pattern);
-        if (p.kind == Kind.TuplePattern) {
+        if (p.kind == Kind.TuplePattern || p.kind == Kind.ListPattern) {
             for (const i of 0..self.ast.count(p.a)) { self.declareNames(self.ast.item(p.a, i), ERROR); }
         } else if (p.kind == Kind.StructPattern) {
             for (const i of 0..self.ast.count(p.a)) { self.declareNames(self.ast.get(self.ast.item(p.a, i)).b, ERROR); }
@@ -270,8 +270,7 @@ extend Compiler {
         const p = self.ast.get(pattern);
         const type = self.frame.body.place(place).type;
         if (p.kind == Kind.AnyPattern) { return; }
-        const hasParts = p.kind == Kind.TuplePattern || p.kind == Kind.StructPattern;
-        if (hasParts && self.types.kind(type) == TypeKind.Reference) {
+        if (hasParts(p.kind) && self.types.kind(type) == TypeKind.Reference) {
             const target = self.dereference(self.placeValue(place), pattern);
             const inner: u32 = mode == 1 || !self.types.isMutable(type) ? 1 : 2;
             self.destructure(pattern, target.place, inner, mutable);
@@ -301,12 +300,54 @@ extend Compiler {
             }
             return;
         }
+        if (p.kind == Kind.ListPattern) { return self.destructureList(pattern, p, place, mode, mutable); }
         const source = mode == 0 ? self.placeValue(place) : self.borrow(place, mode == 2, pattern);
         const operand = self.use(source, pattern);
         const local = self.local(p.a, source.type, mutable, pattern);
         self.initialize(local, operand, pattern);
         self.schedule(local);
         self.frame.bindings.push(Binding { name: p.a, place: local, type: source.type, narrowed: false });
+    }
+
+    // Bind elements of an array, whose length is part of its type.
+    private function destructureList(self: &mut Compiler, pattern: u32, p: Node, place: u32, mode: u32, mutable: bool): void {
+        const type = self.frame.body.place(place).type;
+        const ty = self.types.get(type);
+        const (before, after, isOpen) = self.listShape(p);
+        const needed = before + after;
+        if (ty.kind != TypeKind.Array || needed > ty.data || !isOpen && needed != ty.data) {
+            if (ty.kind != TypeKind.Array && self.elementType(type) != null) {
+                self.errorAt(pattern, `${self.describe(type)} can have any length, compare it with 'is' or 'match'`);
+            } else {
+                self.errorAt(pattern, `this pattern does not match ${self.describe(type)}`);
+            }
+            self.declareNames(pattern, ERROR);
+            return;
+        }
+        const element = self.types.argument(type, 0);
+        // Elements of an array cannot move out one by one, but the fields of a
+        // tuple can, which has the same layout.
+        let fields: u32 = 0;
+        if (mode == 0 && !self.isCopyable(element)) {
+            let types = Vector<u32>.new();
+            types.resize(ty.data as usize, element);
+            const tuple = self.types.add(TypeKind.Tuple, 0, &types);
+            const operand = self.use(self.placeValue(place), pattern);
+            const from = self.frame.body.addList([type, tuple]);
+            const moved = self.compute(Op.Intrinsic, 1, tuple, self.symbols.add("bitCast"), self.frame.body.addList([operand]), from, pattern);
+            fields = self.local(EMPTY, tuple, true, pattern);
+            self.initialize(fields, self.use(moved, pattern), pattern);
+            self.schedule(fields);
+        }
+        for (const i of 0..self.ast.count(p.a)) {
+            const item = self.ast.item(p.a, i);
+            if (self.ast.get(item).kind == Kind.RestPattern) { continue; }
+            const at = i < before ? i : ty.data as u32 - (self.ast.count(p.a) - i);
+            const part = fields != 0
+                ? self.project(fields, Projection.Field, at, 0, element)
+                : self.project(place, Projection.Index, self.integer(USIZE, at as u64).operand, 0, element);
+            self.destructure(item, part, mode, mutable);
+        }
     }
 
     private function assignment(self: &mut Compiler, node: u32, n: Node): void {
@@ -673,4 +714,9 @@ extend Compiler {
         // The item is null here, so only its names go out of scope.
         self.frame.cleanups.truncate(mark);
     }
+}
+
+// Whether a pattern consists of others.
+function hasParts(kind: Kind): bool {
+    return kind == Kind.TuplePattern || kind == Kind.StructPattern || kind == Kind.ListPattern;
 }
