@@ -7,6 +7,7 @@ import { ERROR, STR, TypeKind } from "./types.dm";
 
 // Names that other languages use for members of the standard library.
 const FAMILIAR = [
+    ("clone", "share"),
     ("size", "length"), ("len", "length"), ("size", "count"), ("len", "count"), ("count", "length"), ("length", "count"),
     ("includes", "contains"), ("include", "contains"), ("has", "contains"), ("contains", "has"), ("containsKey", "has"), ("contains_key", "has"),
     ("push", "add"), ("push", "pushBack"), ("append", "push"), ("push_back", "pushBack"), ("push_back", "push"),

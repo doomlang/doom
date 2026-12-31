@@ -1,3 +1,4 @@
+import { Box, Rc } from "std/box";
 import { Json } from "std/json";
 
 struct Item { name: String; }
@@ -25,3 +26,8 @@ function moves(items: []Item, names: []String): void {
     println(`${name}${item.name}${rest}`);
 }
 function copies(item: &Item): String { return item.name; } //! cannot move String out of a reference, borrow it with '&' or copy it with 'clone()'
+function takes(item: &Item): void {}
+function holders(box: Box<Item>, shared: &Rc<Item>): void {
+    takes(&box); //! expected &Item, found &Box<Item>, call 'get()'
+    const _ = shared.clone(); //! Rc<Item> has no method 'clone', did you mean 'share'?
+}
