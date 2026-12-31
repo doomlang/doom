@@ -584,6 +584,9 @@ struct Parser {
                     if (!self.take(Tok.Amp)) { break; }
                 }
             }
+            if (self.kind() == Tok.Colon) {
+                return Err(self.fail("the interfaces a type needs stand after 'extends', such as 'T extends Ordered'"));
+            }
             const list = self.ast.addList(&bounds);
             const fallback = self.take(Tok.Equal) ? self.type()? : 0;
             items.push(self.add(Kind.TypeParam, start, name, list, 0, fallback));

@@ -316,3 +316,20 @@ test "collections of given items" {
     const pair = ("a".toString(), 1);
     assert(pair.clone() == pair);
 }
+
+function gathered<T extends Clone>(items: []T): Vector<T> { return Vector.from(items); }
+
+test "wanted types reach the items" {
+    const dropped = Rc.new(Cell.new(0));
+    {
+        const shapes: Vector<Owned<dyn Shape>> = Vector.of([Owned.from(Dot {}), Owned.from(Square { side: 2.0, log: dropped.share() })]);
+        assert(shapes[0].get().area() == 0.0 && shapes[1].get().area() == 4.0);
+    }
+    assert(dropped.get().get() == 1);
+    const edges: Map<str, Vector<(str, u32)>> = Map.from([("a", Vector.of([("b", 7), ("c", 2)])), ("c", Vector.of([]))]);
+    assert(edges.at("a")[1].1 == 2 && edges.at("c").isEmpty());
+    const large: Vector<u64> = gathered([1, 5000000000]);
+    assert(large[1] == 5000000000);
+    const maybe: Vector<u8> | null = gathered([1, 2]);
+    assert(maybe!.length == 2);
+}

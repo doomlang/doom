@@ -23,4 +23,5 @@ function condition(n: i32): void {
     if n > 0 { println("a"); } //! expected '(', conditions
 }
 function word(function: i32): void {} //! 'function' is a word of the language, choose another name
+function bounds<T: Clone>(value: &T): T { return value.clone(); } //! the interfaces a type needs stand after 'extends'
 function last(): void {}

@@ -38,6 +38,9 @@ listed as `std`.
 
 - `Client.receive` kept the whole body in the memory if the server named its length. A
   download of 400 MB now needs 2 MB instead of 420 MB
+- The type of a variable reaches the items of a generic call: `const v: Vector<u64> =
+  collect([1, 2])` and `Vector.of([Owned.from(a), Owned.from(b)])` for a
+  `Vector<Owned<dyn Shape>>` compile without further types
 - An `if` without `else` can be an arm of a `match` whose value nobody uses
 - Closures know the `Result` that the call around them should give, so that
   `return mutex.with((value) => Ok(...))` needs no type

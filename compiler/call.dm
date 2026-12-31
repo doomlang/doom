@@ -156,8 +156,10 @@ extend Compiler {
             value = self.dereference(value, node);
         }
         if (value.type == ERROR || value.type == NEVER) { return value; }
-        // A field can hold a function.
-        if (self.types.kind(value.type) == TypeKind.Struct && self.findField(value.type, name) != null) {
+        // A field can hold a function. Private fields of other files are not worth a mention.
+        const held = self.types.kind(value.type) == TypeKind.Struct ? self.findField(value.type, name) : null;
+        const isHidden = held != null && (held!.flags & PRIVATE) != 0 && self.owner(self.types.get(value.type).data) != self.frame.module;
+        if (held != null && !isHidden) {
             const callee = self.field(node, value, name);
             return self.callValue(node, callee, items);
         }
@@ -434,7 +436,11 @@ extend Compiler {
             return nothing(ERROR);
         }
         if (want != ANY && items.length == 0 && !self.allBound(params, &env)) {
-            self.inferResult(&method, info.result, params, want, &mut env);
+            self.inferResult(&method, info.result, params, want, &mut env, true);
+        }
+
+        if (items.length > 0 && self.isFixed(want) && !self.allBound(params, &env)) {
+            self.inferResult(&method, info.result, params, want, &mut env, false);
         }
 
         let operands = Vector<u32>.new();
@@ -443,7 +449,7 @@ extend Compiler {
         for (const round of 0 as u32..3) {
             if (round == 2 && want != ANY && self.isDeclared(want, RESULT)) {
                 // Closures see the errors and values that are expected.
-                self.inferResult(&method, info.result, params, want, &mut env);
+                self.inferResult(&method, info.result, params, want, &mut env, true);
             }
             for (const i of 0..items.length) {
                 const item = items[i];
@@ -463,7 +469,7 @@ extend Compiler {
             }
         }
         if (want != ANY && !self.allBound(params, &env)) {
-            self.inferResult(&method, info.result, params, want, &mut env);
+            self.inferResult(&method, info.result, params, want, &mut env, true);
         }
         if (!self.allBound(params, &env)) {
             const saved = self.enter(method.module, env.clone());
@@ -561,7 +567,23 @@ extend Compiler {
         return self.hold(value, true, item);
     }
 
-    private function inferResult(self: &mut Compiler, method: &Method, result: u32, params: u32, want: u32, env: &mut Env): void {
+    // Whether only a value of exactly this type fits, such as `Vector<u32>`. Its type
+    // arguments then help with the arguments. `Owned<dyn Shape>` also takes other owners.
+    private function isFixed(self: &Compiler, want: u32): bool {
+        if (want == ANY) { return false; }
+        const inner = self.isOption(want) ? self.types.argument(want, 0) : want;
+        const type = self.types.get(inner);
+        if (type.kind != TypeKind.Struct || type.count == 0) { return false; }
+        for (const i of 0..type.count) {
+            if (self.types.kind(self.types.argument(inner, i)) == TypeKind.Dyn) { return false; }
+        }
+        return true;
+    }
+
+    // Without `isOpen`, a result that is only a type parameter reveals nothing yet, because
+    // the value can still be converted.
+    private function inferResult(self: &mut Compiler, method: &Method, result: u32, params: u32, want: u32, env: &mut Env, isOpen: bool): void {
+        if (!isOpen && self.isParamName(result, params)) { return; }
         const saved = self.enter(method.module, env.clone());
         const inner = self.ast.get(result).kind != Kind.TypeOption && self.isOption(want)
             ? self.types.argument(want, 0) : want;
@@ -634,7 +656,7 @@ extend Compiler {
     }
 
     // The type of a plain number, array, or tuple that is passed for a type
-    // parameter with a default, or `ANY`.
+    // parameter with a default, or for an array of known items, or `ANY`.
     private function literalFor(self: &mut Compiler, item: u32, kind: Kind, type: u32, params: u32, module: u32, env: &Env): u32 {
         const n = self.ast.get(item);
         if (kind == Kind.Position) { return self.literalFor(n.a, self.ast.get(n.a).kind, type, params, module, env); }
@@ -642,6 +664,14 @@ extend Compiler {
             // `&5` refers to such a value.
             const target = self.literalFor(n.a, self.ast.get(n.a).kind, type, params, module, env);
             return target == ANY ? ANY : self.types.reference(target, false);
+        }
+        const shape = self.ast.get(type);
+        if (kind == Kind.Array && shape.kind == Kind.TypeArray && self.isResolvable(shape.a, params, env)) {
+            // The items of `[T; N]` are known before their number is.
+            const saved = self.enter(module, env.clone());
+            const element = self.resolveValue(shape.a);
+            self.leave(saved);
+            return element == ERROR ? ANY : self.types.add(TypeKind.Array, self.ast.count(n.a), [element]);
         }
         const isNumber = self.isLiteral(item);
         if (!isNumber && kind != Kind.Array && kind != Kind.Tuple || !self.isParamName(type, params)) { return ANY; }
