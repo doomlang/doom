@@ -1,9 +1,11 @@
 name: packages
 
-# Tests the packages in packages/ with the compiler of the same commit.
+# Tests the packages in packages/ with the compiler of the same commit. Pushing a
+# tag such as gui-v0.1.0 also publishes the package on doompkg.org.
 on:
   push:
     branches: [main]
+    tags: ["gui-v*"]
     paths: ["packages/**", "compiler/**", "std/**", "runtime/**", ".github/workflows/packages.yml"]
   pull_request:
     paths: ["packages/**", "compiler/**", "std/**", "runtime/**", ".github/workflows/packages.yml"]
@@ -56,3 +58,28 @@ jobs:
         with:
           name: pictures-${{ matrix.os }}
           path: packages/gui/pictures
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: gui
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: registry
+      url: https://doompkg.org/packages/gui
+    permissions:
+      contents: read
+      # Proves to the registry which workflow this is.
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Compare the tag with the version of the package
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' packages/gui/doom.toml)
+          if [ "gui-v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::the tag is $GITHUB_REF_NAME, but packages/gui/doom.toml has version $version"
+            exit 1
+          fi
+      - run: sh tools/bootstrap.sh
+      - run: ../../build/doom publish
+        working-directory: packages/gui
