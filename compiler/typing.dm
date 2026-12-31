@@ -215,6 +215,8 @@ extend Compiler {
             self.errorAt(node, `'${name}' expects ${range}${plural(total, "type argument")}, found ${items.length}`);
             return ERROR;
         }
+        // Its own error was reported, the ones it leads to would only distract.
+        if (items.contains(&ERROR)) { return ERROR; }
         if (!self.checkBounds(node, n.b, declaration, items)) { return ERROR; }
         return match (n.kind) {
             Struct => self.types.add(TypeKind.Struct, declaration, items),
