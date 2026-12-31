@@ -192,6 +192,7 @@ test "parse" {
 - `value is pattern` is a condition: `if (map.get(key) is Some(x) && *x > 2) { }`,
   `while (list.pop() is Some(item)) { }`, `if (!(shape is Circle(r))) { return; }` with
   `r` usable afterwards. `&value is ...` does not move the value.
+- `Point { ...point, x: 1.0 }` takes the other fields from a value, which comes first.
 - `let items = Vector.new();` gets its type from later lines such as `items.push(1)`.
   Fields, parameters, and results always need one.
 - `Vector.of([a, b])` moves values into a vector, `Vector.from` copies them.

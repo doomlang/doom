@@ -399,6 +399,19 @@ function main(): void {
 }
 ```
 
+To change a few fields of a value, take the others with `...`. This moves text and
+lists out of the old value. Write `...settings.clone()` to keep it whole.
+
+```typescript
+struct Style implements Clone { font: String; size: i32; bold: bool; }
+
+function main(): void {
+    const text = Style { font: "Inter".toString(), size: 14, bold: false };
+    const title = Style { ...text.clone(), size: 32, bold: true };
+    println(`${title.font} ${title.size}, ${text.font} ${text.size}`);
+}
+```
+
 ## Missing values and errors
 
 A value can only be missing if its type says so: `T | null`. The compiler makes you

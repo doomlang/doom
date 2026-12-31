@@ -289,7 +289,14 @@ bounds panics.
 Only fields with a default value, declared as in `port: u16 = 80;`, can be left out.
 Their value is computed each time, after the others. It sees the names of the module
 of the struct, but no other field and nothing around the literal.
-`{ name }` is short for `{ name: name }`. The compiler chooses the order of
+`{ name }` is short for `{ name: name }`.
+
+`Point { ...point, x: 3.0 }` takes the fields that it does not name from another value
+of the same type, which comes first. It copies or moves only these fields, so the other
+value keeps the rest. A type with a `drop` method does not allow that, and neither does
+a type with private fields outside of its module, unless the literal names them.
+
+The compiler chooses the order of
 fields in memory unless the struct has `@repr("C")`. Structs have no hidden
 fields.
 

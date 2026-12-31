@@ -16,6 +16,7 @@ listed as `std`.
 - `let list = Vector.new();` needs no type when a later line decides it, such as
   `list.push(1)`. The same goes for `Map`, your own generic types, and variables that
   start with `null`.
+- `Point { ...point, x: 1.0 }` takes the other fields from `point`.
 - `async function main()` works, and tests and `doom eval` can use `await`.
 
 ## std 0.5.0 (2027-01-01)
