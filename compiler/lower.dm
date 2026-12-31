@@ -342,15 +342,7 @@ extend Compiler {
         if (target.kind == TypeKind.Reference) {
             // Holders such as `Box` and `Arc` lend their value.
             const name = self.types.isMutable(want) ? "getMut" : "get";
-            const symbol = self.symbols.add(name);
-            const method = self.findMethod(inner, symbol);
-            if (method == null) { return (String.new(), String.new()); }
-            const declaration = self.ast.get(method!.node);
-            if (self.ast.count(declaration.c) != 1 || declaration.b != 0) { return (String.new(), String.new()); }
-            const saved = self.enter(method!.module, method!.env.clone());
-            const result = self.resolve(self.ast.functionInfo(declaration).result);
-            self.leave(saved);
-            return result == want ? hint(`, call '${name}()'`, `.${name}()`) : (String.new(), String.new());
+            return self.lentBy(inner, self.symbols.add(name)) == want ? hint(`, call '${name}()'`, `.${name}()`) : (String.new(), String.new());
         }
         if (target.kind != TypeKind.Struct && target.kind != TypeKind.Enum) { return (String.new(), String.new()); }
         const name = `to${self.text(self.ast.get(target.data).a)}`;

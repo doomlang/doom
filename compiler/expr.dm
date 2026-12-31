@@ -653,7 +653,8 @@ extend Compiler {
                     self.errorAt(node, `operator '${symbol}' needs ${self.describe(target)} to implement ${self.text(contract!)}`);
                     return nothing(ERROR);
                 }
-                const advice = isText ? ", join text with a template: `${a}${b}`" : isReference ? ", read the number with '*'" : "";
+                const isAdded = self.ast.get(node).kind == Kind.Assign && left.type != STR;
+                const advice = isAdded && isText ? ", add to text with 'push(...)'" : isText ? ", join text with a template: `${a}${b}`" : isReference ? ", read the number with '*'" : "";
                 self.errorAt(node, `operator '${symbol}' does not accept ${self.describe(left.type)}${advice}`);
                 return nothing(ERROR);
             }

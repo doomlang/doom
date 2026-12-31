@@ -15,6 +15,9 @@ const UNKNOWN: u8 = 0;
 const YES: u8 = 1;
 const NO: u8 = 2;
 
+// Types that store their type argument, so that it cannot be an interface.
+const HOLDERS = ["Box", "Rc", "Arc", "Cell", "Mutex", "Vector", "Deque", "Set", "Map"];
+
 extend Compiler {
     // Resolve a type expression in the current module and environment.
     function resolve(self: &mut Compiler, node: u32): u32 {
@@ -230,6 +233,12 @@ extend Compiler {
         // Its own error was reported, the ones it leads to would only distract.
         if (items.contains(&ERROR)) { return ERROR; }
         if (!self.checkBounds(node, n.b, declaration, items)) { return ERROR; }
+        const dynamic = items.iterate().find((item) => self.types.kind(**item) == TypeKind.Dyn);
+        if (dynamic != null && !self.modules[self.owner(declaration)].root && HOLDERS.contains(&self.text(n.a))) {
+            const holder = `'Owned<${self.describe(*dynamic!)}>' of std/box`;
+            self.errorAt(node, `'${self.text(n.a)}' needs one type of a known size, ${holder} holds any that implements the interface`);
+            return ERROR;
+        }
         return match (n.kind) {
             Struct => self.types.add(TypeKind.Struct, declaration, items),
             Enum => self.types.add(TypeKind.Enum, declaration, items),

@@ -20,7 +20,7 @@ const FAMILIAR = [
     ("sort_by", "sortBy"), ("any", "some"), ("all", "every"), ("fold", "reduce"), ("recv", "receive"), ("parseInt", "parseI64"),
     ("parseFloat", "parseF64"), ("peek", "last"), ("collect", "toVector"),
     ("position", "findIndex"), ("isMatch", "matches"), ("is_match", "matches"), ("test", "matches"), ("getOrDefault", "getOrSet"), ("getOrInsert", "getOrSet"), ("rev", "reverse"),
-    ("create", "new"), ("compile", "parse"), ("spawn", "start"), ("unique", "dedup"),
+    ("create", "new"), ("splitWhitespace", "words"), ("split_whitespace", "words"), ("compile", "parse"), ("spawn", "start"), ("unique", "dedup"),
 ];
 
 // Types and values of other languages, and what to use instead.
@@ -233,6 +233,17 @@ extend Compiler {
         self.unknown(self.memberStart(node), &message, &word, &near);
     }
 
+    // What a method without arguments of a type returns, or ERROR.
+    function lentBy(self: &mut Compiler, type: u32, name: u32): u32 {
+        const method = self.findMethod(type, name) ?? return ERROR;
+        const declaration = self.ast.get(method.node);
+        if (self.ast.count(declaration.c) != 1 || declaration.b != 0) { return ERROR; }
+        const saved = self.enter(method.module, method.env.clone());
+        const result = self.resolve(self.ast.functionInfo(declaration).result);
+        self.leave(saved);
+        return result;
+    }
+
     // The method to call when one gets arguments it does not have.
     function argumentHint(self: &Compiler, name: u32): str {
         return match (self.text(name)) {
@@ -245,7 +256,12 @@ extend Compiler {
     // How to get to a member of the value in a `Result` or in one that can be null.
     private function closedHint(self: &mut Compiler, type: u32, word: str): String {
         const isResult = self.isDeclared(type, RESULT);
-        if (!isResult && !self.isOption(type)) { return String.new(); }
+        if (!isResult && !self.isOption(type)) {
+            // Holders such as `Box` and `Arc` lend their value.
+            const lent = self.lentBy(type, self.symbols.add("get"));
+            const isInside = lent != ERROR && !self.memberNamed(self.types.stripReferences(lent), word).isEmpty();
+            return String.from(isInside ? "call 'get()' first" : "");
+        }
         if (["unwrapOr", "unwrap_or", "getOrElse", "orElse", "valueOr"].iterate().some((name) => word == *name)) {
             return String.from(isResult ? "write 'result.ok() ?? other'" : "write 'value ?? other'");
         }
@@ -333,7 +349,8 @@ extend Compiler {
                 const hidden = (self.ast.functionInfo(method).flags & PRIVATE) != 0;
                 if (hidden && self.owner(id) != self.frame.module) { continue; }
                 const first = self.ast.count(method.c) > 0 ? self.text(self.ast.get(self.ast.item(method.c, 0)).a) : "";
-                if ((first == "self") == receiver) { names.push(self.text(method.a).toString()); }
+                const name = self.text(method.a).toString();
+                if ((first == "self") == receiver && !names.contains(&name)) { names.push(name); }
             }
         }
     }
