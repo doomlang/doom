@@ -171,6 +171,28 @@ export struct Vector<T> implements Clone {
         self.length = kept;
     }
 
+    // Remove elements that are the same as the kept one before them. The
+    // function gets that one first.
+    function dedupBy(self: &mut Vector<T>, isSame: (&T, &T) => bool): void {
+        const count = self.length;
+        if (count < 2) { return; }
+        // Elements that are not looked at yet leak when `isSame` panics.
+        self.length = 0;
+        let kept: usize = 1;
+        for (const i of 1..count) {
+            unsafe {
+                const place = pointerAdd(self.data, i);
+                if (isSame(&*pointerAdd(self.data, kept - 1), &*place)) {
+                    dropInPlace(place);
+                    continue;
+                }
+                if (kept != i) { moveElements(pointerAdd(self.data, kept), place, 1); }
+            }
+            kept += 1;
+        }
+        self.length = kept;
+    }
+
     // Remove an element by moving the last one into its place.
     @caller
     function swapRemove(self: &mut Vector<T>, index: usize): T {
@@ -305,6 +327,13 @@ export struct VectorIterator<T> implements Iterator<T> {
 extend<T extends Display> Vector<T> implements Display {
     function format(self: &Vector<T>, out: &mut String): void {
         self.asSlice().format(out);
+    }
+}
+
+extend<T extends Equal> Vector<T> {
+    // Remove repeated elements that follow each other. Sort first to keep each value once.
+    function dedup(self: &mut Vector<T>): void {
+        self.dedupBy((left, right) => left.equals(right));
     }
 }
 

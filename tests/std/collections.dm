@@ -333,3 +333,18 @@ test "wanted types reach the items" {
     const maybe: Vector<u8> | null = gathered([1, 2]);
     assert(maybe!.length == 2);
 }
+
+test "repeated elements that follow each other can go" {
+    let names = Vector.from(["b", "a", "b", "a", "a"].map((name) => name.toString()));
+    names.dedup();
+    assert(names.join("") == "baba");
+    names.sort();
+    names.dedup();
+    assert(names.join("") == "ab");
+    let numbers = Vector.from([1, 3, 2, 4, 6, 5]);
+    numbers.dedupBy((left, right) => *left % 2 == *right % 2);
+    assert(numbers == [1, 2, 5]);
+    let none = Vector<i32>.new();
+    none.dedup();
+    assert(none.isEmpty());
+}

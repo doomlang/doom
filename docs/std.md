@@ -5233,6 +5233,9 @@ A growable array that owns its elements.
   Remove the elements from `start` up to but not including `end`.
 - `function retain(self: &mut Vector<T>, keep: (&T) => bool): void`  
   Remove the elements for which the function returns false.
+- `function dedupBy(self: &mut Vector<T>, isSame: (&T, &T) => bool): void`  
+  Remove elements that are the same as the kept one before them. The
+  function gets that one first.
 - `function swapRemove(self: &mut Vector<T>, index: usize): T`  
   Remove an element by moving the last one into its place.
 - `function truncate(self: &mut Vector<T>, length: usize): void`
@@ -5263,6 +5266,11 @@ export struct VectorIterator<T> implements Iterator<T> {}
 ### `extend<T extends Display> Vector<T> implements Display`
 
 - `function format(self: &Vector<T>, out: &mut String): void`
+
+### `extend<T extends Equal> Vector<T>`
+
+- `function dedup(self: &mut Vector<T>): void`  
+  Remove repeated elements that follow each other. Sort first to keep each value once.
 
 ### `extend<T extends Equal> Vector<T> implements Equal`
 
