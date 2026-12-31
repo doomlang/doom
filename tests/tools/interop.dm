@@ -13,6 +13,11 @@ function staticFlags(): []str {
     return ["use.c", "libshapes.a", "-lm", "-lpthread", "-o", "static.exe"];
 }
 
+// C writes the line endings of the system.
+function printed(space: &Workspace, program: str): String {
+    return space.run(".", `${space.root}/${program}`, []).expect(program).replace("\r\n", "\n");
+}
+
 test "C programs use static and shared libraries" {
     if (!supported()) { return; }
     const space = Workspace.new("interop");
@@ -25,7 +30,7 @@ test "C programs use static and shared libraries" {
 
     space.build(["build", "shapes.dm", "--emit", "lib", "-o", "libshapes.a"]);
     assert(space.run(".", &compiler, staticFlags()) != null);
-    assert(space.run(".", `${space.root}/static.exe`, []) == EXPECTED);
+    assert(printed(&space, "static.exe") == EXPECTED);
 
     const shared = match (system()) { Windows => "other.dll", MacOs => "libother.dylib", _ => "libother.so" };
     space.build(["build", "shapes.dm", "--emit", "shared", "--release", "-o", shared]);
@@ -36,5 +41,5 @@ test "C programs use static and shared libraries" {
     } else {
         assert(space.run(".", &compiler, ["use.c", shared, "-Wl,-rpath,.", "-o", "dynamic.exe"]) != null);
     }
-    assert(space.run(".", `${space.root}/dynamic.exe`, []) == EXPECTED);
+    assert(printed(&space, "dynamic.exe") == EXPECTED);
 }
