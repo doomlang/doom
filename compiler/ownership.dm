@@ -1161,11 +1161,13 @@ extend Checker {
             const isReference = *loan == self.unknownReference();
             if (!isReference && *loan != self.unknownValue()) { continue; }
             // Unsafe code made this value. It belongs to `self`, or to every
-            // parameter of a plain function.
+            // parameter of a plain function. It can also come from what they
+            // hold, such as the slice in an iterator.
             const isMethod = self.isMethod(body);
             for (const i of 0..(isMethod ? 1 as u32 : self.parameters)) {
                 const direct = self.isReference(body.locals[i as usize + 1].type);
-                if (isReference && direct) { merge(&mut out, [i * 2]); } else { merge(&mut out, [i * 2 + 1]); }
+                if (isReference && direct) { merge(&mut out, [i * 2]); }
+                merge(&mut out, [i * 2 + 1]);
             }
         }
         return out;

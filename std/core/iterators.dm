@@ -1,6 +1,6 @@
 // Iterators that change the items of other iterators, and ranges.
 import { String } from "../string.dm";
-import { copyOf } from "./intrinsics.dm";
+import { copyOf, mutSliceFrom, pointerAdd } from "./intrinsics.dm";
 import { Clone, Display, Equal, Float, Hashable, Integer, Iterator } from "./interfaces.dm";
 
 // The integers of `start..end`, or of `start..=end` with the end.
@@ -209,6 +209,22 @@ export struct SliceIterator<T> implements Iterator<&T> {
     // The same items from the last to the first.
     function reverse(self: SliceIterator<T>): BackwardIterator<T> {
         return BackwardIterator<T> { items: self.items };
+    }
+}
+
+// References to the items of a slice that can change them.
+export struct MutableIterator<T> implements Iterator<&mut T> {
+    items: []mut T;
+
+    function next(self: &mut MutableIterator<T>): (&mut T) | null {
+        const length = self.items.length;
+        if (length == 0) { return null; }
+        const first = self.items.pointer;
+        // Nobody gets the same item twice, so the references stay apart.
+        unsafe {
+            self.items = mutSliceFrom(pointerAdd(first, 1), length - 1);
+            return &mut *first;
+        }
     }
 }
 

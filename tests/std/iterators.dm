@@ -205,6 +205,15 @@ test "sums of values and of references" {
     assert(Vector<u8>.new().iterate().sum() == 0 && ["a", "bc"].iterate().map((x) => x.length).sum() == 3);
 }
 
+test "change items through an iterator" {
+    let numbers = Vector.of([1, 2, 3, 4]);
+    *numbers.iterateMut().find((number) => **number == 3)! = 30;
+    for (const number of numbers.iterateMut().filter((number) => **number % 2 == 0)) { *number += 1; }
+    assert(numbers.asSlice() == [1, 3, 31, 5]);
+    let empty: [i32; 0] = [];
+    assert(empty.iterateMut().next() == null);
+}
+
 test "groups by a key" {
     const words = ["apple", "bean", "avocado", "corn", "beet"];
     const groups = words.iterate().groupBy((word) => word.bytes()[0]);

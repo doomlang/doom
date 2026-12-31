@@ -1,4 +1,4 @@
-import { Chunks, SliceIterator, Windows } from "./iterators.dm";
+import { Chunks, MutableIterator, SliceIterator, Windows } from "./iterators.dm";
 import { Clone, Display, Equal, Hashable, Ordered } from "./interfaces.dm";
 import { copyOf, maxValue, mutSliceFrom, panic, pointerAdd, pointerRead, pointerWrite, typeName } from "./intrinsics.dm";
 import { allocate, moveElements, release } from "../memory.dm";
@@ -262,6 +262,12 @@ extend<T extends Equal> [T; _] implements Equal {
 }
 
 extend<T> []mut T {
+    // Iterate lazily over references that can change the items, for example
+    // to find one: `users.iterateMut().find((user) => user.id == id)`.
+    function iterateMut(self: []mut T): MutableIterator<T> {
+        return MutableIterator<T> { items: self };
+    }
+
     @caller
     function swap(self: []mut T, left: usize, right: usize): void {
         if (left >= self.length || right >= self.length) { panic("slice swap out of bounds"); }
