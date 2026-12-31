@@ -1,6 +1,5 @@
 // Registries that packages are published to and downloaded from. A registry
-// is a directory or the URL of a server, see
-// https://github.com/doomlang/registry-server.
+// is a directory or the URL of a server.
 import { address, token } from "./access.dm";
 import { pack, unpack } from "./archive.dm";
 import { cacheDirectory, describe, Graph, isPackageName } from "./package.dm";

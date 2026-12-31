@@ -1,5 +1,5 @@
 // Publishes to and downloads from a small registry in this process. It
-// behaves like https://github.com/doomlang/registry-server.
+// behaves like the registry server.
 import { unpack } from "../../compiler/archive.dm";
 import { supported, Workspace } from "./workspace.dm";
 import { AsyncListener, run } from "std/async";

@@ -27,8 +27,7 @@ like.
 A panic is usually an ordinary bug, since it stops the program on purpose. If
 somebody can use it to stop a server from outside, report it here.
 
-Problems with the package registry belong to the
-[registry server](https://github.com/doomlang/registry-server/security).
+Report problems with the package registry on doompkg.org here as well.
 
 ## Supported versions
 

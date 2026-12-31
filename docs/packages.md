@@ -163,7 +163,6 @@ proof of the build, and then your login.
 
 ## Other registries
 
-`doom login URL` or the variable `DOOM_REGISTRY` choose another registry. You can
-run your own with the [registry server](https://github.com/doomlang/registry-server).
-For a small team, a directory on a shared disk is enough:
+`doom login URL` or the variable `DOOM_REGISTRY` choose another registry. For
+a small team, a directory on a shared disk is enough:
 `DOOM_REGISTRY=/shared/packages`.
