@@ -338,3 +338,13 @@ test "optional references to references" {
     assert(**items.asSlice().find((item) => **item == 2)! == 2);
     assert(**items.asSlice().last()! == 2);
 }
+
+function applyTo<R>(value: i32, work: (i32) => R): R { return work(value); }
+
+test "closures with a type for the result" {
+    assert(applyTo(1, (x): i64 => 2) == 2);
+    const found = applyTo(1, (x): Result<i32, String> | null => { if (x > 1) { return null; } return Some(Ok(x)); });
+    assert(found!.isOk());
+    const (a, b) = (3, 4);
+    assert((a > b ? (a) : b) == 4);
+}
