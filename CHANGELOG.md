@@ -14,9 +14,11 @@ listed as `std`.
 - `doom upgrade` installs the newest version of DOOM, or the one that you name.
   `doom upgrade --check` only says whether there is one.
 - `let list = Vector.new();` needs no type when a later line decides it, such as
-  `list.push(1)`. The same goes for `Map`, your own generic types, and variables that
-  start with `null`.
+  `list.push(1)`. The same goes for `Map`, your own generic types, variables that start
+  with `null`, and parameters of closures, as in `const add = (a, b) => a + b;`.
 - `Point { ...point, x: 1.0 }` takes the other fields from `point`.
+- `const size = isKnown ? 5 : null;` needs no type. A branch that is `null` makes the value
+  optional, also in `match` and to the right of `??`.
 - `async function main()` works, and tests and `doom eval` can use `await`.
 
 ## std 0.5.0 (2027-01-01)

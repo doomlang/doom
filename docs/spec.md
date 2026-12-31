@@ -237,8 +237,8 @@ Types of parameters, results, and fields are always written. Types of
 variables, closures, and most type arguments are inferred inside one function.
 Inference never crosses the border of a function.
 
-A variable without a written type can leave type arguments open, or start with
-`null`. Statements after it in the same block then decide:
+A variable without a written type can leave type arguments open, start with
+`null`, or hold a closure whose parameters have no types. Statements after it in the same block then decide:
 
 ```typescript
 function main(): void {
