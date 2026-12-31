@@ -62,3 +62,14 @@ test "patterns that are slow elsewhere" {
     assert(!Regex.parse("(a*)*b")!.matches(&text) && !Regex.parse("(a|aa)+$b")!.matches(&text) && !Regex.parse("(x+x+)+y")!.matches(&text));
     assert(start.elapsed() < Duration.fromSeconds(5));
 }
+
+test "patterns that need too much" {
+    const start = Instant.now();
+    // Nothing, a billion billion times.
+    let nothing = String.from("(?:)");
+    for (const _ of 0..6) { nothing = `(?:${nothing}{1000})`; }
+    assert(Regex.parse(&nothing)!.matches("a"));
+    // Every group makes every state larger.
+    assert(Regex.parse(&"()".repeat(15000)).isErr() && Regex.parse(&"(a)".repeat(300)).isOk());
+    assert(start.elapsed() < Duration.fromSeconds(5));
+}

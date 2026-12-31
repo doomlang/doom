@@ -15,6 +15,8 @@ import { swap } from "./memory.dm";
 const NONE: usize = 0xFFFFFFFF;
 // Limits against patterns that need too much memory.
 const MAX_CODE: usize = 50000;
+// Every state of a search remembers where all groups begin and end.
+const MAX_SLOTS: usize = 4000000;
 const MAX_DEPTH: u32 = 100;
 const FOREVER: u32 = 0xFFFFFFFF;
 
@@ -403,7 +405,13 @@ function compile(node: &Node, code: &mut Vector<Step>): bool {
             for (const at of &ends) { code[*at].a = code.length as u32; }
         },
         Repeat(inner, low, high, greedy) => {
-            for (const _ of 0..*low) { if (!compile(inner.get(), code)) { return false; } }
+            for (const i of 0..*low) {
+                const start = code.length;
+                if (!compile(inner.get(), code)) { return false; }
+                // Nothing stays nothing, however often it is repeated. Nested
+                // repetitions of it would never reach the limit.
+                if (i == 0 && code.length == start) { return true; }
+            }
             if (*high == FOREVER) {
                 const split = code.length;
                 code.push(Step { op: Op.Split, a: 0, b: 0 });
@@ -508,7 +516,8 @@ export struct Regex {
         const node = parser.start()?;
         let code = Vector<Step>.new();
         const whole = Node.Group(0, Box.new(node));
-        if (!compile(&whole, &mut code)) { return Err(RegexError { offset: 0, message: "the pattern is too large" }); }
+        const fits = compile(&whole, &mut code) && code.length * parser.names.length * 2 <= MAX_SLOTS;
+        if (!fits) { return Err(RegexError { offset: 0, message: "the pattern is too large" }); }
         code.push(Step { op: Op.Match, a: 0, b: 0 });
         let regex = Regex { code: code, sets: parser.sets, names: parser.names, first: [false; 256], anywhere: false };
         regex.findFirst();
