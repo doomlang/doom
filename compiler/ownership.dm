@@ -734,6 +734,9 @@ extend Checker {
                 const type = isCapture ? self.captures[*target / 2 - self.parameters] : body.locals[*target / 2 + 1].type;
                 const isOwn = isCapture && *target % 2 == 0;
                 if (isOwn && !self.compiler.shapes.holdsBorrow(type)) { continue; }
+                // Nor behind a reference to a value that holds no references.
+                const isPointed = !isCapture && self.compiler.types.kind(type) == TypeKind.Reference;
+                if (isPointed && !self.compiler.shapes.holdsBorrow(self.compiler.types.argument(type, 0))) { continue; }
                 if (!isShared && !isOwn && !self.compiler.shapes.canChange(type) && !self.compiler.shapes.opens(type)) { continue; }
                 self.outlive(loans);
                 let symbols = Vector<u32>.new();
@@ -853,7 +856,12 @@ extend Checker {
         for (const i of 0..(isMethod ? 1 as u32 : self.parameters)) {
             const type = body.locals[i as usize + 1].type;
             const changes = types.kind(type) == TypeKind.Reference && types.isMutable(type);
-            if (isMethod || changes) { merge(&mut self.result.flows[i * 2], &symbols); }
+            if (isMethod || changes) {
+                merge(&mut self.result.flows[i * 2], &symbols);
+                // The pointer can also lead through a reference in there.
+                const isDeep = types.kind(type) == TypeKind.Reference && self.compiler.shapes.canChange(types.argument(type, 0));
+                if (isDeep) { merge(&mut self.result.flows[i * 2 + 1], &symbols); }
+            }
             if (isMethod && changes) { return; }
         }
         if (self.compiler.shapes.holdsBorrow(body.result)) { merge(&mut self.result.inner, &symbols); }
@@ -1200,7 +1208,9 @@ extend Checker {
             const value = &values[symbol / 2];
             const type = self.compiler.instances[id as usize].parameters[symbol / 2];
             const isInner = symbol % 2 == 1;
-            const targets = isInner ? value.all() : self.targetsOf(value, type);
+            // What a reference leads to is stored apart from what is behind
+            // other references in there.
+            const targets = isInner || !self.isReference(type) ? value.all() : value.outer.clone();
             const isShared = self.compiler.types.kind(type) == TypeKind.Reference && !self.compiler.types.isMutable(type);
             self.storeBehind(body, &targets, &flow, isShared);
             if (isShared) { self.storeShared(body, isInner ? &value.inner : &value.outer, &flow); }
