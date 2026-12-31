@@ -227,6 +227,13 @@ extend Compiler {
             const source = self.types.kind(value.type) == TypeKind.Reference ? self.follow(value, n.c) : value;
             const borrowed = source.type != value.type;
             let place = self.materialize(source, n.c);
+            // Names for plain parts copy those, and the value stays whole.
+            const isKept = !borrowed && !self.isTemporary(value) && !self.isCopyable(value.type)
+                && !self.hasList(n.a) && !self.patternMoves(n.a, value.type);
+            if (isKept) {
+                self.destructure(n.a, place, 0, n.d == 1);
+                return;
+            }
             if (!borrowed) {
                 const operand = self.use(value, n.c);
                 place = self.local(EMPTY, value.type, true, n.a);
@@ -263,6 +270,23 @@ extend Compiler {
             const place = self.local(p.a, type, true, pattern);
             self.frame.bindings.push(Binding { name: p.a, place: place, type: type, narrowed: false, node: pattern });
         }
+    }
+
+    // Whether a value has no place of its own.
+    private function isTemporary(self: &Compiler, value: Value): bool {
+        if (value.place == 0) { return true; }
+        const place = self.frame.body.place(value.place);
+        return !place.isGlobal && place.count == 0 && self.frame.body.locals[place.local].temporary;
+    }
+
+    private function hasList(self: &Compiler, pattern: u32): bool {
+        const p = self.ast.get(pattern);
+        return match (p.kind) {
+            ListPattern => true,
+            TuplePattern | StructPattern => self.ast.itemsOf(p.a).iterate().some((item) => self.hasList(*item)),
+            FieldPattern => self.hasList(p.b),
+            _ => false,
+        };
     }
 
     // Bind the parts of a tuple or struct in a place. Mode 0 moves them, and modes 1 and

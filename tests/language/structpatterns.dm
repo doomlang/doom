@@ -81,3 +81,15 @@ test "compares fields in a match" {
     };
     assert(answer == 1);
 }
+
+struct Link { name: String; previous: i32; next: i32; }
+
+test "names for plain fields leave the value whole" {
+    let links = Vector.of([Link { name: "a".toString(), previous: 1, next: 2 }]);
+    const { previous, next } = links[0];
+    links[0].next = 5;
+    assert(previous == 1 && next == 2 && links[0].name == "a");
+    const pair = (Link { name: "b".toString(), previous: 3, next: 4 }, 7);
+    const ({ next: after }, number) = pair;
+    assert(after == 4 && number == 7 && pair.0.name == "b");
+}

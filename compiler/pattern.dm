@@ -247,7 +247,7 @@ extend Compiler {
         return false;
     }
 
-    private function patternMoves(self: &mut Compiler, pattern: u32, type: u32): bool {
+    function patternMoves(self: &mut Compiler, pattern: u32, type: u32): bool {
         const p = self.ast.get(pattern);
         match (p.kind) {
             BindPattern => { return self.introducesName(p, type) && !self.isCopyable(type); },
