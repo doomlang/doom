@@ -2908,7 +2908,7 @@ int64_t doom_rt_tls_start(void *server, int64_t socket_id, const uint8_t *path, 
     own->wanted_length = wanted_length;
     int64_t status = own->protocols && own->wanted ? 0 : -RT_OTHER;
     if (!server && !status) {
-        if (length == 0 || !MultiByteToWideChar(CP_UTF8, 0, (const char *)path, (int)length, own->host, 255)) {
+        if (length == 0 || memchr(path, 0, length) || !MultiByteToWideChar(CP_UTF8, 0, (const char *)path, (int)length, own->host, 255)) {
             status = -RT_INVALID;
         } else if (tls_acquire(&own->credentials, UNISP_NAME_W, false, NULL, SCH_USE_STRONG_CRYPTO | SCH_CRED_NO_DEFAULT_CREDS
             | (wanted_length ? SCH_CRED_MANUAL_CRED_VALIDATION : SCH_CRED_AUTO_CRED_VALIDATION))) {
@@ -3229,7 +3229,7 @@ typedef struct {
     int64_t status;
     // Size of the text that the library keeps until the socket has room.
     size_t pending;
-    bool is_open, wants_write;
+    bool is_open, wants_write, is_rejected;
 } tls_connection;
 
 static void mac_release(mac_object object) { if (object) base.CFRelease(object); }
@@ -3394,7 +3394,7 @@ int64_t doom_rt_tls_start(void *server, int64_t socket_id, const uint8_t *path, 
     uintptr_t protocols_length, const uint8_t *wanted, uintptr_t wanted_length, void **out) {
     pthread_once(&tls_once, tls_prepare);
     if (!tls_ready) return -RT_UNSUPPORTED;
-    if (!server && !length) return -RT_INVALID;
+    if (!server && (!length || memchr(path, 0, length))) return -RT_INVALID;
     tls_connection *own = calloc(1, sizeof *own);
     if (!own) return -RT_OTHER;
     own->socket = socket_id;
@@ -3443,9 +3443,12 @@ static bool mac_matches(const tls_connection *own) {
 }
 int64_t doom_rt_tls_handshake(void *connection) {
     tls_connection *own = connection;
+    // The library would continue after the wrong certificate.
+    if (own->is_rejected) return -RT_UNTRUSTED;
     int32_t error = mac.SSLHandshake(own->session);
     if (error == MAC_CHECK_PEER) {
-        if (!mac_matches(own)) return -RT_UNTRUSTED;
+        own->is_rejected = !mac_matches(own);
+        if (own->is_rejected) return -RT_UNTRUSTED;
         error = mac.SSLHandshake(own->session);
     }
     own->is_open = !error;
