@@ -9,7 +9,38 @@ listed as `std`.
 
 ## Unreleased
 
-Nothing yet.
+### Added
+
+- Maps, sets, deques, and sorted maps have `intoIterator`, which takes the entries out
+  without copies ([#12](https://github.com/doomlang/doom/issues/12))
+- `NpmRange` in `std/semver` understands version ranges as npm does, such as
+  `^1.2 || 2.x` ([#15](https://github.com/doomlang/doom/issues/15))
+- `hardLink`, `symbolicLink`, `readLink`, `isSameFile`, and `File.createPrivate` in
+  `std/fs` ([#11](https://github.com/doomlang/doom/issues/11))
+- `Command.rawArg` passes text to programs on Windows that have their own rules for
+  quotes ([#14](https://github.com/doomlang/doom/issues/14))
+- A warning when `!` follows a null check and unwraps a `Result` inside, which can stop
+  the program ([#10](https://github.com/doomlang/doom/issues/10))
+
+### Fixed
+
+- SHA-512 was wrong for some lengths of the input
+  ([#4](https://github.com/doomlang/doom/issues/4))
+- `writeAtomic` works when several threads or programs replace the same file. It keeps
+  the permissions, and leaves nothing behind when it fails
+  ([#5](https://github.com/doomlang/doom/issues/5))
+- Short relative paths work on Windows when the working directory is long
+  ([#6](https://github.com/doomlang/doom/issues/6))
+- `copyFile` onto the same file is an error. It left an empty file before
+- `unpackTar` reads archives without empty blocks at the end
+  ([#9](https://github.com/doomlang/doom/issues/9))
+- `get` and `find` work on slices of references
+  ([#7](https://github.com/doomlang/doom/issues/7))
+- A slice that comes out of a map can outlive the map if its bytes belong to something
+  else ([#8](https://github.com/doomlang/doom/issues/8))
+- The compiler notices references that `Box`, `Rc`, `Cell`, `Arena`, `Mutex`, `swap`, or a
+  vector made from a slice keep for too long. If your program stops compiling because of
+  this, it used memory that was already free
 
 ## [0.3.1] (2026-12-31)
 

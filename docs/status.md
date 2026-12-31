@@ -24,6 +24,9 @@ Clang 14 to 23 and GCC 11 to 15 are known to work.
 
 **Safety.** The borrow checker, the `unsafe` code in the standard library, and
 `std/crypto` have many tests, but nobody outside the project has reviewed them.
+One gap is known: the compiler does not notice when you store a reference in a
+`Mutex` through the guard of `lock`, and the reference ends before the mutex.
+With the method `with`, it does.
 
 **Builds.** Types are checked on one core, and every check starts from the
 beginning. For most projects this takes a fraction of a second.

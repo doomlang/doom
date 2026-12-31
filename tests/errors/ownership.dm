@@ -1,6 +1,7 @@
 import { Arena } from "std/arena";
 import { Box, Cell, Rc } from "std/box";
 import { swap } from "std/memory";
+import { Mutex } from "std/sync";
 struct Holder { item: &i32; }
 
 function dangling(): str {
@@ -324,4 +325,13 @@ function keptThroughFunction(): void {
         out = cell.replace(&held);
     }
     println(out);
+}
+function keptByMutex(): void {
+    const held = String.from("held");
+    const mutex = Mutex<&String>.new(&held);
+    {
+        const text = String.from("gone");
+        mutex.with((value) => { *value = &text; }); //! does not live long enough
+    }
+    println(*mutex.lock().get());
 }
