@@ -25,6 +25,8 @@ export struct Vector<T> implements Clone {
     // Move the elements of an array into a vector, as in `Vector.of([a, b])`.
     // `from` copies them instead, and takes any slice.
     function of<const N: usize>(items: [T; N]): Vector<T> {
+        // An empty array still has a size on some systems, but the vector has no memory.
+        if (N == 0) { return Vector.new(); }
         let vector = Vector<T>.withCapacity(N);
         unsafe { pointerWrite(vector.data as *mut [T; N], items); }
         vector.length = N;
