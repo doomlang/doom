@@ -6,7 +6,7 @@ license = "MIT"
 repository = "https://github.com/doomlang/doom"
 homepage = "https://doom-lang.org"
 keywords = ["gui", "desktop", "webview", "window"]
-doom = "^0.4"
+doom = "^0.4.1"
 
 [build]
 native = ["c/macos.c", "c/linux.c", "c/windows.c"]

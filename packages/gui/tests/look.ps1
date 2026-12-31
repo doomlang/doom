@@ -34,6 +34,7 @@ if ((Get-Content $saved) -ne "hello world") { throw "the file is wrong" }
 
 $running = Start-Process $Progress -PassThru
 Start-Sleep 6
-Send-Keys "{TAB} "
+# Past the buttons of the title bar.
+Send-Keys "{TAB}{TAB}{TAB} "
 Save-Screen "progress"
 $running.Kill()
