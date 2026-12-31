@@ -204,7 +204,7 @@ extend Compiler {
         match (p.kind) {
             BindPattern => {
                 const place = self.local(p.a, ERROR, true, pattern);
-                self.frame.bindings.push(Binding { name: p.a, place: place, type: ERROR, narrowed: false });
+                self.frame.bindings.push(Binding { name: p.a, place: place, type: ERROR, narrowed: false, node: pattern });
             },
             VariantPattern => {
                 for (const item of &self.ast.itemsOf(p.c)) { self.declareAll(*item); }
@@ -311,7 +311,7 @@ extend Compiler {
                 isFine = false;
                 continue;
             }
-            self.observe(id, name, info!.type, self.ast.item(self.ast.get(declaration).c, info!.index));
+            self.observeName(id, name, info!.type, self.ast.item(self.ast.get(declaration).c, info!.index));
             if (isForeign && (info!.flags & PRIVATE) != 0) { self.errorAt(id, `field '${self.text(name)}' is private`); }
         }
         return isFine;
@@ -372,6 +372,7 @@ extend Compiler {
                     return;
                 }
                 const declaration = self.types.get(type).data;
+                self.observeVariant(pattern, type, variant!);
                 if (p.kind == Kind.VariantPattern && p.a != 0 && self.ast.get(declaration).a != p.a) {
                     const entity = self.lookup(p.a);
                     if (entity == null || entity!.id != declaration) {
@@ -631,8 +632,9 @@ extend Compiler {
         if (payload.length < self.ast.count(p.c) as usize) {
             // A void payload binds names without storage.
             for (const i of 0..self.ast.count(p.c)) {
-                const item = self.ast.get(self.ast.item(p.c, i));
-                if (item.kind == Kind.BindPattern) { self.frame.bindings.push(Binding { name: item.a, place: 0, type: VOID, narrowed: false }); }
+                const id = self.ast.item(p.c, i);
+                const item = self.ast.get(id);
+                if (item.kind == Kind.BindPattern) { self.frame.bindings.push(Binding { name: item.a, place: 0, type: VOID, narrowed: false, node: id }); }
             }
             return;
         }
@@ -675,17 +677,18 @@ extend Compiler {
     private function bindName(self: &mut Compiler, node: u32, name: u32, place: u32, mode: u32): void {
         const type = self.frame.body.place(place).type;
         let source = self.placeValue(place);
+        self.observeName(node, name, mode == BY_VALUE ? type : 0, 0);
         if (mode != BY_VALUE) {
             source = self.borrow(place, mode == EXCLUSIVE, node);
         } else if (!self.isCopyable(type)) {
-            self.frame.bindings.push(Binding { name: name, place: place, type: type, narrowed: false });
+            self.frame.bindings.push(Binding { name: name, place: place, type: type, narrowed: false, node: node });
             return;
         }
         const operand = self.use(source, node);
         const local = self.local(name, source.type, false, node);
         self.initialize(local, operand, node);
         self.schedule(local);
-        self.frame.bindings.push(Binding { name: name, place: local, type: source.type, narrowed: false });
+        self.frame.bindings.push(Binding { name: name, place: local, type: source.type, narrowed: false, node: node });
     }
 
     // Exhaustiveness

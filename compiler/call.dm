@@ -182,6 +182,10 @@ extend Compiler {
             const text = method == null ? null : self.textOf(value, node);
             if (text != null) { return self.invoke(node, method!, text, items, types, want); }
         }
+        // What is copied anyway needs no method for that.
+        if (name == CLONE && items.length == 0 && self.isCopyable(value.type)) {
+            return self.duplicate(self.placeValue(self.materialize(value, node)), node);
+        }
         self.unknownMethod(node, value.type, name);
         return nothing(ERROR);
     }
@@ -989,9 +993,10 @@ extend Compiler {
         const name = self.ast.get(node).a;
         const place = self.local(name, type, false, node);
         self.frame.body.parameters += 1;
+        self.observeName(node, name, type, 0);
         self.markLive(place, node);
         self.schedule(place);
-        self.frame.bindings.push(Binding { name: name, place: place, type: type, narrowed: false });
+        self.frame.bindings.push(Binding { name: name, place: place, type: type, narrowed: false, node: node });
     }
 
     // Lower a block that ends its function.

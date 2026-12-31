@@ -31,7 +31,7 @@ extend Compiler {
             const operand = self.frame.body.addOperand(kind, binding.type, captured as u64);
             self.initialize(local, operand, node);
             self.schedule(local);
-            self.frame.bindings.push(Binding { name: binding.name, place: local, type: binding.type, narrowed: binding.narrowed });
+            self.frame.bindings.push(Binding { name: binding.name, place: local, type: binding.type, narrowed: binding.narrowed, node: binding.node });
         }
         const value = self.block(block, VOID);
         const tail = self.ast.get(block).b;

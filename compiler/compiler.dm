@@ -182,6 +182,9 @@ export struct Compiler {
     outer: Vector<Frame>;
     // Unsaved files by path.
     overlays: Map<String, String>;
+    // A program that imports the root file and has extensions for it, or
+    // nothing. Its files are checked too.
+    companion: String;
     // Whether to collect facts.
     observing: bool;
     timings: Timings;
@@ -236,6 +239,7 @@ export struct Compiler {
             frame: Frame.new(0, Env.new(), 0),
             outer: Vector.new(),
             overlays: Map.new(),
+            companion: String.new(),
             observing: false,
             timings: Timings.new(false),
             period: 0,
@@ -251,6 +255,28 @@ export struct Compiler {
         const at = self.ast.get(node);
         const start = name == 0 ? at.start : at.end - self.text(name).length.min((at.end - at.start) as usize) as u32;
         self.facts.push(Fact { start: start, end: at.end, type: type, target: target });
+    }
+
+    // Record what the name at the start of a node means.
+    function observeName(self: &mut Compiler, node: u32, name: u32, type: u32, target: u32): void {
+        if (!self.observing) { return; }
+        const start = self.ast.get(node).start;
+        self.facts.push(Fact { start: start, end: start + self.text(name).length as u32, type: type, target: target });
+    }
+
+    // Record a variant that an expression or a pattern names, maybe after the
+    // name of its enum.
+    function observeVariant(self: &mut Compiler, node: u32, type: u32, variant: u32): void {
+        if (!self.observing) { return; }
+        const target = self.ast.item(self.ast.get(self.types.get(type).data).c, variant);
+        const name = self.text(self.ast.get(target).a);
+        const text = self.sourceText(node);
+        const end = text.indexOf("(") ?? text.length;
+        const dot = text[..end].lastIndexOf(".");
+        const rest = text[dot.map((at) => at + 1) ?? 0..end];
+        const inside = rest.indexOf(name) ?? return;
+        const start = self.ast.get(node).start + (dot.map((at) => at + 1) ?? 0) as u32 + inside as u32;
+        self.facts.push(Fact { start: start, end: start + name.length as u32, type: 0, target: target });
     }
 
     function sourceText(self: &Compiler, node: u32): str {
@@ -365,6 +391,7 @@ export struct Compiler {
         } else if (!self.addModule(own, 0, true, 0)) {
             return false;
         }
+        if (!self.companion.isEmpty() && !self.addModule(self.companion.clone(), 0, true, 0)) { return false; }
         let first: usize = 0;
         while (first < self.modules.length) {
             const end = self.modules.length;
@@ -749,6 +776,8 @@ export struct Binding {
     type: u32;
     // Whether a check already proved that an optional value is not null.
     narrowed: bool;
+    // The pattern or parameter that introduced the name.
+    node: u32;
 }
 
 // The names that `value is pattern` gives where it holds.

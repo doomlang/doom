@@ -1,6 +1,6 @@
 // The language server: JSON-RPC over standard input and output. Every request
 // works on a fresh analysis of the open file, which takes a fraction of a second.
-import { Kind, Node } from "./ast.dm";
+import { Kind } from "./ast.dm";
 import { HeaderReader } from "./cimport.dm";
 import { Compiler, EntityKind, Fact } from "./compiler.dm";
 import * as driver from "./driver.dm";
@@ -9,16 +9,22 @@ import { format } from "./format.dm";
 import { lex, Tok } from "./lexer.dm";
 import * as lint from "./lint.dm";
 import * as packages from "./package.dm";
+import { isWord } from "./names.dm";
+import { parse } from "./parser.dm";
+import { containsWord, Project } from "./project.dm";
 import { Sources } from "./source.dm";
 import { Symbols } from "./symbols.dm";
 import { readSome, writeAll } from "std/io";
 import { system } from "std/os";
+import { fileName } from "std/path";
 import { Json } from "std/json";
 import { decodeComponent, encodeComponent } from "std/uri";
 
 const PARSE_ERROR: i64 = -32700;
 const UNKNOWN_METHOD: i64 = -32601;
 const REQUEST_FAILED: i64 = -32803;
+
+const MOST_SYMBOLS: usize = 500;
 
 const WORDS = [
     "import", "export", "from", "as", "function", "let", "const", "struct", "enum", "interface", "extend", "implements",
@@ -31,6 +37,12 @@ const WORDS = [
 function object(fields: [](str, Json)): Json {
     let out = Json.object();
     for (const (key, value) of fields) { out.set(*key, value.clone()); }
+    return out;
+}
+
+function listOf(items: []Json): Json {
+    let out = Json.array();
+    for (const item of items) { out.push(item.clone()); }
     return out;
 }
 
@@ -135,6 +147,10 @@ struct Server {
     // Files that currently show diagnostics, by the document that caused them.
     shown: Map<String, Vector<String>>;
     stopping: bool;
+    // For open files, the program that they are a part of.
+    programs: Map<String, String>;
+    // The directories that the editor shows.
+    folders: Vector<String>;
     // Remembers the contents of C headers.
     headers: HeaderReader;
 
@@ -144,6 +160,14 @@ struct Server {
     }
 
     function analyze(self: &Server, path: str, replaced: String | null): Compiler {
+        let texts = Map<String, String>.new();
+        if (replaced != null) { texts.set(String.from(path), replaced!); }
+        return self.analyzeFrom(path, path, &texts);
+    }
+
+    // Analyze the program that starts with a file, in the package of another
+    // file, with some texts that differ from those in the editor.
+    private function analyzeFrom(self: &Server, path: str, start: str, texts: &Map<String, String>): Compiler {
         const root = packages.findRoot(path);
         const graph = root == null ? null : packages.resolve(&root!, false, true).ok();
         const own = graph == null ? null : graph!.home().ok() ?? null;
@@ -151,7 +175,7 @@ struct Server {
         compiler.observing = true;
         compiler.headers = self.headers.clone();
         for (const (name, text) of &self.documents) { compiler.overlays.set(name.clone(), text.clone()); }
-        if (replaced != null) { compiler.overlays.set(String.from(path), replaced!); }
+        for (const (name, text) of texts) { compiler.overlays.set(name.clone(), text.clone()); }
         if (graph != null) {
             for (const package of &graph!.packages) {
                 compiler.headers.command.append(&package.inputsFor(system()).flags);
@@ -159,7 +183,8 @@ struct Server {
             compiler.packages = graph!;
         }
         // Go on after syntax errors, so that editors know the rest of the file.
-        const loaded = compiler.load(path);
+        if (start == path && self.programs.get(path) is Some(program)) { compiler.companion = program.clone(); }
+        const loaded = compiler.load(start);
         if (loaded || compiler.modules.length > 1) {
             if (!loaded) { compiler.collectAgain(); }
             const _ = compiler.analyze(Entry.Tests);
@@ -229,84 +254,185 @@ struct Server {
         return locationOf(&compiler.sources, node.start, node.end);
     }
 
-    function references(self: &Server, path: str, position: &Json): Json {
-        const compiler = self.analyze(path, null);
+    // A program of the files in the project that contain a word: where it
+    // starts, and the text of that file if it does not exist. Without a
+    // project, that is only the file itself.
+    private function projectWith(self: &Server, path: str, word: str): (String, Map<String, String>) {
+        let texts = Map<String, String>.new();
+        const project = Project.around(path, &self.folders, &self.documents) ?? return (String.from(path), texts);
+        let files = project.filesWith(word);
+        for (const file of &files.clone()) {
+            const program = project.programOf(file) ?? continue;
+            if (!files.contains(&program)) { files.push(program); }
+        }
+        if (files.length < 2) { return (String.from(path), texts); }
+        let imports = String.new();
+        for (const (index, file) of files.iterate().enumerate()) {
+            imports.push(`import * as file${index} from ${Json.from(`.${file[project.root.length..]}`)};\n`);
+        }
+        const start = `${project.root}/.project.dm`;
+        texts.set(start.clone(), imports);
+        return (start, texts);
+    }
+
+    function references(self: &Server, path: str, position: &Json, isLocal: bool): Vector<(String, Json)> {
+        let out = Vector<(String, Json)>.new();
+        const word = self.wordAt(path, position) ?? return out;
+        const (start, texts) = self.projectWith(path, &word);
+        let compiler = isLocal ? self.analyze(path, null) : self.analyzeFrom(path, &start, &texts);
         const target = compiler.targetAt(compiler.positionIn(path, position));
-        let out = Json.array();
         if (target == 0) { return out; }
-        let seen = Vector<u32>.new();
-        for (const fact of &compiler.facts) {
-            if (fact.target != target || seen.contains(&fact.start)) { continue; }
-            seen.push(fact.start);
-            out.push(locationOf(&compiler.sources, fact.start, fact.end));
+        for (const place of &compiler.placesOf(target, &word).0) {
+            const file = &compiler.sources.files[compiler.sources.fileOf(place.start)].path;
+            if (isLocal && file != path) { continue; }
+            out.push((file.clone(), rangeOf(&compiler.sources, place.start, place.end)));
         }
         return out;
     }
 
-    // Rename a local variable, or a declaration that is not exported.
-    // Returns why that is not possible when it could change the meaning of
-    // the program.
+    private function wordAt(self: &Server, path: str, position: &Json): String | null {
+        const text = self.documents.get(path)?.asStr();
+        let start = offsetOf(text, position);
+        let end = start;
+        while (start > 0 && isWord(text[start - 1])) { start -= 1; }
+        while (end < text.length && isWord(text[end])) { end += 1; }
+        return start == end ? null : Some(String.from(text[start..end]));
+    }
+
+    // Rename a declaration everywhere in the project. Returns why that is not
+    // possible when it could change the meaning of the program.
     function rename(self: &Server, path: str, position: &Json, name: str): Result<Json, String> {
         if (!isIdentifier(name)) { return Err(`'${name}' is not a valid name`); }
-        let compiler = self.analyze(path, null);
+        const nothing = "there is no name to rename here";
+        const old = self.wordAt(path, position) ?? return Err(String.from(nothing));
+        const (start, texts) = self.projectWith(path, &old);
+        let compiler = self.analyzeFrom(path, &start, &texts);
+        const before = compiler.sources.errors;
         const target = compiler.targetAt(compiler.positionIn(path, position));
-        if (target == 0) { return Err(String.from("there is no name to rename here")); }
+        if (target == 0) { return Err(String.from(nothing)); }
         const node = compiler.ast.get(target);
-        const index = compiler.sources.fileOf(node.start);
+        const owner = compiler.moduleOf(target);
+        if (!compiler.modules[owner].root) { return Err(`'${old}' belongs to a library`); }
+        if (compiler.text(node.a) != &old) { return Err(`'${old}' is another name for '${compiler.text(node.a)}'`); }
         const isLocal = node.kind == Kind.BindPattern || node.kind == Kind.Param;
-        const isItem = compiler.modules.length > 1 && compiler.modules[1].items.contains(&target);
-        if (compiler.sources.files[index].path != path || !isLocal && !isItem) {
-            return Err(String.from("only names that belong to this file can be renamed"));
+        const isItem = compiler.modules[owner].items.contains(&target);
+        if (isItem && old == "main") { return Err(String.from("the program starts with 'main', so it keeps its name")); }
+        if (node.kind == Kind.Function && !isItem && compiler.isInInterface(node.a)) {
+            return Err(`an interface has a method '${old}', so it keeps its name`);
         }
-        if (isItem && compiler.modules[1].exports.has(&node.a)) {
-            return Err(String.from("other files can use exported names, so they are not renamed"));
-        }
-        const old = compiler.text(node.a).toString();
-        const tokens = lex(&mut compiler.sources, &mut compiler.symbols, index)
-            .mapErr((_) => String.from("the file has syntax errors"))?;
+        const (places, unknown) = compiler.placesOf(target, &old);
         // Locals only matter inside their function.
         let (first, last) = (0 as u32, 4294967295 as u32);
         if (isLocal) {
-            for (const item of &compiler.modules[1].items) {
+            for (const item of &compiler.modules[owner].items) {
                 const around = compiler.ast.get(*item);
-                if (around.start <= node.start && around.end >= node.end) {
-                    first = around.start;
-                    last = around.end;
+                if (around.start <= node.start && around.end >= node.end) { (first, last) = (around.start, around.end); }
+            }
+        }
+        if (unknown >= first.max(1) && unknown <= last) {
+            const at = compiler.sources.locate(unknown);
+            return Err(`the meaning of '${old}' in line ${at.line} of ${fileName(&compiler.sources.files[at.file].path)} is not known`);
+        }
+        let changes = Json.object();
+        let changed = texts.clone();
+        for (const index of 1..compiler.sources.files.length) {
+            const file = &compiler.sources.files[index];
+            const end = file.base + file.text.length as u32;
+            const own = places.filter((place) => place.start >= file.base && place.start < end);
+            if (own.isEmpty()) { continue; }
+            // Another meaning of the new name could take over.
+            const isMember = node.kind == Kind.Field || node.kind == Kind.Variant || node.kind == Kind.Function && !isItem;
+            const from = (first.max(file.base) - file.base) as usize;
+            const to = (last.min(end) - file.base) as usize;
+            if (!isMember && containsWord(&file.text[from..to], name)) {
+                return Err(`'${name}' is already used in ${fileName(&file.path)}`);
+            }
+            let text = String.new();
+            let at: usize = 0;
+            let edits = Json.array();
+            for (const place of &own) {
+                const start = (place.start - file.base) as usize;
+                const word = match (place.part) { Whole => String.from(name), Field => `${name}: ${old}`, Variable => `${old}: ${name}` };
+                text.push(file.text[at..start]);
+                text.push(&word);
+                at = start + old.length;
+                edits.push(object([("range", rangeOf(&compiler.sources, place.start, place.end)), ("newText", Json.Text(word))]));
+            }
+            text.push(file.text[at..]);
+            changed.set(file.path.clone(), text);
+            changes.set(&uriOf(&file.path), edits);
+        }
+        if (self.analyzeFrom(path, &start, &changed).sources.errors > before) {
+            return Err(`'${name}' does not work as the new name`);
+        }
+        return Ok(object([("changes", changes)]));
+    }
+
+    // Corrections for the problems in a range.
+    function actions(self: &Server, path: str, range: &Json): Json {
+        let out = Json.array();
+        let compiler = self.analyze(path, null);
+        if (compiler.sources.errors == 0) { compiler.lint(); }
+        const first = compiler.positionIn(path, &find(range, ["start"]));
+        const last = compiler.positionIn(path, &find(range, ["end"]));
+        for (const item of &compiler.sources.diagnostics) {
+            if (item.fix == null) { continue; }
+            const fix = &item.fix!;
+            const file = &compiler.sources.files[compiler.sources.fileOf(item.start)];
+            if (file.path != path || item.end < first || item.start > last) { continue; }
+            const old = compiler.sources.textOf(fix.start, fix.end);
+            const text = fix.text.trim();
+            const title = text.isEmpty() ? `Remove '${old.trim()}'` : old.isEmpty() ? `Add '${text}'` : `Change to '${text}'`;
+            const edit = object([("range", rangeOf(&compiler.sources, fix.start, fix.end)), ("newText", Json.from(&fix.text))]);
+            out.push(object([
+                ("title", Json.Text(title)),
+                ("kind", Json.from("quickfix")),
+                ("isPreferred", Json.Bool(true)),
+                ("edit", object([("changes", object([(uriOf(path).asStr(), listOf([edit]))]))])),
+            ]));
+        }
+        return out;
+    }
+
+    // The types of variables that the source leaves out.
+    function hints(self: &Server, path: str, range: &Json): Json {
+        let out = Json.array();
+        const compiler = self.analyze(path, null);
+        const first = compiler.positionIn(path, &find(range, ["start"]));
+        const last = compiler.positionIn(path, &find(range, ["end"]));
+        for (const (place, type) of &compiler.openTypes(first, last)) {
+            const at = rangeOf(&compiler.sources, *place, *place);
+            out.push(object([
+                ("position", find(&at, ["start"])), ("label", Json.Text(`: ${type}`)), ("kind", Json.Int(1)),
+            ]));
+        }
+        return out;
+    }
+
+    // Declarations of the project whose name contains a text.
+    function projectSymbols(self: &Server, query: str): Json {
+        let out = Json.array();
+        const wanted = query.toLowerAscii();
+        for (const folder of &self.folders) {
+            for (const source of Project.read(folder.clone(), &self.documents).files.intoIterator()) {
+                const (path, text) = (source.path.clone(), source.text.clone());
+                if (!text.toLowerAscii().contains(&wanted)) { continue; }
+                let compiler = Compiler.new(String.new());
+                const file = compiler.sources.add(path.clone(), path, text);
+                const items = parse(&mut compiler.ast, &mut compiler.sources, &mut compiler.symbols, file as usize);
+                for (const item of &items) {
+                    for (const symbol of &compiler.symbolsOf(*item)) {
+                        if (out.count() >= MOST_SYMBOLS) { return out; }
+                        if (!symbol.name.toLowerAscii().contains(&wanted)) { continue; }
+                        out.push(object([
+                            ("name", Json.from(&symbol.name)), ("kind", Json.Int(symbol.kind)),
+                            ("location", locationOf(&compiler.sources, symbol.place, symbol.place + symbol.name.length as u32)),
+                        ]));
+                    }
                 }
             }
         }
-        let places = Vector<u32>.new();
-        for (const token of &tokens) {
-            if (token.start < first || token.end > last || token.kind != Tok.Ident) { continue; }
-            const text = compiler.text(token.symbol);
-            if (text == name) { return Err(`'${name}' is already used here`); }
-            if (text != old) { continue; }
-            const meaning = compiler.meaningOf(token.start, token.end);
-            if (meaning == 0) {
-                const line = compiler.sources.locate(token.start).line;
-                return Err(`the meaning of '${old}' in line ${line} is not known`);
-            }
-            if (meaning == target) { places.push(token.start); }
-        }
-        const text = compiler.sources.files[index].text.asStr();
-        let changed = String.new();
-        let at: usize = 0;
-        let edits = Json.array();
-        for (const place of &places) {
-            const start = (*place - compiler.sources.files[index].base) as usize;
-            changed.push(text[at..start]);
-            changed.push(name);
-            at = start + old.length;
-            edits.push(object([
-                ("range", rangeOf(&compiler.sources, *place, *place + old.length as u32)),
-                ("newText", Json.from(name)),
-            ]));
-        }
-        changed.push(text[at..]);
-        if (self.analyze(path, changed).sources.errors > compiler.sources.errors) {
-            return Err(`'${name}' does not work as the new name`);
-        }
-        return Ok(object([("changes", object([(uriOf(path).asStr(), edits)]))]));
+        return out;
     }
 
     // The parameters of the call around a position.
@@ -378,17 +504,13 @@ struct Server {
         let out = Json.array();
         if (compiler.modules.length < 2) { return out; }
         for (const item of &compiler.modules[1].items) {
-            const node = compiler.ast.get(*item);
-            // Kinds of the protocol: function, struct, enum, interface, constant.
-            const kind: i64 = match (node.kind) { Function | Test => 12, Struct => 23, Enum => 10, Interface => 11, Global => 14, _ => 0 };
-            if (kind == 0) { continue; }
-            const range = rangeOf(&compiler.sources, node.start, node.end);
-            out.push(object([
-                ("name", Json.from(compiler.text(node.a))),
-                ("kind", Json.Int(kind)),
-                ("range", range.clone()),
-                ("selectionRange", range),
-            ]));
+            for (const symbol of &compiler.symbolsOf(*item)) {
+                const range = rangeOf(&compiler.sources, symbol.start, symbol.end);
+                const place = rangeOf(&compiler.sources, symbol.place, symbol.place + symbol.name.length as u32);
+                out.push(object([
+                    ("name", Json.from(&symbol.name)), ("kind", Json.Int(symbol.kind)), ("range", range), ("selectionRange", place),
+                ]));
+            }
         }
         return out;
     }
@@ -448,6 +570,10 @@ struct Server {
                 ("hoverProvider", yes.clone()),
                 ("definitionProvider", yes.clone()),
                 ("referencesProvider", yes.clone()),
+                ("documentHighlightProvider", yes.clone()),
+                ("codeActionProvider", yes.clone()),
+                ("inlayHintProvider", yes.clone()),
+                ("workspaceSymbolProvider", yes.clone()),
                 ("documentSymbolProvider", yes.clone()),
                 ("documentFormattingProvider", yes.clone()),
                 ("completionProvider", completion),
@@ -463,14 +589,29 @@ struct Server {
         const path = pathOf(&textOf(&find(params, ["textDocument", "uri"])));
         const position = find(params, ["position"]);
         return match (method) {
-            "initialize" => Some(self.initialize()),
+            "initialize" => {
+                for (const folder of find(params, ["workspaceFolders"]).asArray()) {
+                    self.folders.push(pathOf(&textOf(&find(folder, ["uri"]))));
+                }
+                const root = textOf(&find(params, ["rootUri"]));
+                if (self.folders.isEmpty() && !root.isEmpty()) { self.folders.push(pathOf(&root)); }
+                Some(self.initialize())
+            },
             "shutdown" => {
                 self.stopping = true;
                 Some(Json.Null)
             },
             "textDocument/hover" => Some(self.hover(&path, &position)),
             "textDocument/definition" => Some(self.definition(&path, &position)),
-            "textDocument/references" => Some(self.references(&path, &position)),
+            "textDocument/references" => Some(listOf(&self.references(&path, &position, false).map(
+                (place) => object([("uri", Json.Text(uriOf(&place.0))), ("range", place.1.clone())]),
+            ))),
+            "textDocument/documentHighlight" => Some(listOf(&self.references(&path, &position, true).map(
+                (place) => object([("range", place.1.clone())]),
+            ))),
+            "textDocument/codeAction" => Some(self.actions(&path, &find(params, ["range"]))),
+            "textDocument/inlayHint" => Some(self.hints(&path, &find(params, ["range"]))),
+            "workspace/symbol" => Some(self.projectSymbols(&textOf(&find(params, ["query"])))),
             "textDocument/documentSymbol" => Some(self.symbols(&path)),
             "textDocument/formatting" => Some(self.formatting(&path)),
             "textDocument/completion" => Some(self.completion(&path, &position)),
@@ -484,6 +625,12 @@ struct Server {
         match (method) {
             "textDocument/didOpen" => {
                 self.documents.set(path.clone(), textOf(&find(params, ["textDocument", "text"])));
+                self.findProgram(&path);
+                self.publish(&path);
+            },
+            "textDocument/didSave" => {
+                // Imports of other files can have changed.
+                self.findProgram(&path);
                 self.publish(&path);
             },
             "textDocument/didChange" => {
@@ -496,6 +643,12 @@ struct Server {
             "textDocument/didClose" => { self.documents.remove(path.asStr()); },
             _ => {},
         }
+    }
+
+    private function findProgram(self: &mut Server, path: str): void {
+        const project = Project.around(path, &self.folders, &self.documents);
+        const program = project == null ? null : project!.programOf(path);
+        if (program == null) { self.programs.remove(path); } else { self.programs.set(String.from(path), program!); }
     }
 
     function handle(self: &mut Server, message: &Json): void {
@@ -532,10 +685,6 @@ function isIdentifier(name: str): bool {
     const file = sources.add(String.from("name"), String.from("name"), String.from(name));
     const tokens = lex(&mut sources, &mut Symbols.new(), file as usize).ok();
     return tokens != null && tokens!.length > 0 && tokens![0].kind == Tok.Ident && (tokens![0].end - tokens![0].start) as usize == name.length;
-}
-
-function isWord(byte: u8): bool {
-    return byte >= 'a' && byte <= 'z' || byte >= 'A' && byte <= 'Z' || byte >= '0' && byte <= '9' || byte == '_';
 }
 
 extend Compiler {
@@ -609,30 +758,11 @@ extend Compiler {
             const first = match (node.kind) {
                 BindPattern | Param | Field | TypeParam | FieldInit | Variant => node.start == start,
                 Function | Struct | Enum | Interface | Alias | Global => {
-                    self.text(node.a).length as u32 == end - start && self.nameOf(node) == start
+                    self.text(node.a).length as u32 == end - start && self.nameStart(node) == start
                 },
                 _ => false,
             };
             if (first) { return id as u32; }
-        }
-        return 0;
-    }
-
-    // Where the name of a declaration starts.
-    private function nameOf(self: &Compiler, node: &Node): u32 {
-        const file = &self.sources.files[self.sources.fileOf(node.start)];
-        const text = file.text[(node.start - file.base) as usize..(node.end - file.base) as usize];
-        const name = self.text(node.a);
-        let at: usize = 0;
-        while (true) {
-            const found = text[at..].indexOf(name);
-            if (found == null) { return 0; }
-            const start = at + found!;
-            const end = start + name.length;
-            if ((start == 0 || !isWord(text[start - 1])) && (end == text.length || !isWord(text[end]))) {
-                return node.start + start as u32;
-            }
-            at = end;
         }
         return 0;
     }
@@ -697,7 +827,7 @@ function receive(input: &mut Vector<u8>): String | null {
 }
 
 export function serve(home: str): i32 {
-    let server = Server { home: String.from(home), documents: Map.new(), shown: Map.new(), stopping: false, headers: HeaderReader.new() };
+    let server = Server { home: String.from(home), documents: Map.new(), shown: Map.new(), stopping: false, programs: Map.new(), folders: Vector.new(), headers: HeaderReader.new() };
     let input = Vector<u8>.new();
     while (true) {
         const text = receive(&mut input);

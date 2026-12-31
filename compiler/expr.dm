@@ -222,10 +222,7 @@ extend Compiler {
         const bound = self.findBinding(n.a);
         if (bound != null) {
             if (bound! == 0) { return nothing(VOID); }
-            const place = self.frame.body.place(bound!);
-            const declared = place.isGlobal || self.frame.captures.length > 0 && place.local == 0
-                ? 0 : self.frame.body.locals[place.local].node;
-            self.observe(node, 0, place.type, declared);
+            if (self.observing) { self.observe(node, 0, self.frame.body.place(bound!).type, self.declarationOf(n.a)); }
             return self.placeValue(bound!);
         }
         const number = self.frame.env.get(n.a);
@@ -266,6 +263,18 @@ extend Compiler {
         return self.outer[depth].capture(place!, type, name);
     }
 
+    // The pattern or parameter that a local name comes from, or zero.
+    function declarationOf(self: &Compiler, name: u32): u32 {
+        let depth = self.outer.length;
+        while (true) {
+            const frame = depth == self.outer.length ? &self.frame : &self.outer[depth];
+            for (const binding of frame.bindings.iterate().reverse()) { if (binding.name == name) { return binding.node; } }
+            if (!frame.isClosure || depth == 0) { return 0; }
+            depth -= 1;
+        }
+        return 0;
+    }
+
     // `Some`, `Ok`, and `Err` work without naming their enum.
     function bareVariant(self: &mut Compiler, node: u32, name: u32, arguments: u32, want: u32): Value | null {
         const isOption = name == SOME || name == NONE;
@@ -293,6 +302,10 @@ extend Compiler {
             const ty = self.types.get(type);
             self.unknownFunction(node, type, ty.kind == TypeKind.Enum ? ty.data : 0, name, "variant");
             return nothing(ERROR);
+        }
+        if (self.observing) {
+            const n = self.ast.get(node);
+            self.observeVariant(n.kind == Kind.Call ? n.a : node, type, variant!);
         }
         const payload = self.payload(type, variant!);
         const slots = self.ast.count(self.variantNode(type, variant!).b);
@@ -1343,6 +1356,7 @@ extend Compiler {
                 self.errorAt(id, `${self.describe(type)} has no field '${self.text(init.a)}'`);
                 continue;
             }
+            self.observeName(id, init.a, 0, self.ast.item(self.ast.get(self.types.get(type).data).c, field!.index));
             if (foreign && (field!.flags & PRIVATE) != 0) {
                 self.errorAt(id, `field '${self.text(init.a)}' is private`);
             }

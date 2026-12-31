@@ -110,7 +110,7 @@ extend Compiler {
         if (!self.isOption(place.type)) { return; }
         const inner = self.types.argument(place.type, 0);
         const payload = self.project(found!, Projection.Payload, 0, 1, inner);
-        self.frame.bindings.push(Binding { name: name.a, place: payload, type: inner, narrowed: true });
+        self.frame.bindings.push(Binding { name: name.a, place: payload, type: inner, narrowed: true, node: self.declarationOf(name.a) });
     }
 
     function statement(self: &mut Compiler, node: u32): void {
@@ -205,7 +205,7 @@ extend Compiler {
             const place = self.local(pattern.a, want, true, n.a);
             self.emit(Op.Empty, 0, place, 0, 0, 0, node);
             self.schedule(place);
-            self.frame.bindings.push(Binding { name: pattern.a, place: place, type: want, narrowed: false });
+            self.frame.bindings.push(Binding { name: pattern.a, place: place, type: want, narrowed: false, node: n.a });
             return;
         }
         const value = self.expr(n.c, want);
@@ -217,7 +217,7 @@ extend Compiler {
         if (pattern.kind == Kind.AnyPattern || value.type == VOID) {
             self.closeScope(mark, node);
             if (value.type == VOID && pattern.kind == Kind.BindPattern) {
-                self.frame.bindings.push(Binding { name: pattern.a, place: 0, type: VOID, narrowed: false });
+                self.frame.bindings.push(Binding { name: pattern.a, place: 0, type: VOID, narrowed: false, node: n.a });
             }
             return;
         }
@@ -243,7 +243,8 @@ extend Compiler {
         self.initialize(place, operand, node);
         if (!extended) { self.closeScope(mark, node); }
         self.schedule(place);
-        self.frame.bindings.push(Binding { name: pattern.a, place: place, type: value.type, narrowed: false });
+        self.observeName(n.a, pattern.a, value.type, 0);
+        self.frame.bindings.push(Binding { name: pattern.a, place: place, type: value.type, narrowed: false, node: n.a });
     }
 
     private function checkInitializer(self: &mut Compiler, n: Node, pattern: Node, type: u32): bool {
@@ -260,7 +261,7 @@ extend Compiler {
             for (const i of 0..self.ast.count(p.a)) { self.declareNames(self.ast.get(self.ast.item(p.a, i)).b, ERROR); }
         } else if (p.kind == Kind.BindPattern) {
             const place = self.local(p.a, type, true, pattern);
-            self.frame.bindings.push(Binding { name: p.a, place: place, type: type, narrowed: false });
+            self.frame.bindings.push(Binding { name: p.a, place: place, type: type, narrowed: false, node: pattern });
         }
     }
 
@@ -306,7 +307,8 @@ extend Compiler {
         const local = self.local(p.a, source.type, mutable, pattern);
         self.initialize(local, operand, pattern);
         self.schedule(local);
-        self.frame.bindings.push(Binding { name: p.a, place: local, type: source.type, narrowed: false });
+        self.observeName(pattern, p.a, source.type, 0);
+        self.frame.bindings.push(Binding { name: p.a, place: local, type: source.type, narrowed: false, node: pattern });
     }
 
     // Bind elements of an array, whose length is part of its type.
@@ -612,7 +614,8 @@ extend Compiler {
             const local = self.local(pattern.a, type, n.d == 1, n.a);
             self.emit(Op.Assign, 0, local, current, 0, 0, node);
             self.schedule(local);
-            self.frame.bindings.push(Binding { name: pattern.a, place: local, type: type, narrowed: false });
+            self.observeName(n.a, pattern.a, type, 0);
+            self.frame.bindings.push(Binding { name: pattern.a, place: local, type: type, narrowed: false, node: n.a });
         } else if (pattern.kind != Kind.AnyPattern) {
             self.errorAt(n.a, "a range yields single numbers");
         }
