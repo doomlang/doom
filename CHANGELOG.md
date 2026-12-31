@@ -11,6 +11,7 @@ listed as `std`.
 
 ### Added
 
+- `Cell.set` stores a value without returning the old one.
 - `std/embed` puts files into the program while it is compiled: `embedText`,
   `embedBytes`, and `embedDirectory`.
 - Functions without a value fit where a result with a bound is expected, when `void`

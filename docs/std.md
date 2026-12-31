@@ -539,6 +539,8 @@ access stops the program.
 - `function new(value: T): Cell<T>`
 - `function replace(self: &Cell<T>, value: T): T`  
   Store a value and return the old one.
+- `function set(self: &Cell<T>, value: T): void`  
+  Store a value and destroy the old one.
 - `function update<R>(self: &Cell<T>, change: (&mut T) => R): R`  
   Visit the value with exclusive access.
 - `function drop(self: &mut Cell<T>): void`

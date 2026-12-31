@@ -159,6 +159,10 @@ export struct Cell<T> {
         }
     }
 
+    // Store a value and destroy the old one.
+    @caller
+    function set(self: &Cell<T>, value: T): void { const _ = self.replace(value); }
+
     // Visit the value with exclusive access.
     @caller
     function update<R>(self: &Cell<T>, change: (&mut T) => R): R {
