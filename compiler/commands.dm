@@ -11,7 +11,7 @@ import {
 } from "std/fs";
 import { Json } from "std/json";
 import { System, system } from "std/os";
-import { Command, executablePath } from "std/process";
+import { Command, environment, executablePath } from "std/process";
 import { sleep, DateTime, Duration, Instant } from "std/time";
 
 type Step<T> = Result<T, String>;
@@ -180,6 +180,9 @@ export function install(options: Options, home: str): Step<void> {
     if (!session.build()) { return Err(String.from("the program was not installed")); }
     rename(`${target}.new`, &target).mapErr((error) => `cannot write '${target}': ${error}`)?;
     println(`${isInteractive(1) ? `${styleOf(1).good()} ` : String.new()}installed ${target}`);
+    const isWindows = system() == System.Windows;
+    const known = (environment("PATH") ?? String.new()).split(isWindows ? ";" : ":").some((path) => path.replace("\\", "/") == bin!.replace("\\", "/"));
+    if (!known) { println(styleOf(1).dim(`add ${bin!} to PATH to run it as '${name}'`)); }
     return Ok();
 }
 

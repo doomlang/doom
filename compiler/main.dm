@@ -24,7 +24,7 @@ import { args, executablePath } from "std/process";
 import { writeJsonText } from "std/json";
 import { IoError } from "std/os";
 import { fileName, relative } from "std/path";
-import { canonicalPath, createDirectories, exists, isDirectory, readText, writeText } from "std/fs";
+import { canonicalPath, changeDirectory, createDirectories, exists, isDirectory, readText, writeText } from "std/fs";
 
 // Directory that holds `std` and `runtime`.
 function findHome(): Result<String, String> {
@@ -320,6 +320,20 @@ function openPackage(options: &mut Options, home: &mut String): Result<void, Str
     return Ok();
 }
 
+// Go to the files of a package from the registry, to install its program.
+function enterPublished(options: &mut Options): Result<void, String> {
+    const (name, version) = divided(&options.input);
+    if (!packages.isPackageName(name)) { return Err(`there is no file '${options.input}', and it is no name of a package`); }
+    const root = registry.checkOut(name, version)?;
+    changeDirectory(&root).mapErr((error) => `cannot open '${root}': ${error}`)?;
+    if (!exists("src/main.dm") && !(readText("doom.toml").ok() ?? String.new()).contains("\nmain =")) {
+        return Err(`'${name}' is a library, use 'doom add ${name}' in your package`);
+    }
+    options.input = String.new();
+    options.paths = Vector.new();
+    return Ok();
+}
+
 // Text of the input when it is not a file.
 function givenText(options: &Options): Result<String | null, String> {
     if (options.command == "eval" && !options.input.isEmpty() && options.input != "-") { return Ok(Some(options.input.clone())); }
@@ -433,6 +447,10 @@ function main(): i32 {
         Err(message) => { return finish(Err(message)); },
     };
     if (text != null) { return useText(options, &home, text!); }
+    if (command == "install" && !options.input.isEmpty() && (!exists(&options.input) || isDirectory(&options.input))) {
+        const entered = enterPublished(&mut options);
+        if (entered.isErr()) { return finish(entered); }
+    }
     const ready = openPackage(&mut options, &mut home);
     if (ready.isErr()) { return finish(ready); }
     if (command == "bench") { return commands.bench(options, &home); }

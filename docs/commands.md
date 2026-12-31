@@ -25,6 +25,7 @@ casts, and indexes stay on in both.
 
 `--timings` shows how long each step takes. `doom install` builds an optimized
 program and copies it to `~/.local/bin`, or to the directory in `DOOM_BIN`.
+With a name, such as `doom install gui`, it takes the package from the registry.
 
 ## Trying things out
 

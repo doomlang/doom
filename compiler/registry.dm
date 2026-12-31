@@ -2,15 +2,16 @@
 // is a directory or the URL of a server.
 import { address, token } from "./access.dm";
 import { pack, unpack } from "./archive.dm";
-import { cacheDirectory, describe, Graph, isPackageName } from "./package.dm";
+import { cacheDirectory, describe, Graph, isPackageName, packageFiles } from "./package.dm";
 import { ask, isRemote, textAt } from "./requests.dm";
 import { printWarning, show } from "./terminal.dm";
 import {
-    createDirectories, exists, isDirectory, readDirectory, removeTree, rename, writeAtomic,
+    copyFile, createDirectories, exists, isDirectory, readDirectory, removeTree, rename, writeAtomic,
 } from "std/fs";
 import { Sha256 } from "std/hash";
 import { encode } from "std/hex";
 import { Json } from "std/json";
+import { IoError } from "std/os";
 import { directory } from "std/path";
 import { id } from "std/process";
 import { Requirement, Version } from "std/semver";
@@ -122,6 +123,26 @@ export function requirementFor(name: str, tag: str): Step<String> {
     if (version == null && (tag.isEmpty() || tag == "latest")) { version = highest(&entry, &Requirement.parse("*")!); }
     if (version == null) { return Err(tag.isEmpty() ? `'${name}' has no version yet` : `'${name}' has no tag '${tag}'`); }
     return Ok(`^${version!}`);
+}
+
+// Copy a published version to a place where it can be built, because its files in
+// the cache must not change. `version` is a requirement, a tag, or empty.
+export function checkOut(name: str, version: str): Step<String> {
+    const wanted = Requirement.parse(version) == null ? requirementFor(name, version)? : version.toString();
+    // A whole version is that one, not a newer one that fits as well.
+    const chosen = Version.parse(version) ?? pickVersion(name, &Requirement.parse(&wanted)!)?;
+    const source = obtain(name, &chosen)?;
+    const target = `${cacheDirectory()?}/programs/${name}`;
+    const failed = (error: &IoError): String => `cannot copy '${name}' to '${target}': ${error}`;
+    if (exists(&target)) { removeTree(&target).mapErr((error) => failed(&error))?; }
+    let files = Vector<String>.new();
+    packageFiles(&source, "", &mut files)?;
+    for (const file of &files) {
+        const path = `${target}/${file}`;
+        createDirectories(directory(&path)).mapErr((error) => failed(&error))?;
+        const _ = copyFile(`${source}/${file}`, &path).mapErr((error) => failed(&error))?;
+    }
+    return Ok(target);
 }
 
 // The directory with the files of a published version. Downloads stay in the
