@@ -9,7 +9,17 @@ listed as `std`.
 
 ## Unreleased
 
-Nothing yet.
+### Changed
+
+- `http2` of `Client` and `AsyncClient` is only for encrypted connections now, where the
+  server says whether it knows HTTP/2. Before, requests to most `http://` addresses failed.
+  If you use HTTP/2 without encryption, set the new field `http2WithoutTls`
+  ([#17](https://github.com/doomlang/doom/issues/17))
+
+### Fixed
+
+- `NpmRange` accepts ranges with a number after an `x`, such as `2.x.0`, and with build
+  metadata after a part of a version ([#16](https://github.com/doomlang/doom/issues/16))
 
 ## std 0.3.3 (2026-12-31)
 

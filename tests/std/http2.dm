@@ -192,7 +192,7 @@ function limited(): ServerOptions {
 
 function ask(port: u16): Result<void, IoError> {
     let client = Client.new();
-    client.http2 = true;
+    client.http2WithoutTls = true;
     const url = `http://127.0.0.1:${port}`;
     for (const _ of 0..2) {
         const response = client.get(`${url}/slow?a`)?;

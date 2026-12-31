@@ -612,10 +612,13 @@ export struct Client {
     bodyLimit: usize;
     // Headers for every request that does not set them.
     headers: Headers;
-    // Use HTTP/2 with servers that offer it for encrypted connections, and
-    // with every server for others. Requests of this client follow each
-    // other, so it does not get faster. `AsyncClient` sends several at once.
+    // Use HTTP/2 with servers that offer it for encrypted connections.
+    // Requests of this client follow each other, so it does not get faster.
+    // `AsyncClient` sends several at once.
     http2: bool;
+    // Use HTTP/2 for connections without encryption. The server has to know
+    // it, because it cannot say so, and requests to others fail.
+    http2WithoutTls: bool;
     // The only certificate to accept, instead of those that the system trusts.
     certificate: Vector<u8> | null;
     // Open connections by scheme, host, and port.
@@ -626,7 +629,7 @@ export struct Client {
         headers.set("User-Agent", "doom");
         headers.set("Accept", "*/*");
         return Client {
-            timeout: Duration.fromSeconds(30), redirects: 10, bodyLimit: BODY_LIMIT, headers: headers, http2: false, certificate: null,
+            timeout: Duration.fromSeconds(30), redirects: 10, bodyLimit: BODY_LIMIT, headers: headers, http2: false, http2WithoutTls: false, certificate: null,
             idle: Map.new(),
         };
     }
@@ -699,10 +702,7 @@ export struct Client {
                 Err(error) => { if (reader.started || error == IoError.TimedOut || !isRepeatable(&own.method)) { return Err(error); } },
             }
         }
-        const wantsNew = replace(&mut self.http2, false);
-        const opened = self.connect(&place);
-        self.http2 = wantsNew;
-        let channel = opened?;
+        let channel = self.connect(&place, false)?;
         let reader = Reader.new(maxValue<usize>());
         const response = self.attemptParts(&mut channel.connection, &mut reader, &own, take)?;
         if (self.idle.get(&place.key) != null) { return Ok(response); }
@@ -753,23 +753,23 @@ export struct Client {
                 Err(error) => { if (reader.started || error == IoError.TimedOut || !isRepeatable(&own.method)) { return Err(error); } },
             }
         }
-        let connection = self.connect(&place)?;
+        let connection = self.connect(&place, place.isSecure ? self.http2 : self.http2WithoutTls)?;
         let reader = Reader.new(self.bodyLimit);
         const response = self.attempt(&mut connection, &mut reader, &own, isHead)?;
         return self.finish(&place, connection, &reader, response, unpacks);
     }
 
-    private function connect(self: &Client, place: &Origin): Result<Channel, IoError> {
+    private function connect(self: &Client, place: &Origin, http2: bool): Result<Channel, IoError> {
         let stream = TcpStream.connectWithin(&place.host, place.port, self.timeout)?;
         stream.setTimeout(self.timeout)?;
         if (!place.isSecure) {
-            return Ok(Channel { connection: Connection.Plain(stream), engine: self.http2 ? Some(Http2.client(self.bodyLimit)) : null });
+            return Ok(Channel { connection: Connection.Plain(stream), engine: http2 ? Some(Http2.client(self.bodyLimit)) : null });
         }
         let options = TlsOptions.new();
         options.certificate = self.certificate.clone();
-        if (self.http2) { options.protocols = Vector.from([String.from("h2"), String.from("http/1.1")]); }
+        if (http2) { options.protocols = Vector.from([String.from("h2"), String.from("http/1.1")]); }
         const secure = TlsStream.overWith(stream, &place.host, &options)?;
-        const isNew = self.http2 && secure.protocol() == "h2";
+        const isNew = http2 && secure.protocol() == "h2";
         return Ok(Channel { connection: Connection.Secure(secure), engine: isNew ? Some(Http2.client(self.bodyLimit)) : null });
     }
 
@@ -924,10 +924,12 @@ export struct AsyncClient {
     bodyLimit: usize;
     // Headers for every request that does not set them.
     headers: Headers;
-    // Use HTTP/2 with servers that offer it for encrypted connections, and
-    // with every server for others. Then one connection carries all requests
-    // to a server.
+    // Use HTTP/2 with servers that offer it for encrypted connections. Then
+    // one connection carries all requests to a server.
     http2: bool;
+    // Use HTTP/2 for connections without encryption. The server has to know
+    // it, because it cannot say so, and requests to others fail.
+    http2WithoutTls: bool;
     // How many connections to one server can be open with HTTP/1.1. More
     // requests wait until one is free.
     connections: usize;
@@ -941,7 +943,7 @@ export struct AsyncClient {
         headers.set("User-Agent", "doom");
         headers.set("Accept", "*/*");
         return AsyncClient {
-            timeout: Duration.fromSeconds(30), redirects: 10, bodyLimit: BODY_LIMIT, headers: headers, http2: false, connections: 6,
+            timeout: Duration.fromSeconds(30), redirects: 10, bodyLimit: BODY_LIMIT, headers: headers, http2: false, http2WithoutTls: false, connections: 6,
             certificate: null, hosts: Cell.new(Map.new()),
         };
     }
@@ -1021,21 +1023,22 @@ export struct AsyncClient {
     // Find a connection for a request, or open one.
     private async function connect(self: &AsyncClient, host: &Rc<Host>, place: &Origin): Result<Route, IoError> {
         const own = host.get();
+        const http2 = place.isSecure ? self.http2 : self.http2WithoutTls;
         while (true) {
             const peer = own.peer.update((known) => match (known) { Some(peer) => peer.get().isOpen() ? Some(peer.share()) : null, None => null });
             if (peer != null) { return Ok(Route.Shared(peer!)); }
             const link = own.idle.update((links) => links.pop());
             if (link != null) { return Ok(Route.Single(Lease { host: host.share(), link: link, wasUsed: true, isReusable: false, isFirst: false })); }
             // The first connection shows whether one is enough.
-            const isWaiting = self.http2 && own.isConnecting.get();
+            const isWaiting = http2 && own.isConnecting.get();
             if (!isWaiting && own.open.get() < self.connections.max(1)) { break; }
             await own.freed.wait();
         }
         own.open.update((count) => { *count += 1; });
-        if (self.http2) { own.isConnecting.replace(true); }
+        if (http2) { own.isConnecting.replace(true); }
         // This counts the connection as closed again when something fails.
-        let lease = Lease { host: host.share(), link: null, wasUsed: false, isReusable: false, isFirst: self.http2 };
-        const (link, isNew) = (await self.open(place, self.http2))?;
+        let lease = Lease { host: host.share(), link: null, wasUsed: false, isReusable: false, isFirst: http2 };
+        const (link, isNew) = (await self.open(place, http2))?;
         lease.link = Some(link);
         if (!isNew) {
             lease.settle();

@@ -2661,6 +2661,7 @@ export struct Client {
     bodyLimit: usize;
     headers: Headers;
     http2: bool;
+    http2WithoutTls: bool;
     certificate: Vector<u8> | null;
 }
 ```
@@ -2692,6 +2693,7 @@ export struct AsyncClient {
     bodyLimit: usize;
     headers: Headers;
     http2: bool;
+    http2WithoutTls: bool;
     connections: usize;
     certificate: Vector<u8> | null;
 }

@@ -103,7 +103,7 @@ test "bodies in parts for old clients" {
 
 async function overOneConnection(place: String): void {
     let client = AsyncClient.new();
-    client.http2 = true;
+    client.http2WithoutTls = true;
     // Several at once, and one that takes its time.
     const few = client.get(`${place}/few`);
     assert((await client.get(`${place}/many`))!.body.length == 399 * 65536);

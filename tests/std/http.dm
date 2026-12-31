@@ -167,7 +167,7 @@ test "a redirect keeps the headers of a client away from other servers" {
     const address = start();
     for (const http2 of [false, true]) {
         let client = Client.new();
-        client.http2 = *http2;
+        client.http2WithoutTls = *http2;
         client.headers.set("Authorization", "key");
         client.headers.set("cookie", "id=1");
         client.headers.set("X-Type", "mine");
@@ -388,7 +388,7 @@ async function together(http2: bool): void {
     await spawn(ignore(serveAsync(listener, ServerOptions.new(), move (request) => crowded(request, given.share()))));
     const base = `http://127.0.0.1:${port}`;
     let client = AsyncClient.new();
-    client.http2 = http2;
+    client.http2WithoutTls = http2;
     client.connections = 4;
     client.timeout = Duration.fromMilliseconds(1000);
     // More than one connection of HTTP/2 takes at once.
@@ -432,7 +432,31 @@ test "an async client can be used by one executor after another" {
     const address = start();
     for (const http2 of [false, true]) {
         let client = AsyncClient.new();
-        client.http2 = *http2;
+        client.http2WithoutTls = *http2;
         for (const _ of 0..3) { assert(run(once(&client, `http://${address}/hello?x=1`)) == 200); }
     }
+}
+
+test "http/2 of encrypted connections does not affect others" {
+    if (system() == System.Wasi) { return; }
+    // This server ends every connection that does not start with HTTP/1.1.
+    const listener = TcpListener.bind("127.0.0.1", 0)!;
+    const port = listener.port()!;
+    let server = Thread.start(move () => {
+        for (const _ of 0..2) {
+            let stream = listener.accept()!;
+            let head = Vector<u8>.new();
+            const _ = stream.read(4096, &mut head);
+            if (!head.startsWith("GET / HTTP/1.1".bytes())) { continue; }
+            const _ = stream.write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".bytes());
+        }
+    })!;
+    const place = `http://127.0.0.1:${port}/`;
+    let client = Client.new();
+    client.http2 = true;
+    assert(client.get(&place)!.asText() == "ok");
+    let other = AsyncClient.new();
+    other.http2 = true;
+    assert(run(other.get(&place))!.asText() == "ok");
+    server.join();
 }
