@@ -164,6 +164,37 @@ test "Windows processes" {
     script.rawArg("\"echo \"a b\"\"");
     assert(String.fromUtf8(&script.output().expect("cmd").stdout)!.trim() == "\"a b\"", "a raw argument");
     assert(match (Command.new("doom-no-such-program").run()) { Err(error) => error == IoError.NotFound, Ok(_) => false }, "missing");
+    // A program in the current directory is only started by its path.
+    const planted = `doom-planted-${id()}.exe`;
+   fs.copyFile(`${environment("SystemRoot")!}\\System32\\cmd.exe`, &planted).expect("copy");
+    defer { const _ = fs.remove(&planted); }
+    const status = (program: str) => {
+        let command = Command.new(program);
+        for (const argument of ["/d", "/c", "exit 4"]) { command.arg(*argument); }
+        return command.run();
+    };
+    assert(status(&planted).err() == IoError.NotFound, "the current directory");
+    assert(status(`.\\${planted}`).ok() == 4, "a path");
+    assert(status("CMD.EXE").ok() == 4, "a name with its ending");
+}
+
+test "arguments of batch files are not commands" {
+    if (system() != System.Windows) { return; }
+    const file = `${scratch("batch")}/doom show.cmd`;
+    fs.writeText(&file, "@echo %*\r\n").expect("write");
+    defer { const _ = fs.remove(&file); }
+    for (const (argument, shown) of [
+        ("plain", "plain"), ("a b", "\"a b\""), ("", "\"\""), ("a&echo b", "\"a&echo b\""), ("%PATH%", "\"%PATH%\""),
+        ("a\"&echo b&\"", "\"a\"\"&echo b&\"\"\""), ("a^|b\\", "\"a^|b\\\\\""),
+    ]) {
+        let show = Command.new(&file);
+        show.arg(*argument);
+        const found = String.fromUtf8(&show.output().expect("cmd").stdout)!;
+        assert(found.trim() == *shown, `${argument} became ${found}`);
+    }
+    let broken = Command.new(&file);
+    broken.arg("a\r\necho b");
+    assert(broken.run().err() == IoError.InvalidInput, "a line break");
 }
 
 test "processes" {

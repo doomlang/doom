@@ -100,6 +100,11 @@ function terminated(items: []String): Vector<*const u8> {
 }
 
 // Describes a program to start. Arguments are passed without a shell.
+//
+// A name without a directory is looked up in PATH. The current directory does
+// not count, not even on Windows. Windows runs batch files (`.bat` and `.cmd`) with `cmd`. They get
+// their arguments quoted for it, and `spawn` fails with `InvalidInput` if one
+// contains a line break.
 export struct Command {
     private arguments: Vector<String>;
     // Which arguments get no quotes.

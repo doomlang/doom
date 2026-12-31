@@ -191,7 +191,7 @@ void doom_rt_start(int argc, char **argv) {
     }
     // The arguments of main use the encoding of the system.
     typedef wchar_t **(WINAPI * split)(const wchar_t *, int *);
-    split parse = (split)(void *)GetProcAddress(LoadLibraryA("shell32.dll"), "CommandLineToArgvW");
+    split parse = (split)(void *)GetProcAddress(LoadLibraryExA("shell32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32), "CommandLineToArgvW");
     int count = 0;
     wchar_t **wide = parse ? parse(GetCommandLineW(), &count) : NULL;
     char **converted = wide ? calloc((size_t)count + 1, sizeof *converted) : NULL;
@@ -1110,8 +1110,15 @@ int64_t doom_rt_random(uint8_t *to, uintptr_t count) {
     return 0;
 #else
     BOOLEAN(NTAPI * fill)(PVOID, ULONG) =
-        (BOOLEAN(NTAPI *)(PVOID, ULONG))(void *)GetProcAddress(LoadLibraryA("advapi32.dll"), "SystemFunction036");
-    return fill && fill(to, (ULONG)count) ? 0 : -RT_OTHER;
+        (BOOLEAN(NTAPI *)(PVOID, ULONG))(void *)GetProcAddress(LoadLibraryExA("advapi32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32), "SystemFunction036");
+    unsigned char *at = (unsigned char *)to;
+    while (count) {
+        ULONG part = count > 1u << 30 ? 1u << 30 : (ULONG)count;
+        if (!fill || !fill(at, part)) return -RT_OTHER;
+        at += part;
+        count -= part;
+    }
+    return 0;
 #endif
 }
 
@@ -1316,6 +1323,110 @@ static wchar_t *environment_block(const uint8_t *const *changes) {
     free(joined);
     return block;
 }
+// A command line that is too long keeps its last valid length.
+typedef struct {
+    char text[32768];
+    size_t length;
+    bool full;
+} command_line;
+static void add_text(command_line *line, const char *text) {
+    size_t count = strlen(text);
+    if (line->length + count >= sizeof line->text) {
+        line->full = true;
+        return;
+    }
+    memcpy(line->text + line->length, text, count);
+    line->length += count;
+}
+// Quote an argument so that the program gets it back unchanged.
+static void add_argument(command_line *line, const char *text) {
+    // Quotes around options confuse some programs, such as cmd.
+    bool quoted = !*text || strpbrk(text, " \t\n\v\"");
+    if (quoted) add_text(line, "\"");
+    size_t slashes = 0;
+    for (; *text; text++) {
+        if (*text == '"')
+            for (slashes++; slashes > 0; slashes--) add_text(line, "\\");
+        slashes = *text == '\\' ? slashes + 1 : 0;
+        add_text(line, (char[]){*text, 0});
+    }
+    if (!quoted) return;
+    for (; slashes > 0; slashes--) add_text(line, "\\");
+    add_text(line, "\"");
+}
+// Batch files run in cmd, which has rules of its own. It must not see the
+// end of a quote or a variable in an argument, because then the text behind
+// it could be another command.
+static void add_batch_argument(command_line *line, const char *text, bool quoted) {
+    if (!*text || text[strlen(text) - 1] == '\\') quoted = true;
+    for (const char *at = text; *at; at++) {
+        bool letter = (*at >= 'a' && *at <= 'z') || (*at >= 'A' && *at <= 'Z') || (*at >= '0' && *at <= '9');
+        if (!letter && !strchr("#$*+-./:?@\\_", *at)) quoted = true;
+    }
+    if (quoted) add_text(line, "\"");
+    size_t slashes = 0;
+    for (; *text; text++) {
+        if (*text == '"') {
+            for (; slashes > 0; slashes--) add_text(line, "\\");
+            add_text(line, "\"");
+        }
+        // This expands to nothing, and then the sign stands for itself.
+        if (*text == '%') add_text(line, "%%cd:~,");
+        slashes = *text == '\\' ? slashes + 1 : 0;
+        add_text(line, (char[]){*text, 0});
+    }
+    if (!quoted) return;
+    for (; slashes > 0; slashes--) add_text(line, "\\");
+    add_text(line, "\"");
+}
+static bool is_batch(const char *program) {
+    // Windows ignores dots and spaces at the end of a file name.
+    size_t length = strlen(program);
+    while (length && (program[length - 1] == '.' || program[length - 1] == ' ')) length--;
+    return length >= 4 && (!_strnicmp(program + length - 4, ".bat", 4) || !_strnicmp(program + length - 4, ".cmd", 4));
+}
+// The file of a program that is given without a directory. Windows itself
+// looks into the current directory first, where anybody could have put a
+// file with the same name.
+static wchar_t *find_program(const char *name) {
+    wchar_t own[MAX_PATH + 1], system[MAX_PATH + 1], windows[MAX_PATH + 1];
+    DWORD length = GetModuleFileNameW(NULL, own, MAX_PATH);
+    if (length >= MAX_PATH) length = 0;
+    while (length && own[length] != L'\\') length--;
+    own[length] = 0;
+    if (!GetSystemDirectoryW(system, MAX_PATH)) return NULL;
+    if (!GetWindowsDirectoryW(windows, MAX_PATH)) return NULL;
+    DWORD size = GetEnvironmentVariableW(L"PATH", NULL, 0);
+    size_t room = (size_t)size + 3 * MAX_PATH + 8;
+    wchar_t *places = malloc(room * sizeof *places);
+    wchar_t *wide = to_wide(name, strlen(name));
+    wchar_t *found = NULL;
+    if (places && wide) {
+        size_t used = (size_t)_snwprintf(places, room, L"%ls;%ls;%ls;", own, system, windows);
+        places[used] = 0;
+        if (size) GetEnvironmentVariableW(L"PATH", places + used, size);
+        // The second try finds names with a dot, such as python3.12.
+        for (int attempt = 0; attempt < 2 && !found; attempt++) {
+            if (attempt) {
+                size_t count = wcslen(wide);
+                wchar_t *longer = realloc(wide, (count + 5) * sizeof *wide);
+                if (!longer) break;
+                wide = longer;
+                wcscpy(wide + count, L".exe");
+            }
+            DWORD needed = SearchPathW(places, wide, L".exe", 0, NULL, NULL);
+            if (!needed) continue;
+            found = malloc(((size_t)needed + 1) * sizeof *found);
+            DWORD got = found ? SearchPathW(places, wide, L".exe", needed + 1, found, NULL) : 0;
+            if (got && got <= needed) continue;
+            free(found);
+            found = NULL;
+        }
+    }
+    free(places);
+    free(wide);
+    return found;
+}
 #elif !defined(__wasi__)
 // Another program that starts at the same time must not inherit the pipes.
 static pthread_mutex_t starting = PTHREAD_MUTEX_INITIALIZER;
@@ -1333,40 +1444,67 @@ int64_t doom_rt_spawn(const uint8_t *const *argv, const bool *raw, const uint8_t
     (void)streams;
     return -RT_UNSUPPORTED;
 #elif defined(_WIN32)
-    char command[32768];
-    size_t at = 0;
-    for (int index = 0; argv[index]; index++) {
-        const char *text = (const char *)argv[index];
-        if (at + strlen(text) * 2 + 4 >= sizeof command) return -RT_INVALID;
-        if (index) command[at++] = ' ';
-        if (raw[index]) {
-            memcpy(command + at, text, strlen(text));
-            at += strlen(text);
-            continue;
-        }
-        // Quotes around options confuse some programs, such as cmd.
-        bool quoted = !*text || strpbrk(text, " \t\n\v\"");
-        if (quoted) command[at++] = '"';
-        int slashes = 0;
-        for (; *text; text++) {
-            if (*text == '\\') {
-                slashes++;
-            } else {
-                if (*text == '"')
-                    for (slashes++; slashes > 0; slashes--) command[at++] = '\\';
-                slashes = 0;
+    const char *program = (const char *)argv[0];
+    wchar_t *file = NULL;
+    if (!strpbrk(program, "\\/:")) {
+        file = *program ? find_program(program) : NULL;
+        if (!file) return windows_status(ERROR_FILE_NOT_FOUND);
+    }
+    command_line *command = malloc(sizeof *command);
+    char *script = NULL;
+    if (!command) {
+        free(file);
+        return -RT_OTHER;
+    }
+    command->length = 0;
+    command->full = false;
+    bool valid = true;
+    if (is_batch(program)) {
+        // Batch files need cmd, and it gets the whole path of the file.
+        if (!file) {
+            wchar_t *given = to_wide(program, strlen(program));
+            DWORD needed = given ? GetFullPathNameW(given, 0, NULL, NULL) : 0;
+            file = needed ? malloc((size_t)needed * sizeof *file) : NULL;
+            if (file && GetFullPathNameW(given, needed, file, NULL) >= needed) {
+                free(file);
+                file = NULL;
             }
-            command[at++] = *text;
+            free(given);
         }
-        if (quoted) {
-            for (; slashes > 0; slashes--) command[at++] = '\\';
-            command[at++] = '"';
+        script = file ? to_narrow(file) : NULL;
+        free(file);
+        file = malloc((MAX_PATH + 16) * sizeof *file);
+        UINT length = file ? GetSystemDirectoryW(file, MAX_PATH) : 0;
+        if (!script || strchr(script, '"') || !length || length >= MAX_PATH) valid = false;
+        if (valid) {
+            wcscpy(file + length, L"\\cmd.exe");
+            add_text(command, "cmd.exe /e:ON /v:OFF /d /c \"");
+            add_batch_argument(command, script, true);
+        }
+    } else {
+        add_argument(command, program);
+    }
+    for (int index = 1; valid && argv[index]; index++) {
+        const char *text = (const char *)argv[index];
+        add_text(command, " ");
+        if (raw[index]) {
+            add_text(command, text);
+        } else if (script) {
+            // These end the command, and cmd knows no way to quote them.
+            if (strpbrk(text, "\r\n")) valid = false;
+            add_batch_argument(command, text, false);
+        } else {
+            add_argument(command, text);
         }
     }
-    wchar_t *line = to_wide(command, at);
+    if (script) add_text(command, "\"");
+    wchar_t *line = valid && !command->full ? to_wide(command->text, command->length) : NULL;
+    free(command);
+    free(script);
     wchar_t *place = directory_path ? to_wide((const char *)directory_path, strlen((const char *)directory_path)) : NULL;
     wchar_t *block = changes[0] ? environment_block(changes) : NULL;
     if (!line || (directory_path && !place) || (changes[0] && !block)) {
+        free(file);
         free(line);
         free(place);
         free(block);
@@ -1399,11 +1537,12 @@ int64_t doom_rt_spawn(const uint8_t *const *argv, const bool *raw, const uint8_t
     startup.hStdOutput = child[1];
     startup.hStdError = child[2];
     PROCESS_INFORMATION process;
-    BOOL started = ready && CreateProcessW(NULL, line, NULL, NULL, TRUE, CREATE_UNICODE_ENVIRONMENT, block, place, &startup, &process);
+    BOOL started = ready && CreateProcessW(file, line, NULL, NULL, TRUE, CREATE_UNICODE_ENVIRONMENT, block, place, &startup, &process);
     DWORD failure = ready ? GetLastError() : ERROR_NOT_ENOUGH_MEMORY;
     for (int index = 0; index < 3; index++)
         if (streams[index] < -1 && child[index]) CloseHandle(child[index]);
     ReleaseSRWLockExclusive(&starting);
+    free(file);
     free(line);
     free(place);
     free(block);
