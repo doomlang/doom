@@ -1762,9 +1762,9 @@ export function isUtf8(bytes: []u8): bool
 - `function repeat(self: str, count: usize): String`
 - `function toUpperAscii(self: str): String`
 - `function toLowerAscii(self: str): String`
-- `function padStart(self: str, width: usize): String`  
-  Pad with spaces to a width counted in Unicode scalar values.
-- `function padEnd(self: str, width: usize): String`
+- `function padStart(self: str, width: usize, fill: str = " "): String`  
+  Fill up to a width counted in Unicode scalar values.
+- `function padEnd(self: str, width: usize, fill: str = " "): String`
 - `function parseI64(self: str): i64 | null`  
   Parse a decimal integer with an optional sign.
 - `function parseU64(self: str): u64 | null`

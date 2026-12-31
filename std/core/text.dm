@@ -266,19 +266,19 @@ extend str implements Clone, Display, Equal, Ordered, Hashable {
         return out;
     }
 
-    // Pad with spaces to a width counted in Unicode scalar values.
-    function padStart(self: str, width: usize): String {
+    // Fill up to a width counted in Unicode scalar values.
+    function padStart(self: str, width: usize, fill: str = " "): String {
         let out = String.new();
         const count = self.chars().count();
-        for (const _ of count..width.max(count)) { out.push(" "); }
+        for (const _ of count..width.max(count)) { out.push(fill); }
         out.push(self);
         return out;
     }
 
-    function padEnd(self: str, width: usize): String {
+    function padEnd(self: str, width: usize, fill: str = " "): String {
         let out = String.from(self);
         const count = self.chars().count();
-        for (const _ of count..width.max(count)) { out.push(" "); }
+        for (const _ of count..width.max(count)) { out.push(fill); }
         return out;
     }
 

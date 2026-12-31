@@ -48,7 +48,8 @@ listed as `std`.
   `Keyboard`, `readPassword`, `windowSize`, and `textWidth`.
 - `std/net`: `connectLocal` and `bindLocal` connect programs on one computer through a path,
   known as Unix domain sockets. Servers of `std/http` accept them with `AsyncListener.from`.
-- `String` has `pop`, `insert`, and `removeRange`.
+- `String` has `pop`, `insert`, and `removeRange`, and `padStart` and `padEnd` can fill with
+  other characters than spaces.
 - `std/async`: `connectWithin` connects without keeping other tasks waiting, also while
   it looks up the name, and `inThread` runs work on a thread of its own.
 

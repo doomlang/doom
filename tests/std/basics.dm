@@ -47,6 +47,7 @@ test "text" {
     assert("héllo".chars().count() == 5 && "ab".repeat(3) == "ababab", "characters");
     assert("a-b-c".replace("-", "+") == "a+b+c" && "Ab".toUpperAscii() == "AB", "changes");
     assert("7".padStart(3) == "  7" && "7".padEnd(3) == "7  ", "padding");
+    assert("7".padStart(3, "0") == "007" && "é".padEnd(3, "·") == "é··", "other padding");
     assert("-9223372036854775808".parseI64()! == -9223372036854775808 && "9223372036854775808".parseI64() == null, "limits");
     assert("ff".parseU64Base(16)! == 255 && "".parseU64() == null, "bases");
     let text = String.new();
