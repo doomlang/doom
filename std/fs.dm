@@ -18,6 +18,7 @@ extern "C" {
     function doom_rt_rename(path: *const u8, length: usize, target: *const u8, targetLength: usize): i64;
     function doom_rt_read_link(path: *const u8, length: usize, to: *mut u8, limit: usize): i64;
     function doom_rt_link(path: *const u8, length: usize, target: *const u8, targetLength: usize, symbolic: bool): i64;
+    function doom_rt_same_file(path: *const u8, length: usize, other: *const u8, otherLength: usize): i64;
     function doom_rt_canonical(path: *const u8, length: usize, to: *mut u8, limit: usize): i64;
     function doom_rt_current_directory(to: *mut u8, limit: usize): i64;
     function doom_rt_change_directory(path: *const u8, length: usize): i64;
@@ -303,11 +304,16 @@ export function readLink(path: str): Result<String, IoError> {
     return String.fromUtf8(buffer[0..length as usize]).okOr(IoError.InvalidData);
 }
 
+// Whether two paths lead to the same file or directory, also through links.
+export function isSameFile(path: str, other: str): Result<bool, IoError> {
+    return Ok(checkStatus(unsafe { doom_rt_same_file(path.pointer, path.length, other.pointer, other.length) })? == 1);
+}
+
 // Copy file contents and return the number of bytes. `InvalidInput` when both
 // paths lead to the same file, which would be empty afterwards.
 export function copyFile(from: str, to: str): Result<u64, IoError> {
     let source = File.open(from)?;
-    if (exists(to) && canonicalPath(from)? == canonicalPath(to)?) { return Err(IoError.InvalidInput); }
+    if (exists(to) && isSameFile(from, to)?) { return Err(IoError.InvalidInput); }
     let target = File.create(to)?;
     let chunk = Vector<u8>.new();
     let total: u64 = 0;
