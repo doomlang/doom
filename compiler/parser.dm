@@ -1224,7 +1224,9 @@ struct Parser {
             const isFallback = operator == Tok.QuestionQuestion;
             const next = self.kind();
             const leaves = isFallback && (next == Tok.Return || next == Tok.Break || next == Tok.Continue);
-            const right = leaves ? self.armBody(false)? : self.binary(isFallback ? level : level + 1)?;
+            const right = leaves ? self.armBody(false)?
+                : isFallback && next == Tok.LeftBrace ? self.block()?
+                : self.binary(isFallback ? level : level + 1)?;
             left = self.add(Kind.Binary, start, left, right, operator as u32, 0);
         }
         return Ok(left);
