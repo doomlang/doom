@@ -292,6 +292,42 @@ function main(): void {
 }
 ```
 
+Brackets read and change entries too. `ages["Eve"]` stops the program if there is no
+such key, while `ages.get("Eve")` gives you `null`:
+
+```typescript
+import { Map } from "std/map";
+
+function main(): void {
+    let ages = Map<str, i32>.new();
+    ages["Eve"] = 34;
+    ages["Eve"] += 1;
+    println(ages["Eve"]);                   // 35
+    println(ages.get("Adam") ?? &0);        // 0
+}
+```
+
+If you only need some fields of a struct, take it apart. This works for variables, in
+loops, and in a `match`, where you can also compare fields:
+
+```typescript
+struct Point { x: i32; y: i32; }
+
+function place(point: &Point): String {
+    return match (point) {
+        { x: 0, y: 0 } => "in the middle".toString(),
+        { x: 0, y } => `${y} up`,
+        { x, y: height } => `${x} to the side, ${height} up`,
+    };
+}
+
+function main(): void {
+    const { x, y } = Point { x: 3, y: 4 };
+    println(x * y);
+    for (const point of [Point { x: 0, y: 2 }, Point { x: 1, y: 5 }]) { println(place(point)); }
+}
+```
+
 ## Missing values and errors
 
 A value can only be missing if its type says so: `T | null`. The compiler makes you

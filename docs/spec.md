@@ -95,7 +95,7 @@ signature    = name [ typeParams ] "(" [ params ] ")" [ ":" type ] ;
 params       = param { "," param } ;
 param        = name ":" type [ "=" expression ] ;
 typeParams   = "<" typeParam { "," typeParam } ">" ;
-typeParam    = name [ "extends" type { "&" type } ] | "const" name ":" "usize" ;
+typeParam    = name [ "extends" type { "&" type } ] [ "=" type ] | "const" name ":" "usize" ;
 struct       = "struct" name [ typeParams ] [ implements ] "{" { field | method } "}" ;
 field        = [ "private" ] [ "readonly" ] name ":" type ";" ;
 method       = { "private" | "unsafe" | "async" | "@" "caller" } "function" signature ( block | ";" ) ;
@@ -132,7 +132,8 @@ for          = "for" "(" ( "const" | "let" ) target "of" expression ")" block
 simple       = binding | assignment | expression ;
 binding      = [ "comptime" ] ( "let" | "const" ) target [ ":" type ] "=" expression
              | "let" name ":" type ;
-target       = name | "_" | "(" target { "," target } ")" ;
+target       = name | "_" | "(" target { "," target } ")"
+             | "{" [ name [ ":" target ] { "," name [ ":" target ] } [ "," ] ] "}" ;
 assignment   = expression ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ) expression
              | expression ( "++" | "--" ) ;
 condition    = "(" expression ")" ;
@@ -143,7 +144,8 @@ jump         = "return" [ expression ] | "break" | "continue" ;
 pattern      = single { "|" single } ;
 single       = "_" | name | literal | literal ( ".." | "..=" ) literal
              | [ name "." ] name [ "(" [ pattern { "," pattern } ] ")" ]
-             | "(" pattern { "," pattern } ")" ;
+             | "(" pattern { "," pattern } ")"
+             | "{" [ name [ ":" pattern ] { "," name [ ":" pattern ] } [ "," ] ] "}" ;
 closure      = [ "move" ] ( name | "(" [ closureParams ] ")" [ ":" type ] ) "=>" ( block | expression ) ;
 ```
 
@@ -315,6 +317,18 @@ arm with a guard does not count toward that.
 A name in a pattern is a new variable, unless a constant or variant has that
 name. Then it is compared.
 
+### Taking values apart
+
+`const (a, b) = pair;` names the parts of a tuple, and `const { x, y } = point;`
+the fields of a struct. `{ x: left }` gives a field another name, and a pattern can
+stand in place of that name, as in `{ home: { city } }`. Fields that the pattern
+does not mention are ignored. The same patterns work in `for (const ... of items)`
+and in `match`, where a field can also be compared: `{ x: 0, y } => y`.
+
+Taking a value apart moves it, and parts without a name are freed. If the value is
+a reference, the names are references to its parts. A field cannot move out of a
+struct with a `drop` method.
+
 ### Errors
 
 `Result<T, E>` is `Ok(value)` or `Err(error)`. `x?` gives the value or returns
@@ -416,6 +430,17 @@ another such parameter, or a constant expression in braces, as in
 `Grid<i32, 3>` are different types. A number is inferred from the length of an
 array, the lanes of a vector, or another type argument, as long as the parameter
 stands there on its own and not inside of an expression.
+
+The last type parameters of a struct, enum, alias, or function can have defaults, as
+in `struct Counter<T, N = u64>`. A type that leaves out such an argument gets the
+default. A call gets it if the arguments of the call do not decide the type, and an
+argument that is a plain number takes the type of the default if that is a type of
+numbers. A default can use the parameters before it.
+
+Brackets work on types with these methods: `x[key]` calls `at(key)`, which returns a
+reference, and changing the item calls `atMut(key)`. `x[key] = value;` calls
+`set(key, value)` if the type has `at` and such a method, so it can add items to a
+map.
 
 Types get operators from interfaces of the core library:
 

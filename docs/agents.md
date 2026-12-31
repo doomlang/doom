@@ -164,6 +164,11 @@ test "parse" {
 - Errors are values: `Result<T, E>` with `?`, `match`, `.ok()`, or
   `.expect("why")`. An unused `Result` is an error, `const _ = f();` ignores it.
   `?` turns errors into text when the function returns `Result<T, String>`.
+- `const { x, y: height } = point;` takes a struct apart, also in `for` and
+  `match`. Patterns never repeat the type: `{ x: 0, y } => y`, not `Point { x: 0, y }`.
+- `map[key]` panics without such a key, `map.get(key)` gives `&V | null`.
+  `map[key] = value` adds or replaces. Keys of a `Map<String, V>` are owned:
+  `map["a".toString()] = 1`, but reading takes `map["a"]`.
 - `T | null` must be checked: `?? other`, `!`, or `if (x != null)`, after which
   a `const` can be used directly. There is no `?.`, use `.map(...)`.
 - `match` must cover every case. A name of a constant compares with its value,
