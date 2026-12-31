@@ -22,6 +22,9 @@ listed as `std`.
 - A struct literal needs no type where a struct is expected: `return { x, y };`,
   `connect({ port: 80 })`, and `options: Options = {}` for a parameter.
 - `Vector.filled(0.0, rows * columns)` makes a vector of equal values.
+- After `if (node.next != null)`, `node.next` is an ordinary value, as it is for a `const`.
+- `asRef` and `asMut` of an optional value give a reference to what is inside, and `&node.name`
+  can be returned as `(&String) | null`.
 - `const size = isKnown ? 5 : null;` needs no type. A branch that is `null` makes the value
   optional, also in `match` and to the right of `??`.
 - The value in a `Box`, `Rc`, `Arc`, `Owned`, or in the guard of a `Mutex` needs no `get()`

@@ -1670,6 +1670,10 @@ export enum Option<T> implements Clone {
   Continue with another operation that can have no result.
 - `function filter(self: Option<T>, test: (&T) => bool): T | null`  
   The value when it passes a test.
+- `function asRef(self: &Option<T>): (&T) | null`  
+  A reference to the value inside, as in `node.next.asRef().map((next) => next.value)`.
+- `function asMut(self: &mut Option<T>): (&mut T) | null`  
+  A reference that can change the value inside.
 - `function take(self: &mut Option<T>): T | null`  
   Move the value out and leave null behind.
 

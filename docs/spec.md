@@ -329,7 +329,11 @@ it. The value inside is not accessible without a check:
 - `x ?? other` gives `other` when `x` is null.
 - `x!` panics when `x` is null.
 - After a comparison with `null`, a `const` has the type `T` where it cannot be
-  null. A `let` does not, since it could change.
+  null. A `let` does not, since it could change. The same goes for a field such as
+  `node.next.name`, if the path starts at a `const` or a parameter and goes through
+  no `&mut`, index, or holder from outside the standard library.
+- `x.asRef()` and `x.asMut()` give a reference to the value inside. `&x` does it as well
+  where a `(&T) | null` or `(&mut T) | null` is expected.
 
 ## Declarations and statements
 

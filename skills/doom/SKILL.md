@@ -191,7 +191,8 @@ test "parse" {
 - `if (a) { x } else { y }` gives a value, and so does `a ? x : y`. To leave early:
   `const n = text.parseU64() ?? return Err("no number");`.
 - `T | null` must be checked: `?? other`, `!`, or `if (x != null)`, after which
-  a `const` can be used directly. There is no `?.`, use `.map(...)`.
+  a `const` can be used directly, and so can a field like `node.next` unless it is behind
+  `&mut`. There is no `?.`, use `x.asRef().map((value) => ...)`.
 - `value is pattern` is a condition: `if (map.get(key) is Some(x) && *x > 2) { }`,
   `while (list.pop() is Some(item)) { }`, `if (!(shape is Circle(r))) { return; }` with
   `r` usable afterwards. `&value is ...` does not move the value.
