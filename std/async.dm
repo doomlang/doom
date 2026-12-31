@@ -1,6 +1,7 @@
 // Runs async functions and combines futures. One thread runs all tasks of an
 // executor, and tasks give way to each other where they await something.
 import { Task, Waker } from "./core/future.dm";
+import { requireStatic } from "./core/intrinsics.dm";
 import { Cell, Rc, Weak } from "./box.dm";
 import { Heap } from "./heap.dm";
 import { drop, replace } from "./memory.dm";
@@ -193,15 +194,93 @@ export function run<T>(future: Future<T>): T {
     }
 }
 
-// Start a task that runs next to the current one: `await spawn(work());`.
-export function spawn(future: Future<void>): Future<void> {
-    let task: Task | null = Some(Task.new(future));
+// What a spawned task and its handle share.
+struct Progress<T> {
+    work: Cell<Future<T> | null>;
+    result: Cell<T | null>;
+    isCanceled: Cell<bool>;
+    isFinished: Cell<bool>;
+    // Wake the task itself, and the one that waits for its result.
+    runner: Cell<Waker | null>;
+    watcher: Cell<Waker | null>;
+}
+
+// A task that runs next to others. It also runs to its end without this handle.
+export struct Spawned<T> {
+    private progress: Rc<Progress<T>>;
+
+    // Wait for the result. Panics if the task was canceled.
+    function join(self: Spawned<T>): Future<T> {
+        return unsafe {
+            Future.fromStep(move (context) => {
+                const result = self.progress.result.replace(null);
+                if (result.isSome()) { return result; }
+                if (self.progress.isCanceled.get()) { panic("the task was canceled"); }
+                self.progress.watcher.set(context.waker());
+                return null;
+            })
+        };
+    }
+
+    // Stop the task where it waits, and destroy what it owns.
+    function cancel(self: &Spawned<T>): void {
+        if (self.isFinished()) { return; }
+        self.progress.isCanceled.set(true);
+        self.progress.isFinished.set(true);
+        // A task that cancels itself still runs until it waits.
+        self.progress.work.set(null);
+        for (const waker of [self.progress.runner.replace(null), self.progress.watcher.replace(null)]) {
+            if (waker.isSome()) { waker!.wake(); }
+        }
+    }
+
+    // Whether there is nothing left to do, because of the end or `cancel`.
+    function isFinished(self: &Spawned<T>): bool {
+        return self.progress.isFinished.get();
+    }
+}
+
+// Start a task that runs next to the current one: `await spawn(work());`. The
+// handle gives its result later:
+//
+//     const task = await spawn(load());
+//     const page = await task.join();
+export function spawn<T>(future: Future<T>): Future<Spawned<T>> {
+    requireStatic(&future);
+    const progress = Rc.new(Progress<T> {
+        work: Cell.new(Some(future)), result: Cell.new(null), isCanceled: Cell.new(false), isFinished: Cell.new(false),
+        runner: Cell.new(null), watcher: Cell.new(null),
+    });
+    let handle = Some(Spawned<T> { progress: progress.share() });
+    let task = Some(Task.new(unsafe { Future.fromStep(move (context) => advance(&progress, context)) }));
     return unsafe {
         Future.fromStep(move (context) => {
             context.spawned.push(task.take()!);
-            return Some();
+            return handle.take();
         })
     };
+}
+
+// Continue the work of a spawned task.
+function advance<T>(progress: &Rc<Progress<T>>, context: &mut FutureContext): void | null {
+    let work = progress.work.replace(null) ?? return Some();
+    const result = work.poll(context);
+    if (result.isSome()) {
+        progress.isFinished.set(true);
+        progress.result.set(result);
+        const watcher = progress.watcher.replace(null);
+        if (watcher != null) { watcher!.wake(); }
+        return Some();
+    }
+    if (progress.isCanceled.get()) { return Some(); }
+    // The wish for a waker belongs to the work.
+    if (!progress.runner.update((waker) => waker.isSome())) {
+        const awaitsWaker = context.awaitsWaker;
+        progress.runner.set(context.waker());
+        context.awaitsWaker = awaitsWaker;
+    }
+    progress.work.set(work);
+    return null;
 }
 
 // Let other tasks run.

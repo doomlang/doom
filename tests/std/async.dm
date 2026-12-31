@@ -158,6 +158,40 @@ async function calculate(): i32 {
     return sum;
 }
 
+async function later(value: i32, log: Rc<Cell<i32>>): String {
+    await sleep(ms(2));
+    log.update((count) => { *count += value; });
+    return value.toString();
+}
+
+async function handles(): i32 {
+    const log = Rc.new(Cell.new(0));
+    const first = await spawn(later(1, log.share()));
+    const second = await spawn(later(10, log.share()));
+    const third = await spawn(later(100, log.share()));
+    assert(!first.isFinished());
+    second.cancel();
+    assert(second.isFinished() && log.owners() == 3);
+    assert(await first.join() == "1");
+    while (!third.isFinished()) { await yieldNow(); }
+    third.cancel();
+    assert(await third.join() == "100");
+    // An endless task ends with `cancel`, also when it would never wake.
+    const signal = Rc.new(Signal.new());
+    const endless = await spawn(turns(signal.share(), log.share()));
+    await yieldNow();
+    endless.cancel();
+    assert(signal.owners() == 1);
+    // The handle is not needed.
+    await spawn(later(1000, log.share()));
+    await sleep(ms(5));
+    return log.get().get();
+}
+
+test "results of tasks, and canceling them" {
+    assert(run(handles()) == 1101);
+}
+
 test "work on other threads" {
     if (system() == System.Wasi) { return; }
     assert(run(calculate()) == 2470);
