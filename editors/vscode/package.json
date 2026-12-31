@@ -6,7 +6,7 @@
   "publisher": "doomlang",
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/doomlang/doom.git" },
-  "engines": { "vscode": "^1.85.0" },
+  "engines": { "vscode": "^1.91.0" },
   "categories": ["Programming Languages", "Formatters"],
   "main": "./extension.js",
   "contributes": {
