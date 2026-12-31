@@ -2,7 +2,7 @@
 import { Kind, PRIVATE } from "./ast.dm";
 import { editDistance } from "./distance.dm";
 import { Compiler, EntityKind, Env } from "./compiler.dm";
-import { AS_STR, RESULT } from "./symbols.dm";
+import { AS_STR, GET, RESULT } from "./symbols.dm";
 import { ERROR, STR, TypeKind } from "./types.dm";
 
 // Names that other languages use for members of the standard library.
@@ -261,10 +261,14 @@ extend Compiler {
                 const later = self.types.stripReferences(self.types.argument(type, 0));
                 return String.from(self.memberNamed(later, word).isEmpty() ? "" : `wait for its value first, as in '(await ...).${word}'`);
             }
-            // Holders such as `Box` and `Arc` lend their value.
-            const lent = self.lentBy(type, self.symbols.add("get"));
-            const isInside = lent != ERROR && !self.memberNamed(self.types.stripReferences(lent), word).isEmpty();
-            return String.from(isInside ? "call 'get()' first" : "");
+            if (self.heldBy(type) != ERROR) { return String.new(); }
+            for (const (name, symbol) of [("get", GET), ("lock", self.symbols.add("lock"))]) {
+                const lent = self.types.stripReferences(self.lentBy(type, symbol));
+                if (lent == ERROR) { continue; }
+                const held = self.heldBy(lent);
+                if (!self.memberNamed(held == ERROR ? lent : held, word).isEmpty()) { return `call '${name}()' first`; }
+            }
+            return String.new();
         }
         if (["unwrapOr", "unwrap_or", "getOrElse", "orElse", "valueOr"].iterate().some((name) => word == *name)) {
             return String.from(isResult ? "write 'result.ok() ?? other'" : "write 'value ?? other'");
@@ -306,6 +310,10 @@ extend Compiler {
         }
         if (self.types.kind(type) == TypeKind.Struct && self.viewMethod(type, AS_STR) != null) {
             for (const name of self.methodNames(STR).intoIterator()) { names.push(name); }
+        }
+        const held = self.heldBy(type);
+        if (held != ERROR) {
+            for (const name of self.memberNames(held).intoIterator()) { names.push(name); }
         }
         return names;
     }

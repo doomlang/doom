@@ -779,8 +779,11 @@ extend Compiler {
         }
         if (type == 0) { return; }
         type = self.types.stripReferences(type);
-        for (const name of self.fieldNames(type).intoIterator()) { out.set(name, 5); }
-        for (const name of self.methodNames(type).intoIterator()) { out.set(name, 2); }
+        while (type != 0) {
+            for (const name of self.fieldNames(type).intoIterator()) { out.set(name, 5); }
+            for (const name of self.methodNames(type).intoIterator()) { out.set(name, 2); }
+            type = self.heldBy(type);
+        }
     }
 
     // Names of declarations and of local variables in the main file.

@@ -258,6 +258,11 @@ extend Compiler {
             const isView = self.types.kind(holder) == TypeKind.Slice && step.kind == Projection.Index;
             if (step.kind != Projection.Dereference && !isView) { continue; }
             if (holder == ERROR || self.types.isMutable(holder)) { return true; }
+            const reader = depth != self.outer.length ? null : self.frame.readers.get(place.local);
+            if (reader != null && !place.isGlobal && index == 0) {
+                self.errorAt(node, `${self.describe(*reader!)} shares its value only for reading, put what changes in a 'Cell' or 'Mutex'`);
+                return false;
+            }
             self.errorAt(node, `cannot change data behind ${self.describe(holder)}`);
             return false;
         }
@@ -399,6 +404,14 @@ extend Compiler {
             const inner = self.types.argument(from, 0);
             const wanted = self.types.argument(want, 0);
             if (inner == wanted && target.data == 0) { return self.retype(value, want, node); }
+            if (inner != wanted && self.canLend(inner, wanted) && (target.data == 0 || self.types.isMutable(from))) {
+                const lent = self.lend(node, value, target.data == 1);
+                if (lent != null) {
+                    const isReader = target.data == 1 && !self.types.isMutable(lent!.type) && lent!.type != ERROR;
+                    if (isReader && !self.requireMutable(self.follow(lent!, node).place, node)) { return nothing(ERROR); }
+                    return self.coerce(node, lent!, want);
+                }
+            }
             if (self.types.kind(wanted) == TypeKind.Dyn && self.types.kind(inner) != TypeKind.Dyn
                 && self.types.kind(inner) != TypeKind.Reference) {
                 return self.makeDynamic(node, value, want);
@@ -426,7 +439,26 @@ extend Compiler {
             const operand = self.use(converted, node);
             return self.compute(Op.Aggregate, 2, want, self.frame.body.addList([operand]), 0, 0, node);
         }
+        if (want == STR || target.kind == TypeKind.Slice) {
+            // The text or the items of a value on the heap.
+            const held = self.heldBy(self.types.stripReferences(from));
+            const isText = held == STR || held != ERROR && self.viewMethod(held, AS_STR) != null;
+            const fits = want == STR ? isText : held != ERROR && self.elementOf(held) == self.types.argument(want, 0);
+            const lent = fits ? self.lend(node, value, target.data == 1) : null;
+            if (lent != null) { return self.coerce(node, lent!, want); }
+        }
         return self.mismatch(node, from, want);
+    }
+
+    // Whether a holder such as `Box` gives access to a value of a type.
+    private function canLend(self: &mut Compiler, holder: u32, wanted: u32): bool {
+        const held = self.heldBy(holder);
+        if (held == ERROR) { return false; }
+        if (held == wanted || self.canLend(held, wanted)) { return true; }
+        const ty = self.types.get(wanted);
+        if (ty.kind != TypeKind.Dyn) { return false; }
+        const items = self.types.argumentList(wanted);
+        return !self.implementsInterface(holder, ty.data, &items) && self.implementsInterface(held, ty.data, &items);
     }
 
     // Reinterpret a pointer-like value without changing its bits.

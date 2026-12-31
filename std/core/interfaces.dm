@@ -74,6 +74,14 @@ export interface Hashable {
     function hash(self: &Self, seed: u64): u64;
 }
 
+// Lends a value that it keeps somewhere else, such as on the heap. The methods
+// and fields of that value work on the holder as well, and `&holder` can be
+// passed where a `&T` is expected. A method `getMut(self: &mut Self): &mut T`
+// allows the same for changes.
+export interface Holder<T> {
+    function get(self: &Self): &T;
+}
+
 // Runs before the fields of a value are destroyed.
 export interface Drop {
     function drop(self: &mut Self): void;

@@ -43,6 +43,7 @@ const KNOWN = [
     "Display", "Iterator", "C", "ThreadSafe", "move", "iterate", "clone", "field", "Future", "FutureContext", "fromStep", "poll", "void", "fail", "finishMain",
     "Simd", "simd", "Range", "Add", "Subtract", "Multiply", "Divide", "Remainder", "Negate", "Scale",
     "add", "subtract", "multiply", "divide", "remainder", "negate", "scale", "set", "is", "Clone",
+    "get", "getMut", "Holder",
 ];
 
 export const EMPTY = 0 as u32;
@@ -104,3 +105,6 @@ export const OPERATOR_METHODS = 7 as u32;
 export const SET = 65 as u32;
 export const IS = 66 as u32;
 export const CLONE_INTERFACE = 67 as u32;
+export const GET = 68 as u32;
+export const GET_MUT = 69 as u32;
+export const HOLDER = 70 as u32;

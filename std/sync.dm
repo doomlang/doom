@@ -79,7 +79,7 @@ struct Counted<T> {
 }
 
 // Shares a value between owners on any thread. The last owner destroys it.
-export struct Arc<T> {
+export struct Arc<T> implements Holder<T> {
     private place: *mut Counted<T>;
 
     function new(value: T): Arc<T> {
@@ -154,7 +154,7 @@ export struct Mutex<T> {
 
 unsafe extend<T extends ThreadSafe> Mutex<T> implements ThreadSafe {}
 
-export struct MutexGuard<T> {
+export struct MutexGuard<T> implements Holder<T> {
     private mutex: &Mutex<T>;
 
     function get(self: &MutexGuard<T>): &T {

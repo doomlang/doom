@@ -2,6 +2,7 @@ import { Box, Rc } from "std/box";
 import { readText } from "std/fs";
 import { Match } from "std/regex";
 import { Json } from "std/json";
+import { Mutex } from "std/sync";
 
 struct Item { name: String; }
 
@@ -36,9 +37,14 @@ function moves(items: []Item, names: []String): void {
 function copies(item: &Item): String { return item.name; } //! cannot move String out of a reference, borrow it with '&' or copy it with 'clone()'
 function takes(item: &Item): void {}
 function holders(box: Box<Item>, shared: &Rc<Item>): void {
-    takes(&box); //! expected &Item, found &Box<Item>, call 'get()'
+    takes(box); //! expected &Item, found Box<Item>, call 'get()'
     const _ = shared.clone(); //! Rc<Item> has no method 'clone', did you mean 'share'?
 }
+function changes(shared: &mut Rc<Item>, item: &mut Item): void {
+    shared.name.push("a"); //! Rc<Item> shares its value only for reading, put what changes in a 'Cell' or 'Mutex'
+    changes(shared, shared.getMut()!);
+}
+function guarded(mutex: &Mutex<Item>): usize { return mutex.name.length; } //! Mutex<Item> has no field 'name', call 'lock()' first
 function sent(value: u32): u32 { return value; }
 struct Lazy<T> {
     run: () => T;

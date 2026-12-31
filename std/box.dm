@@ -3,7 +3,7 @@ import { dropInPlace, forget, panic, pointerRead, pointerWrite, requireApart } f
 import { allocate, release } from "./memory.dm";
 
 // Owns one value on the heap. Useful for recursive types.
-export struct Box<T> implements Clone {
+export struct Box<T> implements Clone, Holder<T> {
     private place: *mut T;
 
     function new(value: T): Box<T> {
@@ -64,7 +64,7 @@ struct Shared<T> {
 
 // Shares a value between several owners on one thread. The last owner
 // destroys it. Cycles of owners are never destroyed, so break them with Weak.
-export struct Rc<T> {
+export struct Rc<T> implements Holder<T> {
     private place: *mut Shared<T>;
 
     function new(value: T): Rc<T> {
@@ -199,7 +199,7 @@ unsafe extend<T extends ThreadSafe> Box<T> implements ThreadSafe {}
 
 // Owns a value of any type that implements an interface, such as
 // `Owned<dyn Shape>`. Collections can hold different types this way.
-export struct Owned<D> {
+export struct Owned<D> implements Holder<D> {
     private value: &mut D;
     private place: *mut void;
     private destroy: (*mut void) => void;
@@ -216,6 +216,9 @@ export struct Owned<D> {
         };
         return Owned<D> { value: unsafe { &mut *place }, place: place, destroy: destroy };
     }
+
+    // The same as `from`.
+    function new<T>(value: T): Owned<D> { return Owned.from(value); }
 
     function get(self: &Owned<D>): &D {
         return self.value;

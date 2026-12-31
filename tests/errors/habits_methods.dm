@@ -14,8 +14,8 @@ function main(): void {
 interface Shape { function area(self: &Self): f64; }
 struct Square implements Shape { side: f64; function area(self: &Square): f64 { return self.side * self.side; } }
 function first(shapes: &Vector<Box<dyn Shape>>): f64 { return 0.0; } //! 'Box' needs one type of a known size, 'Owned<dyn Shape>' of std/box holds any that implements the interface
-function boxed(square: &Box<Square>): f64 { return square.area(); } //! Box<Square> has no method 'area', call 'get()' first
-function field(square: &Rc<Square>): f64 { return square.side; } //! Rc<Square> has no field 'side', call 'get()' first
+function boxed(square: &Box<Square>): f64 { return square.aera(); } //! Square has no method 'aera', did you mean 'area'?
+function field(square: &Rc<Square>): f64 { return square.sides; } //! Square has no field 'sides', did you mean 'side'?
 function grow(): void {
     let line = String.new();
     line += "a"; //! operator '+' does not accept String, add to text with 'push(...)'

@@ -474,7 +474,7 @@ Heap storage with single and shared ownership.
 ### Box
 
 ```doom
-export struct Box<T> implements Clone {}
+export struct Box<T> implements Clone, Holder<T> {}
 ```
 
 Owns one value on the heap. Useful for recursive types.
@@ -498,7 +498,7 @@ Owns one value on the heap. Useful for recursive types.
 ### Rc
 
 ```doom
-export struct Rc<T> {}
+export struct Rc<T> implements Holder<T> {}
 ```
 
 Shares a value between several owners on one thread. The last owner
@@ -552,7 +552,7 @@ access stops the program.
 ### Owned
 
 ```doom
-export struct Owned<D> {}
+export struct Owned<D> implements Holder<D> {}
 ```
 
 Owns a value of any type that implements an interface, such as
@@ -560,6 +560,8 @@ Owns a value of any type that implements an interface, such as
 
 - `function from<T>(value: T): Owned<D>`  
   Move a value to the heap.
+- `function new<T>(value: T): Owned<D>`  
+  The same as `from`.
 - `function get(self: &Owned<D>): &D`
 - `function getMut(self: &mut Owned<D>): &mut D`
 - `function drop(self: &mut Owned<D>): void`
@@ -814,6 +816,15 @@ For several parts, the hash of one is the seed of the next:
 return self.last.hash(self.first.hash(seed));
 
 - `function hash(self: &Self, seed: u64): u64`
+
+### Holder
+
+Lends a value that it keeps somewhere else, such as on the heap. The methods
+and fields of that value work on the holder as well, and `&holder` can be
+passed where a `&T` is expected. A method `getMut(self: &mut Self): &mut T`
+allows the same for changes.
+
+- `function get(self: &Self): &T`
 
 ### Drop
 
@@ -4553,7 +4564,7 @@ sequentially consistent.
 ### Arc
 
 ```doom
-export struct Arc<T> {}
+export struct Arc<T> implements Holder<T> {}
 ```
 
 Shares a value between owners on any thread. The last owner destroys it.
@@ -4584,7 +4595,7 @@ before the first guard ends would wait for itself, which is a panic.
 ### MutexGuard
 
 ```doom
-export struct MutexGuard<T> {}
+export struct MutexGuard<T> implements Holder<T> {}
 ```
 
 - `function get(self: &MutexGuard<T>): &T`

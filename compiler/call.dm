@@ -6,7 +6,7 @@ import {
 import { Value, nothing } from "./lower.dm";
 import { Tok } from "./lexer.dm";
 import { Op, OperandKind, Projection } from "./mir.dm";
-import { AS_MUT_SLICE, AS_SLICE, CLONE, DISPLAY, EMPTY, FIELD, FORMAT, RESULT, SELF_TYPE } from "./symbols.dm";
+import { AS_MUT_SLICE, AS_SLICE, CLONE, DISPLAY, EMPTY, FIELD, FORMAT, GET, GET_MUT, HOLDER, RESULT, SELF_TYPE } from "./symbols.dm";
 import { ANY, BOOL, ERROR, I64, NEVER, OWNED, SHAREABLE, STR, TypeKind, USIZE, VOID } from "./types.dm";
 import { bitCast } from "std/core/intrinsics";
 import { replace } from "std/memory";
@@ -123,6 +123,7 @@ extend Compiler {
 
     private function memberCall(self: &mut Compiler, node: u32, callee: Node, items: []u32, types: []u32, want: u32): Value {
         const state = self.snapshot();
+        const loans = self.loans;
         const base = self.placeOf(callee.a, false, ANY);
         if (base.type == ERROR) {
             // The arguments can have mistakes of their own.
@@ -134,7 +135,7 @@ extend Compiler {
             return base;
         }
         if (base.type == NEVER) { return base; }
-        if (self.hasIndex(callee.a) && self.takesMutable(base.type, callee.b)) {
+        if ((self.hasIndex(callee.a) || self.loans != loans) && self.takesMutable(base.type, callee.b)) {
             self.rollback(state);
             const exclusive = self.placeOf(callee.a, true, ANY);
             return self.methodCall(node, exclusive, callee.b, items, types, want);
@@ -147,11 +148,21 @@ extend Compiler {
         const type = self.types.stripReferences(base);
         const method = self.findMethod(type, name);
         if (method == null) {
+            const held = self.heldBy(type);
+            if (held != ERROR) { return self.takesMutable(held, name) || self.takesMutableSlice(held, name); }
+            if (self.types.kind(type) == TypeKind.Dyn) {
+                const declared = self.namedMethod(self.ast.get(self.types.get(type).data).c, name);
+                return declared != 0 && self.changesReceiver(declared);
+            }
             // Part of a slice can be changed when the whole can.
             const isShared = self.types.kind(type) == TypeKind.Slice && !self.types.isMutable(type);
             return isShared && self.findMethod(self.types.slice(self.types.argument(type, 0), true), name) != null;
         }
-        const params = self.ast.get(method!.node).c;
+        return self.changesReceiver(method!.node);
+    }
+
+    private function changesReceiver(self: &Compiler, method: u32): bool {
+        const params = self.ast.get(method).c;
         if (self.ast.count(params) == 0) { return false; }
         const first = self.ast.get(self.ast.get(self.ast.item(params, 0)).b);
         return first.kind == Kind.TypeReference && first.b == 1;
@@ -172,7 +183,7 @@ extend Compiler {
         const held = self.types.kind(value.type) == TypeKind.Struct ? self.findField(value.type, name) : null;
         const isHidden = held != null && (held!.flags & PRIVATE) != 0 && self.owner(self.types.get(value.type).data) != self.frame.module;
         if (held != null && !isHidden) {
-            const callee = self.field(node, value, name);
+            const callee = self.field(node, value, name, false);
             return self.callValue(node, callee, items);
         }
         const mutable = self.takesMutableSlice(value.type, name);
@@ -195,8 +206,54 @@ extend Compiler {
         if (name == CLONE && items.length == 0 && self.isCopyable(value.type)) {
             return self.duplicate(self.placeValue(self.materialize(value, node)), node);
         }
+        // Who copies a holder means the holder.
+        const held = name == CLONE ? ERROR : self.heldBy(value.type);
+        const direct = held == ERROR ? null : self.findMethod(held, name);
+        if (direct != null && self.ast.count(self.ast.get(direct!.node).c) > 0) {
+            // The arguments can use the holder before it lends its value.
+            return self.invoke(node, direct!, Some(value), items, types, want);
+        }
+        const lent = held == ERROR ? null : self.lend(node, value, self.takesMutable(value.type, name));
+        if (lent != null) { return self.methodCall(node, lent!, name, items, types, want); }
         self.unknownMethod(node, value.type, name);
         return nothing(ERROR);
+    }
+
+    // The type of the value that a holder such as `Box` lends, or ERROR.
+    function heldBy(self: &mut Compiler, type: u32): u32 {
+        const held = self.directlyHeld(type);
+        // Holders that hold each other would never end.
+        let inner = held;
+        for (const _ of 0..16) {
+            if (inner == ERROR) { return held; }
+            inner = self.directlyHeld(inner);
+        }
+        return ERROR;
+    }
+
+    private function directlyHeld(self: &mut Compiler, type: u32): u32 {
+        if (self.types.kind(type) != TypeKind.Struct) { return ERROR; }
+        const lent = self.lentBy(type, GET);
+        if (self.types.kind(lent) != TypeKind.Reference) { return ERROR; }
+        const held = self.types.argument(lent, 0);
+        return self.implementsInterface(type, self.preludeType(HOLDER), [held]) ? held : ERROR;
+    }
+
+    // The value of a holder, or null for other types. Holders that never lend
+    // it for changes, such as `Rc`, lend it for reading.
+    function lend(self: &mut Compiler, node: u32, value: Value, exclusive: bool): Value | null {
+        const type = self.types.stripReferences(value.type);
+        const held = self.heldBy(type);
+        if (held == ERROR) { return null; }
+        self.loans += 1;
+        const canChange = exclusive && self.lentBy(type, GET_MUT) == self.types.reference(held, true);
+        const method = self.findMethod(type, canChange ? GET_MUT : GET);
+        const lent = self.callMethod(node, method!, self.follow(value, node));
+        if (!exclusive || canChange || lent.type == ERROR) { return lent; }
+        // An attempt to change the value explains why that fails.
+        const place = self.materialize(lent, node);
+        self.frame.readers.set(self.frame.body.place(place).local, type);
+        return self.placeValue(place);
     }
 
     // The element type of values that can be viewed as slices.
@@ -753,6 +810,12 @@ extend Compiler {
             const exclusive = target.data == 1;
             if (exclusive && !self.requireMutable(place, node)) { return nothing(ERROR); }
             return self.borrow(place, exclusive, node);
+        }
+        if (target.kind == TypeKind.Reference) {
+            const type = self.types.stripReferences(value.type);
+            const wanted = self.types.argument(want, 0);
+            const lent = type == wanted || self.heldBy(type) != wanted ? null : self.lend(node, value, target.data == 1);
+            if (lent != null) { return self.adapt(node, target.data == 1 ? self.follow(lent!, node) : lent!, want); }
         }
         return self.coerce(node, value, want);
     }

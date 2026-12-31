@@ -1056,6 +1056,8 @@ extend Compiler {
                 const kind = self.types.kind(raw.type);
                 if (raw.type == ERROR || raw.type == NEVER) { return raw; }
                 if (kind != TypeKind.Reference && kind != TypeKind.Pointer) {
+                    const lent = self.lend(node, raw, exclusive);
+                    if (lent != null) { return lent!.type == ERROR ? lent! : self.dereference(lent!, node); }
                     const isNumber = self.types.isInteger(raw.type) || self.types.isFloat(raw.type);
                     const hint = isNumber && self.sources.textOf(n.start - 1, n.start) == "*" ? ", call 'pow' for a power" : "";
                     self.errorAt(node, `cannot dereference ${self.describe(raw.type)}${hint}`);
@@ -1209,11 +1211,11 @@ extend Compiler {
             return self.construct(node, owner!, n.b, 0);
         }
         const base = self.placeOf(n.a, exclusive, ANY);
-        return self.field(node, base, n.b);
+        return self.field(node, base, n.b, exclusive);
     }
 
     // A field of a struct, tuple, slice, string, or array.
-    function field(self: &mut Compiler, node: u32, base: Value, name: u32): Value {
+    function field(self: &mut Compiler, node: u32, base: Value, name: u32, exclusive: bool): Value {
         let value = self.follow(base, node);
         while (self.types.kind(value.type) == TypeKind.Pointer) {
             self.requireUnsafe(node, "dereferencing a pointer");
@@ -1240,11 +1242,14 @@ extend Compiler {
         }
         if (ty.kind == TypeKind.Struct) {
             const info = self.findField(value.type, name);
+            const isHidden = info != null && (info!.flags & PRIVATE) != 0 && self.owner(ty.data) != self.frame.module;
+            if (info == null || isHidden) {
+                const lent = self.lend(node, value, exclusive);
+                if (lent != null) { return self.field(node, lent!, name, exclusive); }
+            }
             if (info != null) {
                 self.observe(node, name, info!.type, self.ast.item(self.ast.get(ty.data).c, info!.index));
-                if ((info!.flags & PRIVATE) != 0 && self.owner(ty.data) != self.frame.module) {
-                    self.errorAt(node, `field '${self.text(name)}' is private`);
-                }
+                if (isHidden) { self.errorAt(node, `field '${self.text(name)}' is private`); }
                 if (self.isUnion(value.type)) { self.requireUnsafe(node, "using a field of a union"); }
                 const place = self.materialize(value, node);
                 return self.placeValue(self.project(place, Projection.Field, info!.index, 0, info!.type));
@@ -1258,6 +1263,11 @@ extend Compiler {
         if (self.ast.get(n.b).kind == Kind.Range) { return self.sliceRange(node, n, exclusive); }
         const raw = self.placeOf(n.a, exclusive, ANY);
         let base = self.follow(raw, n.a);
+        while (self.findMethod(base.type, AT) == null) {
+            const lent = self.lend(n.a, base, exclusive);
+            if (lent == null) { break; }
+            base = self.follow(lent!, n.a);
+        }
         if (base.type == ERROR || base.type == NEVER) { return base; }
         const outer = self.types.kind(base.type);
         // The index can use a container before it is borrowed for a change.
@@ -1306,7 +1316,8 @@ extend Compiler {
     // `base[start..end]` on arrays, slices, containers, and strings.
     private function sliceRange(self: &mut Compiler, node: u32, n: Node, exclusive: bool): Value {
         const range = self.ast.get(n.b);
-        const raw = self.placeOf(n.a, exclusive, ANY);
+        let raw = self.placeOf(n.a, exclusive, ANY);
+        while (self.heldBy(self.types.stripReferences(raw.type)) != ERROR) { raw = self.lend(n.a, raw, exclusive)!; }
         if (raw.type == ERROR || raw.type == NEVER) { return raw; }
         let whole = raw;
         const kind = self.types.kind(raw.type);

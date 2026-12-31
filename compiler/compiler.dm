@@ -189,6 +189,8 @@ export struct Compiler {
     openingIds: Map<u64, u32>;
     // How many of them are known in any case, and whether these are all.
     certain: usize;
+    // How often a holder such as `Box` lent its value for a field or an item.
+    loans: u32;
     isSettled: bool;
     // Unsaved files by path.
     overlays: Map<String, String>;
@@ -253,6 +255,7 @@ export struct Compiler {
             openings: Vector.new(),
             openingIds: Map.new(),
             certain: 0,
+            loans: 0,
             isSettled: false,
             overlays: Map.new(),
             companion: String.new(),
@@ -921,6 +924,9 @@ export struct Frame {
     // The code is only lowered to learn types, see `infer.dm`.
     trial: bool;
     learned: Map<u64, u32>;
+    // Temporary variables with the value of a holder that cannot change, such
+    // as `Rc`, and the type of the holder.
+    readers: Map<u32, u32>;
 
     function new(module: u32, env: Env, result: u32): Frame {
         return Frame {
@@ -943,6 +949,7 @@ export struct Frame {
             lasting: false,
             building: false,
             waiting: false,
+            readers: Map.new(),
             decided: false,
             trial: false,
             learned: Map.new(),
