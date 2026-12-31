@@ -41,3 +41,4 @@ recent record and take the next number.
 - [0060 Check captured variables like references, and `dyn` calls by implementation](0060-closures-in-the-borrow-checker.md)
 - [0061 Patterns in conditions with `is`](0061-patterns-in-conditions.md)
 - [0062 Patterns for lists](0062-list-patterns.md)
+- [0063 WebSockets on the async server](0063-websockets-and-upgrades.md)

@@ -778,6 +778,42 @@ download or skip a file that they already have. `std/web` also reads forms, uplo
 files, and cookies. For answers that wait for something, such as a database, use
 `serveAsync`. The [example server](../examples/server.dm) keeps notes as JSON.
 
+A WebSocket stays open and carries messages in both directions. Any thread can send
+through a `sender`, so a chat only needs a list of them:
+
+```typescript
+import { AsyncListener, run } from "std/async";
+import { serve } from "std/http";
+import { IoError } from "std/os";
+import { Arc, Mutex } from "std/sync";
+import { AsyncWebSocket, upgradeWebSocket, WebSocketSender } from "std/websocket";
+
+type Room = Arc<Mutex<Vector<WebSocketSender>>>;
+
+async function chat(given: AsyncWebSocket, room: Room): void {
+    let socket = given;
+    room.get().with((members) => members.push(socket.sender()));
+    while (await socket.receive() is Ok(Some(Text(text)))) {
+        room.get().with((members) => {
+            members.retain((member) => member.isOpen());
+            for (const member of members.iterate()) { const _ = member.send(&text); }
+        });
+    }
+}
+
+function main(): Result<void, IoError> {
+    const room: Room = Arc.new(Mutex.new(Vector.new()));
+    const listener = AsyncListener.bind("127.0.0.1", 8080)?;
+    return run(serve(listener, move (request) => {
+        const own = room.share();
+        return upgradeWebSocket(&request, move (socket) => chat(socket, own.share()));
+    }));
+}
+```
+
+`upgradeWebSocket` refuses pages of other websites, which could otherwise act in the
+name of your users.
+
 ## Vectors of numbers
 
 Processors can add or multiply several numbers with one instruction. `simd<f32, 8>`

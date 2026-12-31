@@ -53,7 +53,7 @@ extern false for function if implements import interface let match mut null
 private readonly return struct true unsafe while
 ```
 
-`async`, `await`, `from`, `kernel`, `move`, `of`, and `type` have a meaning in
+`async`, `await`, `from`, `is`, `kernel`, `move`, `of`, and `type` have a meaning in
 certain places and are ordinary names elsewhere.
 
 ### Literals
@@ -519,7 +519,8 @@ operations are sequentially consistent.
 Calling an `async` function gives a `Future<T>` and runs nothing. `await` runs
 a future to its end and lets other tasks run while it waits. It is only
 allowed in `async` functions. Destroying an unfinished future cancels it and
-destroys its variables.
+destroys its variables. A finished one is destroyed before the value of `await` is used,
+so it borrows nothing any more.
 
 The language does not come with an executor. The one in `std/async` runs tasks
 on one thread.

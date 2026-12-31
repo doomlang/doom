@@ -57,18 +57,22 @@ listed as `std`.
   known as Unix domain sockets. Servers of `std/http` accept them with `AsyncListener.from`.
 - `String` has `pop`, `insert`, and `removeRange`, and `padStart` and `padEnd` can fill with
   other characters than spaces.
+- `std/websocket` for async programs: `upgradeWebSocket` answers a request of a server from
+  `std/http`, `AsyncWebSocket.connect` is the client, and a `WebSocketSender` sends from
+  any thread. Pages of other websites are refused unless you allow them.
+- `Response.upgrade` and `AsyncClient.upgrade` leave HTTP for a protocol of your own.
 - `std/async`: `connectWithin` connects without keeping other tasks waiting, also while
   it looks up the name, and `inThread` runs work on a thread of its own.
 
 ### Fixed
 
+- `await` releases what a call borrowed as soon as it has the result. Before, a loop such as
+  `while (await socket.receive() is ...)` could not use `socket` in its body
+- `(x): i32 => x + 1` works without a type for `x`, as the specification says
 - The compiler notices when a function given to `with` on `Mutex` or `update` on `Cell`
   returns a reference to the value inside, which others can change or free afterwards.
   If your program stops compiling because of this, return a copy
 - The compiler checks what closures do with references in captured variables: storing
-- `await` releases what a call borrowed as soon as it has the result. Before, a loop such as
-  `while (await socket.receive() is ...)` could not use `socket` in its body
-- `(x): i32 => x + 1` works without a type for `x`, as the specification says
   them, handing them to threads, and changing a value while something still refers to it.
   These were gaps that could lead to references to freed memory. If your program stops
   compiling because of this, the message names the place

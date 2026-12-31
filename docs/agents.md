@@ -205,6 +205,7 @@ test "parse" {
 | letters and digits of bytes | `std/ascii` |
 | JSON, TOML, CSV, XML | `std/json`, `std/toml`, `std/csv`, `std/xml`. `implements FromJson, ToJson` gives a type `Json.parse(text)?.decode<T>()?` and `toJson()` |
 | HTTP/1.1 and HTTP/2, WebSockets, encrypted connections, sockets | `std/http` (`Client`, `AsyncClient` for many requests at once), `std/websocket`, `std/tls`, `std/net` |
+| WebSockets on a server | `upgradeWebSocket(&request, (socket) => ...)` in `std/websocket` answers a request of `std/http`, `socket.sender()` sends from anywhere |
 | routes, forms, uploads, cookies, static files | `std/web` |
 | archives, compression | `std/zip`, `std/tar`, `std/compress` |
 | regular expressions | `std/regex` |
