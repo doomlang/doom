@@ -23,12 +23,12 @@ test "C programs use static and shared libraries" {
     assert(space.read("shapes.h").contains("Point point_add(Point left, const Point *right);"));
     const compiler = environment("DOOM_CC") ?? String.from(system() == System.Windows ? "clang" : "cc");
 
-    assert(space.doom(".", ["build", "shapes.dm", "--emit", "lib", "-o", "libshapes.a"]) != null);
+    space.build(["build", "shapes.dm", "--emit", "lib", "-o", "libshapes.a"]);
     assert(space.run(".", &compiler, staticFlags()) != null);
     assert(space.run(".", `${space.root}/static.exe`, []) == EXPECTED);
 
     const shared = match (system()) { Windows => "other.dll", MacOs => "libother.dylib", _ => "libother.so" };
-    assert(space.doom(".", ["build", "shapes.dm", "--emit", "shared", "--release", "-o", shared]) != null);
+    space.build(["build", "shapes.dm", "--emit", "shared", "--release", "-o", shared]);
     if (system() == System.Windows) {
         // The linker of Visual Studio wants the library that describes the other one.
         const library = exists(`${space.root}/other.lib`) ? "other.lib" : shared;

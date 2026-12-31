@@ -4,14 +4,17 @@ import { canonicalPath, createDirectories, readText, removeTree, writeText } fro
 import { Command, environment, id, Stream } from "std/process";
 import { directory } from "std/path";
 import { System, system } from "std/os";
+import { Duration } from "std/time";
 
 export struct Workspace {
     root: String;
     tool: String;
 
     function new(name: str): Workspace {
-        const root = `${environment("TMPDIR") ?? String.from("/tmp")}/doom-tools-${id()}-${name}`;
-        createDirectories(&root).expect("workspace");
+        const place = `${environment("TMPDIR") ?? String.from("/tmp")}/doom-tools-${id()}-${name}`;
+        createDirectories(&place).expect("workspace");
+        // Other programs understand `/tmp` differently on Windows.
+        const root = system() == System.Windows ? canonicalPath(&place).expect("workspace") : place;
         const tool = canonicalPath(environment("DOOM_TEST_BINARY") ?? programName("build/doom")).expect("build/doom is missing");
         return Workspace { root: root, tool: tool };
     }
@@ -40,6 +43,16 @@ export struct Workspace {
 
     function doom(self: &Workspace, place: str, arguments: []str): String | null {
         return self.run(place, &self.tool, arguments);
+    }
+
+    // Run the tool, and show its messages when it fails.
+    function build(self: &Workspace, arguments: []str): void {
+        let command = Command.new(&self.tool);
+        command.variable("DOOM_CACHE", `${self.root}/cache`);
+        for (const argument of arguments) { command.arg(*argument); }
+        command.workingDirectory(&self.root);
+        const result = command.capture([], Duration.fromSeconds(60)).expect("start");
+        assert(result.status == 0, String.fromUtf8Lossy(&result.stderr).asStr());
     }
 
     // The messages of a check that fails.
