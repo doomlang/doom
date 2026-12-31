@@ -9,6 +9,19 @@ listed as `std`.
 
 ## Unreleased
 
+## std 0.4.0 (2026-12-31)
+
+The library of version 0.4.0 as a package. It needs that compiler or a newer one.
+
+## [0.4.0] (2026-12-31)
+
+DOOM handles the text of all languages, opens libraries at run time, and sends files of
+any size. The compiler accepts more correct programs, and explains mistakes that people
+and AI agents bring from other languages.
+
+One change can break programs: `http2` of an HTTP client only applies to encrypted
+connections now. If you need it without encryption, set `http2WithoutTls`.
+
 ### Added
 
 - `AsyncClient.download` gives the headers of a response first, and then the body part by
@@ -33,9 +46,10 @@ listed as `std`.
 
 - Syntax of other languages gets advice instead of `expected an identifier`: `&self`,
   `-> i32`, commas after fields, conditions without parentheses, and names that are words
-  of the language. Members of a `Result` or of a value
-  that can be null come with a way to get to it. A method that does not match its interface shows the declaration, and a
+  of the language. Members of a `Result` or of a value that can be null come with a way
+  to get to it. A method that does not match its interface shows the declaration, and a
   mistake in a type is no longer reported again where the type is used
+- `doom add` shows how to import the package, and an import that forgets `pkg/` says so
 - `http2` of `Client` and `AsyncClient` is only for encrypted connections now, where the
   server says whether it knows HTTP/2. Before, requests to most `http://` addresses failed.
   If you use HTTP/2 without encryption, set the new field `http2WithoutTls`
@@ -402,6 +416,7 @@ it. The [status page](docs/status.md) has the known limits.
 The compiler is written in DOOM and builds itself. It needs Clang 14 or GCC 11, or
 newer versions of them.
 
+[0.4.0]: https://github.com/doomlang/doom/releases/tag/v0.4.0
 [0.3.3]: https://github.com/doomlang/doom/releases/tag/v0.3.3
 [0.3.2]: https://github.com/doomlang/doom/releases/tag/v0.3.2
 [0.3.1]: https://github.com/doomlang/doom/releases/tag/v0.3.1

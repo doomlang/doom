@@ -30,7 +30,7 @@ link = ["-lsqlite3"]       # linker arguments
 cflags = ["-DFAST"]        # C compiler arguments
 ```
 
-Only `name` is required. `doom = "^0.3"` under `[package]` names the compilers
+Only `name` is required. `doom = "^0.4"` under `[package]` names the compilers
 that the package works with, and others refuse to build it.
 
 Inside a package, `doom check`, `build`, `run`, and `test` need no file name.
@@ -95,7 +95,7 @@ came with your compiler. That is useful when you need a fix before the next
 compiler release, or want everyone on your team to have the same library. The
 imports stay the same, and `doom remove std` goes back.
 
-`std` 0.3.x works with `doom` 0.3.x. If a version needs a newer compiler than
+`std` 0.4.x works with `doom` 0.4.x. If a version needs a newer compiler than
 yours, `doom` tells you.
 
 A program has only one standard library. If your dependencies ask for `std` too,

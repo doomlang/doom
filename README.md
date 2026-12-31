@@ -65,7 +65,7 @@ function main(): Result<void, IoError> {
 ```
 
 > [!NOTE]
-> DOOM is at version 0.3. It is good for experiments and side projects. The
+> DOOM is at version 0.4. It is good for experiments and side projects. The
 > language can still change, and nobody outside the project has reviewed its
 > safety checks yet. [What works and what doesn't](docs/status.md)
 

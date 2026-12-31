@@ -1,6 +1,6 @@
 # The DOOM language specification
 
-This document defines the DOOM language, version 0.3. Use it to look up the
+This document defines the DOOM language, version 0.4. Use it to look up the
 exact rule behind something. To learn the language, start with the
 [guide](guide.md).
 
