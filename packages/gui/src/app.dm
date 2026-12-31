@@ -111,6 +111,10 @@ export struct State {
         if (self.opened(id) is Some(window)) { window.get().listen.set(Some(Rc.new(listen))); }
     }
 
+    function setHandler(self: &State, name: str, handler: Handler): void {
+        const _ = self.handlers.get().set(name.toString(), Rc.new(handler));
+    }
+
     function addressOf(self: &State, path: str): String {
         if (path.contains("://")) { return path.toString(); }
         const base = self.server.get().clone() ?? self.origin.clone();
@@ -369,9 +373,14 @@ export struct App {
         });
     }
 
-    private function setHandler(self: &App, name: str, handler: Handler): void {
-        const _ = self.state.get().handlers.get().set(name.toString(), Rc.new(handler));
-    }
+    // Handlers that work with the same value, which they get first.
+    //
+    //     const files = app.with(Rc.new(Files.new()));
+    //     files.handle("open", (files, path: String) => files.open(&path));
+    //     files.handle("close", (files, _: Json) => files.close());
+    function with<T>(self: &App, value: Rc<T>): Handlers<T> { return Handlers { state: self.state.share(), value: value }; }
+
+    private function setHandler(self: &App, name: str, handler: Handler): void { self.state.get().setHandler(name, handler); }
 
     function open(self: &App, options: WindowOptions = WindowOptions {}): Result<Window, GuiError> {
         const state = self.state.get();
@@ -469,6 +478,20 @@ export struct App {
         // Functions of the program can hold windows, which hold this state.
         state.handlers.set(Map.new());
         state.choices.set(Vector.new());
+    }
+}
+
+// What `App.with` returns.
+export struct Handlers<T> {
+    private state: Rc<State>;
+    private value: Rc<T>;
+
+    function handle<A extends FromJson, R extends Outcome>(self: &Handlers<T>, name: str, run: move (&T, A) => R): void {
+        const value = self.value.share();
+        self.state.get().setHandler(name, move (state, window, id, input) => {
+            const result = call<A, R>(input, (input) => run(value.get(), input));
+            setText(window, Text.Script, &answerScript(id, result));
+        });
     }
 }
 
