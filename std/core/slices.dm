@@ -1,6 +1,6 @@
 import { Chunks, SliceIterator, Windows } from "./iterators.dm";
-import { Display, Equal, Hashable } from "./interfaces.dm";
-import { maxValue, mutSliceFrom, panic, pointerAdd, pointerRead, pointerWrite, typeName } from "./intrinsics.dm";
+import { Clone, Display, Equal, Hashable, Ordered } from "./interfaces.dm";
+import { copyOf, maxValue, mutSliceFrom, panic, pointerAdd, pointerRead, pointerWrite, typeName } from "./intrinsics.dm";
 import { allocate, moveElements, release } from "../memory.dm";
 import { String } from "../string.dm";
 import { Vector } from "../vector.dm";
@@ -209,7 +209,39 @@ extend<T extends Hashable> []T implements Hashable {
     }
 }
 
+// The first difference decides, and a list comes before a longer one that
+// starts with it.
+extend<T extends Ordered> []T implements Ordered {
+    function compare(self: &[]T, other: &[]T): i32 {
+        const left = *self;
+        const right = *other;
+        for (const i of 0..left.length.min(right.length)) {
+            const order = left[i].compare(&right[i]);
+            if (order != 0) { return order; }
+        }
+        return left.length.compare(&right.length);
+    }
+}
+
 // Arrays of any length do what slices do.
+extend<T extends Ordered> [T; _] implements Ordered {
+    function compare(self: &Self, other: &Self): i32 {
+        const items = other[..];
+        return self[..].compare(&items);
+    }
+}
+
+extend<T extends Clone> [T; _] implements Clone {
+    function clone(self: &Self): Self {
+        unsafe {
+            // The copies of the bytes are never used as values.
+            let out = pointerRead(self as *const Self);
+            for (const i of 0..self.length) { pointerWrite(&mut out[i] as *mut T, copyOf(&self[i])); }
+            return out;
+        }
+    }
+}
+
 extend<T extends Display> [T; _] implements Display {
     function format(self: &Self, out: &mut String): void {
         self[..].format(out);
@@ -224,7 +256,8 @@ extend<T extends Hashable> [T; _] implements Hashable {
 
 extend<T extends Equal> [T; _] implements Equal {
     function equals(self: &Self, other: &Self): bool {
-        return self[..].equals(&other[..]);
+        const items = other[..];
+        return self[..].equals(&items);
     }
 }
 

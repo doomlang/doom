@@ -1700,6 +1700,18 @@ export const sliceMarker = 0
 
 - `function hash(self: &[]T, seed: u64): u64`
 
+### `extend<T extends Ordered> []T implements Ordered`
+
+- `function compare(self: &[]T, other: &[]T): i32`
+
+### `extend<T extends Ordered> [T; _] implements Ordered`
+
+- `function compare(self: &Self, other: &Self): i32`
+
+### `extend<T extends Clone> [T; _] implements Clone`
+
+- `function clone(self: &Self): Self`
+
 ### `extend<T extends Display> [T; _] implements Display`
 
 - `function format(self: &Self, out: &mut String): void`
@@ -5181,6 +5193,10 @@ export struct VectorIterator<T> implements Iterator<T> {}
 ### `extend<T extends Equal> Vector<T> implements Equal`
 
 - `function equals(self: &Vector<T>, other: &Vector<T>): bool`
+
+### `extend<T extends Ordered> Vector<T> implements Ordered`
+
+- `function compare(self: &Vector<T>, other: &Vector<T>): i32`
 
 ### `extend<T extends Hashable> Vector<T> implements Hashable`
 

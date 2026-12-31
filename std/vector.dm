@@ -3,7 +3,7 @@ import {
     alignOf, copyOf, dropInPlace, mutSliceFrom, needsDrop, panic, pointerAdd, pointerRead, pointerWrite, sliceFrom,
 } from "./core/intrinsics.dm";
 import { moveElements, reallocate, release } from "./memory.dm";
-import { Clone, Display, Equal, Hashable, Iterator } from "./core/interfaces.dm";
+import { Clone, Display, Equal, Hashable, Iterator, Ordered } from "./core/interfaces.dm";
 import { String } from "./string.dm";
 
 // A growable array that owns its elements.
@@ -302,6 +302,12 @@ extend<T extends Display> Vector<T> implements Display {
 extend<T extends Equal> Vector<T> implements Equal {
     function equals(self: &Vector<T>, other: &Vector<T>): bool {
         return self.asSlice().equals(&other.asSlice());
+    }
+}
+
+extend<T extends Ordered> Vector<T> implements Ordered {
+    function compare(self: &Vector<T>, other: &Vector<T>): i32 {
+        return self.asSlice().compare(&other.asSlice());
     }
 }
 

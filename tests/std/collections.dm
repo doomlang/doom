@@ -277,3 +277,24 @@ test "retain" {
     for (const i of 0..100) { ages.set(`${i}`, i); }
     assert(ages.length == 100 && ages.get("70") == &70);
 }
+
+test "arrays copy and compare their elements" {
+    const names = ["b".toString(), "a".toString()];
+    let copy: [String; 2] = names.clone();
+    copy[0].push("!");
+    assert(names[0] == "b" && copy[0] == "b!" && copy[1] == "a");
+    assert(names.equals(&["b".toString(), "a".toString()]));
+    assert([1, 2] < [1, 3] && [2, 0] > [1, 9] && [1, 2].compare(&[1, 2]) == 0);
+    let lists = Vector.from([Vector.from([2]), Vector.from([1, 2]), Vector.from([1])]);
+    lists.sort();
+    assert(`${lists}` == "[[1], [1, 2], [2]]");
+}
+
+test "literals adapt to the keys of a map" {
+    let places = Map<(u8, i64), i32>.new();
+    places.set((1, 2), 3);
+    assert(places.get((1, 2)) == Some(&3) && places.has((1, 2)) && !places.has((2, 1)));
+    let addresses = Map<[u8; 4], i32>.new();
+    addresses.set([127, 0, 0, 1], 1);
+    assert(addresses.get([127, 0, 0, 1]) == Some(&1));
+}
