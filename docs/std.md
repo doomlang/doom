@@ -1250,6 +1250,12 @@ Append digits in a base from 2 to 36.
   The distance from zero. Traps for the smallest signed value.
 - `function pow(self: T, exponent: u32): T`  
   Integer power by repeated squaring. Traps on overflow.
+- `function checkedPow(self: T, exponent: u32): T | null`  
+  Integer power that returns null instead of trapping on overflow.
+- `function isPowerOfTwo(self: T): bool`
+- `function nextPowerOfTwo(self: T): T | null`  
+  The smallest power of two that is not below the number, or null when it
+  does not fit into the type.
 - `function rotateLeft(self: T, count: u32): T`  
   Move bits past one end back in at the other.
 - `function rotateRight(self: T, count: u32): T`
@@ -1272,6 +1278,7 @@ Append digits in a base from 2 to 36.
 - `function saturatingAdd(self: T, other: T): T`  
   Arithmetic that stops at the nearest limit of the type.
 - `function saturatingSub(self: T, other: T): T`
+- `function saturatingMul(self: T, other: T): T`
 
 ### `extend f64 implements Clone, Display, Ordered, Equal`
 
@@ -2026,7 +2033,9 @@ export function removeDirectory(path: str): Result<void, IoError>
 export function removeTree(path: str): Result<void, IoError>
 ```
 
-Remove a directory tree without following symbolic links.
+Remove a directory tree without following symbolic links, even when
+somebody replaces a directory by a link in the meantime. Only Windows and
+WASI have no protection against that.
 
 ```doom
 export function rename(from: str, to: str): Result<void, IoError>
@@ -2317,6 +2326,37 @@ Sends requests and keeps connections open for the next ones.
 - `function send(self: &mut Client, url: str, request: Request): Result<Response, IoError>`  
   Send a request and wait for the response. Bodies that the server
   compressed with gzip are restored.
+
+### AsyncClient
+
+```doom
+export struct AsyncClient {
+    timeout: Duration;
+    redirects: u32;
+    bodyLimit: usize;
+    headers: Headers;
+    http2: bool;
+    connections: usize;
+    certificate: Vector<u8> | null;
+}
+```
+
+Sends requests from async functions, several at the same time:
+
+const client = AsyncClient.new();
+const responses = await all(urls.map((url) => client.get(url)));
+
+Connections stay open for the next requests. Looking up the name of a
+server and connecting block the thread, and everything else lets other
+tasks run.
+
+- `function new(): AsyncClient`
+- `async function get(self: &AsyncClient, url: str): Result<Response, IoError>`
+- `async function post(self: &AsyncClient, url: str, contentType: str, body: []u8): Result<Response, IoError>`
+- `async function send(self: &AsyncClient, url: str, request: Request): Result<Response, IoError>`  
+  Send a request and wait for the response. Bodies that the server
+  compressed with gzip are restored.
+- `function drop(self: &mut AsyncClient): void`
 
 ```doom
 export function send(url: str, request: Request): Result<Response, IoError>
@@ -3242,6 +3282,11 @@ export struct Command {}
 
 Describes a program to start. Arguments are passed without a shell.
 
+A name without a directory is looked up in PATH. The current directory does
+not count, not even on Windows. Windows runs batch files (`.bat` and `.cmd`) with `cmd`. They get
+their arguments quoted for it, and `spawn` fails with `InvalidInput` if one
+contains a line break.
+
 - `function new(program: str): Command`
 - `function arg(self: &mut Command, value: str): void`
 - `function rawArg(self: &mut Command, text: str): void`  
@@ -3259,7 +3304,9 @@ Describes a program to start. Arguments are passed without a shell.
 - `function stdin(self: &mut Command, stream: Stream): void`
 - `function stdout(self: &mut Command, stream: Stream): void`
 - `function stderr(self: &mut Command, stream: Stream): void`
-- `function spawn(self: &Command): Result<Child, IoError>`
+- `function spawn(self: &Command): Result<Child, IoError>`  
+  Fails with `InvalidInput` when a text contains a zero, because other
+  programs would only see what comes before it.
 - `function run(self: &Command): Result<i32, IoError>`  
   Run to completion and return the exit status.
 - `function output(self: &mut Command): Result<Output, IoError>`  
@@ -3269,7 +3316,8 @@ Describes a program to start. Arguments are passed without a shell.
 
 - `function capture(self: &mut Command, input: []u8 | null, limit: Duration): Result<Capture, IoError>`  
   Collect both outputs, and stop the program when it takes longer than
-  the limit. Without an input the program reads that of the caller.
+  the limit. The programs that it started keep running, and what they
+  write after that is not collected. Without an input the program reads that of the caller.
 
 ### Child
 
@@ -3293,7 +3341,8 @@ A running program. Destruction closes its pipes and does not stop it.
 - `function waitFor(self: &mut Child, limit: Duration): Result<i32 | null, IoError>`  
   Wait for a limited time and return null when the program still runs.
 - `function stop(self: &mut Child): Result<void, IoError>`  
-  Ask the process to finish. Unsupported on Windows, where only `kill`
+  Ask the process to finish. `InvalidInput` after its end was noticed.
+  Unsupported on Windows, where only `kill`
   works.
 - `function kill(self: &mut Child): Result<void, IoError>`
 - `function drop(self: &mut Child): void`
@@ -3447,8 +3496,6 @@ export struct Version implements Clone, Display, Equal, Ordered {
     build: String;
 }
 ```
-
-Semantic versions and requirements, following semver.org 2.0.0.
 
 - `function parse(text: str): Version | null`
 - `function format(self: &Version, out: &mut String): void`
@@ -3901,6 +3948,17 @@ export function unpackTar(bytes: []u8): Vector<Entry> | null
 Take an archive apart. The result is null when it is invalid. The two empty
 blocks at the end can be missing, but no part of an entry. Entries that
 are neither files, directories, nor symbolic links are left out.
+
+```doom
+export function extractTar(bytes: []u8, directory: str): Result<void, IoError>
+```
+
+Unpack an archive from anybody into a directory, which is created if it does
+not exist. Fails with `InvalidData` for damaged archives, and for entries
+that would end up outside of the directory, also by way of a link. Files
+that exist are replaced, and nothing is written through links, as long as
+nobody else changes the directory meanwhile. Entries before the one that
+fails stay.
 
 ## std/thread
 

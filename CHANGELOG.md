@@ -9,7 +9,32 @@ listed as `std`.
 
 ## Unreleased
 
+This version closes security holes in the standard library. Please update, and build your
+programs again.
+
+### Security
+
+- `Client` in `std/http` kept sending its own headers, such as `Authorization` and
+  `Cookie`, after a redirect to another server
+- Servers end connections of clients that send or read too slowly, that break streams of
+  HTTP/2 on purpose, or whose requests could be understood in two ways
+- A strange status line of a server stopped programs that use `Client`
+- TOML with extremely nested keys and patterns for regular expressions with huge
+  repetitions could use up the memory or the stack
+- On Windows, `Command` ran programs from the current directory before those in `PATH`,
+  and arguments for batch files could contain commands
+- `removeTree` follows no link that somebody puts into the directory meanwhile
+- `Child` never signals another process that got the number of one that ended
+- Masks of WebSocket messages come from the system, so that nobody can guess them
+- `std/log` escapes control characters, which could forge lines
+
 ### Added
+
+- `AsyncClient` in `std/http` sends several requests at the same time, with HTTP/2 over
+  one connection ([#13](https://github.com/doomlang/doom/issues/13))
+- `extractTar` in `std/tar` unpacks archives from anybody and never writes outside of the
+  directory
+- Integers have `checkedPow`, `saturatingMul`, `isPowerOfTwo`, and `nextPowerOfTwo`
 
 - Maps, sets, deques, and sorted maps have `intoIterator`, which takes the entries out
   without copies ([#12](https://github.com/doomlang/doom/issues/12))
@@ -38,6 +63,12 @@ listed as `std`.
   ([#7](https://github.com/doomlang/doom/issues/7))
 - A slice that comes out of a map can outlive the map if its bytes belong to something
   else ([#8](https://github.com/doomlang/doom/issues/8))
+- `toBase` and rotations work for integers with 128 bits, and `Random.range` for ranges
+  wider than half of `i64`
+- `capture` in `std/process` ends on time when the program leaves others behind
+- Time limits below a millisecond no longer mean no limit
+- Dates that an offset moves out of the known years, versions with extremely long numbers,
+  and the largest version number are errors instead of stopping the program
 - The compiler notices references that `Box`, `Rc`, `Cell`, `Arena`, `Mutex`, `swap`, or a
   vector made from a slice keep for too long. If your program stops compiling because of
   this, it used memory that was already free

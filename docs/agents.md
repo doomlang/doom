@@ -185,7 +185,7 @@ test "parse" {
 | standard input and output, buffers | `std/io` |
 | programs, arguments, environment | `std/process`, `std/args` |
 | JSON, TOML, CSV | `std/json`, `std/toml`, `std/csv`. `implements FromJson, ToJson` gives a type `Json.parse(text)?.decode<T>()?` and `toJson()` |
-| HTTP/1.1 and HTTP/2, WebSockets, encrypted connections, sockets | `std/http`, `std/websocket`, `std/tls`, `std/net` |
+| HTTP/1.1 and HTTP/2, WebSockets, encrypted connections, sockets | `std/http` (`Client`, `AsyncClient` for many requests at once), `std/websocket`, `std/tls`, `std/net` |
 | regular expressions | `std/regex` |
 | log lines | `std/log` |
 | threads, locks, channels | `std/thread`, `std/sync` |
