@@ -2,7 +2,7 @@
 import { EXTERN_C, INTRINSIC, Kind, Node, UNION } from "./ast.dm";
 import { emitC } from "./cgen.dm";
 import { requestConstants, writeKernels } from "./kernel.dm";
-import { Compiler, Env, Frame, Instance, InstanceKind } from "./compiler.dm";
+import { Compiler, Env, Frame, Instance, InstanceKind, Method } from "./compiler.dm";
 import * as interpreter from "./comptime.dm";
 import * as async_ from "./async.dm";
 import { emitHeader } from "./header.dm";
@@ -38,12 +38,14 @@ extend Compiler {
         if (entry != Entry.Main) { return null; }
         if (main != null) {
             const instance = &self.instances[main! as usize];
-            const (node, result, count) = (instance.node, instance.result, instance.parameters.length);
+            const (node, given, count) = (instance.node, instance.result, instance.parameters.length);
+            const result = self.isFuture(given) && self.executor != 0 ? self.types.argument(given, 0) : given;
             const reports = self.isDeclared(result, RESULT);
             if (count != 0 || result != I32 && result != VOID && !reports) {
                 const hint = self.isFuture(result) ? ", start a Future with 'run' of std/async" : "";
                 self.errorAt(node, `'main' takes no parameters and returns i32, a Result, or nothing${hint}`);
             }
+            if (result != given) { self.starter = self.startMain(result); }
             if (reports) { self.finisher = self.finishMain(node, result); }
         } else if (self.sources.errors == 0) {
             const base = self.sources.files[1].base;
@@ -62,6 +64,24 @@ extend Compiler {
             }
             self.lowered += 1;
         }
+    }
+
+    // `run` of std/async for a type of result.
+    function runMethod(self: &mut Compiler, result: u32): Method | null {
+        const run = self.modules[self.executor].items.iterate().find((item) => {
+            const node = self.ast.get(**item);
+            return node.kind == Kind.Function && self.text(node.a) == "run";
+        }) ?? return null;
+        const env = self.bindParams(self.ast.get(*run).b, &[result]);
+        return Method { node: *run, module: self.executor, env: env };
+    }
+
+    // The function that runs an async `main`.
+    private function startMain(self: &mut Compiler, result: u32): u32 {
+        const run = self.runMethod(result) ?? return 0;
+        const instance = self.instance(run.node, run.module, run.env);
+        self.lowerInstances();
+        return instance;
     }
 
     // The function that turns the Result of `main` into an exit code.

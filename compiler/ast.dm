@@ -12,7 +12,7 @@ export enum Kind {
     Extend,     // target type, type parameters, methods, implemented interfaces
     Alias,      // name, type parameters, type, flags
     Global,     // name, type, initializer, flags
-    Test,       // name text, body
+    Test,       // name text, body, async function around the body if it awaits
     TypeParam,  // name, interface bounds, type of a parameter that is a number, default
     Param,      // name, type, default value
     Field,      // name, type, flags, default value

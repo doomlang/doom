@@ -901,7 +901,7 @@ extend Compiler {
         const module = self.instances[index as usize].module;
         if (n.kind == Kind.Test) {
             self.begin(Frame.new(module, Env.new(), VOID));
-            self.functionBody(n.b, node);
+            if (n.c == 0) { self.functionBody(n.b, node); } else { self.asyncTest(n.c, module, node); }
             const frame = self.finish();
             self.instances[index as usize].body = frame.body;
             return;
@@ -927,6 +927,17 @@ extend Compiler {
     }
 
     // Kernels take the index of a call, numbers, and slices.
+    // Run the body of a test that awaits, which is a function of its own.
+    private function asyncTest(self: &mut Compiler, body: u32, module: u32, node: u32): void {
+        const instance = self.instance(body, module, Env.new());
+        const future = self.finishCall(Op.Call, node, instance, self.frame.body.addList([]), 0, self.instances[instance].result);
+        const run = self.runMethod(VOID);
+        if (run != null) { self.callWith(node, run!, future, []); }
+        self.unwind(0, node);
+        self.emit(Op.Return, 0, 0, 0, 0, 0, node);
+        self.frame.live = false;
+    }
+
     private function checkKernel(self: &mut Compiler, index: u32): bool {
         const node = self.instances[index].node;
         const list = self.ast.get(node).c;

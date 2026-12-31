@@ -1567,17 +1567,18 @@ struct Emitter {
             self.out.push("\nDOOM_EXPORT void doom_initialize(void) { doom_globals(); }\n");
             return;
         }
-        const result = self.compiler.instances[main! as usize].result;
-        const name = self.functionName(main!);
+        const starter = self.compiler.starter;
+        const result = self.compiler.instances[(starter == 0 ? main! : starter) as usize].result;
+        const call = starter == 0 ? `${self.functionName(main!)}()` : `${self.functionName(starter)}(${self.functionName(main!)}())`;
         self.out.push("\nint main(int argc, char **argv) {\n");
         self.line("doom_rt_start(argc, argv);");
         self.line("doom_globals();");
         if (self.compiler.finisher != 0) {
-            self.line(`return doom_rt_finish(${self.functionName(self.compiler.finisher)}(${name}()));`);
+            self.line(`return doom_rt_finish(${self.functionName(self.compiler.finisher)}(${call}));`);
         } else if (result == I32) {
-            self.line(`return doom_rt_finish(${name}());`);
+            self.line(`return doom_rt_finish(${call});`);
         } else {
-            self.line(`${name}();`);
+            self.line(`${call};`);
             self.line("return doom_rt_finish(0);");
         }
         self.out.push("}\n");

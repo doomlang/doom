@@ -70,6 +70,8 @@ struct Parser {
     beforeArrow: bool;
     // The next expression stands between `?` and `:`.
     isChoice: bool;
+    // How many times `await` occurred.
+    awaits: u32;
 
     function kind(self: &Parser): Tok {
         return self.tokens[self.at].kind;
@@ -253,8 +255,15 @@ struct Parser {
         if (token.kind == Tok.Ident && self.ahead(1) == Tok.Str && self.symbols.text(token.symbol) == "test") {
             self.at += 1;
             const name = self.bump().symbol;
+            const awaits = self.awaits;
             const body = self.block()?;
-            items.push(self.add(Kind.Test, start, name, body, 0, 0));
+            let call: u32 = 0;
+            if (self.awaits != awaits) {
+                const result = self.futureOf(0, start);
+                const record = self.ast.addRecord(result, body, ASYNC);
+                call = self.add(Kind.Function, start, name, 0, 0, record);
+            }
+            items.push(self.add(Kind.Test, start, name, body, call, 0));
             return Ok();
         }
         if (self.take(Tok.Comptime)) { flags |= COMPTIME; }
@@ -696,6 +705,12 @@ struct Parser {
         return Ok(self.add(Kind.Param, start, name, ty, 0, 0));
     }
 
+    // Callers of `async function f(): T` receive a `Future<T>`.
+    private function futureOf(self: &mut Parser, result: u32, start: u32): u32 {
+        const inner = self.ast.addList([result == 0 ? self.add(Kind.TypeName, start, 0, VOID_NAME, 0, 0) : result]);
+        return self.add(Kind.TypeName, start, 0, FUTURE, inner, 0);
+    }
+
     function function(self: &mut Parser, start: u32, flags: u32, hasBody: bool): Parsed {
         const position = self.start();
         const name = self.memberName()?;
@@ -712,12 +727,7 @@ struct Parser {
             return Err(self.fail("the type of the result stands after ':', such as 'f(): i32'"));
         }
         let result = self.take(Tok.Colon) ? self.type()? : 0;
-        if ((flags & ASYNC) != 0) {
-            // Callers of `async function f(): T` receive a `Future<T>`.
-            if (result == 0) { result = self.add(Kind.TypeName, start, 0, VOID_NAME, 0, 0); }
-            const inner = self.ast.addList([result]);
-            result = self.add(Kind.TypeName, start, 0, FUTURE, inner, 0);
-        }
+        if ((flags & ASYNC) != 0) { result = self.futureOf(result, start); }
         let end = self.at;
         let body: u32 = 0;
         if (hasBody && self.kind() == Tok.LeftBrace) {
@@ -1287,7 +1297,10 @@ struct Parser {
         return Ok(match (kind) {
             Amp => self.add(Kind.Borrow, start, operand, exclusive, 0, 0),
             Star => self.add(Kind.Deref, start, operand, 0, 0, 0),
-            Await => self.add(Kind.Await, start, operand, 0, 0, 0),
+            Await => {
+                self.awaits += 1;
+                self.add(Kind.Await, start, operand, 0, 0, 0)
+            },
             _ => self.add(Kind.Unary, start, operand, kind as u32, 0, 0),
         });
     }
@@ -1735,7 +1748,7 @@ export function parse(ast: &mut Ast, sources: &mut Sources, symbols: &mut Symbol
 }
 
 export function parseTokens(ast: &mut Ast, sources: &mut Sources, symbols: &mut Symbols, tokens: Vector<Token>): Vector<u32> {
-    let parser = Parser { ast: ast, sources: sources, symbols: symbols, tokens: tokens, at: 0, depth: 0, variadic: false, beforeArrow: false, isChoice: false };
+    let parser = Parser { ast: ast, sources: sources, symbols: symbols, tokens: tokens, at: 0, depth: 0, variadic: false, beforeArrow: false, isChoice: false, awaits: 0 };
     return parser.module();
 }
 
@@ -1744,7 +1757,7 @@ export function parseMethods(ast: &mut Ast, sources: &mut Sources, symbols: &mut
     let methods = Vector<u32>.new();
     const tokens = lex(sources, symbols, file).ok() ?? Vector<Token>.new();
     if (tokens.length == 0) { return methods; }
-    let parser = Parser { ast: ast, sources: sources, symbols: symbols, tokens: tokens, at: 0, depth: 0, variadic: false, beforeArrow: false, isChoice: false };
+    let parser = Parser { ast: ast, sources: sources, symbols: symbols, tokens: tokens, at: 0, depth: 0, variadic: false, beforeArrow: false, isChoice: false, awaits: 0 };
     while (parser.take(Tok.Function)) {
         const method = parser.function(parser.start(), 0, true).ok();
         if (method == null) { break; }

@@ -10,7 +10,7 @@ import { parse, parseTokens } from "./parser.dm";
 import { Prepared, prepareAll } from "./reading.dm";
 import { Shapes } from "./shapes.dm";
 import { Severity, Sources } from "./source.dm";
-import { SELF_TYPE, Symbols } from "./symbols.dm";
+import { MAIN, SELF_TYPE, Symbols } from "./symbols.dm";
 import { Timings } from "./timings.dm";
 import { ANY, Types } from "./types.dm";
 import { Body, Operand, Projection } from "./mir.dm";
@@ -166,6 +166,10 @@ export struct Compiler {
     lowered: usize;
     // Function that reports the Result of `main`, or zero.
     finisher: u32;
+    // The module std/async when `main` or a test is async, and the function
+    // that runs `main`, or zero.
+    executor: u32;
+    starter: u32;
     // Global instances whose values must be computed at compile time.
     comptimes: Vector<u32>;
     machine: Machine;
@@ -233,6 +237,8 @@ export struct Compiler {
             tables: Vector.new(),
             lowered: 0,
             finisher: 0,
+            executor: 0,
+            starter: 0,
             comptimes: Vector.new(),
             machine: Machine.new(),
             copyable: Vector.new(),
@@ -593,6 +599,21 @@ export struct Compiler {
             }
             self.modules[index].links.push((item, found!));
         }
+        if (self.modules[index].root && self.executor == 0) { self.loadExecutor(index); }
+    }
+
+    // An async `main` and tests that await run with `run` of std/async, which
+    // the file need not import.
+    private function loadExecutor(self: &mut Compiler, index: usize): void {
+        const isAsync = self.modules[index].items.iterate().some((item) => {
+            const node = self.ast.get(*item);
+            if (node.kind == Kind.Test) { return node.c != 0; }
+            return index == 1 && node.kind == Kind.Function && node.a == MAIN && (self.ast.functionInfo(node).flags & ASYNC) != 0;
+        });
+        if (!isAsync) { return; }
+        const (path, package) = self.targetOf(index, "std/async") ?? return;
+        if (!self.moduleIds.has(&path) && !self.addModule(path.clone(), 0, false, package)) { return; }
+        self.executor = self.moduleIds.get(&path).map((id) => *id) ?? 0;
     }
 
     // The module with the contents of all C headers that a module imports.

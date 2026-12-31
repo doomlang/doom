@@ -27,6 +27,7 @@ struct Outline {
     value: usize;
     hasMain: bool;
     hasStatements: bool;
+    awaits: bool;
 }
 
 function startsDeclaration(symbols: &Symbols, tokens: []Token, at: usize): bool {
@@ -78,7 +79,7 @@ function outline(text: str): Outline | null {
     if (tokens == null) { return null; }
     const list = tokens!.asSlice();
     const base = sources.files[file].base;
-    let out = Outline { declarations: Vector.new(), value: text.length, hasMain: false, hasStatements: false };
+    let out = Outline { declarations: Vector.new(), value: text.length, hasMain: false, hasStatements: false, awaits: false };
     let at: usize = 0;
     while (list[at].kind != Tok.Eof) {
         const start = at;
@@ -96,6 +97,7 @@ function outline(text: str): Outline | null {
                     isFinished = closes && list[at + 1].kind != Tok.Else;
                 },
                 Semicolon => { isFinished = depth == 0; },
+                Await => { if (!isDeclaration) { out.awaits = true; } },
                 Function if (isDeclaration && depth == 0) => {
                     const next = list[at + 1];
                     if (next.kind == Tok.Ident && symbols.text(next.symbol) == "main") { out.hasMain = true; }
@@ -156,7 +158,7 @@ export function assemble(text: str, imports: []String, last: Final): Snippet {
     }
     blank(text[at..], &mut out);
     const helper = last == Final.Inspect ? "import { inspect } from \"std/debug\"; " : "";
-    out.push(`\n${helper}${extra} function main(): void {\n`);
+    out.push(`\n${helper}${extra} ${outline.awaits ? "async " : ""}function main(): void {\n`);
     const period = text.split("\n").count() as u32 + 1;
     let body = String.new();
     at = 0;

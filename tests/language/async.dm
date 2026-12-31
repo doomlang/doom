@@ -204,3 +204,10 @@ test "a question mark after await applies to the value" {
     assert(run(added("2", "x")).err() == "no number: x");
     assert(run(inside(true)).ok() == 18 && run(inside(false)).isErr());
 }
+
+test "a test can await" {
+    assert(await readAll() == 18);
+    let values = Vector.new();
+    for (const text of ["4", "5"]) { values.push((await number(text)).ok()!); }
+    assert(values == [4, 5]);
+}

@@ -1353,6 +1353,7 @@ extend Compiler {
     }
 
     private function simulated(self: &mut Compiler, start: u32): Step<i32> {
+        if (self.starter != 0) { return Err(self.machine.fail("async functions cannot run at compile time")); }
         for (const i of 0..self.initializers.length) { self.computeGlobal(self.initializers[i])?; }
         const type = self.instances[start].result;
         const result = self.machine.allocate(self.layout(type).size.max(4))?;
