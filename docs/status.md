@@ -1,89 +1,54 @@
-# Implementation status
+# Status
 
-Version 0.3.0, December 2026. The language and library can still change
-between versions.
-
-## What works
-
-- **Language.** Everything in the [guide](docs/guide.md): functions,
-  closures, structs, enums, interfaces, generics, pattern matching, ownership
-  with inferred lifetimes, compile-time code, derived methods, async
-  functions, SIMD vectors, 128-bit integers, and kernels for
-  graphics cards.
-- **Library.** Text, regular expressions, collections, big integers, files,
-  processes, TCP and UDP, encrypted clients and servers, HTTP/1.1 and HTTP/2,
-  WebSockets, threads, channels,
-  an async executor, JSON, TOML, CSV, compression, hashing, encryption,
-  logging, measurements, dates, time zones, random numbers, and more. See the
-  [reference](docs/std.md).
-- **C.** Imported headers, exported functions, generated headers, static and
-  shared libraries, structs, unions, callbacks, and variadic calls.
-- **Tools.** Builds with a cache, tests, packages, a [registry
-  server](https://github.com/doomlang/registry-server), a formatter, warnings, documentation, a
-  language server, support for gdb and lldb, and commands and a protocol
-  server for [AI agents](docs/agents.md).
-- **Self-hosting.** All of it is written in DOOM. `bootstrap/doom.c` starts
-  the process, and `tools/bootstrap.sh` proves that the compiler reproduces
-  its own translation.
+What you can rely on in version 0.3, and what you should know before you use
+it. DOOM is young. It suits experiments, tools, and side projects. Do not trust
+it yet with something that has to be secure or must not break after an update.
 
 ## Platforms
 
-| Platform | How it was tested |
+| System | What is tested |
 |---|---|
-| macOS, ARM64 | all tests, `--release`, address, undefined behavior, and thread sanitizers |
-| Linux, ARM64 (Alpine, Ubuntu 22.04 and 24.04) | bootstrap and all tests with Clang, language and library with GCC, library with `--release`, kernels with OpenCL on the processor (PoCL) |
-| Linux, x86-64 (Alpine) | bootstrap, language, and library with Clang, in an emulator |
-| Windows, x86-64 | language and library tests on Windows Server 2022, where the compiler also reproduces itself |
-| WebAssembly (WASI) | language and library tests with Wasmtime, without threads, processes, and sockets |
-| RISC-V without an operating system | the program in `examples/bare-metal` in an emulator |
+| macOS, ARM64 and x86-64 | everything |
+| Linux, x86-64 and ARM64 | everything, with glibc on Ubuntu 22.04 and 24.04. Alpine with musl was tested by hand |
+| Windows, x86-64 | the language and the standard library |
+| WebAssembly (WASI) | the language and the standard library, without threads, processes, and sockets |
+| RISC-V without an operating system | the [bare metal example](../examples/bare-metal/README.md) in an emulator, by hand |
 
-Tested C compilers are Apple Clang 21, Clang 14, 18, and 23, and GCC 11, 13, and 15. The workflows in
-`.github` cover the same ground but have not run yet, because nothing has been
-pushed since they were written.
+Apart from what is marked, these tests run for every change. On Linux, they also
+run with GCC, with the address, undefined behavior, and thread sanitizers of
+Clang, and with kernels on OpenCL.
 
-## Limits
+Clang 14 to 23 and GCC 11 to 15 are known to work.
 
-- Checking starts from the beginning for every build, and types are checked on
-  one thread.
-- `std/tls` ends at TLS 1.2 on macOS, where servers also cannot offer HTTP/2 on
-  encrypted connections. It does not work on WASI.
-- Kernels need OpenCL to use a graphics card. They were tested with the one of
-  an Apple M5 only. The compiler does not find two calls that change the same
-  element.
-- Compile-time code cannot use 128-bit integers.
-- The async executor uses one thread. Looking up a host name blocks it.
-- Imported headers leave out inline functions, `long double`, and variables of
-  one thread, and importing needs Clang.
-- Rename in editors covers names that stay inside one file.
-- The registry server and its website exist in repositories of their own, but
-  they are not deployed yet.
-- The borrow checker and the `unsafe` code of the library have tests but no
-  independent review. The same is true for `std/crypto`. Do not rely on them
-  for security yet.
+## Known limits
 
-## Differences from the specification
+**Safety.** The borrow checker, the `unsafe` code in the standard library, and
+`std/crypto` have many tests, but nobody outside the project has reviewed them.
 
-The [specification](DOOM_LANGUAGE_SPEC.md) describes goals. These parts are
-different or missing:
+**Builds.** Types are checked on one core, and every check starts from the
+beginning. For most projects this takes a fraction of a second.
 
-| Specification | Implementation |
-|---|---|
-| Rust bootstrap, bytecode VM, Cranelift, and LLVM | one backend that writes C, see [0028](docs/adr/0028-compiler-in-doom-with-a-c-seed.md) |
-| `doom emit --kind bytecode\|hir\|mir\|ssa` | `doom build --emit c\|obj\|lib\|shared\|header` |
-| `doom run` in a VM | builds a program and starts it |
-| `f16` | missing |
-| `@gpu kernel` and devices | `kernel` and `dispatch`, see [0055](docs/adr/0055-kernels.md) |
-| `--compiler-device` | missing. The compiler uses threads, which were faster, see [0043](docs/adr/0043-threads-instead-of-a-gpu.md) |
-| allocator parameters | one global allocator and `std/arena` |
-| storing into parts of a variable without a value | `let x: T;` needs a complete value first |
+**Encrypted connections.** macOS supports TLS up to version 1.2 through the
+library that `std/tls` uses, and servers there cannot offer HTTP/2 over TLS.
+WebAssembly has no encrypted connections.
 
-## Tests
+**Graphics cards.** Kernels need OpenCL to use one. The only card we tested is
+the one in an Apple M5. If two calls of a kernel write the same element, the
+compiler does not notice.
 
-`doom test tests` runs all of them: `tests/language` and `tests/std` check
-behavior, `tests/errors` checks messages for programs that must be rejected,
-and `tests/tools` runs the command line tool, including every example in the
-guide.
+**Async.** An executor uses one thread, and looking up a host name blocks it.
 
-`tools/fuzz.py` feeds damaged programs to the compiler and the formatter. The
-last runs, about 220000 programs, found four defects, which are fixed, and ended
-without new ones.
+**C headers.** Importing a header needs Clang, even if you build with GCC.
+Inline functions, `long double`, and thread-local variables are left out.
+
+**Compile-time code** cannot use 128-bit integers.
+
+**Editors.** Rename works for names that stay inside one file.
+
+The specification lists [parts of the design](spec.md#planned-features) that
+the compiler does not support yet.
+
+## Found something else?
+
+Please [open an issue](https://github.com/doomlang/doom/issues/new/choose), even
+if you are not sure that it is a bug.

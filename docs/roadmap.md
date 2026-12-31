@@ -1,39 +1,44 @@
-# DOOM roadmap
+# Roadmap
 
-The milestones come from the
-[specification](DOOM_LANGUAGE_SPEC.md#14-roadmap-and-acceptance-gates).
-A milestone is done when its exit criteria are covered by tests that run.
-[STATUS.md](STATUS.md) has the details and test results.
+What we plan to work on, roughly in this order. There are no dates, and the
+list changes with what people need. If something is missing, start a
+[discussion](https://github.com/doomlang/doom/discussions).
 
-| Milestone | State | |
-|---|---|---|
-| M0 Specification | done | grammar subset, numeric rules, decision records |
-| M1 Frontend | done | lexer, parser, types, errors with locations |
-| M2 Execution without a native backend | changed | the bytecode VM gave way to an interpreter for compile-time code |
-| M3 Native code and C | done | executables, libraries, calls in both directions, headers |
-| M4 Systems programming and library | done | ownership, collections, files, processes, network, arenas |
-| M5 Self-hosting | done | the compiler is written in DOOM only and reproduces itself |
-| M6 Optimized native code | done | optimization by Clang or GCC, generics, SIMD |
-| M7 Parallel and incremental builds | mostly | every phase except type checking uses all cores, and finished objects are reused. Checking starts over every time |
-| M8 GPU compiler research | done | measured, and slower than threads for realistic projects, see [0043](docs/adr/0043-threads-instead-of-a-gpu.md) |
-| M9 Ecosystem | done | packages, language server, formatter, warnings, documentation, debuggers, a registry server, and tools for AI agents |
-| M10 Long term | partly | async functions, reflection, WebAssembly, freestanding programs, and kernels are done. Kernels run on [graphics cards](docs/adr/0055-kernels.md) |
-
-## Before a first release
-
-- Push the repository, so that the workflows in `.github` run for the first
-  time
-- Deploy the [registry](https://github.com/doomlang/registry-server) and its
-  [website](https://github.com/doomlang/registry-ui)
+The [status page](status.md) has what already works.
 
 ## Next
 
-- Check types on several threads
-- Keep the results of checking between runs
+- **Check types on several cores.** It is the only part of a build that still
+  uses one.
+- **Remember results between checks**, so that a small change in a large
+  project does not check everything again.
+- **The VS Code extension in the marketplace.** For now you package it
+  yourself.
 
 ## Later
 
-- Memory that stays on the graphics card between two kernels
-- `f16` numbers
-- Independent review of the borrow checker and of `unsafe` code in `std`
-- Generic parameters that are numbers
+- Data that stays on the graphics card between two kernels
+- The number type `f16`
+- Numbers as type parameters of your own types
+- Allocators that you pass to collections
+
+## Before 1.0
+
+- A review of the borrow checker, of `unsafe` code in the standard library, and
+  of `std/crypto` by people who did not write them
+- A promise about which programs keep compiling with newer versions
+
+## Not planned
+
+- A garbage collector
+- Classes and inheritance
+- Exceptions
+- Textual macros
+
+## Done so far
+
+The language, its standard library, and a compiler that is written in DOOM and
+builds itself. Packages with a [public registry](https://doompkg.org). A
+formatter, a language server, and support for debuggers. Builds for Linux,
+macOS, Windows, WebAssembly, and systems without an operating system. The
+[changelog](../CHANGELOG.md) has the details.
