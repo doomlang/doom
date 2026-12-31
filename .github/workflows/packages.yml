@@ -34,7 +34,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-0 xvfb dbus-daemon dbus-user-session
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-0 xvfb dbus-daemon dbus-user-session desktop-file-utils rpm
       - run: sh tools/bootstrap.sh
       - name: Check formatting
         run: ../../build/doom fmt --check .
@@ -45,6 +45,13 @@ jobs:
       - name: Test
         run: ${{ runner.os == 'Linux' && 'xvfb-run -a dbus-run-session' || '' }} ../../build/doom test
         working-directory: packages/gui
+      - name: Install a program, and let it update itself
+        run: |
+          ${{ runner.os == 'Linux' && 'xvfb-run -a dbus-run-session' || '' }} bash tests/bundle.sh
+          ${{ runner.os == 'Linux' && 'xvfb-run -a dbus-run-session' || '' }} bash tests/bundle.sh react
+        working-directory: packages/gui
+        env:
+          DOOM: ../../build/doom
       - name: Use the examples
         if: runner.os == 'Windows'
         shell: pwsh

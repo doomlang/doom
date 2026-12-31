@@ -1,9 +1,9 @@
 // The file doom.toml of a program, with the table `[gui]` that describes it.
-import { FromJson, Json } from "std/json";
+import { FromJson, Json, ToJson } from "std/json";
 import { parse } from "std/toml";
 
 // A kind of file that the program opens.
-export struct FileType implements Clone, FromJson {
+export struct FileType implements Clone, FromJson, ToJson {
     name: String;
     // Without the dot.
     extensions: Vector<String>;
@@ -44,6 +44,11 @@ export struct LinuxSettings implements Clone, FromJson {
     rpm: Vector<String> = Vector.new();
 }
 
+export struct WindowsSettings implements Clone, FromJson {
+    // A command that signs a file, whose path replaces %1.
+    sign: String = String.new();
+}
+
 export struct UpdateSettings implements Clone, FromJson {
     address: String;
     key: String;
@@ -64,6 +69,7 @@ export struct GuiSettings implements Clone, FromJson {
     web: WebSettings = WebSettings {};
     macos: MacSettings = MacSettings {};
     linux: LinuxSettings = LinuxSettings {};
+    windows: WindowsSettings = WindowsSettings {};
     updates: UpdateSettings | null = null;
 }
 
@@ -101,11 +107,12 @@ export struct Manifest implements Clone {
     }
 }
 
-const KNOWN = "name identifier icon publisher copyright category resources schemes files web macos linux updates";
+const KNOWN = "name identifier icon publisher copyright category resources schemes files web macos linux windows updates";
 const PARTS: [](str, str) = &[
     ("web", "directory install develop server build output"),
     ("macos", "minimum identity profile entitlements background universal plist"),
     ("linux", "deb rpm"),
+    ("windows", "sign"),
     ("updates", "address key"),
 ];
 

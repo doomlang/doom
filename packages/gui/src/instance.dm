@@ -72,12 +72,10 @@ export function claim(identifier: str, arrive: (move (Vector<String>) => void) &
 // Whether something else starts the program again, such as the setup on Windows.
 export const IS_LEAVING = Atomic.new(false);
 
-// Start the program again. The caller has to end this one.
-export function startAgain(): Result<void, IoError> {
+// Start the program again from its path. The caller has to end this one.
+export function startAgain(path: str): Result<void, IoError> {
     if (IS_LEAVING.load()) { return Ok(); }
-    const path = executablePath()?;
-    // Linux says this about a file that an update replaced.
-    let command = Command.new(path.stripSuffix(" (deleted)") ?? path.asStr());
+    let command = Command.new(path);
     command.variable(RESTARTED, "1");
     command.stdin(Stream.Discard);
     const _ = command.spawn()?;

@@ -344,7 +344,7 @@ export struct App {
 
     // End the program and start it again, for example after an update.
     function restart(self: &App): Result<void, IoError> {
-        startAgain()?;
+        startAgain(&self.state.get().program)?;
         self.quit();
         return Ok();
     }

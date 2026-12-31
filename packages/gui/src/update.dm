@@ -14,7 +14,7 @@ import { directory, fileName } from "std/path";
 import { Command, executablePath, id, Stream } from "std/process";
 import { Version } from "std/semver";
 import { Entry, extractTar, packTar } from "std/tar";
-import { resolveUri } from "std/uri";
+import { resolveUri, Uri } from "std/uri";
 import { run } from "std/async";
 import { fromC } from "std/c";
 import { IS_LEAVING } from "./instance.dm";
@@ -118,7 +118,8 @@ export struct Updater {
     private function fetch(self: &Updater, update: &Update, path: str, listen: (u32) => void): Result<void, String> {
         if (update.size as usize > LIMIT) { return Err("the update is too large".toString()); }
         const client = AsyncClient.new();
-        const request = Request.new("GET", "/");
+        const uri = Uri.parse(&update.file.address) ?? return Err("the update has no valid address".toString());
+        const request = Request.new("GET", &`${uri.path}${uri.query.map((query) => `?${query}`) ?? String.new()}`);
         let download = run(client.download(&update.file.address, request)).mapErr((error) => `cannot download the update: ${error}`)?;
         if (download.response.status != 200) { return Err(`cannot download the update: the server answered with ${download.response.status}`); }
         let file = File.create(path).mapErr((error) => `cannot save the update: ${error}`)?;
@@ -143,10 +144,12 @@ function isSafe(address: str): bool {
     return ["https://", "http://127.0.0.1:", "http://localhost:"].some((start) => address.startsWith(*start));
 }
 
+export function processor(): String { return unsafe { fromC(doom_gui_processor()) } ?? String.new(); }
+
 // The system, the processor, and on Linux the kind of installation, such as
 // "linux-x86_64-deb".
 export function platform(): String {
-    const processor = unsafe { fromC(doom_gui_processor()) } ?? String.new();
+    const processor = processor();
     if (system() == System.MacOs) { return `macos-${processor}`; }
     if (system() == System.Windows) { return `windows-${processor}`; }
     const path = executablePath().ok() ?? String.new();

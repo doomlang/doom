@@ -92,6 +92,13 @@ export struct About {
     file: String;
 }
 
+// More bytes for `resources`, which a program finds as RCDATA with this number.
+export function data(number: u16, content: []u8): Vector<u8> {
+    let out = ByteWriter.new();
+    addResource(&mut out, 10, number, content);
+    return out.bytes;
+}
+
 // A file for the linker with the resources of a program.
 export function resources(picture: &Picture, about: &About): Vector<u8> {
     let out = ByteWriter.new();

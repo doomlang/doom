@@ -4,6 +4,7 @@ import { cBytes } from "std/c";
 import { Deque } from "std/deque";
 import { Json, writeJsonText } from "std/json";
 import { replace } from "std/memory";
+import { executablePath } from "std/process";
 import { Arc, Mutex } from "std/sync";
 import { decodeComponent } from "std/uri";
 import { answerTo, Assets } from "./assets.dm";
@@ -73,6 +74,8 @@ export struct Mailbox {
 export struct State {
     name: String;
     identifier: String;
+    // Where the program was when it started. Linux forgets that after an update.
+    program: String;
     // What doom.toml says, for programs that were made from it.
     manifest: Slot<Manifest | null>;
     origin: String;
@@ -104,7 +107,7 @@ export struct State {
 
     function new(name: str, identifier: str, origin: str, token: String): State {
         return State {
-            name: name.toString(), identifier: identifier.toString(), manifest: Slot.new<Manifest | null>(null), origin: origin.toString(), token: token,
+            name: name.toString(), identifier: identifier.toString(), program: executablePath().ok() ?? String.new(), manifest: Slot.new<Manifest | null>(null), origin: origin.toString(), token: token,
             origins: Slot.new(Vector.of([origin.toString()])), server: Slot.new<String | null>(null),
             assets: Slot.new(Rc.new(Assets.Files(Map.new()))), policy: Slot.new(POLICY.toString()), handlers: Slot.new(Map.new()),
             windows: Slot.new(Map.new()), choices: Vector.of([Slot.new(Vector.new()), Slot.new(Vector.new()), Slot.new(Vector.new())]),
@@ -318,7 +321,7 @@ export struct State {
                 },
                 Notify(title, text) => { const _ = unsafe { doom_gui_notify(c(&title).pointer(), c(&text).pointer()) }; },
                 Reload => { for (const id of self.windows.get().keys()) { order(*id, Order.Reload); } },
-                Restart => { if (startAgain().isOk()) { self.later(Task.Quit); } },
+                Restart => { if (startAgain(&self.program).isOk()) { self.later(Task.Quit); } },
                 Quit => self.later(Task.Quit),
                 Stop => self.stop(),
             }
