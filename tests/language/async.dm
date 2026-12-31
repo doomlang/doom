@@ -160,3 +160,25 @@ async function named(state: i32, s1: i32): i32 {
 }
 
 test "parameters with any name" { assert(run(named(6, 7)) == 42); }
+
+struct Line { count: i32; }
+
+extend Line {
+    async function next(self: &mut Line): i32 | null {
+        await yieldNow();
+        self.count += 1;
+        return self.count < 4 ? Some(self.count) : null;
+    }
+}
+
+async function readAll(): i32 {
+    let line = Line { count: 0 };
+    let sum = 0;
+    // The finished call no longer borrows `line`.
+    while (await line.next() is Some(value)) { sum += value * line.count; }
+    return sum + line.count;
+}
+
+test "a finished future releases what it borrows" {
+    assert(run(readAll()) == 1 + 4 + 9 + 4);
+}

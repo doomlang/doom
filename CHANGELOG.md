@@ -66,6 +66,9 @@ listed as `std`.
   returns a reference to the value inside, which others can change or free afterwards.
   If your program stops compiling because of this, return a copy
 - The compiler checks what closures do with references in captured variables: storing
+- `await` releases what a call borrowed as soon as it has the result. Before, a loop such as
+  `while (await socket.receive() is ...)` could not use `socket` in its body
+- `(x): i32 => x + 1` works without a type for `x`, as the specification says
   them, handing them to threads, and changing a value while something still refers to it.
   These were gaps that could lead to references to freed memory. If your program stops
   compiling because of this, the message names the place

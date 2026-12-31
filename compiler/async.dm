@@ -105,6 +105,11 @@ extend Compiler {
             self.errorAt(node, "'await' is not allowed in a deferred statement");
             return nothing(ERROR);
         }
+        // The future ends as soon as its result is there, and with it
+        // everything that it borrows.
+        const type = self.types.argument(raw.type, 0);
+        const value = type == VOID ? 0 : self.temporary(type, node);
+        const mark = self.frame.cleanups.length;
         const future = self.temporary(raw.type, node);
         self.initialize(future, self.use(raw, item), node);
         const (top, wait, done) = (self.label(), self.label(), self.label());
@@ -121,8 +126,11 @@ extend Compiler {
         self.emit(Op.Suspend, 0, 0, 0, 0, 0, node);
         self.jump(top, node);
         self.place(done, node);
-        const type = self.types.argument(raw.type, 0);
-        if (type == VOID) { return nothing(VOID); }
-        return self.placeValue(self.project(result.place, Projection.Payload, 0, 1, type));
+        if (type != VOID) {
+            const payload = self.project(result.place, Projection.Payload, 0, 1, type);
+            self.initialize(value, self.use(self.placeValue(payload), node), node);
+        }
+        self.closeScope(mark, node);
+        return type == VOID ? nothing(VOID) : self.placeValue(value);
     }
 }
