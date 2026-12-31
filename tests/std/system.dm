@@ -166,8 +166,8 @@ test "Windows processes" {
     assert(match (Command.new("doom-no-such-program").run()) { Err(error) => error == IoError.NotFound, Ok(_) => false }, "missing");
     // A program in the current directory is only started by its path.
     const planted = `doom-planted-${id()}.exe`;
-   fs.copyFile(`${environment("SystemRoot")!}\\System32\\cmd.exe`, &planted).expect("copy");
-    defer { const _ = fs.remove(&planted); }
+    fs.copyFile(`${environment("SystemRoot")!}\\System32\\cmd.exe`, &planted).expect("copy");
+    defer { const _ = fs.removeFile(&planted); }
     const status = (program: str) => {
         let command = Command.new(program);
         for (const argument of ["/d", "/c", "exit 4"]) { command.arg(*argument); }
@@ -182,7 +182,7 @@ test "arguments of batch files are not commands" {
     if (system() != System.Windows) { return; }
     const file = `${scratch("batch")}/doom show.cmd`;
     fs.writeText(&file, "@echo %*\r\n").expect("write");
-    defer { const _ = fs.remove(&file); }
+    defer { const _ = fs.removeFile(&file); }
     for (const (argument, shown) of [
         ("plain", "plain"), ("a b", "\"a b\""), ("", "\"\""), ("a&echo b", "\"a&echo b\""), ("%PATH%", "\"%PATH%\""),
         ("a\"&echo b&\"", "\"a\"\"&echo b&\"\"\""), ("a^|b\\", "\"a^|b\\\\\""),
