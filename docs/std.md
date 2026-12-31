@@ -864,6 +864,8 @@ methods that return iterators do nothing until those are used.
   Multiply numbers. The product of nothing is one.
 - `function minBy(self: Self, compare: (&T, &T) => i32): T | null`  
   The item that comes first in the order of a comparison.
+- `function maxBy(self: Self, compare: (&T, &T) => i32): T | null`  
+  The item that comes last in the order of a comparison.
 - `function sum(self: Self): T`  
   Add numbers. The sum of nothing is zero.
 - `function min(self: Self): T | null`  
@@ -1295,6 +1297,18 @@ export struct SliceIterator<T> implements Iterator<&T> {
 References to the items of a slice.
 
 - `function next(self: &mut SliceIterator<T>): (&T) | null`
+- `function reverse(self: SliceIterator<T>): BackwardIterator<T>`  
+  The same items from the last to the first.
+
+### BackwardIterator
+
+```doom
+export struct BackwardIterator<T> implements Iterator<&T> {
+    items: []T;
+}
+```
+
+- `function next(self: &mut BackwardIterator<T>): (&T) | null`
 
 ### Chunks
 
@@ -4069,6 +4083,10 @@ export struct SortedMap<K, V> {
 - `function set(self: &mut SortedMap<K, V>, key: K, value: V): V | null`  
   Add or replace an entry, also written as `map[key] = value;`. Returns the
   value it replaces.
+- `function getOrSet(self: &mut SortedMap<K, V>, key: K, value: V): &mut V`  
+  The value of a key, after inserting the given one if there is none.
+  
+  *counts.getOrSet(word, 0) += 1;
 - `function get(self: &SortedMap<K, V>, key: &K): (&V) | null`
 - `function getMut(self: &mut SortedMap<K, V>, key: &K): (&mut V) | null`
 - `function at(self: &SortedMap<K, V>, key: &K): &V`  
@@ -4087,6 +4105,10 @@ export struct SortedMap<K, V> {
 - `function clear(self: &mut SortedMap<K, V>): void`
 - `function iterate(self: &SortedMap<K, V>): SortedEntries<K, V>`  
   All entries in the order of their keys.
+- `function keys(self: &SortedMap<K, V>): SortedKeys<K, V>`  
+  The keys in their order.
+- `function values(self: &SortedMap<K, V>): SortedValues<K, V>`  
+  The values in the order of their keys.
 - `function intoIterator(self: SortedMap<K, V>): SortedElements<K, V>`  
   Consume the map and yield its keys and values in the order of the keys.
 - `function from(self: &SortedMap<K, V>, key: &K): SortedEntries<K, V>`  
@@ -4111,6 +4133,35 @@ export struct SortedEntries<K, V> implements Iterator<(&K, &V)> {}
 ```
 
 - `function next(self: &mut SortedEntries<K, V>): (&K, &V) | null`
+
+### `extend<K, V> SortedEntries<K, V>`
+
+- `function reverse(self: SortedEntries<K, V>): SortedBackward<K, V>`  
+  The same entries from the last to the first.
+
+### SortedBackward
+
+```doom
+export struct SortedBackward<K, V> implements Iterator<(&K, &V)> {}
+```
+
+- `function next(self: &mut SortedBackward<K, V>): (&K, &V) | null`
+
+### SortedKeys
+
+```doom
+export struct SortedKeys<K, V> implements Iterator<&K> {}
+```
+
+- `function next(self: &mut SortedKeys<K, V>): (&K) | null`
+
+### SortedValues
+
+```doom
+export struct SortedValues<K, V> implements Iterator<&V> {}
+```
+
+- `function next(self: &mut SortedValues<K, V>): (&V) | null`
 
 ## std/string
 
@@ -4700,13 +4751,42 @@ A date and time in UTC in the Gregorian calendar.
 - `function now(): DateTime`
 - `function fromUnix(nanoseconds: i64): DateTime`
 - `function fromUnixSeconds(seconds: i64): DateTime`
+- `function fromDate(year: i32, month: u32, day: u32): DateTime | null`  
+  The start of a day, or null when there is no such day.
 - `function unixSeconds(self: &DateTime): i64`  
   Seconds since the Unix epoch.
 - `function weekday(self: &DateTime): u32`  
   Day of the week from 0 for Sunday to 6 for Saturday.
+- `function dayOfYear(self: &DateTime): u32`  
+  Day of the year, from 1 for the first of January.
+- `function startOfDay(self: &DateTime): DateTime`  
+  Midnight at the start of the same day.
 - `function parse(text: str): DateTime | null`  
   Parse "2024-05-01T12:30:00Z" with an optional fraction and offset.
 - `function plusSeconds(self: &DateTime, seconds: i64): DateTime`
+- `function plus(self: &DateTime, duration: Duration): DateTime`  
+  The time after a duration, or before it when that is negative.
+- `function plusMonths(self: &DateTime, count: i32): DateTime`  
+  The same day of a later month, or of an earlier one when the count is
+  negative. The 31st becomes the last day of a shorter month.
+- `function since(self: &DateTime, earlier: &DateTime): Duration`  
+  How long ago an earlier time was, negative for a later one. Beyond 292
+  years, this is the longest duration.
+- `@caller function toText(self: &DateTime, pattern: str): String`  
+  Write the time in a form of its own, with the fields of `strftime`:
+  
+  %Y 2024   %m 05   %d 01   %H 14   %M 30   %S 09   %f 250000 (microseconds)
+  %y 24     %b May  %B May  %a Wed  %A Wednesday
+  %I 02     %p PM   %j 122  %F is %Y-%m-%d   %T is %H:%M:%S   %% is a percent sign
+  
+  Names are English. Another letter after a percent sign is a mistake in
+  the program, and panics.
+- `@caller function parseText(text: str, pattern: str): DateTime | null`  
+  Read a time in a form of its own, with the fields that `toText` writes
+  except %j, %a, and %A. Upper and lower case of names are the same, and
+  fields that are missing in the pattern are those of 1970-01-01.
+  
+  DateTime.parseText("01/May/2024:14:30:09", "%d/%b/%Y:%H:%M:%S")
 - `function equals(self: &DateTime, other: &DateTime): bool`
 - `function compare(self: &DateTime, other: &DateTime): i32`
 - `function toHttp(self: &DateTime): String`  
