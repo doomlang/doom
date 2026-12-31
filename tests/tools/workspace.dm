@@ -12,7 +12,7 @@ export struct Workspace {
     function new(name: str): Workspace {
         const root = `${environment("TMPDIR") ?? String.from("/tmp")}/doom-tools-${id()}-${name}`;
         createDirectories(&root).expect("workspace");
-        const tool = canonicalPath(environment("DOOM_TEST_BINARY") ?? String.from("build/doom")).expect("build/doom is missing");
+        const tool = canonicalPath(environment("DOOM_TEST_BINARY") ?? programName("build/doom")).expect("build/doom is missing");
         return Workspace { root: root, tool: tool };
     }
 

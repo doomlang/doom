@@ -1,3 +1,4 @@
+import { programName } from "./workspace.dm";
 import { canonicalPath } from "std/fs";
 import { Json } from "std/json";
 import { Child, Command, environment, Stream } from "std/process";
@@ -52,7 +53,7 @@ function quoted(text: str): String {
 
 test "editor requests" {
     if (system() != System.MacOs && system() != System.Linux) { return; }
-    let command = Command.new(canonicalPath(environment("DOOM_TEST_BINARY") ?? String.from("build/doom")).expect("build/doom"));
+    let command = Command.new(canonicalPath(environment("DOOM_TEST_BINARY") ?? programName("build/doom")).expect("build/doom"));
     command.arg("lsp");
     command.stdin(Stream.Pipe);
     command.stdout(Stream.Pipe);
