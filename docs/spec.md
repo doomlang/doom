@@ -137,6 +137,7 @@ target       = name | "_" | "(" target { "," target } ")"
 assignment   = expression ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ) expression
              | expression ( "++" | "--" ) ;
 condition    = "(" expression ")" ;
+is           = expression "is" pattern ;
 
 match        = "match" condition "{" { arm } "}" ;
 arm          = pattern [ "if" condition ] "=>" ( block [ "," ] | ( simple | jump ) "," ) ;
@@ -169,7 +170,7 @@ unless noted.
 | `*` `/` `%` | |
 | `+` `-` | |
 | `<<` `>>` | |
-| `<` `<=` `>` `>=` | |
+| `<` `<=` `>` `>=` `is` | the right side of `is` is a pattern |
 | `==` `!=` | |
 | `&` | |
 | `^` | |
@@ -323,6 +324,28 @@ arm with a guard does not count toward that.
 
 A name in a pattern is a new variable, unless a constant or variant has that
 name. Then it is compared.
+
+### Patterns in conditions
+
+`value is pattern` tells whether a value matches a pattern: `letter is 'a'..='z'`.
+Names in the pattern can be used where the condition proves that it matched:
+
+- in the block of an `if`, `while`, or `for`, in the arm after a guard, and in the first
+  branch of `?:`,
+- on the right of `&&`, as in `shape is Circle(radius) && radius > 2`,
+- after `!(value is pattern)`, in the `else` block, and in the code after the statement if
+  the first block always leaves: `if (!(shape is Named(name))) { return; }`.
+
+In all other places they do not exist. The rules for moving are those of `match`: a
+pattern that names a part which cannot be copied consumes the value, whether it matches
+or not. Use `&value is pattern` to only look at it. A pattern that fits every value is
+an error.
+
+If a condition gives names to values, its temporary values live until the end of the
+statement, for each round of a loop. If the names can be used after the statement, they
+live until the end of the block.
+
+`is` is not a reserved word, and other things can have that name.
 
 ### Taking values apart
 

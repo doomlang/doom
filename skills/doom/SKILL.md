@@ -189,6 +189,9 @@ test "parse" {
   `const n = text.parseU64() ?? return Err("no number");`.
 - `T | null` must be checked: `?? other`, `!`, or `if (x != null)`, after which
   a `const` can be used directly. There is no `?.`, use `.map(...)`.
+- `value is pattern` is a condition: `if (map.get(key) is Some(x) && *x > 2) { }`,
+  `while (list.pop() is Some(item)) { }`, `if (!(shape is Circle(r))) { return; }` with
+  `r` usable afterwards. `&value is ...` does not move the value.
 - `match` must cover every case. A name of a constant compares with its value,
   other names are new variables. Its arms are expressions or blocks, guards
   need parentheses: `n if (n < 0) => ...`.

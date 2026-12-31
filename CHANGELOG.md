@@ -20,6 +20,10 @@ listed as `std`.
   and so can type parameters: `struct Counter<T, N = u64>`.
 - `const { x, y } = point;` takes structs apart, also in loops and in `match`, where
   fields can be compared: `{ x: 0, y } => y`.
+- `value is pattern` compares with a pattern in any condition and names the parts:
+  `while (queue.pop() is Some(job))`. After `if (!(shape is Circle(radius))) { return; }`,
+  `radius` can be used.
+- Guards of `match` can check for `null` like `if`, and use the value.
 - Fields can have default values, as in `port: u16 = 80;`. Literals can leave them out, and
   `FromJson` uses them for fields that are missing.
 - `if` with an `else` gives a value everywhere, and `??` can be followed by `return`,
@@ -64,11 +68,11 @@ listed as `std`.
   compiling because of this, the message names the place
 - Calls through `&mut dyn` no longer keep their arguments borrowed when no type behind the
   interface keeps them
+- Assigning to a borrowed variable is reported once, not twice
 - Errors in a type no longer lead to more errors inside of the library
 - The compiler notices when a reference that is stored in a `Mutex` through the guard of
   `lock` ends before the mutex
 - `map.get(5)` works for maps whose keys are not `i32`, and `has` and `remove` too
-- Assigning to a borrowed variable is reported once, not twice
 - Changing items of a `Deque` with brackets, as in `queue[0] = 1`, was always an error
 - `AsyncClient` no longer keeps other tasks waiting while it connects
 - Connecting to a name with several addresses tries the next one after a moment instead of

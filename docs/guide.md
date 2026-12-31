@@ -159,6 +159,25 @@ function main(): void {
 }
 ```
 
+If only one case matters, ask with `is`. The names in the pattern are there wherever it
+matched, also after an `if` that leaves:
+
+```typescript
+function main(): void {
+    let waiting = Vector.from(["tea", "bread"]);
+    while (waiting.pop() is Some(item)) { println(item); }
+
+    const letter = 'k';
+    if (letter is 'a'..='z' | 'A'..='Z') { println("a letter"); }
+
+    if (!("42".parseI32() is Some(number))) { return; }
+    println(number + 1);
+}
+```
+
+Like `match`, this moves a value if the pattern names a part of it. Write `&value is ...`
+to keep it.
+
 `defer` runs a block at the end of the surrounding one, however it ends.
 
 ```typescript
@@ -347,11 +366,12 @@ function main(): void {
 ## Missing values and errors
 
 A value can only be missing if its type says so: `T | null`. The compiler makes you
-check before you use it. There are three ways:
+check before you use it. There are several ways:
 
 - `value ?? other` uses `other` if the value is missing. In place of `other` you can
   also leave: `value ?? return Err("missing")`, `?? break`, or `?? continue`.
 - `if (value != null)` lets you use a `const` as an ordinary value inside.
+- `if (find() is Some(value))` does it in one step, without a `const` before.
 - `value!` stops the program if the value is missing. Use it when you are sure.
 
 ```typescript
