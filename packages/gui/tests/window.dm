@@ -4,6 +4,7 @@ import { App, Assets, WindowOptions } from "pkg/gui";
 import { Rc, Cell } from "std/box";
 import { FromJson, Json, ToJson } from "std/json";
 import { Duration, sleep } from "std/time";
+import { Arc, Mutex } from "std/sync";
 import { Thread } from "std/thread";
 import { exit } from "std/process";
 
@@ -49,9 +50,11 @@ addEventListener('load', async () => {
 
 test "pages and the program talk to each other" {
     // A page that hangs must not stop the tests for good.
+    const progress = Arc.new(Mutex.new(String.new()));
+    const (watched, noted, failed) = (progress.share(), progress.share(), progress.share());
     const _ = Thread.start(move () => {
-        sleep(Duration.fromSeconds(60));
-        println("the window did not finish");
+        sleep(Duration.fromSeconds(30));
+        println(`the window did not finish, it got to:\n${*watched.get().lock().get()}`);
         exit(1);
     });
     const app = App.new("Test").expect("start");
@@ -61,7 +64,11 @@ test "pages and the program talk to each other" {
     ]));
     const found = Rc.new(Cell.new(Vector<String>.new()));
     const log = found.share();
-    app.handle("check", move (pair: Vector<String>) => log.get().update((log) => log.push(pair.join("=").toString())));
+    app.handle("check", move (pair: Vector<String>) => {
+        const text = pair.join("=");
+        noted.get().lock().getMut().push(`${text}\n`);
+        log.get().update((log) => log.push(text.clone()));
+    });
     app.handle("sum", move (sum: Sum) => sum.left + sum.right);
     app.handle("note", move (title: String) => Note { size: title.length, title: title });
     app.handle("fail", move (_: Json): Result<i32, String> => Err("it \"failed\"".toString()));
@@ -89,7 +96,10 @@ test "pages and the program talk to each other" {
     const events = Rc.new(Cell.new(Vector<String>.new()));
     const seen = events.share();
     window.onEvent(move (event) => {
-        const name = match (event) { Loaded => "loaded", Closed => "closed", Failed(_) => "failed", _ => "" };
+        const name = match (event) { Loaded => "loaded", Closed => "closed", Failed(message) => {
+            failed.get().lock().getMut().push(`failed: ${message}\n`);
+            "failed"
+        }, _ => "" };
         if (name != "") { seen.get().update((seen) => seen.push(name.toString())); }
     });
     app.run();
