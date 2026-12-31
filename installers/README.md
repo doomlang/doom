@@ -13,6 +13,8 @@ curl -fsSL https://doom-lang.org/install.sh | sh
 curl -fsSL https://doom-lang.org/uninstall.sh | sh
 ```
 
+Later, `doom upgrade` does the same as running the installer again.
+
 The installer downloads a [release](https://github.com/doomlang/doom/releases),
 compares its checksum, and starts the new version once before it replaces an old
 one. To choose a version or another directory:

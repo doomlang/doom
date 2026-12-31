@@ -117,6 +117,24 @@ your projects. The [page for agents](agents.md) explains how.
 `doom doc src` writes a reference for your own code, from the comments above
 exported declarations.
 
+## Getting a new version
+
+`doom upgrade` installs the newest release over yours, and `doom upgrade --check` only
+says whether there is one. DOOM never looks for new versions on its own.
+
+```sh
+doom upgrade
+doom upgrade 0.5.0
+```
+
+With a number you get that version, also an older one. The new version replaces yours
+once its checksum is right and it has started on your computer. If anything fails
+before that, you keep what you have.
+
+This works for a `doom` from the [installers](../installers/README.md). If you built it
+yourself, get the new source with `git pull` and build it again. Packages have their own
+command, `doom update`.
+
 ## Environment
 
 | Variable | What it sets |
@@ -124,6 +142,7 @@ exported declarations.
 | `DOOM_CC` | C compiler, `clang` by default |
 | `DOOM_CACHE` | where compiled objects and downloads are kept |
 | `DOOM_HOME` | directory with `std` and `runtime`. An installed `doom` finds it by itself |
+| `DOOM_DOWNLOADS` | where `doom upgrade` finds releases, for mirrors |
 | `DOOM_REGISTRY` | registry for packages, `https://api.doompkg.org` by default |
 
 If something does not work, run `doom doctor`. It shows these settings and builds

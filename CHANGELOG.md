@@ -9,6 +9,11 @@ listed as `std`.
 
 ## Unreleased
 
+### Added
+
+- `doom upgrade` installs the newest version of DOOM, or the one that you name.
+  `doom upgrade --check` only says whether there is one.
+
 ## std 0.5.0 (2027-01-01)
 
 The library of version 0.5.0 as a package. It needs that compiler.
