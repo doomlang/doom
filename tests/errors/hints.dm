@@ -51,3 +51,12 @@ function reasons(count: i32): void {
 function found(text: &Match): void {
     const _ = text.text(); //! Match has no method 'text', it has 'start', 'end', 'value', 'group'
 }
+
+function fallbacks(result: Result<i32, String>, value: i32 | null): void {
+    const _ = result.unwrapOr(1); //! has no method 'unwrapOr', write 'result.ok() ?? other'
+    const _ = value.unwrapOr(1); //! has no method 'unwrapOr', write 'value ?? other'
+}
+function nothing(result: Result<void, String>): void {
+    const _ = result.map((_) => 1); //! this function takes 1 parameter, expected none
+    const _ = result.map(() => 1);
+}

@@ -19,7 +19,7 @@ const FAMILIAR = [
     ("toLowerCase", "toLowerAscii"), ("toLower", "toLowerAscii"), ("splice", "removeRange"), ("remove", "removeAt"),
     ("sort_by", "sortBy"), ("any", "some"), ("all", "every"), ("fold", "reduce"), ("recv", "receive"), ("parseInt", "parseI64"),
     ("parseFloat", "parseF64"), ("peek", "last"), ("collect", "toVector"),
-    ("position", "findIndex"), ("isMatch", "matches"), ("is_match", "matches"), ("test", "matches"), ("unwrapOr", "ok"), ("unwrap_or", "ok"), ("getOrDefault", "getOrSet"), ("getOrInsert", "getOrSet"), ("rev", "reverse"),
+    ("position", "findIndex"), ("isMatch", "matches"), ("is_match", "matches"), ("test", "matches"), ("getOrDefault", "getOrSet"), ("getOrInsert", "getOrSet"), ("rev", "reverse"),
     ("create", "new"), ("compile", "parse"), ("spawn", "start"), ("unique", "dedup"),
 ];
 
@@ -227,6 +227,9 @@ extend Compiler {
     private function closedHint(self: &mut Compiler, type: u32, word: str): String {
         const isResult = self.isDeclared(type, RESULT);
         if (!isResult && !self.isOption(type)) { return String.new(); }
+        if (["unwrapOr", "unwrap_or", "getOrElse", "orElse", "valueOr"].iterate().some((name) => word == *name)) {
+            return String.from(isResult ? "write 'result.ok() ?? other'" : "write 'value ?? other'");
+        }
         const inner = self.types.stripReferences(self.types.argument(type, 0));
         if (self.memberNamed(inner, word).isEmpty()) { return String.new(); }
         return String.from(isResult ? "pass the error on with '?' first, or stop with 'expect(\"...\")'"
