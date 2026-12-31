@@ -18,5 +18,5 @@ function main() {
     const _ = Color.Rad; //! Color has no variant 'Rad', did you mean 'Red'?
     const _ = Matcher.new("a"); //! Matcher has no function 'new', it has 'parse', 'escape'
     const _ = Matcher.pars("a"); //! Matcher has no function 'pars', did you mean 'parse'?
-    const _ = Vector.off([1]); //! 'Vector' has no function 'off', it has 'new', 'withCapacity', 'from', 'fromRaw'
+    const _ = Vector.create([1]); //! 'Vector' has no function 'create', it has 'new', 'withCapacity', 'of', 'from', 'fromRaw'
 }

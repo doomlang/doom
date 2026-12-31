@@ -166,6 +166,16 @@ extend<T extends Display> Option<T> implements Display {
     }
 }
 
+// A result prints like the code that creates it, such as `Ok(5)`.
+extend<T extends Display, E extends Display> Result<T, E> implements Display {
+    function format(self: &Result<T, E>, out: &mut String): void {
+        match (self) {
+            Ok(value) => out.push(`Ok(${value})`),
+            Err(error) => out.push(`Err(${error})`),
+        }
+    }
+}
+
 extend<T extends Hashable> Option<T> implements Hashable {
     function hash(self: &Option<T>, seed: u64): u64 {
         return match (self) { Some(value) => value.hash(true.hash(seed)), None => false.hash(seed) };

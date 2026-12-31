@@ -298,3 +298,21 @@ test "literals adapt to the keys of a map" {
     addresses.set([127, 0, 0, 1], 1);
     assert(addresses.get([127, 0, 0, 1]) == Some(&1));
 }
+
+struct Kept { ended: Rc<Cell<i32>>; function drop(self: &mut Kept): void { self.ended.get().update((count) => { *count += 1; }); } }
+
+test "collections of given items" {
+    assert(Map.from([("a", 1), ("b", 2), ("a", 3)]).get("a") == Some(&3));
+    assert(Deque.from([1, 2, 3]).popFront() == Some(1));
+    assert(Heap.from([1, 5, 3]).pop() == Some(5));
+    const ended = Rc.new(Cell.new(0));
+    let kept = Vector.of([Kept { ended: ended.share() }, Kept { ended: ended.share() }]);
+    assert(kept.length == 2 && ended.get().get() == 0);
+    kept.push(Kept { ended: ended.share() });
+    drop(kept);
+    assert(ended.get().get() == 3);
+    const none: Vector<Kept> = Vector.of([]);
+    assert(none.isEmpty());
+    const pair = ("a".toString(), 1);
+    assert(pair.clone() == pair);
+}

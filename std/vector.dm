@@ -22,7 +22,16 @@ export struct Vector<T> implements Clone {
         return vector;
     }
 
-    // Copy the elements of a slice.
+    // Move the elements of an array into a vector, as in `Vector.of([a, b])`.
+    // `from` copies them instead, and takes any slice.
+    function of<const N: usize>(items: [T; N]): Vector<T> {
+        let vector = Vector<T>.withCapacity(N);
+        unsafe { pointerWrite(vector.data as *mut [T; N], items); }
+        vector.length = N;
+        return vector;
+    }
+
+    // Copy the elements of a slice. `of` moves those of an array.
     function from(items: []T): Vector<T> {
         let vector = Vector<T>.withCapacity(items.length);
         vector.append(items);

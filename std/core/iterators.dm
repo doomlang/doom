@@ -1,7 +1,7 @@
 // Iterators that change the items of other iterators, and ranges.
 import { String } from "../string.dm";
 import { copyOf } from "./intrinsics.dm";
-import { Clone, Display, Equal, Integer, Iterator } from "./interfaces.dm";
+import { Clone, Display, Equal, Hashable, Integer, Iterator } from "./interfaces.dm";
 
 // The integers of `start..end`, or of `start..=end` with the end.
 export struct Range<T> implements Clone, Equal {
@@ -338,5 +338,26 @@ extend<I extends Iterator<&T>, T extends Clone> I {
     // Copies of the items that references point to.
     function cloned(self: I): Mapped<I, &T, T> {
         return self.map((item) => copyOf(item));
+    }
+}
+
+extend<I extends Iterator<Result<T, E>>, T, E> I {
+    // The values of all results, or the first error, after which nothing more
+    // is taken from the iterator.
+    function collectResults(self: I): Result<Vector<T>, E> {
+        let source = self;
+        let out = Vector<T>.new();
+        while (source.next() is Some(item)) { out.push(item?); }
+        return Ok(out);
+    }
+}
+
+extend<I extends Iterator<(K, V)>, K extends Hashable, V> I {
+    // A map of keys and values, of which the last one counts for each key.
+    function collectMap(self: I): Map<K, V> {
+        let source = self;
+        let out = Map<K, V>.new();
+        while (source.next() is Some((key, value))) { const _ = out.set(key, value); }
+        return out;
     }
 }

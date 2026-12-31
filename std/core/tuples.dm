@@ -1,8 +1,14 @@
 // Tuples compare, hash, and print like their items in order.
-import { Display, Equal, Hashable, Ordered } from "./interfaces.dm";
+import { Clone, Display, Equal, Hashable, Ordered } from "./interfaces.dm";
 import { String } from "../string.dm";
 
 export const tupleMarker = 0;
+
+extend<A extends Clone, B extends Clone> (A, B) implements Clone {
+    function clone(self: &(A, B)): (A, B) {
+        return (copyOf(&self.0), copyOf(&self.1));
+    }
+}
 
 extend<A extends Equal, B extends Equal> (A, B) implements Equal {
     function equals(self: &(A, B), other: &(A, B)): bool {
@@ -31,6 +37,12 @@ extend<A extends Display, B extends Display> (A, B) implements Display {
         out.push(", ");
         self.1.format(out);
         out.push(")");
+    }
+}
+
+extend<A extends Clone, B extends Clone, C extends Clone> (A, B, C) implements Clone {
+    function clone(self: &(A, B, C)): (A, B, C) {
+        return (copyOf(&self.0), copyOf(&self.1), copyOf(&self.2));
     }
 }
 
@@ -65,6 +77,12 @@ extend<A extends Display, B extends Display, C extends Display> (A, B, C) implem
         out.push(", ");
         self.2.format(out);
         out.push(")");
+    }
+}
+
+extend<A extends Clone, B extends Clone, C extends Clone, D extends Clone> (A, B, C, D) implements Clone {
+    function clone(self: &(A, B, C, D)): (A, B, C, D) {
+        return (copyOf(&self.0), copyOf(&self.1), copyOf(&self.2), copyOf(&self.3));
     }
 }
 

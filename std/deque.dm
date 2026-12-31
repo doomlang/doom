@@ -13,6 +13,13 @@ export struct Deque<T> implements Clone {
         return Deque<T> { data: allocate<T>(0), capacity: 0, head: 0, length: 0 };
     }
 
+    // Copy the elements of a slice.
+    function from(items: []T): Deque<T> {
+        let out = Deque<T>.new();
+        for (const item of items) { out.pushBack(copyOf(item)); }
+        return out;
+    }
+
     function clone(self: &Deque<T>): Deque<T> {
         let out = Deque<T>.new();
         for (const i of 0..self.length) { out.pushBack(copyOf(&self[i])); }

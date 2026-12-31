@@ -184,3 +184,16 @@ test "copies of what references point to" {
     assert(short.join("") == "a");
     assert([1, 2, 3].iterate().cloned().sum() == 6);
 }
+
+test "collecting results and maps" {
+    const numbers = (text: str): Result<Vector<i64>, String> => text.split(" ").map((word) => word.parseI64().okOr(`bad ${word}`)).collectResults();
+    assert(`${numbers("1 2 3")}` == "Ok([1, 2, 3])");
+    assert(`${numbers("1 x y")}` == "Err(bad x)" && `${numbers("4")}` == "Ok([4])");
+    // Nothing is taken after the first error.
+    let taken = 0;
+    const first: Result<Vector<i32>, i32> = (0..5).map((n): Result<i32, i32> => { taken += 1; return n == 2 ? Err(n) : Ok(n); }).collectResults();
+    assert(first.err() == Some(2) && taken == 3);
+    const ages = [("eve", 3), ("bob", 4), ("eve", 5)].iterate().cloned().collectMap();
+    assert(ages.length == 2 && ages.get("eve") == Some(&5));
+    assert(["a", "b"].iterate().map((word) => (word.toString(), word.length)).collectMap()["b"] == 1);
+}

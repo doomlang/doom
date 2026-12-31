@@ -7,6 +7,13 @@ export struct Heap<T> {
         return Heap<T> { items: Vector.new(), length: 0 };
     }
 
+    // Copy the elements of a slice.
+    function from(items: []T): Heap<T> {
+        let heap = Heap<T>.new();
+        for (const item of items) { heap.push(copyOf(item)); }
+        return heap;
+    }
+
     function isEmpty(self: &Heap<T>): bool {
         return self.length == 0;
     }

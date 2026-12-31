@@ -1414,6 +1414,17 @@ export struct Peekable<I, T> {
 - `function cloned(self: I): Mapped<I, &T, T>`  
   Copies of the items that references point to.
 
+### `extend<I extends Iterator<Result<T, E>>, T, E> I`
+
+- `function collectResults(self: I): Result<Vector<T>, E>`  
+  The values of all results, or the first error, after which nothing more
+  is taken from the iterator.
+
+### `extend<I extends Iterator<(K, V)>, K extends Hashable, V> I`
+
+- `function collectMap(self: I): Map<K, V>`  
+  A map of keys and values, of which the last one counts for each key.
+
 ## std/core/numbers
 
 ```doom
@@ -1627,6 +1638,10 @@ Report the error of a `main` function that returns a Result.
 ### `extend<T extends Display> Option<T> implements Display`
 
 - `function format(self: &Option<T>, out: &mut String): void`
+
+### `extend<T extends Display, E extends Display> Result<T, E> implements Display`
+
+- `function format(self: &Result<T, E>, out: &mut String): void`
 
 ### `extend<T extends Hashable> Option<T> implements Hashable`
 
@@ -1873,6 +1888,10 @@ Tuples compare, hash, and print like their items in order.
 export const tupleMarker = 0
 ```
 
+### `extend<A extends Clone, B extends Clone> (A, B) implements Clone`
+
+- `function clone(self: &(A, B)): (A, B)`
+
 ### `extend<A extends Equal, B extends Equal> (A, B) implements Equal`
 
 - `function equals(self: &(A, B), other: &(A, B)): bool`
@@ -1889,6 +1908,10 @@ export const tupleMarker = 0
 
 - `function format(self: &(A, B), out: &mut String): void`
 
+### `extend<A extends Clone, B extends Clone, C extends Clone> (A, B, C) implements Clone`
+
+- `function clone(self: &(A, B, C)): (A, B, C)`
+
 ### `extend<A extends Equal, B extends Equal, C extends Equal> (A, B, C) implements Equal`
 
 - `function equals(self: &(A, B, C), other: &(A, B, C)): bool`
@@ -1904,6 +1927,10 @@ export const tupleMarker = 0
 ### `extend<A extends Display, B extends Display, C extends Display> (A, B, C) implements Display`
 
 - `function format(self: &(A, B, C), out: &mut String): void`
+
+### `extend<A extends Clone, B extends Clone, C extends Clone, D extends Clone> (A, B, C, D) implements Clone`
+
+- `function clone(self: &(A, B, C, D)): (A, B, C, D)`
 
 ### `extend<A extends Equal, B extends Equal, C extends Equal, D extends Equal> (A, B, C, D) implements Equal`
 
@@ -2146,6 +2173,8 @@ export struct Deque<T> implements Clone {
 A queue with constant-time access to both ends, stored in a ring buffer.
 
 - `function new(): Deque<T>`
+- `function from(items: []T): Deque<T>`  
+  Copy the elements of a slice.
 - `function clone(self: &Deque<T>): Deque<T>`
 - `function isEmpty(self: &Deque<T>): bool`
 - `function pushBack(self: &mut Deque<T>, value: T): void`
@@ -2515,6 +2544,8 @@ export struct Heap<T> {
 A priority queue that returns its largest element first.
 
 - `function new(): Heap<T>`
+- `function from(items: []T): Heap<T>`  
+  Copy the elements of a slice.
 - `function isEmpty(self: &Heap<T>): bool`
 - `function peek(self: &Heap<T>): (&T) | null`
 - `function push(self: &mut Heap<T>, value: T): void`
@@ -3198,6 +3229,9 @@ Lookups accept any type that can be compared with the key and hashes the
 same way, so a `Map<String, T>` can be searched with a `str`.
 
 - `function new(): Map<K, V>`
+- `function from(entries: [](K, V)): Map<K, V>`  
+  A map with copies of some entries, of which the last one counts for each
+  key: `Map.from([("a", 1), ("b", 2)])`.
 - `function isEmpty(self: &Map<K, V>): bool`
 - `function set(self: &mut Map<K, V>, key: K, value: V): V | null`  
   Insert or overwrite a value and return the one it replaced, also written
@@ -5169,8 +5203,11 @@ A growable array that owns its elements.
 
 - `function new(): Vector<T>`
 - `function withCapacity(capacity: usize): Vector<T>`
+- `function of<const N: usize>(items: [T; N]): Vector<T>`  
+  Move the elements of an array into a vector, as in `Vector.of([a, b])`.
+  `from` copies them instead, and takes any slice.
 - `function from(items: []T): Vector<T>`  
-  Copy the elements of a slice.
+  Copy the elements of a slice. `of` moves those of an array.
 - `unsafe function fromRaw(data: *mut T, length: usize): Vector<T>`  
   Take over storage from `allocate` in which every element is initialized.
 - `function clone(self: &Vector<T>): Vector<T>`

@@ -30,6 +30,17 @@ export struct Map<K, V> implements Clone {
         return Map<K, V> { entries: Vector.new(), slots: Vector.new(), seed: hashSeed(), length: 0 };
     }
 
+    // A map with copies of some entries, of which the last one counts for each
+    // key: `Map.from([("a", 1), ("b", 2)])`.
+    function from(entries: [](K, V)): Map<K, V> {
+        let map = Map<K, V>.new();
+        for (const entry of entries) {
+            const (key, value) = copyOf(entry);
+            const _ = map.set(key, value);
+        }
+        return map;
+    }
+
     function isEmpty(self: &Map<K, V>): bool {
         return self.length == 0;
     }

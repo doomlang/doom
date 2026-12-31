@@ -15,6 +15,11 @@ listed as `std`.
   part with `next`, for files that do not fit into the memory
 - `Request.stream` sends a body part by part, with `Client` and `AsyncClient`, and
   `fileRequest` in `std/web` uploads a file this way
+- `Vector.of([a, b])` moves values into a vector, also those that cannot be cloned, and
+  `Map.from`, `Deque.from`, and `Heap.from` create collections of given items
+- Iterators have `collectResults`, which gives all values or the first error, and
+  `collectMap` for pairs
+- Tuples implement `Clone` if their parts do, and `Result` prints as `Ok(5)`
 - `std/watch`: a `Watcher` tells which files below a directory were added, changed, or
   removed
 
@@ -29,6 +34,9 @@ listed as `std`.
 
 - `Client.receive` kept the whole body in the memory if the server named its length. A
   download of 400 MB now needs 2 MB instead of 420 MB
+- An `if` without `else` can be an arm of a `match` whose value nobody uses
+- Closures know the `Result` that the call around them should give, so that
+  `return mutex.with((value) => Ok(...))` needs no type
 - `NpmRange` accepts ranges with a number after an `x`, such as `2.x.0`, and with build
   metadata after a part of a version ([#16](https://github.com/doomlang/doom/issues/16))
 
