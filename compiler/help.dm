@@ -2,7 +2,9 @@
 // the standard library comes from its source files, so it always describes the
 // installed version.
 import { document } from "./document.dm";
+import * as packages from "./package.dm";
 import { readDirectory, readText } from "std/fs";
+import { directory } from "std/path";
 
 struct Section {
     // Name of the page, such as "guide" or "std/vector".
@@ -42,7 +44,36 @@ export struct Library {
                 if (described != null && !described!.isEmpty()) { library.add(&page, &described!); }
             }
         }
+        library.addPackages();
         return library;
+    }
+
+    // What the package around the current directory depends on: the text about
+    // each package, and the declarations of its files.
+    private function addPackages(self: &mut Library): void {
+        const root = packages.findRoot(".") ?? return;
+        const graph = packages.resolve(&root, false, true).ok() ?? return;
+        for (const package of graph.packages.iterate().skip(1)) {
+            const own = `pkg/${package.name}`;
+            const sources = directory(`${package.root}/${package.library}`).toString();
+            let names = readDirectory(&sources).ok() ?? Vector<String>.new();
+            names.sort();
+            let about = readText(`${package.root}/README.md`).ok() ?? `# ${own}\n`;
+            let files = Vector<(String, String)>.new();
+            for (const name of &names) {
+                const module = name.stripSuffix(".dm") ?? continue;
+                const path = `${sources}/${name}`;
+                const page = package.library.endsWith(`/${name}`) ? own.clone() : `${own}/${module}`;
+                const described = document(&page, &path, &(readText(&path).ok() ?? String.new())) ?? continue;
+                if (page == own) { about.push(`\n${described}`); } else if (!described.isEmpty()) { files.push((page, described)); }
+            }
+            if (!files.isEmpty()) {
+                about.push(`\n## Files of ${own}\n\nRead one with \`doom docs\`:\n`);
+                for (const (page, _) of &files) { about.push(`- ${page}\n`); }
+            }
+            self.add(&own, &about);
+            for (const (page, described) of &files) { self.add(page, described); }
+        }
     }
 
     // Divide a page at its headings.
@@ -109,7 +140,7 @@ export struct Library {
         return out;
     }
 
-    // A type or function of the standard library, or one of its methods.
+    // A type or function of the standard library or a package, or one of its methods.
     private function declaration(self: &Library, name: str): String {
         let out = String.new();
         const dot = name.lastIndexOf(".");
@@ -117,7 +148,7 @@ export struct Library {
         const last = dot == null ? name : name[dot! + 1..];
         const start = `function ${last}`;
         for (const section of &self.sections) {
-            if (!section.page.startsWith("std/")) { continue; }
+            if (!section.page.startsWith("std/") && !section.page.startsWith("pkg/")) { continue; }
             const title = section.title.asStr();
             const isType = title == name || title.startsWith("`extend") && mentions(title, name);
             if (isType) {

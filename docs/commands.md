@@ -107,7 +107,8 @@ jobs:
 ## Documentation
 
 The documentation is installed with the compiler. `doom docs` lists the pages,
-`doom docs guide` prints one, and `doom docs Vector.push` finds a function.
+`doom docs guide` prints one, and `doom docs Vector.push` finds a function. In a
+package, `doom docs pkg/NAME` describes a dependency.
 
 `doom skill` teaches AI agents DOOM, in the current package or with `--global` in all
 your projects. The [page for agents](agents.md) explains how.

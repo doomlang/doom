@@ -36,6 +36,8 @@ function main(): void { println(add(circle(), args().length as i32)); }
 `);
     assert(space.doom("app", ["run", "a", "b"]) == Some(String.from("22\n")), "run");
     assert(space.doom("app", ["tree"]) == Some(String.from("app 0.1.0\n  shapes 0.1.0\n    units\n")), "tree");
+    assert((space.doom("app", ["docs", "pkg/shapes"]) ?? String.new()).contains("- pkg/shapes/circle\n"), "docs of a package");
+    assert((space.doom("app", ["docs", "circle"]) ?? String.new()).contains("From pkg/shapes/circle"), "docs of a function");
     assert(space.doom("app", ["add", "other", "--path", "../units"]) == null, "wrong name");
     assert(space.doom("app", ["add", "shapes", "--path", "../shapes", "--version", "^2"]) == null, "wrong version");
     assert(space.doom("app", ["run"]) == Some(String.from("20\n")), "failed changes are undone");
