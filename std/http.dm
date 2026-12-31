@@ -666,6 +666,13 @@ export struct Client {
         return self.send(url, request);
     }
 
+    // Send a value as JSON.
+    function postJson<T extends ToJson>(self: &mut Client, url: str, value: &T): Result<Response, IoError> {
+        let request = Request.new("POST", &target(url));
+        request.setJson(value);
+        return self.send(url, request);
+    }
+
     // Send a request and wait for the response. Bodies that the server
     // compressed with gzip are restored.
     function send(self: &mut Client, url: str, request: Request): Result<Response, IoError> {
@@ -1011,6 +1018,13 @@ export struct AsyncClient {
         let request = Request.new("POST", &target(url));
         request.headers.set("Content-Type", contentType);
         request.body.append(body);
+        return await self.send(url, request);
+    }
+
+    // Send a value as JSON.
+    async function postJson<T extends ToJson>(self: &AsyncClient, url: str, value: &T): Result<Response, IoError> {
+        let request = Request.new("POST", &target(url));
+        request.setJson(value);
         return await self.send(url, request);
     }
 
