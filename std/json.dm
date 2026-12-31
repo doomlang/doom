@@ -487,9 +487,14 @@ extend<V extends ToJson> Map<String, V> implements ToJson {
 // takes what `ToJson` writes. Fields that are not known are ignored, and
 // missing ones are only fine for optional values.
 //
-//     const user = Json.parse(text)?.decode<User>()?;
+//     const user = parseJson<User>(text)?;
 export interface FromJson {
     function fromJson(value: &Json): Result<Self, String>;
+}
+
+// Read a value from JSON text. Errors say what is wrong and where.
+export function parseJson<T extends FromJson>(text: str): Result<T, String> {
+    return Json.parse(text)?.decode<T>();
 }
 
 extend Json {

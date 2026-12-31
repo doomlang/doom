@@ -371,6 +371,16 @@ extend<I extends Iterator<(K, V)>, K extends Hashable, V> I {
     }
 }
 
+extend<I extends Iterator<T>, T> I {
+    // The items by the key that a function returns, each group in order.
+    function groupBy<K extends Hashable>(self: I, key: (&T) => K): Map<K, Vector<T>> {
+        let source = self;
+        let out = Map<K, Vector<T>>.new();
+        while (source.next() is Some(item)) { out.getOrSet(key(&item), Vector.new()).push(item); }
+        return out;
+    }
+}
+
 extend<I extends Iterator<T>, T extends Integer> I {
     // Add numbers. The sum of nothing is zero.
     function sum(self: I): T {

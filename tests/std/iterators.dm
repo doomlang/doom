@@ -204,3 +204,9 @@ test "sums of values and of references" {
     assert(down(4).sum() == 6 && (1..=5).product() == 120);
     assert(Vector<u8>.new().iterate().sum() == 0 && ["a", "bc"].iterate().map((x) => x.length).sum() == 3);
 }
+
+test "groups by a key" {
+    const words = ["apple", "bean", "avocado", "corn", "beet"];
+    const groups = words.iterate().groupBy((word) => word.bytes()[0]);
+    assert(groups.length == 3 && groups['a'].length == 2 && *groups['b'][1] == "beet");
+}
