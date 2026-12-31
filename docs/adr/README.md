@@ -37,4 +37,4 @@ recent record and take the next number.
 - [0056 The browser and builds prove who publishes](0056-publishing-access.md)
 - [0057 Publish the standard library as a package](0057-standard-library-as-a-package.md)
 - [0058 Operators for own types, and default values](0058-operators-and-default-values.md)
-- [0059 Struct patterns, items of maps, and default type parameters](0059-struct-patterns-and-items.md)
+- [0059 Struct patterns, items of maps, and more defaults](0059-struct-patterns-and-items.md)

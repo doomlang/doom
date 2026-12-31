@@ -1,4 +1,4 @@
-# 0059 Struct patterns, items of maps, and default type parameters
+# 0059 Struct patterns, items of maps, and more defaults
 
 ## Context
 
@@ -9,7 +9,8 @@ keys were not `i32`, because a plain number became an `i32` first.
 ## Decision
 
 `{ x, y }` is a pattern wherever `(a, b)` is one. `map[key] = value` calls `set`.
-Type parameters can have defaults, and `get<Q = K>` uses one for its key.
+Type parameters can have defaults, and `get<Q = K>` uses one for its key. Fields can
+have default values as well.
 
 ## Reasons
 
@@ -23,3 +24,5 @@ Type parameters can have defaults, and `get<Q = K>` uses one for its key.
   value or `null` would hide mistakes, and `get` exists for the other case.
 - A default for `Q` solves the problem of plain numbers for every library, not only
   for `Map`.
+- Default values of fields replace functions that only fill in settings. They follow the
+  rules of default values for parameters. A struct still has no hidden constructor.

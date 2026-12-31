@@ -20,6 +20,10 @@ listed as `std`.
   and so can type parameters: `struct Counter<T, N = u64>`.
 - `const { x, y } = point;` takes structs apart, also in loops and in `match`, where
   fields can be compared: `{ x: 0, y } => y`.
+- Fields can have default values, as in `port: u16 = 80;`. Literals can leave them out, and
+  `FromJson` uses them for fields that are missing.
+- `if` with an `else` gives a value everywhere, and `??` can be followed by `return`,
+  `break`, or `continue`.
 - `map[key]` reads and changes the entries of `Map` and `SortedMap`, and `map[key] = value`
   adds them. Your own types get this with the methods `at`, `atMut`, and `set`.
 - `std/testing` with `assertEqual`, `assertText`, and `assertNear`, which show both
@@ -33,6 +37,7 @@ listed as `std`.
 - Iterators have `filterMap`, `skipWhile`, `peekable`, `partition`, `product`, and
   `minBy`.
 - `std/zip` reads and writes ZIP archives, and `extractZip` unpacks them safely.
+- `std/ascii` tells letters, digits, and spaces apart, byte by byte.
 - `std/xml` reads and writes XML, such as feeds, SVG images, and the files in office
   documents.
 - `std/fs`: `walkDirectory` and `createTemporaryDirectory`.

@@ -97,7 +97,7 @@ param        = name ":" type [ "=" expression ] ;
 typeParams   = "<" typeParam { "," typeParam } ">" ;
 typeParam    = name [ "extends" type { "&" type } ] [ "=" type ] | "const" name ":" "usize" ;
 struct       = "struct" name [ typeParams ] [ implements ] "{" { field | method } "}" ;
-field        = [ "private" ] [ "readonly" ] name ":" type ";" ;
+field        = [ "private" ] [ "readonly" ] name ":" type [ "=" expression ] ";" ;
 method       = { "private" | "unsafe" | "async" | "@" "caller" } "function" signature ( block | ";" ) ;
 enum         = "enum" name [ typeParams ] [ implements ] "{" { variant [ "," ] | method } "}" ;
 variant      = name [ "(" [ params ] ")" ] [ "=" expression ] ;
@@ -140,7 +140,7 @@ condition    = "(" expression ")" ;
 
 match        = "match" condition "{" { arm } "}" ;
 arm          = pattern [ "if" condition ] "=>" ( block [ "," ] | ( simple | jump ) "," ) ;
-jump         = "return" [ expression ] | "break" | "continue" ;
+jump         = "return" [ expression ] | ( "break" | "continue" ) [ name ] ;
 pattern      = single { "|" single } ;
 single       = "_" | name | literal | literal ( ".." | "..=" ) literal
              | [ name "." ] name [ "(" [ pattern { "," pattern } ] ")" ]
@@ -265,6 +265,9 @@ bounds panics.
 ### Structs
 
 `Point { x: 1.0, y: 2.0 }` creates a value and names every field once.
+Only fields with a default value, declared as in `port: u16 = 80;`, can be left out.
+Their value is computed each time, after the others. It sees the names of the module
+of the struct, but no other field and nothing around the literal.
 `{ name }` is short for `{ name: name }`. The compiler chooses the order of
 fields in memory unless the struct has `@repr("C")`. Structs have no hidden
 fields.
@@ -299,7 +302,11 @@ Conditions have the type `bool`. Expressions are evaluated from left to right,
 and `&&`, `||`, `??`, and `?:` skip the side they do not need.
 
 A block ends in a value when its last expression has no semicolon. An `if`
-with an `else`, `match`, and `unsafe` blocks give values in the same way.
+with an `else`, `match`, and `unsafe` blocks give values in the same way, also
+where an expression is expected: `const sign = if (x < 0) { "-" } else { "+" };`.
+
+`return`, `break`, or `continue` can stand on the right of `??`, as in
+`const port = text.parseU64() ?? return Err("no port");`.
 
 `for (const x of items)` accepts slices, iterators, and types with an
 `iterate` method. For a slice, `x` is a reference to the element. `a..b`

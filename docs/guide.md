@@ -328,12 +328,29 @@ function main(): void {
 }
 ```
 
+Fields can have default values, so that only the interesting ones have to be written.
+`FromJson` uses them too if a field is missing:
+
+```typescript
+struct Settings {
+    name: String;
+    port: u16 = 8080;
+    folders: Vector<String> = Vector.new();
+}
+
+function main(): void {
+    const settings = Settings { name: "demo".toString() };
+    println(`${settings.name} on port ${settings.port}, ${settings.folders.length} folders`);
+}
+```
+
 ## Missing values and errors
 
 A value can only be missing if its type says so: `T | null`. The compiler makes you
 check before you use it. There are three ways:
 
-- `value ?? other` uses `other` if the value is missing.
+- `value ?? other` uses `other` if the value is missing. In place of `other` you can
+  also leave: `value ?? return Err("missing")`, `?? break`, or `?? continue`.
 - `if (value != null)` lets you use a `const` as an ordinary value inside.
 - `value!` stops the program if the value is missing. Use it when you are sure.
 

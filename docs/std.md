@@ -60,6 +60,70 @@ Describe the accepted arguments, then call `parse`.
 ### `extend Entry`
 
 
+## std/ascii
+
+Kinds of characters, for programs that read text byte by byte. Bytes above
+127 belong to other alphabets and are of no kind here.
+
+while (at < text.length && isDigit(text[at])) { at += 1; }
+
+```doom
+export function isDigit(byte: u8): bool
+```
+
+```doom
+export function isHexDigit(byte: u8): bool
+```
+
+```doom
+export function isLower(byte: u8): bool
+```
+
+```doom
+export function isUpper(byte: u8): bool
+```
+
+```doom
+export function isLetter(byte: u8): bool
+```
+
+```doom
+export function isLetterOrDigit(byte: u8): bool
+```
+
+```doom
+export function isSpace(byte: u8): bool
+```
+
+A space, a tab, or a character that ends a line or page.
+
+```doom
+export function isPunctuation(byte: u8): bool
+```
+
+Neither a letter, a digit, a space, nor a control character.
+
+```doom
+export function isControl(byte: u8): bool
+```
+
+```doom
+export function toLower(byte: u8): u8
+```
+
+Other bytes stay as they are.
+
+```doom
+export function toUpper(byte: u8): u8
+```
+
+```doom
+export function digitValue(byte: u8, base: u32 = 10): u32 | null
+```
+
+The value of a digit, also of those above 9 in a base of up to 36, such as 11
+for 'b', or null.
+
 ## std/async
 
 Runs async functions and combines futures. One thread runs all tasks of an
