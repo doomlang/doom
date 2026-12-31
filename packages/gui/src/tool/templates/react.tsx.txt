@@ -1,0 +1,20 @@
+import { useState } from 'react'
+
+export default function App() {
+  const [name, setName] = useState('')
+  const [answer, setAnswer] = useState('')
+
+  // The function "greet" is in src/main.dm.
+  const greet = async () => setAnswer(await doom.call<string>('greet', name))
+
+  return (
+    <main>
+      <h1>NAME</h1>
+      <form onSubmit={(event) => { event.preventDefault(); void greet() }}>
+        <input placeholder="Your name" value={name} onChange={(event) => setName(event.target.value)} autoFocus />
+        <button>Greet</button>
+      </form>
+      <p role="status">{answer}</p>
+    </main>
+  )
+}

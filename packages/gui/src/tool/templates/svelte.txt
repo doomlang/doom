@@ -1,0 +1,19 @@
+<script lang="ts">
+  let name = $state('')
+  let answer = $state('')
+
+  // The function "greet" is in src/main.dm.
+  async function greet(event: SubmitEvent) {
+    event.preventDefault()
+    answer = await doom.call<string>('greet', name)
+  }
+</script>
+
+<main>
+  <h1>NAME</h1>
+  <form onsubmit={greet}>
+    <input bind:value={name} placeholder="Your name">
+    <button>Greet</button>
+  </form>
+  <p role="status">{answer}</p>
+</main>

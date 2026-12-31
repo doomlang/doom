@@ -1,0 +1,10 @@
+import { App, Assets, WindowOptions } from "pkg/gui";
+import { embedDirectory, embedText } from "std/embed";
+
+function main(): void {
+    const app = App.fromPackage(embedText("../doom.toml")).expect("start");
+    if (!app.useDevelopment()) { app.setAssets(Assets.files(&embedDirectory("../OUTPUT"))); }
+    app.handle("greet", move (name: String) => `Hello, ${name.isEmpty() ? "stranger" : name.asStr()}!`);
+    const _ = app.open(WindowOptions { width: 720, height: 480, remember: "main" }).expect("open");
+    app.run();
+}

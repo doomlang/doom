@@ -6,8 +6,10 @@ import { secureBytes } from "std/random";
 import { IoError, System, system } from "std/os";
 import { Arc, Atomic } from "std/sync";
 import { Thread } from "std/thread";
+import { Watcher } from "std/watch";
 import { Assets } from "./assets.dm";
 import { BRIDGE } from "./bridge.dm";
+import { developmentPages, resourceDirectory } from "./development.dm";
 import { Directory, directoryOf, safeName, Settings } from "./directory.dm";
 import { claim, givenItems, isAtLogin, setAtLogin, startAgain } from "./instance.dm";
 import { Manifest } from "./manifest.dm";
@@ -125,6 +127,33 @@ export struct App {
         self.state.get().origins.get().push(origin.clone());
         self.state.get().server.set(Some(origin));
     }
+
+    // While `gui dev` runs the program, load the pages from the development server or
+    // from their files, which reloads them after a change. False in all other cases,
+    // where the program has to use the pages that are part of it.
+    //
+    //     if (!app.useDevelopment()) { app.setAssets(Assets.files(&embedDirectory("../web"))); }
+    function useDevelopment(self: &App): bool {
+        const pages = developmentPages() ?? return false;
+        if (pages.contains("://")) {
+            self.useServer(&pages);
+            return true;
+        }
+        self.setAssets(Assets.directory(&pages));
+        const remote = self.remote();
+        const _ = Thread.start(move () => {
+            let watcher = Watcher.new(&pages);
+            const _ = watcher.changes();
+            while (true) {
+                const _ = watcher.wait(null);
+                remote.reload();
+            }
+        });
+        return true;
+    }
+
+    // The directory with the resources from doom.toml.
+    function resources(self: &App): String { return resourceDirectory(); }
 
     // What pages may load, as the header Content-Security-Policy. At first, they
     // can only use files of the program. An empty text allows everything.
