@@ -34,7 +34,7 @@ The version number of the compiler is in three places, and `std` follows it.
 1. Make sure that CI passes on `main`.
 2. Set the new version in `compiler/options.dm` and
    `editors/vscode/package.json`. For a new minor version such as 0.4.0, also set
-   `version = "0.4.0"` and `doom = "^0.4.0"` in `packages/std/doom.toml`.
+   `version = "0.4.0"` and `doom = ">=0.4.0 <0.5"` in `packages/std/doom.toml`.
 3. In `CHANGELOG.md`, rename "Unreleased" to the version with the date, and start
    a new empty "Unreleased".
 4. Update the bootstrap copy, because it contains the version:
@@ -77,9 +77,10 @@ without waiting for the next compiler. See
 - Major and minor are those of the compiler: `std` 0.3.x belongs to `doom` 0.3.x.
 - The last number goes up with every release of the library. It does not have to
   match the compiler.
-- `doom = "^0.3.0"` in `packages/std/doom.toml` names the oldest compiler that can
-  read this version. Raise it when `std` starts to use something newer, for
-  example a new feature of the language or a new function in `cgen`.
+- `doom = ">=0.3.0 <0.4"` in `packages/std/doom.toml` names the oldest compiler that
+  can read this version, and excludes the next minor version. Raise the first one
+  when `std` starts to use something newer, for example a new feature of the
+  language or a new function in `cgen`.
 - Within one minor version, only add things and fix bugs. Removing or changing an
   exported function has to wait for the next minor version.
 

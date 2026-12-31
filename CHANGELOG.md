@@ -9,6 +9,15 @@ listed as `std`.
 
 ## Unreleased
 
+## std 0.5.0 (2027-01-01)
+
+The library of version 0.5.0 as a package. It needs that compiler.
+
+## [0.5.0] (2027-01-01)
+
+Editors work with a whole project, errors explain more mistakes and fix them, and
+constants can hold tables.
+
 ### Added
 
 - A block can stand on the right of `??`, for example to print a message before it
@@ -489,6 +498,7 @@ it. The [status page](docs/status.md) has the known limits.
 The compiler is written in DOOM and builds itself. It needs Clang 14 or GCC 11, or
 newer versions of them.
 
+[0.5.0]: https://github.com/doomlang/doom/releases/tag/v0.5.0
 [0.4.1]: https://github.com/doomlang/doom/releases/tag/v0.4.1
 [0.4.0]: https://github.com/doomlang/doom/releases/tag/v0.4.0
 [0.3.3]: https://github.com/doomlang/doom/releases/tag/v0.3.3

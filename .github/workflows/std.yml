@@ -32,7 +32,7 @@ jobs:
         run: sh tools/std.sh
       - name: Test with the oldest compiler that the package allows
         run: |
-          oldest=$(sed -n 's/^doom = "^\(.*\)"$/\1/p' packages/std/doom.toml)
+          oldest=$(sed -n 's/^doom = ">=\([^ ]*\).*"$/\1/p' packages/std/doom.toml)
           test -n "$oldest"
           if gh release view "v$oldest" >/dev/null 2>&1; then
             sh installers/install.sh --version "$oldest" --dir "$RUNNER_TEMP/doom" --no-path

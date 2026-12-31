@@ -1,12 +1,12 @@
 [package]
 name = "std"
 # Major and minor are those of the compiler, the patch number is free.
-version = "0.4.1"
+version = "0.5.0"
 description = "The standard library of DOOM"
 license = "MIT"
 repository = "https://github.com/doomlang/doom"
 homepage = "https://doom-lang.org"
 keywords = ["std", "standard-library"]
 library = "std/prelude.dm"
-# The oldest compiler that can read this version.
-doom = "^0.4.1"
+# The compilers that can read this version. The first is the oldest one.
+doom = ">=0.5.0 <0.6"
