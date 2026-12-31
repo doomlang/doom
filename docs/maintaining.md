@@ -128,6 +128,21 @@ package that exists, so a person publishes the first version:
 3. In the settings of the GitHub repository, create the environment `registry`.
    Add yourself as a required reviewer, and allow only tags that match `std-v*`.
 
+## Releasing other packages
+
+The workflow `packages` tests what is in `packages/` for every change. On Windows it
+also keeps pictures of the examples, which are worth a look before a release.
+
+1. Raise `version` in `packages/gui/doom.toml`. `doom = "^0.4.1"` there names the
+   oldest compiler that works, and that one has to be released first.
+2. Merge that, tag the commit with `gui-v` and the version, and push the tag.
+3. Approve the publication, as for `std`.
+
+As with `std`, a person publishes the first version with `doom publish` in
+`packages/gui`, and then adds the trusted publisher: repository `doomlang/doom`,
+workflow `packages.yml`, environment `registry`. The environment also has to allow
+tags that match `gui-v*`.
+
 ## Security reports
 
 Reports arrive under *Security > Advisories*.
