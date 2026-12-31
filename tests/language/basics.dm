@@ -299,3 +299,17 @@ function withValue<R>(value: i32, use: (&i32) => R): R { return use(&value); }
 test "closures know the expected result" {
     assert(checked(5).isOk() && checked(10).err() == Some("10 is too large".toString()));
 }
+
+function given(isThere: bool): i32 | null { return isThere ? 7 : null; }
+
+test "a branch that is null makes the value optional" {
+    const yes = given(true) != null;
+    const first = yes ? 1 : null;
+    const second = yes ? null : 1;
+    const third = match (first) { Some(1) => null, _ => 5 };
+    const fourth = match (first) { Some(1) => given(true), _ => null };
+    const fifth = if (yes) { "text" } else { null };
+    assert(first! == 1 && second == null && third == null && fourth! == 7 && fifth! == "text");
+    assert((given(false) ?? (yes ? given(true) : null) ?? 1) == 7);
+    assert((given(false) ?? match (yes) { true => null, _ => 3 } ?? 2) == 2);
+}

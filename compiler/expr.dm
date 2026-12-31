@@ -627,6 +627,9 @@ extend Compiler {
         if (left.type == ERROR || right.type == ERROR) { return nothing(ERROR); }
         if (left.type == NEVER) { return left; }
         if (right.type == NEVER) { return right; }
+        if (self.frame.trial && self.types.kind(left.type) == TypeKind.Open) {
+            return self.placeValue(self.local(EMPTY, left.type, true, node));
+        }
         const shift = operator == Tok.LessLess as u32 || operator == Tok.GreaterGreater as u32;
         const bitwise = shift || operator == Tok.Amp as u32 || operator == Tok.Pipe as u32 || operator == Tok.Caret as u32;
         const symbol = operatorText(operator);
@@ -767,9 +770,7 @@ extend Compiler {
         }
         const inner = self.types.argument(value.type, 0);
         // `a ?? b` stays optional when `b` is.
-        const kind = self.ast.get(n.b).kind;
-        const plain = kind == Kind.Call || kind == Kind.Name || kind == Kind.Member || kind == Kind.Index;
-        const result = plain && self.typeOf(n.b, inner) == value.type ? value.type : inner;
+        const result = self.staysOptional(n.b, value.type) ? value.type : inner;
         const source = self.materialize(value, n.a);
         const dest = self.local(EMPTY, result, true, node);
         const missing = self.label();
@@ -789,6 +790,26 @@ extend Compiler {
         self.place(end, node);
         self.schedule(dest);
         return self.placeValue(dest);
+    }
+
+    // Whether the other value of `??` can be null itself.
+    private function staysOptional(self: &mut Compiler, node: u32, type: u32): bool {
+        const inner = self.types.argument(type, 0);
+        const branches = match (self.ast.get(node).kind) {
+            Call | Name | Member | Index | Await => false,
+            Ternary | If | Match => true,
+            _ => { return false; },
+        };
+        const state = self.snapshot();
+        const plain = self.raw(node, inner).type;
+        const fits = self.sources.errors == state.errors;
+        self.rollback(state);
+        if (fits || !branches) { return plain == type; }
+        // One of the branches might be null.
+        self.raw(node, type);
+        const isOptional = self.sources.errors == state.errors;
+        self.rollback(state);
+        return isOptional;
     }
 
     // A condition that holds when an optional place has a value.
@@ -1588,10 +1609,34 @@ extend Compiler {
         return self.placeValue(dest);
     }
 
+    // Whether a branch is `null`, maybe in braces.
+    function isNull(self: &Compiler, node: u32): bool {
+        const n = self.ast.get(node);
+        return n.kind == Kind.Null || n.kind == Kind.Block && n.b != 0 && self.isNull(n.b);
+    }
+
+    // The optional form of a type that some branches have while others are
+    // null. Pointers can be null anyway.
+    function orNull(self: &mut Compiler, type: u32): u32 {
+        const unclear = type == ERROR || type == NEVER || type == VOID || type == NULL || self.types.kind(type) == TypeKind.Pointer;
+        return unclear ? ANY : self.isOption(type) ? type : self.optionOf(type);
+    }
+
     private function ternary(self: &mut Compiler, node: u32, n: Node, want: u32): Value {
         const named = self.bindsNames(n.a);
         const condition = named ? 0 : self.condition(n.a);
         let known = want == ANY || self.types.kind(want) == TypeKind.Pointer ? ANY : want;
+        if (want == ANY && self.isNull(n.b) != self.isNull(n.c)) {
+            // Only one branch tells what the value is when it is not null.
+            const holds = self.isNull(n.c);
+            const state = self.snapshot();
+            const names = self.frame.bindings.length;
+            if (named) { self.decide(n.a, holds, self.label()); }
+            self.narrow(n.a, holds);
+            known = self.orNull(self.typeOf(holds ? n.b : n.c, ANY));
+            self.rollback(state);
+            self.frame.bindings.truncate(names);
+        }
         // A literal branch adopts the type of the other branch.
         const swap = known == ANY && self.isLiteral(n.b) && !self.isLiteral(n.c);
         const dest = self.joined(known, node);

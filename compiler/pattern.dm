@@ -16,6 +16,20 @@ const EXCLUSIVE: u32 = 2;
 
 extend Compiler {
     function matching(self: &mut Compiler, node: u32, n: Node, want: u32, discard: bool): Value {
+        const arms = self.ast.itemsOf(n.b);
+        const canBeNull = want == ANY && !discard && arms.iterate().some((arm) => self.isNull(self.ast.get(*arm).c));
+        if (!canBeNull) { return self.matchArms(node, n, want, discard, false); }
+        const state = self.snapshot();
+        const names = self.frame.bindings.length;
+        const inner = self.matchArms(node, n, ANY, false, true).type;
+        self.rollback(state);
+        self.frame.bindings.truncate(names);
+        return self.matchArms(node, n, self.orNull(inner), false, false);
+    }
+
+    // With `skipsNull`, arms that are `null` do not count, which gives the type
+    // of the others.
+    private function matchArms(self: &mut Compiler, node: u32, n: Node, want: u32, discard: bool, skipsNull: bool): Value {
         let patterns = Vector<u32>.new();
         for (const i of 0..self.ast.count(n.b)) { patterns.push(self.ast.get(self.ast.item(n.b, i)).a); }
         const (raw, mode) = self.subject(n.a, &patterns);
@@ -40,7 +54,7 @@ extend Compiler {
             }
             if (discard) {
                 self.discard(arm.c);
-            } else {
+            } else if (!skipsNull || !self.isNull(arm.c)) {
                 result = self.branchValue(arm.c, dest, result);
             }
             self.closeScope(mark, arm.c);

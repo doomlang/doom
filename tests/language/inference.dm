@@ -126,3 +126,24 @@ test "destructors and early returns stay as they are" {
     };
     assert(count(true) == 0 && count(false) == 1);
 }
+
+struct User { name: String; age: i32; }
+
+function applied(change: (i32) => i32): i32 { return change(4); }
+
+test "calls decide about parameters of closures" {
+    const add = (a, b) => a + b;
+    assert(add(1, 2) == 3);
+    const twice = (x) => x * 2;
+    assert(applied(twice) == 8);
+    const older = (user) => user.age + 1;
+    assert(older(&User { name: "Ada".toString(), age: 36 }) == 37);
+    const next = (x) => x + 1;
+    const small: u8 = next(3);
+    assert(small == 4);
+    let seen = Vector.new();
+    const see = (x) => { seen.push(x); };
+    see(true);
+    see(false);
+    assert(seen.length == 2);
+}

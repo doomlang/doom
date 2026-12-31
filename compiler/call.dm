@@ -1117,6 +1117,7 @@ extend Compiler {
             let type = param.b != 0 ? self.resolveValue(param.b) : ERROR;
             if (param.b == 0) {
                 type = known.length > 0 ? known[i as usize] : ANY;
+                if (type == ANY) { type = self.laterType(id, 0) ?? ANY; }
                 if (type == ANY) {
                     self.errorAt(id, `the type of '${self.text(param.a)}' cannot be inferred, add an annotation`);
                     return nothing(ERROR);
@@ -1151,8 +1152,9 @@ extend Compiler {
             return self.closure(node, n, known, frame.laterResult, flags);
         }
         // The function that takes the closure would only repeat the error.
-        if (result == ANY && self.sources.errors != errors) { return nothing(ERROR); }
-        const final_ = frame.body.result == ANY ? VOID : frame.body.result;
+        const failed = result == ANY && self.sources.errors != errors;
+        if (failed && !trial) { return nothing(ERROR); }
+        const final_ = failed && trial ? self.laterType(node, 1)! : frame.body.result == ANY ? VOID : frame.body.result;
         const captures = frame.captures;
         if (trial) {
             params.push(final_);
