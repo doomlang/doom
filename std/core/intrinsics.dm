@@ -2,6 +2,7 @@
 export extern "intrinsic" {
     function sizeOf<T>(): usize;
     function alignOf<T>(): usize;
+    // Whether something happens when a value of this type is destroyed.
     function needsDrop<T>(): bool;
     function typeName<T>(): str;
     function minValue<T>(): T;
@@ -19,19 +20,28 @@ export extern "intrinsic" {
     // to its arguments, because others can change them afterwards.
     function requireApart<F>(visitor: F): void;
 
-    // Destruction
+    // Keep a value from being destroyed, for example after a copy of its bytes
+    // took over.
     function forget<T>(value: T): void;
+    // Destroy the value at a place, which is uninitialized afterwards.
     unsafe function dropInPlace<T>(place: *mut T): void;
 
-    // Raw memory
+    // Move the value out of a place, which is uninitialized afterwards.
     unsafe function pointerRead<T>(place: *const T): T;
+    // Move a value to a place without destroying what is there.
     unsafe function pointerWrite<T>(place: *mut T, value: T): void;
+    // The place that comes a number of elements later.
     unsafe function pointerAdd<T>(place: *mut T, count: usize): *mut T;
+    // Accesses that the compiler neither removes nor moves, for the registers of
+    // devices.
     unsafe function volatileRead<T>(place: *const T): T;
     unsafe function volatileWrite<T>(place: *mut T, value: T): void;
+    // View elements in memory as a slice. They must live as long as it is used.
     unsafe function sliceFrom<T>(place: *const T, length: usize): []T;
     unsafe function mutSliceFrom<T>(place: *mut T, length: usize): []mut T;
+    // View bytes in memory as text. They must be valid UTF-8.
     unsafe function strFrom(place: *const u8, length: usize): str;
+    // The bytes of a value as another type of the same size.
     unsafe function bitCast<T, U>(value: T): U;
 
     // Integer operations that do not trap

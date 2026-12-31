@@ -1,6 +1,10 @@
 // Typed allocation and moves through raw pointers.
 import { alignOf, panic, pointerRead, pointerWrite, sizeOf } from "./core/intrinsics.dm";
 
+// The operations for memory that you manage yourself.
+export { dropInPlace, forget, needsDrop, pointerAdd, pointerRead, pointerWrite } from "./core/intrinsics.dm";
+export { mutSliceFrom, sliceFrom, strFrom, volatileRead, volatileWrite } from "./core/intrinsics.dm";
+
 extern "C" {
     function doom_rt_allocate(size: usize, align: usize): *mut void;
     function doom_rt_reallocate(place: *mut void, oldSize: usize, size: usize, align: usize): *mut void;

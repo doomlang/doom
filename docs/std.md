@@ -909,6 +909,8 @@ function alignOf<T>(): usize
 function needsDrop<T>(): bool
 ```
 
+Whether something happens when a value of this type is destroyed.
+
 ```doom
 function typeName<T>(): str
 ```
@@ -954,29 +956,39 @@ to its arguments, because others can change them afterwards.
 function forget<T>(value: T): void
 ```
 
-Destruction
+Keep a value from being destroyed, for example after a copy of its bytes
+took over.
 
 ```doom
 unsafe function dropInPlace<T>(place: *mut T): void
 ```
 
+Destroy the value at a place, which is uninitialized afterwards.
+
 ```doom
 unsafe function pointerRead<T>(place: *const T): T
 ```
 
-Raw memory
+Move the value out of a place, which is uninitialized afterwards.
 
 ```doom
 unsafe function pointerWrite<T>(place: *mut T, value: T): void
 ```
 
+Move a value to a place without destroying what is there.
+
 ```doom
 unsafe function pointerAdd<T>(place: *mut T, count: usize): *mut T
 ```
 
+The place that comes a number of elements later.
+
 ```doom
 unsafe function volatileRead<T>(place: *const T): T
 ```
+
+Accesses that the compiler neither removes nor moves, for the registers of
+devices.
 
 ```doom
 unsafe function volatileWrite<T>(place: *mut T, value: T): void
@@ -986,6 +998,8 @@ unsafe function volatileWrite<T>(place: *mut T, value: T): void
 unsafe function sliceFrom<T>(place: *const T, length: usize): []T
 ```
 
+View elements in memory as a slice. They must live as long as it is used.
+
 ```doom
 unsafe function mutSliceFrom<T>(place: *mut T, length: usize): []mut T
 ```
@@ -994,9 +1008,13 @@ unsafe function mutSliceFrom<T>(place: *mut T, length: usize): []mut T
 unsafe function strFrom(place: *const u8, length: usize): str
 ```
 
+View bytes in memory as text. They must be valid UTF-8.
+
 ```doom
 unsafe function bitCast<T, U>(value: T): U
 ```
+
+The bytes of a value as another type of the same size.
 
 ```doom
 function truncate<U, T>(value: T): U
@@ -1391,6 +1409,11 @@ export struct Peekable<I, T> {
 - `function peek(self: &mut Peekable<I, T>): (&T) | null`  
   The next item, which stays in the iterator.
 
+### `extend<I extends Iterator<&T>, T extends Clone> I`
+
+- `function cloned(self: I): Mapped<I, &T, T>`  
+  Copies of the items that references point to.
+
 ## std/core/numbers
 
 ```doom
@@ -1560,6 +1583,12 @@ export enum Option<T> implements Clone {
   The value when it passes a test.
 - `function take(self: &mut Option<T>): T | null`  
   Move the value out and leave null behind.
+
+### `extend<T extends Clone> Option<&T>`
+
+- `function cloned(self: Option<&T>): T | null`  
+  A copy of the value that a reference points to, as in
+  `names.first().cloned()`.
 
 ### `extend<T extends Equal> Option<T> implements Equal`
 

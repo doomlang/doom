@@ -510,6 +510,55 @@ function main(): void {
 }
 ```
 
+`std/memory` has what a container of your own needs: `allocate` and `release`, and
+functions that move values in and out of memory that is not initialized. `drop` cleans
+up, and the users of the type need no `unsafe`:
+
+```typescript
+import { allocate, dropInPlace, pointerAdd, pointerRead, pointerWrite, release } from "std/memory";
+
+// Holds a fixed number of values.
+struct Stack<T> {
+    private data: *mut T;
+    private capacity: usize;
+    readonly length: usize;
+
+    function new(capacity: usize): Stack<T> {
+        return Stack { data: allocate(capacity), capacity, length: 0 };
+    }
+
+    // Gives the value back when the stack is full.
+    function push(self: &mut Stack<T>, value: T): Result<void, T> {
+        if (self.length == self.capacity) { return Err(value); }
+        unsafe { pointerWrite(pointerAdd(self.data, self.length), value); }
+        self.length += 1;
+        return Ok();
+    }
+
+    function pop(self: &mut Stack<T>): T | null {
+        if (self.length == 0) { return null; }
+        self.length -= 1;
+        return unsafe { pointerRead(pointerAdd(self.data, self.length)) };
+    }
+
+    function drop(self: &mut Stack<T>): void {
+        for (const i of 0..self.length) { unsafe { dropInPlace(pointerAdd(self.data, i)); } }
+        unsafe { release(self.data, self.capacity); }
+    }
+}
+
+function main(): void {
+    let stack = Stack<String>.new(2);
+    for (const word of ["one", "two", "three"]) {
+        if (stack.push(word.toString()) is Err(rest)) { println(`no room for ${rest}`); }
+    }
+    println(stack.pop());
+}
+```
+
+This prints `no room for three` and `two`. For many small values that end together,
+`Arena` from `std/arena` is ready to use.
+
 If a function checks its arguments, an error message with the place of the call
 helps more than one inside the function. Mark it with `@caller` for that:
 

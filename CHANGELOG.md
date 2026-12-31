@@ -45,6 +45,10 @@ listed as `std`.
   also has `getOrSet`, `keys`, and `values`.
 - Iterators have `maxBy`, `filterMap`, `skipWhile`, `peekable`, `partition`, `product`, and
   `minBy`.
+- `cloned` copies what references point to: `names.first().cloned()` for one value, and
+  `iterate().filter(...).cloned()` for all items of an iterator.
+- `std/memory` has `pointerRead`, `pointerWrite`, `sliceFrom`, and the other operations for
+  containers that manage their own memory, and the guide shows how to write one.
 - `std/zip` reads and writes ZIP archives, and `extractZip` unpacks them safely.
 - `std/ascii` tells letters, digits, and spaces apart, byte by byte.
 - `std/xml` reads and writes XML, such as feeds, SVG images, and the files in office

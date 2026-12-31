@@ -299,6 +299,11 @@ export struct Compiler {
                 if (module == null || module! == "prelude") { continue; }
                 const text = readText(`${self.standard}/${file}`).ok() ?? String.new();
                 for (const line of text.lines()) {
+                    if (line.startsWith("export { ")) {
+                        for (const word of line[9..].split(" ").takeWhile((word) => *word != "}")) {
+                            self.exported.set((word.stripSuffix(",") ?? word).toString(), `std/${module!}`);
+                        }
+                    }
                     const export_ = exportedName(line);
                     if (export_ != null) { self.exported.set(export_!.toString(), `std/${module!}`); }
                 }
