@@ -1,6 +1,6 @@
 // Creates, builds, and publishes packages with the command line tool.
 import { supported, Workspace } from "./workspace.dm";
-import { exists } from "std/fs";
+import { canonicalPath, exists } from "std/fs";
 
 test "a new package builds and runs" {
     if (!supported()) { return; }
@@ -89,4 +89,52 @@ test "git dependencies" {
     assert(space.doom("app", ["run", "--locked"]) == Some(String.from("3\n")), "run");
     assert(space.read("app/doom.lock").contains("?v1#"), "lock file");
     assert(space.doom("app", ["add", "tool", "--git", &url, "--tag", "v2"]) == null, "missing tag");
+}
+
+// Put a copy of the standard library with one more function into the registry.
+function publishLibrary(space: &Workspace, version: str, needs: str): void {
+    const _ = space.run(".", "rm", ["-rf", "std"]);
+    space.write("std/doom.toml", `[package]\nname = "std"\nversion = "${version}"\nlibrary = "std/prelude.dm"\ndoom = "${needs}"\n`);
+    for (const name of ["std", "runtime"]) {
+        const from = canonicalPath(*name).expect(*name);
+        assert(space.run(".", "cp", ["-R", &from, "std/"]) != null, "copy");
+    }
+    space.write("std/std/edition.dm", `export const EDITION = "${version}";\n`);
+    assert(space.doom("std", ["publish"]) != null, "publish");
+}
+
+test "the standard library as a package" {
+    if (!supported()) { return; }
+    const space = Workspace.new("library");
+    space.write("registry/readme", "");
+    publishLibrary(&space, "0.3.1", "*");
+    assert(space.doom(".", ["init", "app"]) != null, "init");
+    const main = "import { EDITION } from \"std/edition\";\nfunction main(): void { println(EDITION); }\n";
+    space.write("app/src/main.dm", main);
+    assert(space.doom("app", ["check"]) == null, "the library of the compiler has no such module");
+    assert(space.doom("app", ["add", "std", "--version", "^0.3"]) != null, "add");
+    assert(space.doom("app", ["run"]) == Some(String.from("0.3.1\n")), "run");
+    assert(space.doom("app", ["test"]) != null, "test");
+    // The lock file decides until an update.
+    publishLibrary(&space, "0.3.2", "*");
+    assert(space.doom("app", ["run", "--locked"]) == Some(String.from("0.3.1\n")), "locked");
+    assert(space.doom("app", ["update"]) != null && space.doom("app", ["run"]) == Some(String.from("0.3.2\n")), "update");
+    // A dependency can ask for a newer one than the program.
+    space.write("tool/doom.toml", "[package]\nname = \"tool\"\nversion = \"1.0.0\"\n[dependencies]\nstd = \"=0.3.2\"\n");
+    space.write("tool/src/lib.dm", "export { EDITION } from \"std/edition\";\n");
+    assert(space.doom("app", ["add", "std", "--version", "=0.3.1"]) != null, "older");
+    assert(space.doom("app", ["run"]) == Some(String.from("0.3.1\n")), "older version");
+    assert(space.doom("app", ["add", "tool", "--path", "../tool"]) != null, "add a package");
+    assert(space.doom("app", ["run"]) == Some(String.from("0.3.2\n")), "the newest one is used");
+    // Versions that do not fit together, or not to the compiler, are errors.
+    publishLibrary(&space, "0.4.0", "*");
+    space.write("tool/doom.toml", "[package]\nname = \"tool\"\nversion = \"1.0.0\"\n[dependencies]\nstd = \"=0.4.0\"\n");
+    assert(space.doom("app", ["run"]) == null, "two libraries");
+    assert(space.doom("app", ["remove", "tool"]) != null && space.doom("app", ["remove", "std"]) != null, "remove");
+    assert(space.doom("app", ["check"]) == null, "back to the library of the compiler");
+    space.write("new/doom.toml", "[package]\nname = \"new\"\ndoom = \">=99\"\n");
+    space.write("new/src/main.dm", "function main(): void {}\n");
+    assert(space.errors("new/src/main.dm").contains("needs doom >=99, but this is"), "newer compiler");
+    space.write("new/doom.toml", "[package]\nname = \"std\"\nversion = \"0.3.0\"\n");
+    assert(space.errors("new/src/main.dm").contains("is not the standard library"), "another package");
 }

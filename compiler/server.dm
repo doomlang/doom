@@ -143,20 +143,19 @@ struct Server {
     }
 
     function analyze(self: &Server, path: str, replaced: String | null): Compiler {
-        let compiler = Compiler.new(`${self.home}/std`);
+        const root = packages.findRoot(path);
+        const graph = root == null ? null : packages.resolve(&root!, false, true).ok();
+        const own = graph == null ? null : graph!.home().ok() ?? null;
+        let compiler = Compiler.new(`${own ?? self.home.clone()}/std`);
         compiler.observing = true;
         compiler.headers = self.headers.clone();
         for (const (name, text) of &self.documents) { compiler.overlays.set(name.clone(), text.clone()); }
         if (replaced != null) { compiler.overlays.set(String.from(path), replaced!); }
-        const root = packages.findRoot(path);
-        if (root != null) {
-            const graph = packages.resolve(&root!, false, true).ok();
-            if (graph != null) {
-                for (const package of &graph!.packages) {
-                    for (const flag of &package.flags) { compiler.headers.command.push(flag.clone()); }
-                }
-                compiler.packages = graph!;
+        if (graph != null) {
+            for (const package of &graph!.packages) {
+                for (const flag of &package.flags) { compiler.headers.command.push(flag.clone()); }
             }
+            compiler.packages = graph!;
         }
         // Go on after syntax errors, so that editors know the rest of the file.
         const loaded = compiler.load(path);

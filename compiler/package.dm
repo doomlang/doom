@@ -1,4 +1,5 @@
 // Packages: `doom.toml` manifests, dependency resolution, and `doom.lock`.
+import { VERSION } from "./options.dm";
 import { show } from "./terminal.dm";
 import * as registry from "./registry.dm";
 import { encode } from "std/hex";
@@ -66,6 +67,29 @@ export struct Graph implements Clone {
         const target = &self.packages[found];
         if (slash == null) { return (`${target.root}/${target.library}`, found); }
         return (`${target.root}/${path.directory(&target.library)}/${name[slash! + 1..]}.dm`, found);
+    }
+
+    // The directory with `std` and `runtime` when a package asks for a version
+    // of the standard library, or null for the one next to the compiler. A
+    // program has only one, so the newest that somebody asks for is taken.
+    function home(self: &Graph): Step<String | null> {
+        let best: (&Package) | null = null;
+        for (const package of &self.packages) {
+            if (package.name != "std" || package.version == null) { continue; }
+            if (best == null || best!.version! < package.version!) { best = package; }
+        }
+        if (best == null) { return Ok(null); }
+        const newest = &best!.version!;
+        for (const package of &self.packages) {
+            if (package.name != "std" || package.version == null) { continue; }
+            if (!Requirement.parse(`^${package.version!}`)!.accepts(newest)) {
+                return Err(`packages need 'std' ${package.version!} and 'std' ${newest}, but a program has only one standard library`);
+            }
+        }
+        if (!exists(`${best!.root}/std/prelude.dm`) || !exists(`${best!.root}/runtime/doom_rt.h`)) {
+            return Err(`package 'std' in '${best!.root}' is not the standard library`);
+        }
+        return Ok(Some(best!.root.clone()));
     }
 }
 
@@ -142,6 +166,14 @@ function readManifest(root: str, source: Source): Step<Manifest> {
     if (number != null) {
         version = Version.parse(&number!);
         if (version == null) { return Err(`${file}: '${number!}' is not a semantic version`); }
+    }
+    const needed = field(about, "doom", &file)?;
+    if (needed != null) {
+        const wanted = Requirement.parse(&needed!);
+        if (wanted == null) { return Err(`${file}: '${needed!}' is not a version requirement`); }
+        if (!wanted!.accepts(&Version.parse(VERSION)!)) {
+            return Err(`package '${name!}'${number == null ? String.new() : ` ${number!}`} needs doom ${needed!}, but this is ${VERSION}`);
+        }
     }
     const settings = document.get("build") ?? &missing;
     const package = Package {

@@ -14,7 +14,7 @@ import { clear, counted, isInteractive, printAbove, printProblem, printSuccess, 
 import { compileC, hasShortPointers, headerReader, programCommand, stem, targetSystem, temporaryDirectory } from "./toolchain.dm";
 import { Timings } from "./timings.dm";
 import { Deque } from "std/deque";
-import { canonicalPath, createDirectories, currentDirectory, isDirectory, metadata, readBytes, readDirectory, readText, removeTree, rename, writeText } from "std/fs";
+import { canonicalPath, createDirectories, currentDirectory, exists, isDirectory, metadata, readBytes, readDirectory, readText, removeTree, rename, writeText } from "std/fs";
 import { printError, writeAll } from "std/io";
 import { Json } from "std/json";
 import { System } from "std/os";
@@ -121,6 +121,8 @@ export struct Session {
     // A compiler cannot always read a library that is newer than itself,
     // which happens to people who work on both.
     private function staleLibrary(self: &Session, compiler: &Compiler): String | null {
+        // Versions from a registry are made for this compiler.
+        if (exists(`${self.home}/doom.toml`)) { return null; }
         const program = executablePath().ok()?;
         const built = metadata(&program).ok()?.modified;
         const library = canonicalPath(`${self.home}/std`).ok()?;

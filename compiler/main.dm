@@ -275,8 +275,9 @@ function printTree(graph: &Graph, index: u32, first: str, rest: str): void {
     }
 }
 
-// Find the package around the input and use its settings.
-function openPackage(options: &mut Options): Result<void, String> {
+// Find the package around the input and use its settings, including the
+// standard library that it asks for.
+function openPackage(options: &mut Options, home: &mut String): Result<void, String> {
     // These find their files themselves.
     const findsFiles = options.command == "test" || options.command == "bench";
     const start = options.input.length == 0 ? String.from(".") : options.input.clone();
@@ -288,6 +289,8 @@ function openPackage(options: &mut Options): Result<void, String> {
         return Ok();
     }
     options.graph = packages.resolve(&root!, false, options.locked)?;
+    const own = options.graph.home()?;
+    if (own != null) { *home = own!; }
     for (const package of &options.graph.packages) {
         for (const flag of &package.flags) { options.flags.push(flag.clone()); }
         for (const item of &package.native) { options.native.push(`${package.root}/${item}`); }
@@ -395,7 +398,7 @@ function main(): i32 {
             return 2;
         },
     }
-    const home = match (findHome()) {
+    let home = match (findHome()) {
         Ok(home) => home,
         Err(message) => {
             printProblem(`${message}`);
@@ -423,7 +426,7 @@ function main(): i32 {
         Err(message) => { return finish(Err(message)); },
     };
     if (text != null) { return useText(options, &home, text!); }
-    const ready = openPackage(&mut options);
+    const ready = openPackage(&mut options, &mut home);
     if (ready.isErr()) { return finish(ready); }
     if (command == "bench") { return commands.bench(options, &home); }
     if (command == "fix") { return finish(commands.fix(options, &home)); }
