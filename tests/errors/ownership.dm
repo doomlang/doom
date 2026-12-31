@@ -1,3 +1,6 @@
+import { Arena } from "std/arena";
+import { Box, Cell, Rc } from "std/box";
+import { swap } from "std/memory";
 struct Holder { item: &i32; }
 
 function dangling(): str {
@@ -185,4 +188,127 @@ function typesInCircles(): Outer {
     let outer = Outer { others: Vector.new() };
     outer.others.push(Inner { back: Vector.new(), text: text.asStr() }); //! 'text' does not live long enough for this borrow
     return outer;
+}
+
+struct Part { bytes: []u8; name: String; }
+struct Node { next: (&Node) | null; value: i32; }
+
+function ownPart(items: Map<String, Part>): []u8 {
+    for (const item of items.values()) { return item.name.bytes(); } //! 'items' does not live long enough
+    return [];
+}
+function shortBytes(): Vector<[]u8> {
+    let out = Vector<[]u8>.new();
+    {
+        const text = String.from("gone");
+        let items = Map<i32, Part>.new();
+        items.set(1, Part { bytes: text.bytes(), name: String.new() }); //! 'text' does not live long enough
+        for (const item of items.values()) { out.push(item.bytes); }
+    }
+    return out;
+}
+function twoLevels(): void {
+    let first: str = "";
+    {
+        const text = String.from("gone");
+        const texts = Vector<&String>.from([&text]); //! 'text' does not live long enough
+        for (const item of texts.iterate()) { first = item.asStr(); }
+    }
+    println(first);
+}
+function ownCircle(): void {
+    let found: (&Node) | null = null;
+    {
+        let node = Node { next: null, value: 1 };
+        node.next = &node; //! 'node' does not live long enough
+        const start = &node;
+        found = start.next;
+    }
+    println(found!.value);
+}
+function circle(): void {
+    let found: (&Node) | null = null;
+    {
+        let a = Node { next: null, value: 1 };
+        let b = Node { next: null, value: 2 };
+        a.next = &b; //! 'b' does not live long enough
+        b.next = &a; //! while it is borrowed
+        const start = &a;
+        found = start.next!.next;
+    }
+    println(found!.value);
+}
+
+// Containers with unsafe code keep the references they receive.
+function keptByBox(): void {
+    const held = String.from("held");
+    let out = &held;
+    {
+        const text = String.from("gone");
+        const box = Box<&String>.new(&text); //! does not live long enough
+        out = *box.get();
+    }
+    println(out);
+}
+function keptByRc(): void {
+    const held = String.from("held");
+    let out = &held;
+    {
+        const text = String.from("gone");
+        const shared = Rc<&String>.new(&text); //! does not live long enough
+        out = *shared.get();
+    }
+    println(out);
+}
+function keptByCell(): void {
+    const held = String.from("held");
+    let out = &held;
+    {
+        const text = String.from("gone");
+        const cell = Cell<&String>.new(&held);
+        const _ = cell.replace(&text); //! does not live long enough
+        out = cell.replace(&held);
+    }
+    println(out);
+}
+function keptByUpdate(): void {
+    const held = String.from("held");
+    let out = &held;
+    {
+        const text = String.from("gone");
+        const cell = Cell<Vector<&String>>.new(Vector.new());
+        cell.update((list) => list.push(&text)); //! does not live long enough
+        out = cell.replace(Vector.new())[0];
+    }
+    println(out);
+}
+function keptBySwap(): void {
+    const held = String.from("held");
+    let out = &held;
+    {
+        const text = String.from("gone");
+        let other = &text; //! does not live long enough
+        swap(&mut out, &mut other);
+    }
+    println(out);
+}
+function keptByArena(): void {
+    const held = String.from("held");
+    let out = &held;
+    {
+        const text = String.from("gone");
+        const arena = Arena.new();
+        out = *arena.create(&text); //! does not live long enough
+    }
+    println(out);
+}
+function copiedByArena(): void {
+    const held = String.from("held");
+    let out = &held;
+    {
+        const text = String.from("gone");
+        const arena = Arena.new();
+        out = arena.copy([&text])[0]; //! does not live long enough
+    }
+    println(out);
 }
