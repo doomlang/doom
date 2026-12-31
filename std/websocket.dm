@@ -12,7 +12,7 @@ import { sha1 } from "./hash.dm";
 import { Headers } from "./http.dm";
 import { TcpStream } from "./net.dm";
 import { IoError } from "./os.dm";
-import { Random, secureBytes } from "./random.dm";
+import { secureBytes } from "./random.dm";
 import { TlsStream } from "./tls.dm";
 import { Uri } from "./uri.dm";
 
@@ -51,8 +51,6 @@ export struct WebSocket {
     private transport: Transport;
     private buffer: Vector<u8>;
     private isClient: bool;
-    // Clients hide their bytes from proxies with random masks.
-    private random: Random;
     private closed: bool;
 
     // Connect to a `ws` or `wss` address.
@@ -100,7 +98,7 @@ export struct WebSocket {
     private function over(transport: Transport, isClient: bool): WebSocket {
         return WebSocket {
             limit: 16777216, target: String.new(), headers: Headers.new(), transport: transport, buffer: Vector.new(), isClient: isClient,
-            random: Random.new(), closed: false,
+            closed: false,
         };
     }
 
@@ -183,9 +181,12 @@ export struct WebSocket {
             for (const i of (0..size).reverse()) { out.push((length >> (i * 8) & 255) as u8); }
         }
         if (self.isClient) {
-            const key = self.random.next();
-            for (const i of 0..4) { out.push((key >> (i * 8) & 255) as u8); }
-            for (const i of 0..bytes.length) { out.push(bytes[i] ^ (key >> (i % 4 * 8) & 255) as u8); }
+            // Nobody may guess the masks, because they keep the bytes of a
+            // message from looking like something else to a proxy.
+            let key: [u8; 4] = [0; 4];
+            secureBytes(&mut key)?;
+            out.append(&key);
+            for (const i of 0..bytes.length) { out.push(bytes[i] ^ key[i % 4]); }
         } else {
             out.append(bytes);
         }
