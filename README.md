@@ -161,7 +161,10 @@ machine, so measure your own before you decide. The
 Coding agents can use the same tool you do. `doom check --json` gives them
 errors with suggested fixes, `doom eval` runs a piece of code in milliseconds,
 and `doom docs` has the documentation of the version you installed. `doom mcp`
-offers all of it over the Model Context Protocol. See
+offers all of it over the Model Context Protocol.
+
+Run `doom skill` in your project, and agents such as Claude Code, Codex, and Cursor
+know all of this and the language itself from the start. See
 [how to connect an agent](docs/agents.md).
 
 ## Documentation

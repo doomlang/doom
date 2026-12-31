@@ -1,5 +1,5 @@
 // Evaluating pieces of code, JSON results, fixes, docs, and the MCP server.
-import { exists } from "std/fs";
+import { exists, readText } from "std/fs";
 import { Json } from "std/json";
 import { Command } from "std/process";
 import { Duration } from "std/time";
@@ -95,6 +95,22 @@ test "documentation" {
     assert(space.doom(".", ["docs", "std/json"])!.contains("Json"));
     assert(space.doom(".", ["docs", "Deque.pushBack"])!.contains("pushBack"));
     assert(space.doom(".", ["docs", "xylophone quaternion"]) == null);
+}
+
+test "the skill" {
+    if (!supported()) { return; }
+    const space = Workspace.new("skill");
+    const own = readText("skills/doom/SKILL.md").expect("skill");
+    assert(space.doom(".", ["init", "app"]) != null);
+    // It belongs to the package, wherever the command runs.
+    assert(space.doom("app/src", ["skill"]) != null);
+    assert(space.read("app/.claude/skills/doom/SKILL.md") == own && space.read("app/.agents/skills/doom/SKILL.md") == own);
+    let command = Command.new(&space.tool);
+    command.variable("HOME", `${space.root}/home`);
+    command.arg("skill");
+    command.arg("--global");
+    assert(command.output().expect("start").status == 0);
+    assert(space.read("home/.claude/skills/doom/SKILL.md") == own);
 }
 
 test "requests of agents" {

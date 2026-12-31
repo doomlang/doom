@@ -35,6 +35,8 @@ export struct Options implements Clone {
     // Describe results as JSON.
     json: bool;
     all: bool;
+    // For all projects of a user.
+    global: bool;
     // Between the processes of `doom test`: also give diagnostics as text,
     // "plain" or with "color".
     rendered: String;
@@ -78,6 +80,7 @@ export function parseOptions(all: []String): Result<Options, String> {
         timings: false,
         json: false,
         all: false,
+        global: false,
         rendered: String.new(),
         undo: false,
         pasted: false,
@@ -108,6 +111,10 @@ export function parseOptions(all: []String): Result<Options, String> {
         }
         if (item == "--all") {
             options.all = true;
+            continue;
+        }
+        if (item == "--global") {
+            options.global = true;
             continue;
         }
         if (item == "--undo") {

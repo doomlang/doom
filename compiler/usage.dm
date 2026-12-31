@@ -21,7 +21,7 @@ struct OptionHelp {
 const BUILD = "-o --release --emit --target --cc --cflag --link --freestanding --jobs --timings --locked --json";
 const RUN = "--release --target --runner --cc --cflag --link --timings --locked --json --timeout";
 
-const COMMANDS: [CommandHelp; 30] = [
+const COMMANDS: [CommandHelp; 31] = [
     CommandHelp { group: "programs", name: "run", arguments: "[FILE] [ARGS]", summary: "build and run a program", options: RUN,
         examples: "doom run\ndoom run app.dm --port 80\ndoom run --release" },
     CommandHelp { group: "programs", name: "build", arguments: "[FILE]", summary: "build a program or library", options: BUILD,
@@ -63,6 +63,8 @@ const COMMANDS: [CommandHelp; 30] = [
         examples: "doom install" },
     CommandHelp { group: "help and tools", name: "docs", arguments: "[QUERY]", summary: "read the guide, the library reference, and this help", options: "",
         examples: "doom docs guide\ndoom docs std/json\ndoom docs Vector.push\ndoom docs \"http server\"" },
+    CommandHelp { group: "help and tools", name: "skill", arguments: "", summary: "teach AI agents DOOM in this package, or everywhere with --global", options: "--global",
+        examples: "doom skill\ndoom skill --global" },
     CommandHelp { group: "help and tools", name: "mcp", arguments: "", summary: "serve AI agents over the Model Context Protocol", options: "", examples: "claude mcp add doom -- doom mcp" },
     CommandHelp { group: "help and tools", name: "lsp", arguments: "", summary: "serve editors over standard input and output", options: "", examples: "" },
     CommandHelp { group: "help and tools", name: "doctor", arguments: "", summary: "check the installation", options: "--cc", examples: "" },
@@ -74,7 +76,7 @@ const COMMANDS: [CommandHelp; 30] = [
     CommandHelp { group: "help and tools", name: "help", arguments: "[COMMAND]", summary: "print this help, or that of a command", options: "", examples: "doom help build" },
 ];
 
-const OPTIONS: [OptionHelp; 26] = [
+const OPTIONS: [OptionHelp; 27] = [
     OptionHelp { name: "-o", value: "PATH", summary: "output path" },
     OptionHelp { name: "--release", value: "", summary: "optimize" },
     OptionHelp { name: "--json", value: "", summary: "print results and diagnostics as JSON" },
@@ -101,6 +103,7 @@ const OPTIONS: [OptionHelp; 26] = [
     OptionHelp { name: "--undo", value: "", summary: "let others choose the version again" },
     OptionHelp { name: "--token", value: "", summary: "read an access token from standard input" },
     OptionHelp { name: "--all", value: "", summary: "also empty the cache" },
+    OptionHelp { name: "--global", value: "", summary: "for all projects of this user" },
     OptionHelp { name: "--help", value: "", summary: "explain a command" },
 ];
 const SHARED = 14 as usize;

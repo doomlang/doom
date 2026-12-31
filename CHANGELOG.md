@@ -120,6 +120,8 @@ it. The [status page](docs/status.md) has the known limits.
 - `--json` for errors, suggested fixes, and the results of tests and programs
 - `doom mcp` serves checking, running, testing, formatting, and the documentation over
   the Model Context Protocol
+- `doom skill` installs a skill, with which Claude Code, Codex, Cursor, and other agents
+  know the tools and the language from the start
 - `doom docs agents` has the language on one page, and new packages contain an
   `AGENTS.md` that points there
 

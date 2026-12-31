@@ -42,6 +42,24 @@ export function clean(options: &Options): Step<void> {
     return Ok();
 }
 
+// Write the skill for AI agents where they look for it. Claude Code has a
+// directory of its own, and most others share one.
+export function skill(options: &Options, home: str): Step<void> {
+    // The repository has it next to `std`, an installation above `lib`.
+    const text = [home.toString(), `${home}/../..`].iterate().map((root) => readText(`${*root}/skills/doom/SKILL.md`).ok()).find((text) => text != null);
+    if (text == null) { return Err(String.from("this installation has no skill, get it from https://github.com/doomlang/doom")); }
+    const root = options.global ? environment("HOME") ?? environment("USERPROFILE") : packages.findRoot(".") ?? String.from(".");
+    if (root == null) { return Err(String.from("cannot find your home directory, set HOME")); }
+    for (const place of [".claude", ".agents"]) {
+        const directory = `${root!}/${*place}/skills/doom`;
+        createDirectories(&directory).mapErr((error) => `cannot create '${directory}': ${error}`)?;
+        const file = `${directory}/SKILL.md`;
+        writeAtomic(&file, text!.bytes()).mapErr((error) => `cannot write '${file}': ${error}`)?;
+        println(`${isInteractive(1) ? `${styleOf(1).good()} ` : String.new()}wrote ${file}`);
+    }
+    return Ok();
+}
+
 // Everything that decides whether a file changed.
 function stamps(files: []String): Vector<(u64, i64)> {
     let out = Vector<(u64, i64)>.new();

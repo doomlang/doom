@@ -79,6 +79,9 @@ and `CLICOLOR_FORCE=1` keeps them in a pipe.
 The documentation is installed with the compiler. `doom docs` lists the pages,
 `doom docs guide` prints one, and `doom docs Vector.push` finds a function.
 
+`doom skill` teaches AI agents DOOM, in the current package or with `--global` in all
+your projects. The [page for agents](agents.md) explains how.
+
 `doom doc src` writes a reference for your own code, from the comments above
 exported declarations.
 

@@ -392,7 +392,7 @@ function main(): i32 {
         "completions" => { return finish(commands.completions(&options.input, &usage(Style.plain()))); },
         "clean" => { return finish(commands.clean(&options)); },
         "watch" => { return commands.watch(&args()); },
-        "check" | "build" | "run" | "test" | "bench" | "eval" | "install" | "fix" | "docs" | "doctor" | "lsp" | "mcp" => {},
+        "check" | "build" | "run" | "test" | "bench" | "eval" | "install" | "fix" | "docs" | "skill" | "doctor" | "lsp" | "mcp" => {},
         _ => {
             printProblem(&unknownCommand(&command));
             return 2;
@@ -408,6 +408,7 @@ function main(): i32 {
     match (command.asStr()) {
         "lsp" => { return server.serve(&home); },
         "mcp" => { return mcp.serve(&options, &home, &usage(Style.plain())); },
+        "skill" => { return finish(commands.skill(&options, &home)); },
         "doctor" => { return commands.doctor(&options, &home); },
         "docs" => {
             const query = options.paths.join(" ");
