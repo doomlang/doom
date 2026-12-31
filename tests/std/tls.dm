@@ -74,10 +74,14 @@ test "agree on a protocol" {
         if (server == null) { return; }
         let (port, thread) = echo(server!);
         const stream = TcpStream.connect("127.0.0.1", port).expect("a connection");
-        const client = TlsStream.overWith(stream, "localhost", &trusting(CURVE_CERTIFICATE, [*offer])).expect("an encrypted connection");
+        let client = TlsStream.overWith(stream, "localhost", &trusting(CURVE_CERTIFICATE, [*offer])).expect("an encrypted connection");
         assert(client.protocol() == (canChoose() ? *expected : ""), &client.protocol());
+        // Closing with unread messages of the handshake would reset the connection.
+        client.write("x".bytes()).expect("write");
+        let bytes = Vector<u8>.new();
+        while (bytes.isEmpty()) { client.read(100, &mut bytes).expect("read"); }
         drop(client);
-        assert(thread.join().expect("a clean end") == 0);
+        assert(thread.join().expect("a clean end") == 1);
     }
 }
 
