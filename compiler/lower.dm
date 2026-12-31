@@ -335,6 +335,9 @@ extend Compiler {
         if (self.isOption(inner) && self.types.argument(inner, 0) == want) {
             return (String.from(", use '??' for another value or '!' to stop when it is null"), String.new());
         }
+        if (self.isDeclared(inner, RESULT) && self.types.argument(inner, 0) == want) {
+            return (String.from(", pass the error on with '?', or stop with 'expect(\"...\")'"), String.new());
+        }
         const target = self.types.get(want);
         if (target.kind == TypeKind.Reference) {
             // Holders such as `Box` and `Arc` lend their value.

@@ -1,4 +1,5 @@
 import { Box, Rc } from "std/box";
+import { readText } from "std/fs";
 import { Json } from "std/json";
 
 struct Item { name: String; }
@@ -15,7 +16,13 @@ function conversions(item: Item, count: i32, maybe: i32 | null): void {
     if (maybe) { println(wide); } //! expected bool, found i32 | null, compare it with 'null'
     if (wrong([])) { println(sure); } //! call 'isOk()'
     const text: String = "a"; //! expected String, found str, call 'toString()'
-    println(text);
+    const read: String = readText("a"); //! expected String, found Result<String, IoError>, pass the error on with '?', or stop with 'expect("...")'
+    println(`${text}${read}`);
+}
+
+function closed(names: &Map<str, String>): void {
+    const _ = readText("a").length; //! has no field 'length', pass the error on with '?' first, or stop with 'expect("...")'
+    const _ = names.get("a").trim(); //! &String | null has no method 'trim', check it for null first, or use '!' to stop when it is null
 }
 
 function moves(items: []Item, names: []String): void {

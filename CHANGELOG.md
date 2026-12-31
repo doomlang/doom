@@ -27,7 +27,8 @@ listed as `std`.
 
 - Syntax of other languages gets advice instead of `expected an identifier`: `&self`,
   `-> i32`, commas after fields, conditions without parentheses, and names that are words
-  of the language. A method that does not match its interface shows the declaration, and a
+  of the language. Members of a `Result` or of a value
+  that can be null come with a way to get to it. A method that does not match its interface shows the declaration, and a
   mistake in a type is no longer reported again where the type is used
 - `http2` of `Client` and `AsyncClient` is only for encrypted connections now, where the
   server says whether it knows HTTP/2. Before, requests to most `http://` addresses failed.
@@ -41,6 +42,8 @@ listed as `std`.
 - The type of a variable reaches the items of a generic call: `const v: Vector<u64> =
   collect([1, 2])` and `Vector.of([Owned.from(a), Owned.from(b)])` for a
   `Vector<Owned<dyn Shape>>` compile without further types
+- Text and references that are read through a value of a map or list, such as
+  `return *names.get(key)!`, no longer count as borrowed from the map itself
 - An `if` without `else` can be an arm of a `match` whose value nobody uses
 - Closures know the `Result` that the call around them should give, so that
   `return mutex.with((value) => Ok(...))` needs no type

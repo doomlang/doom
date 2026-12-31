@@ -2,7 +2,7 @@
 import { Kind, PRIVATE } from "./ast.dm";
 import { editDistance } from "./distance.dm";
 import { Compiler, Env } from "./compiler.dm";
-import { AS_STR } from "./symbols.dm";
+import { AS_STR, RESULT } from "./symbols.dm";
 import { ERROR, STR, TypeKind } from "./types.dm";
 
 // Names that other languages use for members of the standard library.
@@ -167,6 +167,8 @@ extend Compiler {
             return self.unknown(self.memberStart(node), `${message}, 'length' is a field`, &word, "");
         }
         const start = self.memberStart(node);
+        const closed = self.closedHint(type, &word);
+        if (!closed.isEmpty()) { return self.unknown(start, `${message}, ${closed}`, &word, ""); }
         const lacking = self.lackingInterface(type, name);
         if (lacking != null) {
             const (part, bound) = lacking!;
@@ -207,8 +209,20 @@ extend Compiler {
         if (self.findMethod(type, name) != null) {
             return self.unknown(self.memberStart(node), `${message}, call the method with '()'`, &word, "");
         }
+        const closed = self.closedHint(type, &word);
+        if (!closed.isEmpty()) { return self.unknown(self.memberStart(node), `${message}, ${closed}`, &word, ""); }
         const near = self.familiar(type, &word);
         self.unknown(self.memberStart(node), &message, &word, &near);
+    }
+
+    // How to get to a member of the value in a `Result` or in one that can be null.
+    private function closedHint(self: &mut Compiler, type: u32, word: str): String {
+        const isResult = self.isDeclared(type, RESULT);
+        if (!isResult && !self.isOption(type)) { return String.new(); }
+        const inner = self.types.stripReferences(self.types.argument(type, 0));
+        if (self.memberNamed(inner, word).isEmpty()) { return String.new(); }
+        return String.from(isResult ? "pass the error on with '?' first, or stop with 'expect(\"...\")'"
+            : "check it for null first, or use '!' to stop when it is null");
     }
 
     // The member that a wrong name stands for, or an empty text.
