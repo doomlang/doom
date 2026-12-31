@@ -9,44 +9,130 @@ listed as `std`.
 
 ## Unreleased
 
-This will be 0.3.0, the first release.
+Nothing yet.
 
-### The language
+## [0.3.0] (2026-12-31)
 
-- Syntax close to TypeScript, with structs, enums, interfaces, generics, closures,
-  and pattern matching
-- Ownership and borrowing without written lifetimes
-- Checked arithmetic, casts, and indexes in every build
-- Errors as values with `Result` and `?`, and `T | null` instead of null pointers
-- Threads without data races, async functions, vectors of numbers, and kernels
-  that run on graphics cards
-- Code that runs while compiling, and generated methods for comparing, printing,
-  hashing, and JSON
-- C headers as imports, and libraries for C programs
+The first release. There is nothing to upgrade from, so this is a tour of what is in
+it. The [status page](docs/status.md) has the known limits.
 
-### The standard library
+### Language
 
-- Text, regular expressions, collections, and big integers
-- Files, processes, sockets, TLS, HTTP/1.1, HTTP/2, and WebSockets
-- JSON, TOML, CSV, compression, hashing, and encryption
-- Threads, channels, and an executor for async functions
-- Dates, time zones, random numbers, logging, and command line arguments
+**The basics**
 
-### Tools
+- Syntax close to TypeScript: `const` and `let`, arrow functions, template literals,
+  `import` and `export`, and types after a colon
+- Integers from 8 to 128 bits, `f32` and `f64`, tuples, arrays, and slices
+- Arithmetic, casts, and indexes are checked in every build, release builds included.
+  `wrappingAdd`, `checkedAdd`, and `saturatingAdd` are there for when you want
+  something else
+- Structs, enums whose cases carry values, and `match`, which has to cover every case
+- Destructuring, ranges, labeled loops, and `defer`
+- Text is always UTF-8. `String` owns it, and `str` is a view of it
 
-- `doom` builds, runs, tests, measures, formats, and documents programs, and fixes
-  common mistakes
-- Packages from [doompkg.org](https://doompkg.org), Git, and local directories, with
-  a lock file
-- `doom login` in the browser, and publishing from GitHub Actions and GitLab CI
-  without a stored password
-- The standard library as the package `std`, for fixes between two releases of the
-  compiler
-- `doom = "^0.3"` in `doom.toml` for the compilers that a package works with
-- A language server, support for gdb and lldb, and an extension for VS Code
-- `doom eval`, output as JSON, and `doom mcp` for AI agents
+**Memory and safety**
+
+- Every value has one owner and is freed when the owner goes away. There is no garbage
+  collector
+- References are checked while compiling, and you never write a lifetime
+- `T | null` for values that can be missing, and `Result<T, E>` with `?` for errors.
+  `?` also turns errors into text for functions that return `Result<T, String>`
+- `unsafe` blocks for raw pointers and C. All other checks stay on inside
+
+**Abstraction**
+
+- Generics, compiled separately for each type
+- Interfaces with default methods, for generic code and as `&dyn Interface`
+- `extend` adds methods to existing types, even to `i32`
+- The compiler writes `Clone`, `Display`, `Equal`, `Ordered`, `Hashable`, `ToJson`,
+  and `FromJson` for you
+- `comptime` runs ordinary functions while compiling, and `std/reflect` looks at the
+  fields of a type
+
+**Doing several things at once**
+
+- Threads without data races: the compiler rejects values that are not safe to share
+- `async` and `await` without a built-in runtime. Programs that do not use them carry
+  nothing for them
+- `simd<T, N>` for calculating with several numbers at once, on every processor
+- `kernel` functions, which run for every index of an array on all cores, or on the
+  graphics card if that is faster
+
+**Working with C**
+
+- `import c "sqlite3.h";` makes the functions, types, and constants of a header
+  available
+- `export extern "C"` and `--emit header`, `lib`, or `shared` for using DOOM code from
+  other languages
+
+### Standard library
+
+- **Text and numbers:** regular expressions that never take exponential time, integers
+  of any size, mathematics, random numbers, UUIDs, and semantic versions
+- **Collections:** `Vector`, `Map` and `Set` that keep the order of their entries,
+  `SortedMap`, `Deque`, `Heap`, `BitSet`, and arenas
+- **Files and programs:** files, directories, paths, child processes, command line
+  arguments with generated help, and buffered input and output
+- **Network:** TCP and UDP, TLS for clients and servers, HTTP/1.1 and HTTP/2 for
+  clients and servers, and WebSockets
+- **Formats:** JSON, TOML, CSV, tar, gzip, zlib, base64, hexadecimal, and URIs
+- **Security:** SHA-1, SHA-256, SHA-512, HMAC, keys from passwords, and encryption with
+  a shared key. None of it has been reviewed by outsiders yet
+- **Threads:** `parallelFor` and `parallelMap`, `Arc`, `Mutex`, atomics, conditions,
+  and channels
+- **Async:** an executor with timers, sockets, timeouts, and worker threads
+- **Time:** durations, dates, and time zones
+- **Development:** log lines, readable output for any value, and benchmarks
+
+### The `doom` command
+
+- `doom new`, `run`, `build`, `check`, `test`, `bench`, and `install`, and `doom watch`
+  to repeat one of them whenever you save
+- `doom eval` runs a piece of code without a file, usually in a few milliseconds
+- `doom fmt` formats, and `doom fix` applies the fixes that the compiler suggests
+- `doom docs` has the guide, the specification, and the library in your terminal, for
+  the version you installed. `doom doc` writes a reference for your own code
+- `doom doctor` checks your installation
+- Suggestions for misspelled commands and names, and completions for bash, zsh, and
+  fish
+
+### Packages
+
+- Dependencies from [doompkg.org](https://doompkg.org), Git, and directories, with a
+  lock file that stores versions and checksums
+- `doom publish`, after a login in the browser. GitHub Actions and GitLab CI can
+  publish without a stored password
+- `doom yank` takes back a broken version without breaking those who use it
+- Warnings for versions that are deprecated or have a known security problem
+- `doom = "^0.3"` in `doom.toml` names the compilers that a package works with
+- The standard library is also the package `std`, so you can get a fix before the next
+  release of the compiler
+
+### Editors and debuggers
+
+- `doom lsp` shows errors while you type, completes names, jumps to definitions, finds
+  references, renames, and formats
+- An extension for VS Code, and settings for Neovim and Helix
+- Breakpoints, stepping, and variables in gdb and lldb
+
+### AI agents
+
+- `--json` for errors, suggested fixes, and the results of tests and programs
+- `doom mcp` serves checking, running, testing, formatting, and the documentation over
+  the Model Context Protocol
+- `doom docs agents` has the language on one page, and new packages contain an
+  `AGENTS.md` that points there
 
 ### Systems
 
-- Linux and macOS on x86-64 and ARM64, Windows on x86-64, WebAssembly with WASI,
-  and programs without an operating system
+- Linux with glibc 2.35 or newer, or musl, on x86-64 and ARM64
+- macOS on ARM64 and x86-64
+- Windows on x86-64
+- WebAssembly with WASI, without threads, processes, and sockets
+- Programs without an operating system
+- Building for all of them from one computer, for example with `--cc "zig cc"`
+
+The compiler is written in DOOM and builds itself. It needs Clang 14 or GCC 11, or
+newer versions of them.
+
+[0.3.0]: https://github.com/doomlang/doom/releases/tag/v0.3.0
