@@ -17,8 +17,9 @@ trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
 gui=$work/gui$exe
 cd "$work"
 "$gui" key > key.txt
+# Git for Windows takes a key that starts with a slash for a path.
+export MSYS2_ENV_CONV_EXCL=DOOM_GUI_KEY
 export DOOM_GUI_KEY=$(tail -n 1 key.txt | tr -d '\r')
-public=$(sed -n 's/^key = "\(.*\)"/\1/p' key.txt | tr -d '\r')
 
 # The page and the program tell in a file which version runs.
 "$gui" new sample --template "${1:-plain}" --local "$here"
@@ -26,8 +27,9 @@ cd sample
 mkdir -p extra
 echo "a resource" > extra/note.txt
 port=$((20000 + RANDOM % 20000))
-"$python" - "$public" "$port" <<'PYTHON'
-import sys
+"$python" - "$port" <<'PYTHON'
+import re, sys
+key = re.search('^key = "(.*)"', open('../key.txt').read(), re.M).group(1)
 text = open('doom.toml').read()
 text = text.replace('icon = "icon.png"\n', f'''icon = "icon.png"
 publisher = "DOOM <tests@example.com>"
@@ -39,8 +41,8 @@ name = "Sample"
 extensions = ["doomsample"]
 
 [gui.updates]
-address = "http://127.0.0.1:{sys.argv[2]}/latest.json"
-key = "{sys.argv[1]}"
+address = "http://127.0.0.1:{sys.argv[1]}/latest.json"
+key = "{key}"
 ''', 1)
 open('doom.toml', 'w').write(text)
 PYTHON
