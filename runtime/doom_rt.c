@@ -1266,9 +1266,12 @@ static pthread_mutex_t starting = PTHREAD_MUTEX_INITIALIZER;
 #endif
 // Start a program with changed environment variables. Each stream is -1 to
 // inherit, -2 to discard, or -3 to open a pipe whose parent end is stored back.
-int64_t doom_rt_spawn(const uint8_t *const *argv, const uint8_t *directory_path, const uint8_t *const *changes, int64_t *streams) {
+// Only Windows knows raw arguments, which become part of the command line
+// without quotes.
+int64_t doom_rt_spawn(const uint8_t *const *argv, const bool *raw, const uint8_t *directory_path, const uint8_t *const *changes, int64_t *streams) {
 #if defined(__wasi__)
     (void)argv;
+    (void)raw;
     (void)changes;
     (void)directory_path;
     (void)streams;
@@ -1280,6 +1283,11 @@ int64_t doom_rt_spawn(const uint8_t *const *argv, const uint8_t *directory_path,
         const char *text = (const char *)argv[index];
         if (at + strlen(text) * 2 + 4 >= sizeof command) return -RT_INVALID;
         if (index) command[at++] = ' ';
+        if (raw[index]) {
+            memcpy(command + at, text, strlen(text));
+            at += strlen(text);
+            continue;
+        }
         // Quotes around options confuse some programs, such as cmd.
         bool quoted = !*text || strpbrk(text, " \t\n\v\"");
         if (quoted) command[at++] = '"';
@@ -1352,6 +1360,7 @@ int64_t doom_rt_spawn(const uint8_t *const *argv, const uint8_t *directory_path,
     CloseHandle(process.hThread);
     return (int64_t)(intptr_t)process.hProcess;
 #else
+    (void)raw;
     int report[2];
     int pipes[3][2];
     pthread_mutex_lock(&starting);

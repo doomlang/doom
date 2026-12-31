@@ -159,6 +159,10 @@ test "Windows processes" {
     let sort = Command.new("cmd");
     for (const argument of ["/d", "/c", "exit 3"]) { sort.arg(*argument); }
     assert(sort.run().expect("cmd") == 3, "status");
+    let script = Command.new("cmd");
+    for (const argument of ["/d", "/s", "/c"]) { script.arg(*argument); }
+    script.rawArg("\"echo \"a b\"\"");
+    assert(String.fromUtf8(&script.output().expect("cmd").stdout)!.trim() == "\"a b\"", "a raw argument");
     assert(match (Command.new("doom-no-such-program").run()) { Err(error) => error == IoError.NotFound, Ok(_) => false }, "missing");
 }
 
@@ -171,6 +175,9 @@ test "processes" {
     show.variable("DOOM_TWO", "old");
     show.variable("DOOM_TWO", "x=y");
     assert(String.fromUtf8(&show.output().expect("sh").stdout) == "a b,x=y,home");
+    let raw = Command.new("sh");
+    raw.rawArg("-c true");
+    assert(raw.run().err() == IoError.Unsupported, "a raw argument");
     let echo = Command.new("sh");
     echo.arg("-c");
     echo.arg("read line; echo \"got $line\"; exit 3");
