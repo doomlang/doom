@@ -15,6 +15,9 @@ export extern "intrinsic" {
 
     // Reject values that borrow from something the program could destroy.
     function requireStatic<T>(value: &T): void;
+    // Reject calls whose function, given by this parameter, returns references
+    // to its arguments, because others can change them afterwards.
+    function requireApart<F>(visitor: F): void;
 
     // Destruction
     function forget<T>(value: T): void;

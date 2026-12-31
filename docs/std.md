@@ -823,6 +823,13 @@ function requireStatic<T>(value: &T): void
 Reject values that borrow from something the program could destroy.
 
 ```doom
+function requireApart<F>(visitor: F): void
+```
+
+Reject calls whose function, given by this parameter, returns references
+to its arguments, because others can change them afterwards.
+
+```doom
 function forget<T>(value: T): void
 ```
 

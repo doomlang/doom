@@ -1422,7 +1422,128 @@ export function checkOwnership(compiler: &mut Compiler): void {
         }
         compiler.explainUse(item.instance);
     }
+    checkVisitors(compiler, &summaries);
     compiler.sources.sortFrom(before);
+}
+
+// The parameters of each function that `requireApart` marks, also when they
+// are only passed on to such a parameter.
+function visitorsOf(compiler: &Compiler): Vector<Vector<u32>> {
+    let marked = Vector<Vector<u32>>.new();
+    let users = Vector<Vector<u32>>.new();
+    let pending = Vector<u32>.new();
+    for (const _ of &compiler.instances) {
+        marked.push(Vector.new());
+        users.push(Vector.new());
+    }
+    for (const id of 0..compiler.instances.length) {
+        const body = &compiler.instances[id].body;
+        if (body == null) { continue; }
+        for (const i of &body!.code) {
+            if (i.op == Op.Call) { merge(&mut users[i.a], &[id as u32]); }
+            if (i.op != Op.Intrinsic || compiler.text(i.a) != "requireApart") { continue; }
+            const from = parameterOf(&body!, body!.item(i.b, 0));
+            if (from == null) { continue; }
+            merge(&mut marked[id], &[from!]);
+            pending.push(id as u32);
+        }
+    }
+    while (pending.length > 0) {
+        const callee = pending.pop()!;
+        for (const id of users[callee].clone().intoIterator()) {
+            const body = &compiler.instances[id].body!;
+            for (const i of &body.code) {
+                if (i.op != Op.Call || i.a != callee) { continue; }
+                for (const parameter of marked[callee].clone().intoIterator()) {
+                    const from = parameterOf(body, body.item(i.b, parameter));
+                    if (from != null && merge(&mut marked[id], &[from!])) { pending.push(id); }
+                }
+            }
+        }
+    }
+    return marked;
+}
+
+// The local that an operand reads as a whole.
+function localOf(body: &Body, id: u32): u32 | null {
+    const operand = body.operand(id);
+    if (operand.kind != OperandKind.Copy && operand.kind != OperandKind.Move) { return null; }
+    const place = body.place(operand.value as u32);
+    return place.isGlobal || place.count > 0 ? null : Some(place.local);
+}
+
+// The parameter that an operand passes on.
+function parameterOf(body: &Body, id: u32): u32 | null {
+    let local = localOf(body, id);
+    // A parameter can move through a few temporary values.
+    for (const _ of 0..8) {
+        if (local == null) { return null; }
+        if (local! >= 1 && local! <= body.parameters) { return local! - 1; }
+        const source = body.code.iterate().find((i) => i.op == Op.Assign && isWhole(body, i.dest, local!));
+        if (source == null) { return null; }
+        local = localOf(body, source!.a);
+    }
+    return null;
+}
+
+function isWhole(body: &Body, id: u32, local: u32): bool {
+    if (id == 0) { return false; }
+    const place = body.place(id);
+    return !place.isGlobal && place.count == 0 && place.local == local;
+}
+
+// Functions that containers such as `Mutex` call with a reference to their
+// value must not return it, because the value can change after the call.
+function checkVisitors(compiler: &mut Compiler, summaries: &Vector<Summary>): void {
+    const marked = visitorsOf(compiler);
+    let wrong = Vector<(u32, u32)>.new();
+    for (const id of 0..compiler.instances.length) {
+        const body = &compiler.instances[id].body;
+        if (body == null) { continue; }
+        for (const i of &body!.code) {
+            if (i.op != Op.Call) { continue; }
+            for (const parameter of &marked[i.a]) {
+                const operand = body!.item(i.b, *parameter);
+                if (parameterOf(&body!, operand) != null) { continue; }
+                const type = body!.operand(operand).type;
+                const result = compiler.types.argument(type, compiler.types.get(type).count - 1);
+                if (!compiler.shapes.holdsBorrow(result)) { continue; }
+                const local = localOf(&body!, operand);
+                if (local == null || keeps(&body!, summaries, local!, 0)) { wrong.push((id as u32, i.node)); }
+            }
+        }
+    }
+    for (const (instance, node) of wrong.intoIterator()) {
+        const at = compiler.ast.get(node);
+        const errors = compiler.sources.errors;
+        compiler.sources.error(at.start, at.end, String.from("the result refers to a value that can change after this call, return a copy of it"));
+        if (compiler.sources.errors > errors) { compiler.explainUse(instance); }
+    }
+}
+
+// Whether a function in a local can return references to its arguments. What
+// is not known counts as a yes.
+function keeps(body: &Body, summaries: &Vector<Summary>, local: u32, depth: u32): bool {
+    if (depth > 8) { return true; }
+    let isKnown = false;
+    for (const i of &body.code) {
+        if (!isWhole(body, i.dest, local) || i.op == Op.Live || i.op == Op.Empty || i.op == Op.Drop || i.op == Op.DropValue) { continue; }
+        isKnown = true;
+        match (i.op) {
+            MakeClosure => {
+                const summary = &summaries[i.a];
+                // Even numbers stand for the references themselves.
+                if (summary.outer.asSlice().some((symbol) => *symbol % 2 == 0)) { return true; }
+                if (summary.inner.asSlice().some((symbol) => *symbol % 2 == 0)) { return true; }
+            },
+            Assign => {
+                const source = localOf(body, i.a);
+                if (source == null || keeps(body, summaries, source!, depth + 1)) { return true; }
+            },
+            _ => { return true; },
+        }
+    }
+    return !isKnown;
 }
 
 function waitForCalls(compiler: &Compiler, group: &Vector<u32>, id: u32, finished: &Vector<Atomic<bool>>): void {

@@ -1020,7 +1020,7 @@ struct Emitter {
                 self.line(`doom_rt_panic(${args[0]}, ${place});`);
                 return;
             },
-            "forget" | "requireStatic" => { return; },
+            "forget" | "requireStatic" | "requireApart" => { return; },
             "sizeOf" => `sizeof(${element})`,
             "alignOf" => `_Alignof(${element})`,
             "minValue" => {

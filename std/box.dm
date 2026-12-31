@@ -1,5 +1,5 @@
 // Heap storage with single and shared ownership.
-import { dropInPlace, forget, panic, pointerRead, pointerWrite } from "./core/intrinsics.dm";
+import { dropInPlace, forget, panic, pointerRead, pointerWrite, requireApart } from "./core/intrinsics.dm";
 import { allocate, release } from "./memory.dm";
 
 // Owns one value on the heap. Useful for recursive types.
@@ -162,6 +162,7 @@ export struct Cell<T> {
     // Visit the value with exclusive access.
     @caller
     function update<R>(self: &Cell<T>, change: (&mut T) => R): R {
+        requireApart(change);
         unsafe {
             if ((*self.state).busy) { panic("the cell is in use"); }
             (*self.state).busy = true;

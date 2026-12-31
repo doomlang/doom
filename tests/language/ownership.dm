@@ -1,5 +1,7 @@
 // Destruction order, moves, and borrowing.
+import { Cell } from "std/box";
 import { replace, swap } from "std/memory";
+import { Mutex } from "std/sync";
 
 struct Noisy {
     name: str;
@@ -243,4 +245,22 @@ function countUps(text: str): usize {
 
 test "iterators over values from a parameter" {
     assert(countUps("..") == 6 && countUps("a") == 3);
+}
+
+struct Named {
+    id: i32;
+    name: String;
+}
+
+function visit<R>(named: &Mutex<Named>, use: (&mut Named) => R): R { return named.with(use); }
+
+test "functions that see the value of a lock" {
+    const named = Mutex.new(Named { id: 1, name: String.from("n") });
+    const outer = String.from("outer");
+    assert(named.with((own) => own.id > 0 ? "yes" : "no") == "yes");
+    assert(named.with((_) => outer.asStr()) == "outer");
+    assert(visit(&named, (own) => own.name.clone()) == "n");
+    assert(visit(&named, (own) => own.id == 1 ? "one" : "many") == "one");
+    const text = Cell<str>.new("text");
+    assert(text.update((own) => *own) == "text");
 }

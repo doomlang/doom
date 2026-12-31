@@ -25,6 +25,12 @@ listed as `std`.
   `minBy`.
 - `std/fs`: `walkDirectory` and `createTemporaryDirectory`.
 
+### Fixed
+
+- The compiler notices when a function given to `with` on `Mutex` or `update` on `Cell`
+  returns a reference to the value inside, which others can change or free afterwards.
+  If your program stops compiling because of this, return a copy
+
 ## [0.3.2] (2026-12-31)
 
 This version closes security holes in the standard library. Please update, and build your

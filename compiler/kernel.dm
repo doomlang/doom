@@ -696,7 +696,7 @@ extend Writer {
             self.line(&self.trap(&text, node));
             return Ok();
         }
-        if (name == "forget" || name == "requireStatic") { return Ok(); }
+        if (name == "forget" || name == "requireStatic" || name == "requireApart") { return Ok(); }
         let args = Vector<String>.new();
         for (const n of 0..body.count(i.b)) { args.push(self.operand(body, body.item(i.b, n), node)?); }
         const inner = body.count(i.c) > 0 ? body.item(i.c, 0) : VOID;

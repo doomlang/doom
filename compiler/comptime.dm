@@ -1144,7 +1144,7 @@ extend Compiler {
             const message = self.textValue(call, body.item(i.b, 0))?;
             return Err(self.machine.trap(&message));
         }
-        if (name == "forget" || name == "requireStatic" || name == "atomicFence") { return Ok(); }
+        if (name == "forget" || name == "requireStatic" || name == "requireApart" || name == "atomicFence") { return Ok(); }
         const size = i.dest == 0 ? 0 as usize : self.layout(type).size;
         const inner = body.count(i.c) > 0 ? body.item(i.c, 0) : VOID;
         const width = self.layout(inner).size;

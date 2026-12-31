@@ -1,7 +1,7 @@
 // Sharing data between threads.
 import {
     atomicAdd, atomicAnd, atomicCompareSwap, atomicLoad, atomicOr, atomicStore, atomicSub, atomicSwap, dropInPlace, maxValue,
-    pointerWrite,
+    pointerWrite, requireApart,
 } from "./core/intrinsics.dm";
 import { allocate, drop, release } from "./memory.dm";
 import { Deque } from "./deque.dm";
@@ -133,6 +133,7 @@ export struct Mutex<T> {
 
     // Run a function with access.
     function with<R>(self: &Mutex<T>, change: (&mut T) => R): R {
+        requireApart(change);
         const _guard = self.lock();
         // Not by way of the guard, so that the compiler sees which value keeps
         // the references that the function stores.
@@ -232,6 +233,7 @@ export struct ReadWriteLock<T> {
 
     // Run a function that reads the value.
     function read<R>(self: &ReadWriteLock<T>, use: (&T) => R): R {
+        requireApart(use);
         const access = unsafe { &*self.place };
         let turn = access.turn.lock();
         while (turn.get().isWriting || turn.get().waiting > 0) { access.free.wait(&mut turn); }
@@ -248,6 +250,7 @@ export struct ReadWriteLock<T> {
 
     // Run a function that can change the value.
     function write<R>(self: &ReadWriteLock<T>, change: (&mut T) => R): R {
+        requireApart(change);
         const access = unsafe { &*self.place };
         let turn = access.turn.lock();
         turn.getMut().waiting += 1;
