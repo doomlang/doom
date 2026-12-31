@@ -1,6 +1,6 @@
 // Calls a C library through its header. Build it with
 //     doom run --link -lsqlite3 examples/sqlite.dm
-// or set `links = ["-lsqlite3"]` in the doom.toml of a package.
+// or set `link = ["-lsqlite3"]` in the doom.toml of a package.
 import c "sqlite3.h";
 import { CString, fromC } from "std/c";
 
