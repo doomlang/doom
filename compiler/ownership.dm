@@ -642,11 +642,17 @@ extend Checker {
             const unknown = self.unknownValue();
             return self.fit(type, Held { outer: Vector.from([unknown]), inner: Vector.from([unknown]) });
         }
+        if (!self.compiler.shapes.holdsBorrow(type)) { return Held.empty(); }
         const root = &self.held[path.root as usize];
-        const held = path.count == 0
-            ? Held { outer: root.outer.clone(), inner: root.inner.clone() }
-        : Held { outer: root.inner.clone(), inner: root.inner.clone() };
-        return self.fit(type, held);
+        if (path.count == 0) { return self.fit(type, Held { outer: root.outer.clone(), inner: root.inner.clone() }); }
+        let inner = root.inner.clone();
+        for (const index of 1..path.count) {
+            // A reference inside of the value leads on, as if it was copied first.
+            const kind = self.element(path, index).kind;
+            if (kind != Part.Shared && kind != Part.Exclusive) { continue; }
+            inner = self.separate(Held { outer: inner.clone(), inner: inner }).inner;
+        }
+        return self.fit(type, Held { outer: inner.clone(), inner: inner });
     }
 
     // Read an operand and return its loans. Copying a mutable reference

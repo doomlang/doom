@@ -335,3 +335,24 @@ function keptByMutex(): void {
     }
     println(*mutex.lock().get());
 }
+function lentByList(text: str): &str {
+    let list = Vector<str>.new();
+    list.push(text);
+    return list.get(0)!; //! 'list' does not live long enough
+}
+function readFromList(): str {
+    const text = String.from("gone");
+    let list = Vector<str>.new();
+    list.push(text.asStr()); //! 'text' does not live long enough
+    return *list.get(0)!;
+}
+function readFromPair(): void {
+    let list = Vector<str>.new();
+    let text = String.from("a");
+    list.push(text.asStr());
+    const pair = (&list, 1);
+    const kept = *pair.0.get(0)!;
+    list.clear();
+    text.push("b"); //! cannot be changed, moved, or mutably borrowed while it is borrowed
+    println(kept);
+}

@@ -276,3 +276,24 @@ test "locks keep references that live long enough" {
     }
     assert(*words.lock().get() == ["a", "b", "a"]);
 }
+
+function lookedUp(key: str): str {
+    let names = Map<str, (u32, str)>.new();
+    names.set(key, (1, key));
+    return names.get(key)!.1;
+}
+
+function firstOf(text: str): str {
+    let words = Vector<str>.new();
+    words.push(text);
+    const pair = (&words, 1);
+    const first = *pair.0.get(0)!;
+    // The list does not lend the text.
+    words.clear();
+    return first;
+}
+
+test "text that a collection refers to outlives the collection" {
+    const text = String.from("a b");
+    assert(lookedUp(&text) == "a b" && firstOf(&text) == "a b");
+}
