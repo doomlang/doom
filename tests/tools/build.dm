@@ -1,7 +1,7 @@
 // Builds programs in several C files and reuses compiled objects.
 import { sizeOf } from "std/core/intrinsics";
 import { readDirectory } from "std/fs";
-import { supported, Workspace } from "./workspace.dm";
+import { programName, supported, Workspace } from "./workspace.dm";
 
 // Names of the cached objects.
 function objects(space: &Workspace): Vector<String> {
@@ -49,7 +49,7 @@ test "changes only compile the parts they affect" {
     assert(space.doom(".", ["run", "main.dm"]) == "21333604\n");
     assert(objects(&space).length == first.length + 1);
     assert(space.doom(".", ["build", "main.dm", "--release", "-o", "fast"]) != null);
-    assert(space.run(".", "./fast", []) == "21333604\n");
+    assert(space.run(".", `${space.root}/${programName("fast")}`, []) == "21333604\n");
 }
 
 test "sizes of pointers on other targets" {

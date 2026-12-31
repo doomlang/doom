@@ -64,3 +64,8 @@ export struct Workspace {
 export function supported(): bool {
     return system() != System.Wasi && system() != System.Other;
 }
+
+// The file that `doom build -o NAME` writes.
+export function programName(name: str): String {
+    return system() == System.Windows ? `${name}.exe` : String.from(name);
+}

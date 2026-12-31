@@ -1,10 +1,17 @@
 // Builds libraries for C programs and calls them from C.
-import { readText } from "std/fs";
+import { exists, readText } from "std/fs";
 import { environment } from "std/process";
 import { System, system } from "std/os";
 import { supported, Workspace } from "./workspace.dm";
 
 const EXPECTED: str = "4 3 4 42 1065353216\n";
+
+function staticFlags(): []str {
+    if (system() == System.Windows) {
+        return ["use.c", "libshapes.a", "-lws2_32", "-lbcrypt", "-ladvapi32", "-o", "static.exe"];
+    }
+    return ["use.c", "libshapes.a", "-lm", "-lpthread", "-o", "static.exe"];
+}
 
 test "C programs use static and shared libraries" {
     if (!supported()) { return; }
@@ -14,14 +21,20 @@ test "C programs use static and shared libraries" {
     }
     assert(space.doom(".", ["build", "shapes.dm", "--emit", "header"]) != null);
     assert(space.read("shapes.h").contains("Point point_add(Point left, const Point *right);"));
-    const compiler = environment("DOOM_CC") ?? String.from("cc");
+    const compiler = environment("DOOM_CC") ?? String.from(system() == System.Windows ? "clang" : "cc");
 
     assert(space.doom(".", ["build", "shapes.dm", "--emit", "lib", "-o", "libshapes.a"]) != null);
-    assert(space.run(".", &compiler, ["use.c", "libshapes.a", "-lm", "-lpthread", "-o", "static"]) != null);
-    assert(space.run(".", "./static", []) == EXPECTED);
+    assert(space.run(".", &compiler, staticFlags()) != null);
+    assert(space.run(".", `${space.root}/static.exe`, []) == EXPECTED);
 
-    const shared = system() == System.MacOs ? "libother.dylib" : "libother.so";
+    const shared = match (system()) { Windows => "other.dll", MacOs => "libother.dylib", _ => "libother.so" };
     assert(space.doom(".", ["build", "shapes.dm", "--emit", "shared", "--release", "-o", shared]) != null);
-    assert(space.run(".", &compiler, ["use.c", shared, "-Wl,-rpath,.", "-o", "dynamic"]) != null);
-    assert(space.run(".", "./dynamic", []) == EXPECTED);
+    if (system() == System.Windows) {
+        // The linker of Visual Studio wants the library that describes the other one.
+        const library = exists(`${space.root}/other.lib`) ? "other.lib" : shared;
+        assert(space.run(".", &compiler, ["use.c", library, "-o", "dynamic.exe"]) != null);
+    } else {
+        assert(space.run(".", &compiler, ["use.c", shared, "-Wl,-rpath,.", "-o", "dynamic.exe"]) != null);
+    }
+    assert(space.run(".", `${space.root}/dynamic.exe`, []) == EXPECTED);
 }

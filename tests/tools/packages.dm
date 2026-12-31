@@ -1,6 +1,8 @@
 // Creates, builds, and publishes packages with the command line tool.
-import { supported, Workspace } from "./workspace.dm";
+import { programName, supported, Workspace } from "./workspace.dm";
 import { canonicalPath, exists } from "std/fs";
+import { System, system } from "std/os";
+import { Command } from "std/process";
 
 test "a new package builds and runs" {
     if (!supported()) { return; }
@@ -8,7 +10,7 @@ test "a new package builds and runs" {
     assert(space.doom(".", ["init", "app"]) == Some(String.from("created package 'app'\n")), "init");
     assert(space.doom("app", ["run"]) == Some(String.from("Hello from DOOM!\n")), "run");
     assert(space.doom("app/src", ["build"]) != null, "build");
-    assert(exists(`${space.root}/app/target/debug/app`), "output");
+    assert(exists(`${space.root}/app/target/debug/${programName("app")}`), "output");
     assert(space.doom(".", ["init", "app"]) == null, "existing packages are kept");
     assert(space.doom(".", ["init", "tool", "--lib"]) != null, "library");
     assert(space.doom("tool", ["test"]) != null, "library tests");
@@ -137,4 +139,27 @@ test "the standard library as a package" {
     assert(space.errors("new/src/main.dm").contains("needs doom >=99, but this is"), "newer compiler");
     space.write("new/doom.toml", "[package]\nname = \"std\"\nversion = \"0.3.0\"\n");
     assert(space.errors("new/src/main.dm").contains("is not the standard library"), "another package");
+}
+
+test "installed programs" {
+    if (!supported()) { return; }
+    const space = Workspace.new("install");
+    assert(space.doom(".", ["init", "greet"]) != null, "init");
+    let command = Command.new(&space.tool);
+    command.arg("install");
+    command.workingDirectory(`${space.root}/greet`);
+    command.variable("DOOM_BIN", `${space.root}/bin`);
+    command.variable("DOOM_CACHE", `${space.root}/cache`);
+    assert(command.output().expect("start").status == 0, "install");
+    assert(space.run(".", `${space.root}/bin/${programName("greet")}`, []) == Some(String.from("Hello from DOOM!\n")), "run");
+}
+
+test "paths as people write them on Windows" {
+    if (system() != System.Windows) { return; }
+    const space = Workspace.new("backslashes");
+    space.write("src/two.dm", "export const TWO: i32 = 2;\n");
+    space.write("src/main.dm", "import { TWO } from \"./two.dm\";\nfunction main(): void { println(TWO); }\n");
+    assert(space.doom(".", ["run", "src\\main.dm"]) == Some(String.from("2\n")), "relative");
+    assert(space.doom(".", ["run", ".\\src\\main.dm"]) == Some(String.from("2\n")), "with a dot");
+    assert(space.doom(".", ["build", "src\\main.dm", "-o", "src\\main"]) != null && exists(`${space.root}/src/main.exe`), "output");
 }
