@@ -315,6 +315,11 @@ extend Compiler {
         if (kind == TypeKind.ForeignFunction) { self.requireUnsafe(node, "calling a C function pointer"); }
         let params = self.types.argumentList(value.type);
         const result = params.pop()!;
+        if (params.length < items.length && !self.frame.env.isEmpty()) {
+            // In generic code, some values can turn out to be void.
+            const given = self.withoutVoid(items);
+            if (given.length < items.length) { return self.callValue(node, value, &given); }
+        }
         if (params.length != items.length) {
             self.errorAt(node, `this function expects ${plural(params.length as u32, "argument")}, found ${items.length}`);
             return nothing(ERROR);
@@ -324,6 +329,15 @@ extend Compiler {
         const operand = self.hold(target, items.length > 0, node);
         const list = self.arguments(items, &params);
         return self.finishCall(Op.CallValue, node, operand, list, 0, result);
+    }
+
+    // Evaluate the arguments that have no value, and return the others.
+    private function withoutVoid(self: &mut Compiler, items: []u32): Vector<u32> {
+        let given = Vector<u32>.new();
+        for (const item of items) {
+            if (self.typeOf(*item, ANY) == VOID) { self.discard(*item); } else { given.push(*item); }
+        }
+        return given;
     }
 
     // View an owned function without its ownership.
@@ -653,10 +667,12 @@ extend Compiler {
             let known = Vector<u32>.new();
             for (const i of 0..self.ast.count(shape.a)) {
                 const param = self.ast.item(shape.a, i);
-                known.push(self.isResolvable(param, params, env) ? self.resolveValue(param) : ANY);
+                const type = self.isResolvable(param, params, env) ? self.resolveParameter(param) : ANY;
+                if (type != VOID) { known.push(type); }
             }
             const result = self.isResolvable(shape.b, params, env) ? self.resolve(shape.b) : ANY;
             self.leave(saved);
+            if (!self.takesNothing(item, n, &known)) { return nothing(ERROR); }
             value = self.closure(item, n, &known, result, shape.d);
         } else {
             // Pass on the known shape, such as `&T` for `&value`.
@@ -1047,6 +1063,14 @@ extend Compiler {
         const flags = kind == TypeKind.Function ? self.types.get(want).data : 0;
         const type = self.types.add(foreign ? TypeKind.ForeignFunction : TypeKind.Function, flags, &types);
         return self.compute(Op.MakeClosure, 0, type, instance, 0, 0, node);
+    }
+
+    // Whether a closure has no parameters if none are wanted.
+    function takesNothing(self: &mut Compiler, node: u32, n: Node, known: []u32): bool {
+        const count = self.ast.count(n.a);
+        if (count == 0 || known.length > 0) { return true; }
+        self.errorAt(node, `this function takes ${plural(count, "parameter")}, expected none`);
+        return false;
     }
 
     // Lower a closure. Unknown parameter types are ANY, and an unknown result

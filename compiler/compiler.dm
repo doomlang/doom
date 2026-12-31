@@ -807,6 +807,11 @@ export struct Frame {
     // An optional type that a closure returns after its first result was null.
     laterResult: u32;
     deferDepth: u32;
+    // Whether the expression is a part of a global, so that what it borrows
+    // is stored for good.
+    lasting: bool;
+    // The same for the variant that a call might build.
+    building: bool;
 
     function new(module: u32, env: Env, result: u32): Frame {
         return Frame {
@@ -826,6 +831,8 @@ export struct Frame {
             inferResult: false,
             laterResult: ANY,
             deferDepth: 0,
+            lasting: false,
+            building: false,
         };
     }
 

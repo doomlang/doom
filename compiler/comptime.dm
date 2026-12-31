@@ -253,6 +253,7 @@ extend Compiler {
     // Lower an expression as the value of a hidden constant and return its instance.
     function comptimeInstance(self: &mut Compiler, node: u32, env: Env, module: u32, want: u32): u32 | null {
         self.begin(Frame.new(module, env, VOID));
+        self.frame.lasting = true;
         const value = self.comptimeBody(node, want);
         if (!self.requireValue(node, value.type)) {
             self.finish();

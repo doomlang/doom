@@ -10,6 +10,7 @@ import {
 } from "./symbols.dm";
 import { ANY, BOOL, ERROR, F64, I32, I64, NEVER, NULL, STR, TypeKind, U8, USIZE, VOID } from "./types.dm";
 import { wrappingSub } from "std/core/intrinsics";
+import { replace } from "std/memory";
 
 extend Compiler {
     // Lower an expression and convert it to a type.
@@ -31,7 +32,20 @@ extend Compiler {
     // Lower an expression without converting its result. The wanted type
     // only guides inference.
     function raw(self: &mut Compiler, node: u32, want: u32): Value {
+        const lasting = self.frame.lasting;
+        if (!lasting && !self.frame.building) {
+            const value = self.lowerRaw(node, want);
+            self.observe(node, 0, value.type, 0);
+            return value;
+        }
+        // Only the parts of a stored value store what they borrow.
+        const building = self.frame.building;
+        const kind = self.ast.get(node).kind;
+        self.frame.lasting = lasting && isPartOfValue(kind);
+        self.frame.building = lasting && kind == Kind.Call;
         const value = self.lowerRaw(node, want);
+        self.frame.lasting = lasting;
+        self.frame.building = building;
         self.observe(node, 0, value.type, 0);
         return value;
     }
@@ -110,6 +124,7 @@ extend Compiler {
                 if (type != ANY) {
                     params = self.types.argumentList(type);
                     result = params.pop()!;
+                    if (!self.takesNothing(node, n, &params)) { return nothing(ERROR); }
                 }
                 return self.closure(node, n, &params, result, type == ANY ? 0 : self.types.get(type).data);
             },
@@ -292,11 +307,13 @@ extend Compiler {
             return nothing(ERROR);
         }
         let operands = Vector<u32>.new();
+        const lasting = replace(&mut self.frame.lasting, self.frame.building);
         for (const i of 0..payload.length) {
             const item = self.ast.item(arguments, i as u32);
             const value = self.expr(item, payload[i]);
             operands.push(self.hold(value, i + 1 < payload.length, item));
         }
+        self.frame.lasting = lasting;
         return self.compute(Op.Aggregate, variant! + 1, type, self.frame.body.addList(&operands), 0, 0, node);
     }
 
@@ -321,6 +338,8 @@ extend Compiler {
             self.errorAt(id, "a compile-time value cannot change, use 'comptime const'");
         }
         self.begin(Frame.new(module, Env.new(), VOID));
+        self.frame.lasting = true;
+        const errors = self.sources.errors;
         const want = n.b == 0 ? ANY : self.resolveValue(n.b);
         if ((n.d & EXTERN_C) != 0) {
             // A variable of a C library, which nothing here initializes.
@@ -339,6 +358,7 @@ extend Compiler {
             self.constants.set(id, constant);
             return self.constantValue(constant, id, node);
         }
+        if ((n.d & MUTABLE) == 0 && self.sources.errors == errors) { self.checkShared(n.c, value.type); }
         const instance = self.addGlobal(id, module, value.type);
         self.frame.body.places.push(globalPlace(instance, value.type));
         const place = self.frame.body.places.length as u32 - 1;
@@ -432,7 +452,8 @@ extend Compiler {
             : kind == TypeKind.Reference || kind == TypeKind.Pointer ? self.types.argument(want, 0)
             : kind == TypeKind.Slice ? want : ANY;
         const state = self.snapshot();
-        let value = self.placeOf(n.a, exclusive, inner);
+        const isStored = self.frame.lasting && !exclusive && isMade(target.kind);
+        let value = isStored ? self.storedValue(n.a, inner) : self.placeOf(n.a, exclusive, inner);
         if (value.type == ERROR || value.type == NEVER) { return value; }
         if (!self.requireValue(n.a, value.type)) { return nothing(ERROR); }
         const case_ = exclusive || target.kind != Kind.Member ? 0 : self.plainCase(value);
@@ -446,6 +467,58 @@ extend Compiler {
         const place = self.materialize(value, node);
         if (exclusive && !self.requireMutable(place, node)) { return nothing(ERROR); }
         return self.borrow(place, exclusive, node);
+    }
+
+    // Lower a value that a global borrows as a hidden global of its own.
+    private function storedValue(self: &mut Compiler, node: u32, want: u32): Value {
+        const module = self.frame.module;
+        self.begin(Frame.new(module, self.frame.env.clone(), VOID));
+        self.frame.lasting = true;
+        const value = self.raw(node, want);
+        if (value.type == ERROR || value.type == NEVER || !self.requireValue(node, value.type)) {
+            self.finish();
+            return nothing(ERROR);
+        }
+        if (self.frame.body.code.length == 0) {
+            // It is stored already, or nothing needs to be.
+            const kind = self.types.kind(value.type);
+            if (value.place != 0) {
+                const place = self.frame.body.place(value.place);
+                if (place.isGlobal && place.count == 0) {
+                    self.finish();
+                    self.frame.body.places.push(place);
+                    return self.placeValue(self.frame.body.places.length as u32 - 1);
+                }
+            } else if (kind == TypeKind.Slice) {
+                const known = self.frame.body.operand(value.operand);
+                self.finish();
+                return self.constant(known.kind, value.type, known.value);
+            }
+        }
+        self.checkShared(node, value.type);
+        const instance = self.addGlobal(node, module, value.type);
+        self.storeGlobal(instance, value, node);
+        self.initializers.push(instance);
+        self.frame.body.places.push(globalPlace(instance, value.type));
+        return self.placeValue(self.frame.body.places.length as u32 - 1);
+    }
+
+    // Every thread can use a constant without `unsafe`.
+    private function checkShared(self: &mut Compiler, node: u32, type: u32): void {
+        if (type == ERROR || self.canBeGlobal(type, &mut Vector.new())) { return; }
+        self.errorAt(node, `every thread can use a constant, but ${self.describe(type)} is not ThreadSafe`);
+    }
+
+    // End the function that computes a global.
+    private function storeGlobal(self: &mut Compiler, instance: u32, value: Value, node: u32): void {
+        self.frame.body.places.push(globalPlace(instance, value.type));
+        const place = self.frame.body.places.length as u32 - 1;
+        const operand = self.use(value, node);
+        self.emit(Op.Assign, 0, place, operand, 0, 0, node);
+        self.closeScope(0, node);
+        self.emit(Op.Return, 0, 0, 0, 0, 0, node);
+        const frame = self.finish();
+        self.instances[instance].body = frame.body;
     }
 
     // The number of an enum case without a payload that was just built, plus
@@ -469,14 +542,7 @@ extend Compiler {
             self.begin(Frame.new(self.frame.module, Env.new(), VOID));
             const made = self.compute(Op.Aggregate, kind, type, 0, 0, 0, node);
             instance = self.addGlobal(node, self.frame.module, type);
-            self.frame.body.places.push(globalPlace(instance, type));
-            const place = self.frame.body.places.length as u32 - 1;
-            const operand = self.use(made, node);
-            self.emit(Op.Assign, 0, place, operand, 0, 0, node);
-            self.closeScope(0, node);
-            self.emit(Op.Return, 0, 0, 0, 0, 0, node);
-            const frame = self.finish();
-            self.instances[instance].body = frame.body;
+            self.storeGlobal(instance, made, node);
             self.initializers.push(instance);
             self.comptimes.push(instance);
             self.cases.set(key, instance);
@@ -1413,6 +1479,8 @@ extend Compiler {
             Unary => item.b == Tok.Minus as u32 && self.isConstantItem(self.ast.get(item.a)),
             Tuple => (0..self.ast.count(item.a)).every((i) => self.isConstantItem(self.ast.get(self.ast.item(item.a, i)))),
             StructLiteral => (0..self.ast.count(item.b)).every((i) => self.isConstantItem(self.ast.get(self.ast.get(self.ast.item(item.b, i)).b))),
+            Array => self.isConstantList(item, false),
+            Borrow => item.b == 0 && self.ast.get(item.a).kind == Kind.Array && self.isConstantItem(self.ast.get(item.a)),
             _ => false,
         };
     }
@@ -1651,3 +1719,13 @@ const OPERATORS = [
     (Tok.Plus, "+"), (Tok.Minus, "-"), (Tok.Star, "*"), (Tok.Slash, "/"), (Tok.Percent, "%"),
     (Tok.LessLess, "<<"), (Tok.GreaterGreater, ">>"), (Tok.Amp, "&"), (Tok.Pipe, "|"), (Tok.Caret, "^"),
 ];
+
+// Whether the operands of an expression end up inside of its value.
+function isPartOfValue(kind: Kind): bool {
+    return kind == Kind.Borrow || kind == Kind.Array || kind == Kind.Tuple || kind == Kind.StructLiteral || kind == Kind.Repeat || kind == Kind.Position;
+}
+
+// Whether an expression makes a value, unlike the name of one.
+function isMade(kind: Kind): bool {
+    return kind != Kind.Name && kind != Kind.Member && kind != Kind.Index && kind != Kind.Deref && kind != Kind.Unwrap;
+}

@@ -70,7 +70,10 @@ extend Compiler {
             },
             TypeFunction => {
                 let items = Vector<u32>.new();
-                for (const i of 0..self.ast.count(n.a)) { items.push(self.resolveValue(self.ast.item(n.a, i))); }
+                for (const i of 0..self.ast.count(n.a)) {
+                    const type = self.resolveParameter(self.ast.item(n.a, i));
+                    if (type != VOID) { items.push(type); }
+                }
                 items.push(self.resolve(n.b));
                 return self.types.add(n.c == 1 ? TypeKind.ForeignFunction : TypeKind.Function, n.d, &items);
             },
@@ -108,6 +111,14 @@ extend Compiler {
             return ERROR;
         }
         return ty;
+    }
+
+    // Resolve the type of a parameter in the type of a function. It is VOID
+    // for a type parameter that stands for `void`, which passes nothing.
+    function resolveParameter(self: &mut Compiler, node: u32): u32 {
+        const n = self.ast.get(node);
+        const isVoid = n.kind == Kind.TypeName && n.a == 0 && self.frame.env.get(n.b) == VOID;
+        return isVoid ? VOID : self.resolveValue(node);
     }
 
     function resolveList(self: &mut Compiler, list: u32): Vector<u32> {
@@ -859,6 +870,32 @@ extend Compiler {
         self.shareable.resize(self.types.list.length, UNKNOWN);
         self.shareable[id as usize] = answer ? YES : NO;
         return answer;
+    }
+
+    // Whether safe code can use a constant of a type from every thread. Raw
+    // pointers need `unsafe` anyway, and what functions and interface values
+    // refer to in a constant is a constant that was checked on its own.
+    function canBeGlobal(self: &mut Compiler, id: u32, seen: &mut Vector<u32>): bool {
+        if (self.isThreadSafe(id) || seen.contains(&id)) { return true; }
+        seen.push(id);
+        const ty = self.types.get(id);
+        return match (ty.kind) {
+            Pointer | Dyn => true,
+            Function => !self.types.isOwnedFunction(id),
+            Struct | Enum => {
+                for (const part of &self.parts(id)) {
+                    if (self.types.kind(*part) == TypeKind.Pointer || !self.canBeGlobal(*part, seen)) { return false; }
+                }
+                true
+            },
+            Array | Tuple | Reference | Slice => {
+                const isView = ty.kind == TypeKind.Reference || ty.kind == TypeKind.Slice;
+                const inner = isView ? self.types.argumentList(id) : self.parts(id);
+                for (const part of &inner) { if (!self.canBeGlobal(*part, seen)) { return false; } }
+                true
+            },
+            _ => true,
+        };
     }
 
     private function declares(self: &mut Compiler, id: u32, contract: u32, items: []u32): bool {
