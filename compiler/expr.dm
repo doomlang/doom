@@ -1803,11 +1803,37 @@ extend Compiler {
 
     // The error that `?` returns. A `String` takes the text of other errors.
     private function convertedError(self: &mut Compiler, node: u32, error: Value, to: u32): Value {
+        if (error.type != to && self.types.kind(to) == TypeKind.Enum) {
+            const variant = self.variantFor(node, to, error.type) ?? return self.coerce(node, error, to);
+            if (variant == NONE_FITS) { return nothing(ERROR); }
+            const operand = self.use(error, node);
+            return self.compute(Op.Aggregate, variant + 1, to, self.frame.body.addList([operand]), 0, 0, node);
+        }
         const isText = to == self.stringType() && error.type != to && error.type != ERROR;
         if (!isText || !self.implementsInterface(error.type, self.preludeType(DISPLAY), [])) { return self.coerce(node, error, to); }
         const out = self.emptyText(node);
         self.appendText(node, out, self.follow(error, node));
         return self.placeValue(out);
+    }
+
+    // The only variant of an enum of errors that holds a certain error. Text
+    // and numbers do not say which variant is meant.
+    private function variantFor(self: &mut Compiler, node: u32, type: u32, error: u32): u32 | null {
+        const kind = self.types.kind(error);
+        if (kind != TypeKind.Enum && kind != TypeKind.Struct || error == self.stringType() || self.isOption(type)) { return null; }
+        const variants = self.ast.get(self.types.get(type).data).c;
+        let found: u32 | null = null;
+        for (const i of 0..self.ast.count(variants)) {
+            const payload = self.payload(type, i);
+            if (payload.length != 1 || payload[0] != error) { continue; }
+            if (found != null) {
+                const names = [found!, i].iterate().map((at) => `'${self.text(self.variantNode(type, *at).a)}'`).collect().join(" and ");
+                self.errorAt(node, `${names} of ${self.describe(type)} both hold ${self.describe(error)}, choose one with 'mapErr'`);
+                return NONE_FITS;
+            }
+            found = i;
+        }
+        return found;
     }
 
     private function displayMethod(self: &mut Compiler, node: u32, type: u32): Method | null {
@@ -1816,6 +1842,9 @@ extend Compiler {
         return method;
     }
 }
+
+// More than one variant fits.
+const NONE_FITS = 0xFFFFFFFF as u32;
 
 function globalPlace(instance: u32, type: u32): Place {
     return Place { local: instance, first: 0, count: 0, type: type, isGlobal: true };

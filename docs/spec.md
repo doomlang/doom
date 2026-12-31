@@ -421,8 +421,10 @@ struct with a `drop` method.
 
 `Result<T, E>` is `Ok(value)` or `Err(error)`. `x?` gives the value or returns
 the error from the function, whose error type must be the same. If it is
-`String`, any error that implements `Display` is converted to text. `x?` also
-works on `T | null` in a function that returns an `Option`.
+`String`, any error that implements `Display` is converted to text. If it is an
+enum and exactly one variant has the type of the error as its only payload, the
+error becomes that variant. This needs a struct or an enum other than `String` as
+the error, and more than one such variant is an error. `x?` also works on `T | null` in a function that returns an `Option`.
 
 A function with the result `Result<void, E>` returns `Ok()` when it reaches its
 end, and `return;` does the same.

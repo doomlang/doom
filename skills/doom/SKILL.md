@@ -178,7 +178,9 @@ test "parse" {
 - `==` compares values. Comparing a reference with a value needs `*`.
 - Errors are values: `Result<T, E>` with `?`, `match`, `.ok()`, or
   `.expect("why")`. An unused `Result` is an error, `const _ = f();` ignores it.
-  `?` turns errors into text when the function returns `Result<T, String>`.
+  `?` turns errors into text when the function returns `Result<T, String>`, and
+  puts them into an enum such as `enum LoadError { Io(error: IoError) }` when one
+  variant holds exactly that type.
 - `const { x, y: height } = point;` takes a struct apart, also in `for` and
   `match`. Patterns never repeat the type: `{ x: 0, y } => y`, not `Point { x: 0, y }`.
 - `map[key]` panics without such a key, `map.get(key)` gives `&V | null`.

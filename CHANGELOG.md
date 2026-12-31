@@ -37,6 +37,9 @@ listed as `std`.
 - `spawn` takes futures with a value. Its handle has `join` for the result and `cancel`:
   `const task = await spawn(load());`.
 - `serve` also takes async functions, and options as its last argument.
+- `?` puts an error into your own enum of errors. In a function that returns
+  `Result<T, LoadError>` with `enum LoadError { Io(error: IoError) }`, `readText(path)?`
+  needs no `mapErr` any more.
 - `parseJson<T>(text)` reads a value from JSON in one step.
 - `iterateMut` finds and changes items: `users.iterateMut().find((user) => user.id == id)`.
 - `client.postJson(url, &value)` sends a value as JSON.
@@ -50,6 +53,8 @@ listed as `std`.
 - A reference that a method with `unsafe` code makes from a pointer inside of `self` also
   borrows from what `self` borrows. Before, a list could change while an iterator of your
   own had given away one of its items.
+- Chains such as `items.iterate().map((i) => self.name(*i)).collect()` no longer keep `self`
+  borrowed when their result does not refer to it.
 - A declared function can be passed where a generic function takes a `move` function.
 
 ## std 0.5.0 (2027-01-01)

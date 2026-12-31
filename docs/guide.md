@@ -467,6 +467,34 @@ function main(): void {
 If your function returns `Result<T, String>`, `?` turns other errors into text by
 itself. You only need `mapErr` to add something, like the path above.
 
+Text is enough to show an error. If your callers should react to it, write an enum with
+one variant for each kind of error. `?` picks the variant that holds the error:
+
+```typescript
+import { Json, JsonError } from "std/json";
+import { readText } from "std/fs";
+import { IoError } from "std/os";
+
+enum ConfigError {
+    File(error: IoError),
+    Syntax(error: JsonError),
+}
+
+function readConfig(path: str): Result<Json, ConfigError> {
+    const text = readText(path)?;
+    return Ok(Json.parse(&text)?);
+}
+
+function main(): void {
+    match (readConfig("config.json")) {
+        Ok(config) => println(config),
+        Err(File(NotFound)) => println("there is no config.json"),
+        Err(File(error)) => println(`cannot read config.json: ${error}`),
+        Err(Syntax(error)) => println(`config.json has a mistake: ${error}`),
+    }
+}
+```
+
 ## Ownership
 
 DOOM has no garbage collector, and you do not free memory yourself. Instead, each
