@@ -215,3 +215,22 @@ test "generic functions borrow their arguments" {
     const view: &dyn Display = &list;
     assert(describe(view) == "<[1, 2]>" && `${view}` == "[1, 2]");
 }
+
+struct Part { bytes: []u8; }
+
+// The bytes belong to `all` and not to the containers they went through.
+function throughContainers(all: []u8): Vector<Part> {
+    let items = Map<String, Part>.new();
+    items.set(String.from("a"), Part { bytes: all[..1] });
+    let out = Vector<Part>.new();
+    for (const item of items.values()) { out.push(Part { bytes: item.bytes }); }
+    for (const (_, item) of &items) { out.push(Part { bytes: item.bytes }); }
+    const list = Vector.from([all[1..]]);
+    for (const part of list.iterate()) { out.push(Part { bytes: *part }); }
+    return out;
+}
+
+test "references that come out of a container outlive it" {
+    const parts = throughContainers("abc".bytes());
+    assert(parts.length == 3 && parts[0].bytes == "a".bytes() && parts[2].bytes == "bc".bytes());
+}

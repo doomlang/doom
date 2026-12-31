@@ -1862,6 +1862,8 @@ A queue with constant-time access to both ends, stored in a ring buffer.
 - `function back(self: &Deque<T>): (&T) | null`
 - `function iterate(self: &Deque<T>): DequeIterator<T>`  
   The elements from the front to the back.
+- `function intoIterator(self: Deque<T>): DequeElements<T>`  
+  Consume the queue and yield its elements from the front to the back.
 - `function clear(self: &mut Deque<T>): void`
 - `function drop(self: &mut Deque<T>): void`
 
@@ -1872,6 +1874,14 @@ export struct DequeIterator<T> implements Iterator<&T> {}
 ```
 
 - `function next(self: &mut DequeIterator<T>): (&T) | null`
+
+### DequeElements
+
+```doom
+export struct DequeElements<T> implements Iterator<T> {}
+```
+
+- `function next(self: &mut DequeElements<T>): T | null`
 
 ### `extend<T extends Display> Deque<T> implements Display`
 
@@ -1906,6 +1916,9 @@ An open file that closes on destruction.
   Open for writing and discard existing contents.
 - `function createNew(path: str): Result<File, IoError>`  
   Fail when the path already exists.
+- `function createPrivate(path: str): Result<File, IoError>`  
+  Like `createNew`, for a file that other users of the system cannot open,
+  such as one with a key. On Windows, the directory decides about that.
 - `function append(path: str): Result<File, IoError>`
 - `function openReadWrite(path: str): Result<File, IoError>`
 - `function read(self: &mut File, limit: usize, out: &mut Vector<u8>): Result<usize, IoError>`  
@@ -1943,7 +1956,9 @@ export function writeText(path: str, text: str): Result<void, IoError>
 export function writeAtomic(path: str, bytes: []u8): Result<void, IoError>
 ```
 
-Replace a file in one step so readers never see partial contents.
+Replace a file in one step so readers never see partial contents. The new
+file has the permissions of the old one. When several threads or programs
+replace a file at the same time, one of them is the last.
 
 ### FileKind
 
@@ -2020,10 +2035,33 @@ export function rename(from: str, to: str): Result<void, IoError>
 Replaces an existing file at the target.
 
 ```doom
+export function hardLink(from: str, to: str): Result<void, IoError>
+```
+
+Give a file a second name on the same disk. Both are equal, and the contents
+stay until the last name is removed.
+
+```doom
+export function symbolicLink(target: str, path: str): Result<void, IoError>
+```
+
+Create a symbolic link at a path. A relative target counts from the
+directory of the link, and need not exist. Windows only allows this to
+administrators and in developer mode, and otherwise the result is
+`PermissionDenied`.
+
+```doom
+export function readLink(path: str): Result<String, IoError>
+```
+
+The target of a symbolic link, as it was written.
+
+```doom
 export function copyFile(from: str, to: str): Result<u64, IoError>
 ```
 
-Copy file contents and return the number of bytes.
+Copy file contents and return the number of bytes. `InvalidInput` when both
+paths lead to the same file, which would be empty afterwards.
 
 ```doom
 export function readDirectory(path: str): Result<Vector<String>, IoError>
@@ -2709,6 +2747,8 @@ same way, so a `Map<String, T>` can be searched with a `str`.
 - `function clear(self: &mut Map<K, V>): void`
 - `function iterate(self: &Map<K, V>): MapIterator<K, V>`  
   Iterate over (key, value) reference pairs in insertion order.
+- `function intoIterator(self: Map<K, V>): MapEntries<K, V>`  
+  Consume the map and yield its keys and values in insertion order.
 - `function keys(self: &Map<K, V>): MapKeys<K, V>`
 - `function values(self: &Map<K, V>): MapValues<K, V>`
 
@@ -2727,6 +2767,14 @@ export struct MapIterator<K, V> implements Iterator<(&K, &V)> {}
 ```
 
 - `function next(self: &mut MapIterator<K, V>): (&K, &V) | null`
+
+### MapEntries
+
+```doom
+export struct MapEntries<K, V> implements Iterator<(K, V)> {}
+```
+
+- `function next(self: &mut MapEntries<K, V>): (K, V) | null`
 
 ### MapKeys
 
@@ -3190,6 +3238,15 @@ Describes a program to start. Arguments are passed without a shell.
 
 - `function new(program: str): Command`
 - `function arg(self: &mut Command, value: str): void`
+- `function rawArg(self: &mut Command, text: str): void`  
+  Add text to the command line of Windows as it is, for programs that do
+  not follow the usual rules for quotes:
+  
+  command.arg("/d"); command.arg("/s"); command.arg("/c");
+  command.rawArg("\"echo \"a b\"\"");
+  
+  Never put text from others into it. Programs of other systems get a
+  list of arguments, so there `spawn` fails with `Unsupported`.
 - `function workingDirectory(self: &mut Command, path: str): void`
 - `function variable(self: &mut Command, name: str, value: str): void`  
   Set an environment variable for the program.
@@ -3402,10 +3459,29 @@ export struct Requirement implements Display {}
 Accepted versions such as "^1.2.0", "~1.2", ">=1.0.0 <2.0.0", "1.2.3",
 or "*". A plain version means the same as with `^`.
 
+These are the rules for packages of DOOM. Those of npm differ, and
+`NpmRange` follows them.
+
 - `function parse(text: str): Requirement | null`
 - `function accepts(self: &Requirement, version: &Version): bool`  
   Prereleases only match when a bound names the same release.
 - `function format(self: &Requirement, out: &mut String): void`
+
+### NpmRange
+
+```doom
+export struct NpmRange implements Display {}
+```
+
+Versions with the rules of npm, such as "^1.2.0 || ^2.0.0", "1.x",
+"1.0 - 2.0", ">= 1.2 < 3", or "". A plain version only accepts itself.
+
+- `function parse(text: str): NpmRange | null`
+- `function accepts(self: &NpmRange, version: &Version): bool`  
+  Prereleases only match when a test names the same release with one.
+- `function best(self: &NpmRange, versions: []Version): (&Version) | null`  
+  The highest accepted version of a list.
+- `function format(self: &NpmRange, out: &mut String): void`
 
 ## std/set
 
@@ -3432,7 +3508,17 @@ A hash set that iterates in insertion order.
   Remove a value and return whether it was present.
 - `function clear(self: &mut Set<T>): void`
 - `function iterate(self: &Set<T>): MapKeys<T, bool>`
+- `function intoIterator(self: Set<T>): SetElements<T>`  
+  Consume the set and yield its elements in insertion order.
 - `function isSubsetOf(self: &Set<T>, other: &Set<T>): bool`
+
+### SetElements
+
+```doom
+export struct SetElements<T> implements Iterator<T> {}
+```
+
+- `function next(self: &mut SetElements<T>): T | null`
 
 ### `extend<T extends Copy> Set<T>`
 
@@ -3570,12 +3656,22 @@ export struct SortedMap<K, V> {
 - `function clear(self: &mut SortedMap<K, V>): void`
 - `function iterate(self: &SortedMap<K, V>): SortedEntries<K, V>`  
   All entries in the order of their keys.
+- `function intoIterator(self: SortedMap<K, V>): SortedElements<K, V>`  
+  Consume the map and yield its keys and values in the order of the keys.
 - `function from(self: &SortedMap<K, V>, key: &K): SortedEntries<K, V>`  
   The entries from a key on. Use `takeWhile` for an upper end.
 
 ### `extend<K extends Display, V extends Display> SortedMap<K, V> implements Display`
 
 - `function format(self: &SortedMap<K, V>, out: &mut String): void`
+
+### SortedElements
+
+```doom
+export struct SortedElements<K, V> implements Iterator<(K, V)> {}
+```
+
+- `function next(self: &mut SortedElements<K, V>): (K, V) | null`
 
 ### SortedEntries
 
@@ -3796,7 +3892,8 @@ into the format, such as a file of 8 GiB.
 export function unpackTar(bytes: []u8): Vector<Entry> | null
 ```
 
-Take an archive apart. The result is null when it is invalid. Entries that
+Take an archive apart. The result is null when it is invalid. The two empty
+blocks at the end can be missing, but no part of an entry. Entries that
 are neither files, directories, nor symbolic links are left out.
 
 ## std/thread

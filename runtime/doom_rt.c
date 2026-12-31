@@ -25,6 +25,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <winioctl.h>
 #include <direct.h>
 #include <io.h>
 #include <process.h>
@@ -613,7 +614,11 @@ static int c_path(wchar_t *out, const uint8_t *path, uintptr_t length) {
     int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)path, (int)length, out, PATH_LIMIT - 1);
     if (count <= 0) return 0;
     out[count] = 0;
-    if (count < 240 || wcsncmp(out, L"\\\\", 2) == 0) return 1;
+    if (wcsncmp(out, L"\\\\", 2) == 0) return 1;
+    // The system adds the current directory to other paths, and its limit
+    // counts for both together.
+    bool absolute = count > 2 && out[1] == ':' && (out[2] == '\\' || out[2] == '/');
+    if ((DWORD)count + (absolute ? 0 : GetCurrentDirectoryW(0, NULL)) < 240) return 1;
     wchar_t full[PATH_LIMIT];
     DWORD size = GetFullPathNameW(out, PATH_LIMIT - 4, full, NULL);
     if (size == 0 || size >= PATH_LIMIT - 4) return 0;
@@ -636,7 +641,8 @@ static int c_path(char *out, const uint8_t *path, uintptr_t length) {
     if (!c_path(name, path, length)) return -RT_INVALID
 #endif
 
-// Mode bits: 1 read, 2 write, 4 create, 8 truncate, 16 exclusive, 32 append.
+// Mode bits: 1 read, 2 write, 4 create, 8 truncate, 16 exclusive, 32 append,
+// 64 only for this user.
 int64_t doom_rt_open(const uint8_t *path, uintptr_t length, uint32_t mode) {
     WITH_PATH(name);
 #if defined(_WIN32)
@@ -655,7 +661,7 @@ int64_t doom_rt_open(const uint8_t *path, uintptr_t length, uint32_t mode) {
     if (mode & 8) flags |= O_TRUNC;
     if (mode & 16) flags |= O_EXCL;
     if (mode & 32) flags |= O_APPEND;
-    int file = open(name, flags, 0666);
+    int file = open(name, flags, mode & 64 ? 0600 : 0666);
     return file < 0 ? status_of(errno) : file;
 #endif
 }
@@ -845,6 +851,82 @@ int64_t doom_rt_rename(const uint8_t *path, uintptr_t length, const uint8_t *tar
     char to[PATH_LIMIT];
     if (!c_path(to, target, target_length)) return -RT_INVALID;
     return rename(name, to) < 0 ? status_of(errno) : 0;
+#endif
+}
+
+// Create a link at a path: another name for the target, or a symbolic link.
+int64_t doom_rt_link(const uint8_t *path, uintptr_t length, const uint8_t *target, uintptr_t target_length, bool symbolic) {
+    WITH_PATH(name);
+#if defined(_WIN32)
+    if (!symbolic) {
+        wchar_t from[PATH_LIMIT];
+        if (!c_path(from, target, target_length)) return -RT_INVALID;
+        return CreateHardLinkW(name, from, NULL) ? 0 : windows_status(GetLastError());
+    }
+    if (target_length == 0 || target_length >= PATH_LIMIT || memchr(target, 0, target_length)) return -RT_INVALID;
+    wchar_t *to = to_wide((const char *)target, target_length);
+    if (!to) return -RT_INVALID;
+    // Links with forward slashes cannot be followed.
+    for (wchar_t *at = to; *at; at++)
+        if (*at == '/') *at = '\\';
+    // Links to directories are of another kind. A relative target counts from
+    // the directory of the link.
+    bool absolute = to[0] == '\\' || (to[0] && to[1] == ':');
+    wchar_t full[PATH_LIMIT * 2];
+    size_t start = 0;
+    if (!absolute)
+        for (size_t index = 0; name[index]; index++)
+            if (name[index] == '\\' || name[index] == '/') start = index + 1;
+    wmemcpy(full, name, start);
+    wcscpy(full + start, to);
+    DWORD attributes = GetFileAttributesW(full);
+    DWORD flags = attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) ? 1 : 0;
+    // Since Windows 10, developers need no privilege when they ask for that.
+    BOOLEAN done = CreateSymbolicLinkW(name, to, flags | 2);
+    if (!done && GetLastError() == ERROR_INVALID_PARAMETER) done = CreateSymbolicLinkW(name, to, flags);
+    DWORD failure = GetLastError();
+    free(to);
+    return done ? 0 : windows_status(failure);
+#else
+    char to[PATH_LIMIT];
+    if (!c_path(to, target, target_length)) return -RT_INVALID;
+    return (symbolic ? symlink(to, name) : link(to, name)) < 0 ? status_of(errno) : 0;
+#endif
+}
+int64_t doom_rt_read_link(const uint8_t *path, uintptr_t length, uint8_t *to, uintptr_t limit) {
+    WITH_PATH(name);
+#if defined(_WIN32)
+    DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    DWORD flags = FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT;
+    HANDLE handle = CreateFileW(name, 0, share, NULL, OPEN_EXISTING, flags, NULL);
+    if (handle == INVALID_HANDLE_VALUE) return windows_status(GetLastError());
+    // The kind, two sizes, and the places of two names in the text behind
+    // them. Symbolic links have a number more than junctions.
+    union {
+        DWORD kind;
+        WORD words[8192];
+    } link;
+    DWORD size = 0;
+    BOOL known = DeviceIoControl(handle, FSCTL_GET_REPARSE_POINT, NULL, 0, &link, sizeof link, &size, NULL);
+    DWORD failure = GetLastError();
+    CloseHandle(handle);
+    if (!known) return failure == ERROR_NOT_A_REPARSE_POINT ? -RT_INVALID : windows_status(failure);
+    bool symbolic = link.kind == IO_REPARSE_TAG_SYMLINK;
+    if (!symbolic && link.kind != IO_REPARSE_TAG_MOUNT_POINT) return -RT_INVALID;
+    // The name to show, or the other one when it is empty.
+    size_t text = symbolic ? 10 : 8;
+    size_t start = text + link.words[6] / 2, count = link.words[7] / 2;
+    if (!count) {
+        start = text + link.words[4] / 2;
+        count = link.words[5] / 2;
+    }
+    if (start + count >= sizeof link / 2) return -RT_INVALID;
+    link.words[start + count] = 0;
+    return copy_path((const wchar_t *)&link.words[start], to, limit);
+#else
+    ssize_t count = readlink(name, (char *)to, limit);
+    if (count < 0) return status_of(errno);
+    return (uintptr_t)count == limit ? -RT_INVALID : (int64_t)count;
 #endif
 }
 
@@ -1240,9 +1322,12 @@ static pthread_mutex_t starting = PTHREAD_MUTEX_INITIALIZER;
 #endif
 // Start a program with changed environment variables. Each stream is -1 to
 // inherit, -2 to discard, or -3 to open a pipe whose parent end is stored back.
-int64_t doom_rt_spawn(const uint8_t *const *argv, const uint8_t *directory_path, const uint8_t *const *changes, int64_t *streams) {
+// Only Windows knows raw arguments, which become part of the command line
+// without quotes.
+int64_t doom_rt_spawn(const uint8_t *const *argv, const bool *raw, const uint8_t *directory_path, const uint8_t *const *changes, int64_t *streams) {
 #if defined(__wasi__)
     (void)argv;
+    (void)raw;
     (void)changes;
     (void)directory_path;
     (void)streams;
@@ -1254,6 +1339,11 @@ int64_t doom_rt_spawn(const uint8_t *const *argv, const uint8_t *directory_path,
         const char *text = (const char *)argv[index];
         if (at + strlen(text) * 2 + 4 >= sizeof command) return -RT_INVALID;
         if (index) command[at++] = ' ';
+        if (raw[index]) {
+            memcpy(command + at, text, strlen(text));
+            at += strlen(text);
+            continue;
+        }
         // Quotes around options confuse some programs, such as cmd.
         bool quoted = !*text || strpbrk(text, " \t\n\v\"");
         if (quoted) command[at++] = '"';
@@ -1326,6 +1416,7 @@ int64_t doom_rt_spawn(const uint8_t *const *argv, const uint8_t *directory_path,
     CloseHandle(process.hThread);
     return (int64_t)(intptr_t)process.hProcess;
 #else
+    (void)raw;
     int report[2];
     int pipes[3][2];
     pthread_mutex_lock(&starting);

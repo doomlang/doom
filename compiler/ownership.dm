@@ -46,6 +46,8 @@ struct Path {
 struct Loan {
     path: Path;
     exclusive: bool;
+    // Whether the place can hold references itself.
+    holds: bool;
     node: u32;
     // Previous loan of the same local, or NONE.
     next: u32;
@@ -139,6 +141,8 @@ struct Checker {
     escaped: Vector<u32>;
     result: Summary;
     tracked: Vector<bool>;
+    // Locals that can hold references to themselves.
+    knotted: Vector<bool>;
     // Newest loan of each local, or NONE.
     borrowed: Vector<u32>;
     // Operands that each instruction reads, as ranges of one list.
@@ -246,6 +250,7 @@ extend Checker {
             result: emptySummary(0),
             tracked: Vector.new(),
             reported: Vector.new(),
+            knotted: Vector.new(),
             borrowed: Vector.new(),
             operandStarts: Vector.new(),
             operandList: Vector.new(),
@@ -518,13 +523,14 @@ extend Checker {
         return self.symbols() + 2;
     }
 
-    private function loan(self: &mut Checker, key: u64, path: Path, exclusive: bool, node: u32): u32 {
+    private function loan(self: &mut Checker, key: u64, path: Path, type: u32, exclusive: bool, node: u32): u32 {
         const known = self.loanIds.get(key);
         if (known != null) { return *known!; }
         const isLocal = !path.isGlobal && path.root != CAPTURED;
         const index = self.loans.length as u32;
         const next = isLocal ? replace(&mut self.borrowed[path.root], index) : NONE;
-        self.loans.push(Loan { path: path, exclusive: exclusive, node: node, next: next });
+        const holds = self.compiler.shapes.holdsBorrow(type);
+        self.loans.push(Loan { path: path, exclusive: exclusive, holds: holds, node: node, next: next });
         const id = self.firstLoan() + index;
         self.loanIds.set(key, id);
         return id;
@@ -545,7 +551,42 @@ extend Checker {
         const kind = self.compiler.types.kind(type);
         const deep = kind == TypeKind.Function
             || kind != TypeKind.Str && self.compiler.shapes.holdsBorrow(self.compiler.types.argument(type, 0));
-        return deep ? held : Held { outer: held.outer, inner: Vector.new() };
+        if (!deep) { return Held { outer: held.outer, inner: Vector.new() }; }
+        return kind == TypeKind.Function ? held : self.separate(held);
+    }
+
+    // A reference that comes out of another value starts with every loan of
+    // that value both for itself and for what is behind it. A place cannot
+    // hold references to itself, so the loan of the place that the reference
+    // points into is not behind it as well.
+    private function separate(self: &Checker, held: Held): Held {
+        const first = self.firstLoan();
+        let holders: usize = 0;
+        for (const id of &held.outer) {
+            if (*id == self.unknownReference() || *id == self.unknownValue()) { return held; }
+            if (*id >= first && self.loans[(*id - first) as usize].holds) { holders += 1; }
+        }
+        // The reference can point into any of these places, and one of them
+        // can hold references to another.
+        if (holders > 1) { return held; }
+        let own = Vector<u32>.new();
+        for (const id of &held.outer) {
+            if (*id < first) { continue; }
+            const loan = self.loans[(*id - first) as usize];
+            if (holders == 1 && !loan.holds || loan.path.isGlobal || loan.path.root == CAPTURED) { continue; }
+            if (!self.knotted[loan.path.root]) { own.push(*id); }
+        }
+        let inner = held.inner;
+        inner.retain((id) => !own.contains(id));
+        return Held { outer: held.outer, inner: inner };
+    }
+
+    // Remember locals that can hold references to themselves.
+    private function noteKnot(self: &mut Checker, local: u32, loans: []u32): void {
+        const first = self.firstLoan();
+        for (const id of loans) {
+            if (*id >= first && self.loans[(*id - first) as usize].path.root == local) { self.knotted[local] = true; }
+        }
     }
 
     // Loans held by the value in a place.
@@ -579,7 +620,7 @@ extend Checker {
         if (isView && self.compiler.types.isMutable(operand.type) && !isTemporary && !path.isGlobal && !path.isRaw) {
             const target = self.extended(path);
             self.access(body, target, true, false, node);
-            const loan = self.loan(id as u64 << 32, target, true, node);
+            const loan = self.loan(id as u64 << 32, target, self.compiler.types.argument(operand.type, 0), true, node);
             merge(&mut held.outer, [loan]);
         }
         return held;
@@ -598,6 +639,8 @@ extend Checker {
 
     private function assignLocal(self: &mut Checker, local: u32, held: Held): void {
         const isEmpty = held.isEmpty();
+        self.noteKnot(local, &held.outer);
+        self.noteKnot(local, &held.inner);
         const wasEmpty = self.held[local as usize].isEmpty();
         self.held[local as usize] = held;
         if (!isEmpty && wasEmpty) { self.active.push(local); }
@@ -618,6 +661,7 @@ extend Checker {
         if (loans.length == 0 || !self.compiler.shapes.holdsBorrow(body.locals[local as usize].type)) { return; }
         const wasEmpty = self.held[local as usize].isEmpty();
         merge(&mut self.held[local as usize].inner, loans);
+        self.noteKnot(local, loans);
         if (wasEmpty) { self.active.push(local); }
     }
 
@@ -631,10 +675,23 @@ extend Checker {
                 let symbols = Vector<u32>.new();
                 for (const loan of loans) { if (*loan < self.symbols()) { symbols.push(*loan); } }
                 merge(&mut self.result.flows[(*target / 2) as usize], &symbols);
-            } else if (*target >= first) {
+            } else if (*target < first) {
+                self.storeUnknown(body, loans);
+            } else {
                 const loan = self.loans[(*target - first) as usize];
                 if (loan.exclusive && !loan.path.isGlobal && loan.path.root < CAPTURED) { self.addInner(loan.path.root, body, loans); }
             }
+        }
+    }
+
+    // Unsafe code, such as that of a Cell, can also store something behind a
+    // shared reference.
+    private function storeShared(self: &mut Checker, body: &Body, targets: []u32, loans: []u32): void {
+        const first = self.firstLoan();
+        for (const target of targets) {
+            if (*target < first) { continue; }
+            const loan = self.loans[(*target - first) as usize];
+            if (!loan.exclusive && !loan.path.isGlobal && loan.path.root < CAPTURED) { self.addInner(loan.path.root, body, loans); }
         }
     }
 
@@ -687,7 +744,7 @@ extend Checker {
         }
         const loans = kept.all();
         if (path.isRaw) {
-            self.storeUnknown(&loans);
+            self.storeUnknown(body, &loans);
             return;
         }
         self.addInner(path.root, body, &loans);
@@ -723,12 +780,25 @@ extend Checker {
     }
 
     // Unsafe code stored a value through a pointer. Assume that it belongs to
-    // `self`, or to every mutable parameter of a plain function.
-    private function storeUnknown(self: &mut Checker, loans: []u32): void {
-        let symbols = Vector<u32>.new();
-        for (const loan of loans) { if (*loan < self.symbols()) { symbols.push(*loan); } }
+    // `self`, or to every mutable parameter of a plain function. What a plain
+    // function returns can hold it too, and so can something that a method
+    // makes without changing `self`, such as a value in an arena.
+    private function storeUnknown(self: &mut Checker, body: &Body, loans: []u32): void {
+        const symbols = self.exported(body, loans);
         if (symbols.length == 0) { return; }
-        merge(&mut self.result.flows[0], &symbols);
+        const types = &self.compiler.types;
+        const isMethod = self.isMethod(body);
+        for (const i of 0..(isMethod ? 1 as u32 : self.parameters)) {
+            const type = body.locals[i as usize + 1].type;
+            const changes = types.kind(type) == TypeKind.Reference && types.isMutable(type);
+            if (isMethod || changes) { merge(&mut self.result.flows[i], &symbols); }
+            if (isMethod && changes) { return; }
+        }
+        if (self.compiler.shapes.holdsBorrow(body.result)) { merge(&mut self.result.inner, &symbols); }
+    }
+
+    private function isMethod(self: &Checker, body: &Body): bool {
+        return self.parameters > 0 && body.locals[1].name == SELF;
     }
 
     // Accesses
@@ -949,7 +1019,7 @@ extend Checker {
         }
         // Data behind a shared reference cannot change, so it needs no loan.
         if (!shared && path.root != CAPTURED) {
-            const loan = self.loan(place as u64 | (exclusive ? 1 as u64 << 63 : 0), path, exclusive, node);
+            const loan = self.loan(place as u64 | (exclusive ? 1 as u64 << 63 : 0), path, type, exclusive, node);
             merge(&mut outer, [loan]);
         }
         return Held { outer: outer, inner: inner };
@@ -980,7 +1050,7 @@ extend Checker {
             if (!isReference && *loan != self.unknownValue()) { continue; }
             // Unsafe code made this value. It belongs to `self`, or to every
             // parameter of a plain function.
-            const isMethod = self.parameters > 0 && body.locals[1].name == SELF;
+            const isMethod = self.isMethod(body);
             for (const i of 0..(isMethod ? 1 as u32 : self.parameters)) {
                 const direct = self.isReference(body.locals[i as usize + 1].type);
                 if (isReference && direct) { merge(&mut out, [i * 2]); } else { merge(&mut out, [i * 2 + 1]); }
@@ -1015,6 +1085,9 @@ extend Checker {
             if (flow.length == 0) { continue; }
             const targets = self.targetsOf(&values[i], self.compiler.instances[id as usize].parameters[i]);
             self.storeBehind(body, &targets, &flow);
+            const type = self.compiler.instances[id as usize].parameters[i];
+            const isShared = self.compiler.types.kind(type) == TypeKind.Reference && !self.compiler.types.isMutable(type);
+            if (isShared) { self.storeShared(body, &values[i].outer, &flow); }
         }
         const escapes = translated(&self.summary(id).escapes, values);
         if (escapes.length > 0) {
@@ -1147,6 +1220,8 @@ extend Checker {
         self.escaped.clear();
         self.result = emptySummary(body.parameters as usize);
         self.tracked.clear();
+        self.knotted.clear();
+        self.knotted.resize(body.locals.length, false);
         self.borrowed.clear();
         self.borrowed.resize(body.locals.length, NONE);
         self.active.clear();

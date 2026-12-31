@@ -117,6 +117,7 @@ export struct Fact {
 export struct Compiler {
     ast: Ast;
     sources: Sources;
+    findings: Vector<Finding>;
     symbols: Symbols;
     types: Types;
     modules: Vector<Module>;
@@ -186,6 +187,7 @@ export struct Compiler {
         return Compiler {
             ast: Ast.new(),
             sources: Sources.new(),
+            findings: Vector.new(),
             symbols: Symbols.new(),
             types: Types.new(),
             modules: Vector.new(),
@@ -706,10 +708,19 @@ export function normalize(path: str): String {
     return parts.join("/");
 }
 
+// A warning that is reported when the whole program was checked.
+export struct Finding {
+    start: u32;
+    end: u32;
+    message: String;
+}
+
 export struct Binding {
     name: u32;
     place: u32;
     type: u32;
+    // Whether a check already proved that an optional value is not null.
+    narrowed: bool;
 }
 
 export enum CleanupKind { Drop, Defer, End }

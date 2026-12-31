@@ -196,7 +196,9 @@ export struct Sha512 implements Clone {
         let hash = self;
         const bits = hash.total * 8;
         hash.update(&[0x80 as u8]);
-        while (hash.filled != 120) { hash.update(&[0 as u8]); }
+        // The length has 16 bytes, and the upper half of it stays zero.
+        while (hash.filled != 112) { hash.update(&[0 as u8]); }
+        for (const i of 112..120) { hash.block[i] = 0; }
         for (const i of 0..8) { hash.block[120 + i] = (bits >> (56 - i * 8) & 255) as u8; }
         hash.compress();
         let out: [u8; 64] = [0; 64];

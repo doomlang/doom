@@ -122,14 +122,16 @@ function numberAt(block: []u8): u64 | null {
     return text.isEmpty() ? Some(0 as u64) : text.parseU64Base(8);
 }
 
-// Take an archive apart. The result is null when it is invalid. Entries that
+// Take an archive apart. The result is null when it is invalid. The two empty
+// blocks at the end can be missing, but no part of an entry. Entries that
 // are neither files, directories, nor symbolic links are left out.
 export function unpackTar(bytes: []u8): Vector<Entry> | null {
     let out = Vector<Entry>.new();
     let rest = bytes;
     let name: String | null = null;
     let link: String | null = null;
-    while (rest.length >= BLOCK) {
+    while (!rest.isEmpty()) {
+        if (rest.length < BLOCK) { return null; }
         const block = rest[..BLOCK];
         rest = rest[BLOCK..];
         if (block.every((byte) => *byte == 0)) { return out; }
@@ -139,7 +141,9 @@ export function unpackTar(bytes: []u8): Vector<Entry> | null {
         const size = numberAt(block[124..136])?;
         if (size > rest.length as u64) { return null; }
         const content = rest[..size as usize];
-        rest = rest[((size as usize + BLOCK - 1) / BLOCK * BLOCK).min(rest.length)..];
+        const padded = (size as usize + BLOCK - 1) / BLOCK * BLOCK;
+        if (padded > rest.length) { return null; }
+        rest = rest[padded..];
         const type = block[156];
         match (type) {
             'L' => {
@@ -176,7 +180,9 @@ export function unpackTar(bytes: []u8): Vector<Entry> | null {
             modified: numberAt(block[136..148])?, bytes: Vector.from(content),
         });
     }
-    return null;
+    // Some programs leave the empty blocks at the end out. A name without its
+    // entry is a sign that more is missing.
+    return out.isEmpty() || name != null || link != null ? null : Some(out);
 }
 
 // Records of the form "LENGTH KEY=VALUE\n". Values of keys that are not known

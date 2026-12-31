@@ -39,6 +39,17 @@ test "sorted map like a simple one" {
     }
 }
 
+test "sorted map that gives its entries away" {
+    let map = SortedMap<i32, String>.new();
+    for (const i of 0..500) { map.set((i * 7) % 500, `${i}`); }
+    let next = 0;
+    for (const (key, value) of map.intoIterator()) {
+        assert(key == next && value.parseI32()! * 7 % 500 == key);
+        next += 1;
+    }
+    assert(next == 500);
+}
+
 test "bit set" {
     let set = BitSet.new();
     assert(set.isEmpty() && set.add(3) && set.add(200) && !set.add(3) && set.add(64));

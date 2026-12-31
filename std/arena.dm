@@ -71,8 +71,11 @@ export struct Arena {
 
     // Copy the elements of a slice into the arena.
     function copy<T extends Copy>(self: &Arena, items: []T): []T {
+        if (items.length == 0) { return []; }
         const place = self.raw(sizeOf<T>() * items.length, alignOf<T>()) as *mut T;
         unsafe {
+            // The compiler sees here that references in the items are kept.
+            pointerWrite(place, items[0]);
             moveElements(place, items.pointer, items.length);
             return sliceFrom(place, items.length);
         }

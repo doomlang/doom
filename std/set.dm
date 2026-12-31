@@ -1,5 +1,5 @@
 // Hash sets that keep the order of insertion.
-import { Map, MapKeys } from "./map.dm";
+import { Map, MapEntries, MapKeys } from "./map.dm";
 
 // A hash set that iterates in insertion order.
 export struct Set<T> implements Clone {
@@ -48,11 +48,27 @@ export struct Set<T> implements Clone {
         return self.items.keys();
     }
 
+    // Consume the set and yield its elements in insertion order.
+    function intoIterator(self: Set<T>): SetElements<T> {
+        return SetElements<T> { entries: self.items.intoIterator() };
+    }
+
     function isSubsetOf(self: &Set<T>, other: &Set<T>): bool {
         for (const item of self.iterate()) {
             if (!other.has(item)) { return false; }
         }
         return true;
+    }
+}
+
+export struct SetElements<T> implements Iterator<T> {
+    private entries: MapEntries<T, bool>;
+
+    function next(self: &mut SetElements<T>): T | null {
+        const entry = self.entries.next();
+        if (entry.isNone()) { return null; }
+        const (element, _) = entry!;
+        return Some(element);
     }
 }
 

@@ -2,11 +2,12 @@
 // token stream, so they can miss problems but do not report used names.
 import { JSON_ALIAS } from "./derive.dm";
 import { Ast, EXPORTED, EXTERN_C, INTRINSIC, Kind } from "./ast.dm";
-import { Compiler } from "./compiler.dm";
+import { Compiler, Finding } from "./compiler.dm";
 import { isContextual, lex, Tok, Token } from "./lexer.dm";
 import { Lent } from "./share.dm";
 import { Severity, SourceFile, Sources } from "./source.dm";
 import { MAIN, Symbols } from "./symbols.dm";
+import { replace } from "std/memory";
 import { parallelMap } from "std/thread";
 
 // Where a name occurs in one file, in order.
@@ -25,15 +26,12 @@ function count(found: &Occurrences, name: u32): usize {
     return places == null ? 0 : places!.length;
 }
 
-struct Finding {
-    start: u32;
-    end: u32;
-    message: String;
-}
-
 extend Compiler {
     // Report unused names in the files of the program itself.
     function lint(self: &mut Compiler): void {
+        for (const finding of replace(&mut self.findings, Vector.new()).intoIterator()) {
+            self.sources.report(Severity.Warning, finding.start, finding.end, finding.message);
+        }
         const modules = (1..self.modules.length).filter((module) => self.modules[module].root).collect();
         const lent = Lent.new<Compiler>(self);
         for (const findings of parallelMap(&modules, (module) => lent.get().lintModule(*module)).intoIterator()) {

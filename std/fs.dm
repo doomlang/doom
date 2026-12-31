@@ -1,6 +1,9 @@
 // Files and directories. Paths are UTF-8 text, and every failure is an IoError.
-import { IoError, checkStatus } from "./os.dm";
+import { encode } from "./hex.dm";
+import { IoError, System, checkStatus, system } from "./os.dm";
 import { readSome, writeAll } from "./io.dm";
+import { secureBytes } from "./random.dm";
+import { Duration, sleep } from "./time.dm";
 
 extern "C" {
     function doom_rt_open(path: *const u8, length: usize, mode: u32): i64;
@@ -13,13 +16,14 @@ extern "C" {
     function doom_rt_remove(path: *const u8, length: usize, directory: bool): i64;
     function doom_rt_remove_tree(path: *const u8, length: usize): i64;
     function doom_rt_rename(path: *const u8, length: usize, target: *const u8, targetLength: usize): i64;
+    function doom_rt_read_link(path: *const u8, length: usize, to: *mut u8, limit: usize): i64;
+    function doom_rt_link(path: *const u8, length: usize, target: *const u8, targetLength: usize, symbolic: bool): i64;
     function doom_rt_canonical(path: *const u8, length: usize, to: *mut u8, limit: usize): i64;
     function doom_rt_current_directory(to: *mut u8, limit: usize): i64;
     function doom_rt_change_directory(path: *const u8, length: usize): i64;
     function doom_rt_directory_open(path: *const u8, length: usize, out: *mut *mut void): i64;
     function doom_rt_directory_next(state: *mut void, to: *mut u8, limit: usize): i64;
     function doom_rt_directory_close(state: *mut void): void;
-    function doom_rt_process_id(): i64;
 }
 
 const READ: u32 = 1;
@@ -28,6 +32,7 @@ const CREATE: u32 = 4;
 const TRUNCATE: u32 = 8;
 const EXCLUSIVE: u32 = 16;
 const APPEND: u32 = 32;
+const PRIVATE: u32 = 64;
 
 export enum SeekFrom { Start, Current, End }
 
@@ -52,6 +57,12 @@ export struct File {
     // Fail when the path already exists.
     function createNew(path: str): Result<File, IoError> {
         return File.openWith(path, WRITE | CREATE | EXCLUSIVE);
+    }
+
+    // Like `createNew`, for a file that other users of the system cannot open,
+    // such as one with a key. On Windows, the directory decides about that.
+    function createPrivate(path: str): Result<File, IoError> {
+        return File.openWith(path, WRITE | CREATE | EXCLUSIVE | PRIVATE);
     }
 
     function append(path: str): Result<File, IoError> {
@@ -132,20 +143,41 @@ export function writeText(path: str, text: str): Result<void, IoError> {
     return writeBytes(path, text.bytes());
 }
 
-// Replace a file in one step so readers never see partial contents.
+// Replace a file in one step so readers never see partial contents. The new
+// file has the permissions of the old one. When several threads or programs
+// replace a file at the same time, one of them is the last.
 export function writeAtomic(path: str, bytes: []u8): Result<void, IoError> {
-    const temporary = `${path}.${unsafe { doom_rt_process_id() }}.tmp`;
-    let file = File.create(&temporary)?;
-    const written = file.write(bytes);
-    const synced = file.sync();
-    const closed = file.close();
-    if (written.isErr() || synced.isErr() || closed.isErr()) {
-        const _ = removeFile(&temporary);
-        written?;
-        synced?;
-        return closed;
+    const mode = system() == System.Windows ? null : metadata(path).ok().map((known) => known.mode);
+    let random: [u8; 8] = [0; 8];
+    secureBytes(&mut random)?;
+    const temporary = `${path}.${encode(&random)}.tmp`;
+    // Nobody else can read the contents before the permissions are right.
+    let file = (mode == null ? File.createNew(&temporary) : File.createPrivate(&temporary))?;
+    const filled = fillFile(file, &temporary, bytes, mode);
+    const done = filled.isOk() ? replaceFile(&temporary, path) : filled;
+    if (done.isErr()) { const _ = removeFile(&temporary); }
+    return done;
+}
+
+function fillFile(target: File, path: str, bytes: []u8, mode: u32 | null): Result<void, IoError> {
+    let file = target;
+    if (mode != null) { setMode(path, mode!)?; }
+    file.write(bytes)?;
+    file.sync()?;
+    return file.close();
+}
+
+// Windows refuses to replace a file for the moment in which somebody else
+// does the same, or a scanner looks at it.
+function replaceFile(from: str, to: str): Result<void, IoError> {
+    if (system() == System.Windows) {
+        for (const attempt of 0..60) {
+            const done = rename(from, to);
+            if (done.err() != IoError.PermissionDenied) { return done; }
+            sleep(Duration.fromMilliseconds((attempt as i64).min(20) + 1));
+        }
     }
-    return rename(&temporary, path);
+    return rename(from, to);
 }
 
 export enum FileKind { File, Directory, SymbolicLink, Other }
@@ -248,9 +280,34 @@ export function rename(from: str, to: str): Result<void, IoError> {
     return Ok();
 }
 
-// Copy file contents and return the number of bytes.
+// Give a file a second name on the same disk. Both are equal, and the contents
+// stay until the last name is removed.
+export function hardLink(from: str, to: str): Result<void, IoError> {
+    checkStatus(unsafe { doom_rt_link(to.pointer, to.length, from.pointer, from.length, false) })?;
+    return Ok();
+}
+
+// Create a symbolic link at a path. A relative target counts from the
+// directory of the link, and need not exist. Windows only allows this to
+// administrators and in developer mode, and otherwise the result is
+// `PermissionDenied`.
+export function symbolicLink(target: str, path: str): Result<void, IoError> {
+    checkStatus(unsafe { doom_rt_link(path.pointer, path.length, target.pointer, target.length, true) })?;
+    return Ok();
+}
+
+// The target of a symbolic link, as it was written.
+export function readLink(path: str): Result<String, IoError> {
+    let buffer: [u8; 4096] = [0; 4096];
+    const length = checkStatus(unsafe { doom_rt_read_link(path.pointer, path.length, &mut buffer[0], 4096) })?;
+    return String.fromUtf8(buffer[0..length as usize]).okOr(IoError.InvalidData);
+}
+
+// Copy file contents and return the number of bytes. `InvalidInput` when both
+// paths lead to the same file, which would be empty afterwards.
 export function copyFile(from: str, to: str): Result<u64, IoError> {
     let source = File.open(from)?;
+    if (exists(to) && canonicalPath(from)? == canonicalPath(to)?) { return Err(IoError.InvalidInput); }
     let target = File.create(to)?;
     let chunk = Vector<u8>.new();
     let total: u64 = 0;

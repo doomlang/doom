@@ -194,7 +194,13 @@ export struct Vector<T> implements Clone {
     function append(self: &mut Vector<T>, items: []T): void {
         self.reserve(items.length);
         if (!needsDrop<T>()) {
-            unsafe { moveElements(pointerAdd(self.data, self.length), items.pointer, items.length); }
+            if (items.length == 0) { return; }
+            unsafe {
+                const place = pointerAdd(self.data, self.length);
+                // The compiler sees here that references in the items are kept.
+                pointerWrite(place, copyOf(&items[0]));
+                moveElements(place, items.pointer, items.length);
+            }
             self.length += items.length;
             return;
         }

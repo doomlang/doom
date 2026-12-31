@@ -1,6 +1,6 @@
 // Lowering of expressions.
 import { COMPTIME, EXTERN_C, Kind, MUTABLE, Node, PRIVATE, UNION } from "./ast.dm";
-import { Binding, Compiler, Constant, EntityKind, Env, Frame, Method } from "./compiler.dm";
+import { Binding, Compiler, Constant, EntityKind, Env, Finding, Frame, Method } from "./compiler.dm";
 import { Tok } from "./lexer.dm";
 import { Value, nothing } from "./lower.dm";
 import { Op, OperandKind, Place, Projection } from "./mir.dm";
@@ -876,6 +876,7 @@ extend Compiler {
                 const raw = self.placeOf(n.a, exclusive, ANY);
                 const value = self.follow(raw, n.a);
                 if (value.type == ERROR || value.type == NEVER) { return value; }
+                self.checkNarrowed(node, n.a, value.type);
                 if (self.isDeclared(value.type, RESULT)) { return self.unwrapResult(value, node); }
                 if (!self.isOption(value.type)) {
                     // A null check may already have narrowed the name.
@@ -892,6 +893,35 @@ extend Compiler {
             },
             _ => { return self.raw(node, want); },
         }
+    }
+
+    // After a null check, `x!` does nothing for most types. If there is a Result
+    // or another optional value inside, it unwraps that, which is easy to miss.
+    private function checkNarrowed(self: &mut Compiler, node: u32, operand: u32, type: u32): void {
+        const target = self.ast.get(operand);
+        if (target.kind != Kind.Name || !self.modules[self.frame.module].root || !self.isNarrowed(target.a)) { return; }
+        const isResult = self.isDeclared(type, RESULT);
+        if (!isResult && !self.isOption(type)) { return; }
+        const at = self.ast.get(node);
+        // A generic function is translated once for each set of types.
+        for (const known of &self.findings) { if (known.start == at.start && known.end == at.end) { return; } }
+        const inside = isResult ? "Result" : "optional value";
+        const message = `'${self.text(target.a)}' is not null here, so '!' unwraps the ${inside} inside and can panic`;
+        self.findings.push(Finding { start: at.start, end: at.end, message: message });
+    }
+
+    // Whether the innermost binding of a name comes from a null check.
+    private function isNarrowed(self: &Compiler, name: u32): bool {
+        let depth = self.outer.length;
+        while (true) {
+            const frame = depth == self.outer.length ? &self.frame : &self.outer[depth];
+            for (const i of (0..frame.bindings.length).reverse()) {
+                if (frame.bindings[i].name == name) { return frame.bindings[i].narrowed; }
+            }
+            if (!frame.isClosure || depth == 0) { return false; }
+            depth -= 1;
+        }
+        return false;
     }
 
     // The value of a Result, or a panic that shows the error if it can be printed.

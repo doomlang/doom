@@ -1,6 +1,6 @@
 // Hash maps that keep the order of insertion.
 import { replace } from "./memory.dm";
-import { Vector } from "./vector.dm";
+import { Vector, VectorIterator } from "./vector.dm";
 import { Iterator } from "./core/interfaces.dm";
 import { hashSeed } from "./core/numbers.dm";
 
@@ -210,6 +210,11 @@ export struct Map<K, V> implements Clone {
         return MapIterator<K, V> { entries: &self.entries, next: 0 };
     }
 
+    // Consume the map and yield its keys and values in insertion order.
+    function intoIterator(self: Map<K, V>): MapEntries<K, V> {
+        return MapEntries<K, V> { entries: self.entries.intoIterator() };
+    }
+
     function keys(self: &Map<K, V>): MapKeys<K, V> {
         return MapKeys<K, V> { entries: self.iterate() };
     }
@@ -260,6 +265,22 @@ export struct MapIterator<K, V> implements Iterator<(&K, &V)> {
             }
         }
         return null;
+    }
+}
+
+export struct MapEntries<K, V> implements Iterator<(K, V)> {
+    private entries: VectorIterator<Entry<K, V> | null>;
+
+    function next(self: &mut MapEntries<K, V>): (K, V) | null {
+        while (true) {
+            const place = self.entries.next();
+            if (place.isNone()) { return null; }
+            match (place!) {
+                Some(entry) => { return (entry.key, entry.value); },
+                // It was removed before.
+                None => {},
+            }
+        }
     }
 }
 

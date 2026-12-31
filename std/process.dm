@@ -1,5 +1,5 @@
 // Other programs, and the arguments and environment of this one.
-import { IoError, checkStatus } from "./os.dm";
+import { IoError, System, checkStatus, system } from "./os.dm";
 import { readSome, writeAll } from "./io.dm";
 import { fromC } from "./c.dm";
 import { Thread } from "./thread.dm";
@@ -11,7 +11,7 @@ extern "C" {
     function doom_rt_executable(to: *mut u8, limit: usize): i64;
     function doom_rt_exit(status: i32): never;
     function doom_rt_environment(name: *const u8, length: usize): *const u8;
-    function doom_rt_spawn(argv: *const *const u8, directory: *const u8, changes: *const *const u8, streams: *mut i64): i64;
+    function doom_rt_spawn(argv: *const *const u8, raw: *const bool, directory: *const u8, changes: *const *const u8, streams: *mut i64): i64;
     function doom_rt_wait(process: i64): i64;
     function doom_rt_wait_for(process: i64, nanoseconds: i64): i64;
     function doom_rt_kill(process: i64): i64;
@@ -102,6 +102,8 @@ function terminated(items: []String): Vector<*const u8> {
 // Describes a program to start. Arguments are passed without a shell.
 export struct Command {
     private arguments: Vector<String>;
+    // Which arguments get no quotes.
+    private raw: Vector<bool>;
     private directory: String;
     private variables: Vector<String>;
     private streams: [i64; 3];
@@ -109,11 +111,25 @@ export struct Command {
     function new(program: str): Command {
         let arguments = Vector<String>.new();
         arguments.push(`${program}\0`);
-        return Command { arguments: arguments, directory: String.new(), variables: Vector.new(), streams: [-1, -1, -1] };
+        return Command { arguments: arguments, raw: Vector.from([false]), directory: String.new(), variables: Vector.new(), streams: [-1, -1, -1] };
     }
 
     function arg(self: &mut Command, value: str): void {
         self.arguments.push(`${value}\0`);
+        self.raw.push(false);
+    }
+
+    // Add text to the command line of Windows as it is, for programs that do
+    // not follow the usual rules for quotes:
+    //
+    //     command.arg("/d"); command.arg("/s"); command.arg("/c");
+    //     command.rawArg("\"echo \"a b\"\"");
+    //
+    // Never put text from others into it. Programs of other systems get a
+    // list of arguments, so there `spawn` fails with `Unsupported`.
+    function rawArg(self: &mut Command, text: str): void {
+        self.arguments.push(`${text}\0`);
+        self.raw.push(true);
     }
 
     function workingDirectory(self: &mut Command, path: str): void {
@@ -145,12 +161,13 @@ export struct Command {
         const isWhole = (text: &String): bool => text.indexOf("\0") == text.length - 1;
         if (!self.arguments.asSlice().every(isWhole) || !self.variables.asSlice().every(isWhole)) { return Err(IoError.InvalidInput); }
         if (!self.directory.isEmpty() && !isWhole(&self.directory)) { return Err(IoError.InvalidInput); }
+        if (system() != System.Windows && self.raw.asSlice().contains(&true)) { return Err(IoError.Unsupported); }
         const pointers = terminated(&self.arguments);
         const changes = terminated(&self.variables);
         let streams = self.streams;
         const directory = self.directory.length == 0 ? 0 as *const u8 : self.directory.asStr().pointer;
         const process = checkStatus(unsafe {
-            doom_rt_spawn(pointers.asSlice().pointer, directory, changes.asSlice().pointer, &mut streams[0])
+            doom_rt_spawn(pointers.asSlice().pointer, self.raw.asSlice().pointer, directory, changes.asSlice().pointer, &mut streams[0])
         })?;
         return Ok(Child { process: process, streams: streams, status: null });
     }

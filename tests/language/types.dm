@@ -327,3 +327,14 @@ test "closures that return null first" {
     };
     assert(name(-1) == null && name(0) == "zero" && name(5) == "many");
 }
+
+function elementOf<T>(items: []T, index: usize): (&T) | null { return &items[index]; }
+
+test "optional references to references" {
+    const (a, b) = (1, 2);
+    const items: Vector<&i32> = Vector.from([&a, &b]);
+    assert(**elementOf(&items, 1)! == 2);
+    assert(**items.asSlice().get(0)! == 1 && items.asSlice().get(2) == null);
+    assert(**items.asSlice().find((item) => **item == 2)! == 2);
+    assert(**items.asSlice().last()! == 2);
+}

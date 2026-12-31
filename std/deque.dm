@@ -95,6 +95,11 @@ export struct Deque<T> implements Clone {
         return DequeIterator<T> { items: self, at: 0 };
     }
 
+    // Consume the queue and yield its elements from the front to the back.
+    function intoIterator(self: Deque<T>): DequeElements<T> {
+        return DequeElements<T> { items: self };
+    }
+
     function clear(self: &mut Deque<T>): void {
         while (self.length > 0) {
             self.length -= 1;
@@ -120,6 +125,14 @@ export struct DequeIterator<T> implements Iterator<&T> {
         if (self.at >= self.items.length) { return null; }
         self.at += 1;
         return Some(self.items.at(self.at - 1));
+    }
+}
+
+export struct DequeElements<T> implements Iterator<T> {
+    private items: Deque<T>;
+
+    function next(self: &mut DequeElements<T>): T | null {
+        return self.items.popFront();
     }
 }
 

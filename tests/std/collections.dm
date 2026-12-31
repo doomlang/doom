@@ -236,6 +236,30 @@ test "loops over queues" {
     assert(sum == 24 && `${queue}` == "[7, 8, 9]" && queue.iterate().map((item) => *item).collect() == [7, 8, 9]);
 }
 
+test "collections that give their elements away" {
+    let map = Map<String, Vector<i32>>.new();
+    for (const i of 0..20) { map.set(`${i}`, Vector.from([i])); }
+    map.remove("3");
+    let sum = 0;
+    let keys = Vector<String>.new();
+    for (const (key, value) of map.intoIterator()) {
+        sum += value[0];
+        keys.push(key);
+    }
+    assert(sum == 187 && keys.length == 19 && keys[3] == "4", "map");
+    let half = Map<String, String>.new();
+    for (const i of 0..5) { half.set(`${i}`, `value ${i}`); }
+    // The rest is destroyed with the iterator.
+    const (key, value) = half.intoIterator().next()!;
+    assert(key == "0" && value == "value 0", "first");
+    let set = Set<String>.new();
+    for (const name of ["b", "a", "b"]) { set.add(name.toString()); }
+    assert(set.intoIterator().collect().join(",") == "b,a", "set");
+    let queue = Deque<String>.new();
+    for (const i of 0..3) { queue.pushFront(`${i}`); }
+    assert(queue.intoIterator().collect().join(",") == "2,1,0", "deque");
+}
+
 test "retain" {
     let words = Vector<String>.new();
     for (const word of ["a", "bb", "ccc", "dd"]) { words.push(String.from(*word)); }

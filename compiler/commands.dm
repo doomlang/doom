@@ -47,7 +47,7 @@ export function clean(options: &Options): Step<void> {
 // directory of its own, and most others share one.
 export function skill(options: &Options, home: str): Step<void> {
     // The repository has it next to `std`, an installation above `lib`.
-    const text = [home.toString(), `${home}/../..`].iterate().map((root) => readText(`${*root}/skills/doom/SKILL.md`).ok()).find((text) => text != null);
+    const text = [home.toString(), `${home}/../..`].iterate().map((root) => readText(`${*root}/skills/doom/SKILL.md`).ok()).find((text) => text != null) ?? null;
     if (text == null) { return Err(String.from("this installation has no skill, get it from https://github.com/doomlang/doom")); }
     const root = options.global ? userDirectory() : packages.findRoot(".") ?? String.from(".");
     if (root == null) { return Err(String.from("cannot find your home directory, set HOME")); }

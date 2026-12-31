@@ -397,7 +397,9 @@ extend Compiler {
         }
         if (kind == TypeKind.Reference) {
             const inner = self.types.argument(from, 0);
-            const isReference = self.types.kind(inner) == TypeKind.Reference;
+            // A reference to a reference can be what an optional type holds.
+            const fits = self.isOption(want) && self.types.argument(want, 0) == from;
+            const isReference = !fits && self.types.kind(inner) == TypeKind.Reference;
             if ((inner == want || isReference) && self.isCopyable(inner)) {
                 return self.coerce(node, self.dereference(value, node), want);
             }
