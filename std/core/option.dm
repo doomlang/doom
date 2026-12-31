@@ -1,5 +1,5 @@
 import { Clone, Display, Equal, Hashable, Ordered } from "./interfaces.dm";
-import { panic } from "./intrinsics.dm";
+import { copyOf, panic } from "./intrinsics.dm";
 
 // `T | null` is another spelling of `Option<T>`, and `null` of `None`.
 export enum Option<T> implements Clone {
@@ -54,6 +54,17 @@ export enum Option<T> implements Clone {
     // Move the value out and leave null behind.
     function take(self: &mut Option<T>): T | null {
         return replace(self, null);
+    }
+}
+
+extend<T extends Clone> Option<&T> {
+    // A copy of the value that a reference points to, as in
+    // `names.first().cloned()`.
+    function cloned(self: Option<&T>): T | null {
+        return match (self) {
+            Some(value) => Some(copyOf(value)),
+            None => null,
+        };
     }
 }
 

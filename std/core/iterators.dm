@@ -1,5 +1,6 @@
 // Iterators that change the items of other iterators, and ranges.
 import { String } from "../string.dm";
+import { copyOf } from "./intrinsics.dm";
 import { Clone, Display, Equal, Integer, Iterator } from "./interfaces.dm";
 
 // The integers of `start..end`, or of `start..=end` with the end.
@@ -330,5 +331,12 @@ extend<I extends Iterator<T>, T> Peekable<I, T> implements Iterator<T> {
             Some(value) => Some(value),
             None => null,
         };
+    }
+}
+
+extend<I extends Iterator<&T>, T extends Clone> I {
+    // Copies of the items that references point to.
+    function cloned(self: I): Mapped<I, &T, T> {
+        return self.map((item) => copyOf(item));
     }
 }

@@ -174,3 +174,13 @@ test "items from the last to the first" {
     assert(words[1..].iterate().reverse().count() == 2 && words[..0].iterate().reverse().next() == null);
     assert(["bb", "a", "cc"].iterate().maxBy((a, b) => a.length.compare(&b.length)) == Some(&"bb"));
 }
+
+test "copies of what references point to" {
+    const words = ["bb".toString(), "a".toString()];
+    const first: String | null = words.first().cloned();
+    assert(first == Some("bb".toString()));
+    assert(words[..0].first().cloned() == null);
+    const short: Vector<String> = words.iterate().filter((word) => word.length == 1).cloned().collect();
+    assert(short.join("") == "a");
+    assert([1, 2, 3].iterate().cloned().sum() == 6);
+}
