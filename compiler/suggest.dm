@@ -19,7 +19,7 @@ const FAMILIAR = [
     ("toLowerCase", "toLowerAscii"), ("toLower", "toLowerAscii"), ("splice", "removeRange"), ("remove", "removeAt"),
     ("sort_by", "sortBy"), ("any", "some"), ("all", "every"), ("fold", "reduce"), ("recv", "receive"), ("parseInt", "parseI64"),
     ("parseFloat", "parseF64"), ("peek", "last"), ("collect", "toVector"),
-    ("position", "findIndex"), ("unwrapOr", "ok"), ("unwrap_or", "ok"), ("getOrDefault", "getOrSet"), ("getOrInsert", "getOrSet"), ("rev", "reverse"),
+    ("position", "findIndex"), ("isMatch", "matches"), ("is_match", "matches"), ("test", "matches"), ("unwrapOr", "ok"), ("unwrap_or", "ok"), ("getOrDefault", "getOrSet"), ("getOrInsert", "getOrSet"), ("rev", "reverse"),
 ];
 
 // Types and values of other languages, and what to use instead.
@@ -118,6 +118,46 @@ extend Compiler {
         const callee = n.kind == Kind.Call ? self.ast.get(n.a) : n;
         if (callee.kind != Kind.Member) { return n.start; }
         return callee.end - self.text(callee.b).length as u32;
+    }
+
+    // Report a function or variant that a type does not have. The type can be
+    // ERROR while the arguments of its declaration are open.
+    function unknownFunction(self: &mut Compiler, node: u32, type: u32, declaration: u32, name: u32, what: str): void {
+        const word = self.text(name).toString();
+        const names = self.functionNames(type, declaration);
+        let near = String.new();
+        for (const (other, known) of &FAMILIAR) {
+            if (*other == &word && names.iterate().some((one) => one == *known)) { near = known.toString(); }
+        }
+        if (near.isEmpty()) {
+            let nearest = Nearest.new(&word);
+            for (const known of &names) { nearest.consider(known); }
+            near = nearest.name;
+        }
+        const label = type == ERROR ? `'${self.text(self.ast.get(declaration).a)}'` : self.describe(type);
+        let message = `${label} has no ${what} '${word}'`;
+        if (near.isEmpty() && names.length > 0 && names.length <= 6) {
+            message.push(`, it has ${names.iterate().map((known) => `'${known}'`).collect().join(", ")}`);
+        }
+        self.unknown(self.memberStart(node), &message, &word, &near);
+    }
+
+    // The variants of a type and its functions without a receiver.
+    private function functionNames(self: &mut Compiler, type: u32, declaration: u32): Vector<String> {
+        let names = Vector<String>.new();
+        let lists = Vector<u32>.new();
+        const n = self.ast.get(declaration);
+        if (n.kind == Kind.Enum) {
+            for (const i of 0..self.ast.count(n.c)) { names.push(self.text(self.ast.get(self.ast.item(n.c, i)).a).toString()); }
+        }
+        if (n.kind == Kind.Enum || n.kind == Kind.Struct) { lists.push(self.ast.typeInfo(n).methods); }
+        for (const i of 0..self.extensions.length) {
+            const extension = self.extensions[i];
+            const applies = type == ERROR ? self.extends(extension, declaration) : self.matchExtend(extension, type) != null;
+            if (applies) { lists.push(self.ast.get(extension).c); }
+        }
+        self.visibleFunctions(&lists, false, &mut names);
+        return names;
     }
 
     function unknownMethod(self: &mut Compiler, node: u32, type: u32, name: u32): void {
@@ -232,17 +272,22 @@ extend Compiler {
             self.inherited(self.ast.get(extension).d, self.owner(extension), &mut lists);
         }
         let names = Vector<String>.new();
-        for (const list of &lists) {
+        self.visibleFunctions(&lists, true, &mut names);
+        return names;
+    }
+
+    // The names of functions that can be called here, with or without a receiver.
+    private function visibleFunctions(self: &Compiler, lists: &Vector<u32>, receiver: bool, names: &mut Vector<String>): void {
+        for (const list of lists) {
             for (const i of 0..self.ast.count(*list)) {
                 const id = self.ast.item(*list, i);
                 const method = self.ast.get(id);
                 const hidden = (self.ast.functionInfo(method).flags & PRIVATE) != 0;
                 if (hidden && self.owner(id) != self.frame.module) { continue; }
                 const first = self.ast.count(method.c) > 0 ? self.text(self.ast.get(self.ast.item(method.c, 0)).a) : "";
-                if (first == "self") { names.push(self.text(method.a).toString()); }
+                if ((first == "self") == receiver) { names.push(self.text(method.a).toString()); }
             }
         }
-        return names;
     }
 
     // Methods that interfaces provide.

@@ -91,6 +91,8 @@ listed as `std`.
 - Assigning to a borrowed variable is reported once, not twice
 - Clearer errors for variants without names for their values, `..` in patterns for structs,
   and names that other languages use, such as `unwrapOr` and `position`
+- A wrong function or variant gets a suggestion, or the list of what the type has:
+  `Regex has no function 'new', it has 'parse', 'escape'`
 - An import from the wrong module of the library names the right one
 - An error in a closure no longer leads to more errors where it is used
 - Errors in a type no longer lead to more errors inside of the library

@@ -72,7 +72,7 @@ extend Compiler {
                 return self.invokeGeneric(node, found, place.b, inner!, extension, items, types, want);
             }
             if (method == 0) {
-                self.errorAt(node, `'${self.text(declaration.a)}' has no function '${self.text(callee.b)}'`);
+                self.unknownFunction(node, ERROR, inner!, callee.b, "function");
                 return nothing(ERROR);
             }
             const found = Method { node: method, module: self.owner(inner!), env: Env.new() };
@@ -81,7 +81,9 @@ extend Compiler {
         if (self.findVariant(type, callee.b) != null) { return self.construct(node, type, callee.b, n.b); }
         const method = self.findMethod(type, callee.b);
         if (method == null) {
-            self.errorAt(node, `${self.describe(type)} has no function '${self.text(callee.b)}'`);
+            const ty = self.types.get(type);
+            const declaration = ty.kind == TypeKind.Struct || ty.kind == TypeKind.Enum ? ty.data : 0;
+            self.unknownFunction(node, type, declaration, callee.b, "function");
             return nothing(ERROR);
         }
         return self.invoke(node, method!, null, items, types, want);
@@ -91,15 +93,19 @@ extend Compiler {
     private function extensionWith(self: &mut Compiler, declaration: u32, name: u32): u32 {
         for (const i of 0..self.extensions.length) {
             const extension = self.extensions[i];
-            const n = self.ast.get(extension);
-            const target = self.ast.get(n.a);
-            if (target.kind != Kind.TypeName || self.namedMethod(n.c, name) == 0) { continue; }
-            const saved = self.enter(self.owner(extension), Env.new());
-            const entity = self.namedEntity(target);
-            self.leave(saved);
-            if (entity == declaration) { return extension; }
+            if (self.namedMethod(self.ast.get(extension).c, name) != 0 && self.extends(extension, declaration)) { return extension; }
         }
         return 0;
+    }
+
+    // Whether an extension is for a declared type, with any type arguments.
+    function extends(self: &mut Compiler, extension: u32, declaration: u32): bool {
+        const target = self.ast.get(self.ast.get(extension).a);
+        if (target.kind != Kind.TypeName) { return false; }
+        const saved = self.enter(self.owner(extension), Env.new());
+        const entity = self.namedEntity(target);
+        self.leave(saved);
+        return entity == declaration;
     }
 
     private function openType(self: &mut Compiler, node: u32): u32 | null {

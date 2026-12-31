@@ -275,7 +275,8 @@ extend Compiler {
     function construct(self: &mut Compiler, node: u32, type: u32, name: u32, arguments: u32): Value {
         const variant = self.findVariant(type, name);
         if (variant == null) {
-            self.errorAt(node, `${self.describe(type)} has no variant '${self.text(name)}'`);
+            const ty = self.types.get(type);
+            self.unknownFunction(node, type, ty.kind == TypeKind.Enum ? ty.data : 0, name, "variant");
             return nothing(ERROR);
         }
         const payload = self.payload(type, variant!);
