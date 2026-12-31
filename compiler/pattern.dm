@@ -336,7 +336,7 @@ extend Compiler {
             // A void payload binds names without storage.
             for (const i of 0..self.ast.count(p.c)) {
                 const item = self.ast.get(self.ast.item(p.c, i));
-                if (item.kind == Kind.BindPattern) { self.frame.bindings.push(Binding { name: item.a, place: 0, type: VOID }); }
+                if (item.kind == Kind.BindPattern) { self.frame.bindings.push(Binding { name: item.a, place: 0, type: VOID, narrowed: false }); }
             }
             return;
         }
@@ -352,14 +352,14 @@ extend Compiler {
         if (mode != BY_VALUE) {
             source = self.borrow(place, mode == EXCLUSIVE, node);
         } else if (!self.isCopyable(type)) {
-            self.frame.bindings.push(Binding { name: name, place: place, type: type });
+            self.frame.bindings.push(Binding { name: name, place: place, type: type, narrowed: false });
             return;
         }
         const operand = self.use(source, node);
         const local = self.local(name, source.type, false, node);
         self.initialize(local, operand, node);
         self.schedule(local);
-        self.frame.bindings.push(Binding { name: name, place: local, type: source.type });
+        self.frame.bindings.push(Binding { name: name, place: local, type: source.type, narrowed: false });
     }
 
     // Exhaustiveness

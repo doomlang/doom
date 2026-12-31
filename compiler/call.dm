@@ -794,7 +794,7 @@ extend Compiler {
         self.frame.body.parameters += 1;
         self.markLive(place, node);
         self.schedule(place);
-        self.frame.bindings.push(Binding { name: name, place: place, type: type });
+        self.frame.bindings.push(Binding { name: name, place: place, type: type, narrowed: false });
     }
 
     // Lower a block that ends its function.

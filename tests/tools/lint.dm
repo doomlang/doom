@@ -43,6 +43,30 @@ unused variable 'c', write '_' to ignore the value
 `, &found);
 }
 
+test "unwrapping after a null check" {
+    const found = warnings(`function read(value: Result<i32, String> | null, other: i32 | null): i32 {
+    const x = value;
+    if (x == null || other == null) { return 0; }
+    const y: i32 = x!;
+    return y + other!;
+}
+function both<T>(value: T | null | null): void {
+    if (value != null) { const _ = value!; }
+}
+function plain(value: Result<i32, String> | null): i32 {
+    return match (value) { Some(x) => x!, None => 0 };
+}
+function main(): void {
+    println(read(null, null) + plain(null));
+    both<i32>(null);
+    both<bool>(null);
+}
+`);
+    assert(found == `'x' is not null here, so '!' unwraps the Result inside and can panic
+'value' is not null here, so '!' unwraps the optional value inside and can panic
+`, &found);
+}
+
 test "files of the standard library" {
     // Imports reach the same file by another path.
     const standard = `${environment("DOOM_HOME") ?? String.from(".")}/std`;
