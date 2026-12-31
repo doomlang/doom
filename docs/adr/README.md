@@ -36,3 +36,4 @@ recent record and take the next number.
 - [0055 Kernels are functions that also run on graphics cards](0055-kernels.md)
 - [0056 The browser and builds prove who publishes](0056-publishing-access.md)
 - [0057 Publish the standard library as a package](0057-standard-library-as-a-package.md)
+- [0058 Operators for own types, and default values](0058-operators-and-default-values.md)

@@ -332,7 +332,9 @@ extend Compiler {
         }
         if (type == ERROR && simple) { return; }
         const shift = n.c == Tok.LessLess as u32 || n.c == Tok.GreaterGreater as u32;
-        let value = self.raw(n.b, shift && !self.isLiteral(n.b) ? ANY : type);
+        const isScaled = n.c == Tok.Star as u32 && self.isLiteral(n.b) && self.types.kind(type) == TypeKind.Struct;
+        let value = self.raw(n.b, shift && !self.isLiteral(n.b) || isScaled ? ANY : type);
+        if (isScaled) { value = self.factor(type, n.b, value); }
         value = n.c == 0 ? self.coerce(n.b, value, type) : self.follow(value, n.b);
         if (value.type == ERROR) { return; }
         if (!simple) {

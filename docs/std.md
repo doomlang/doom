@@ -267,7 +267,7 @@ Whole numbers of any size.
 ### BigInt
 
 ```doom
-export struct BigInt implements Clone, Display, Equal, Hashable, Ordered {}
+export struct BigInt implements Add, Clone, Display, Divide, Equal, Hashable, Multiply, Negate, Ordered, Remainder, Subtract {}
 ```
 
 - `function from(value: i64): BigInt`
@@ -290,6 +290,13 @@ export struct BigInt implements Clone, Display, Equal, Hashable, Ordered {}
   Whether a bit of the absolute value is set.
 - `function negated(self: &BigInt): BigInt`
 - `function abs(self: &BigInt): BigInt`
+- `function add(self: &BigInt, other: &BigInt): BigInt`  
+  What the operators do.
+- `function subtract(self: &BigInt, other: &BigInt): BigInt`
+- `function multiply(self: &BigInt, other: &BigInt): BigInt`
+- `function divide(self: &BigInt, other: &BigInt): BigInt`
+- `function remainder(self: &BigInt, other: &BigInt): BigInt`
+- `function negate(self: &BigInt): BigInt`
 - `function plus(self: &BigInt, other: &BigInt): BigInt`
 - `function minus(self: &BigInt, other: &BigInt): BigInt`
 - `function times(self: &BigInt, other: &BigInt): BigInt`
@@ -696,6 +703,41 @@ Enables `==` and `!=` on structs and enums with payloads.
 A negative result orders `self` first. Enables `<`, `<=`, `>`, and `>=`.
 
 - `function compare(self: &Self, other: &Self): i32`
+
+### Add
+
+The operators of a type: `+`, `-`, `*`, `/`, `%`, and `-` before a value.
+They also enable `+=` and the others that change a variable. All numbers
+have them, so generic functions can ask for `T extends Add & Multiply`.
+
+- `function add(self: &Self, other: &Self): Self`
+
+### Subtract
+
+- `function subtract(self: &Self, other: &Self): Self`
+
+### Multiply
+
+- `function multiply(self: &Self, other: &Self): Self`
+
+### Divide
+
+- `function divide(self: &Self, other: &Self): Self`
+
+### Remainder
+
+- `function remainder(self: &Self, other: &Self): Self`
+
+### Negate
+
+- `function negate(self: &Self): Self`
+
+### Scale
+
+Enables `value * factor` and `factor * value` with another type, such as a
+vector and a number.
+
+- `function scale(self: &Self, factor: N): Self`
 
 ### Hashable
 
@@ -4489,7 +4531,7 @@ Durations, clocks, and calendar dates in UTC.
 ### Duration
 
 ```doom
-export struct Duration implements Display, Equal, Ordered {
+export struct Duration implements Add, Display, Equal, Negate, Ordered, Scale<i64>, Subtract {
     readonly nanoseconds: i64;
 }
 ```
@@ -4502,6 +4544,11 @@ A signed span of time with nanosecond precision, up to about 292 years.
 - `function fromSeconds(count: i64): Duration`
 - `function milliseconds(self: Duration): i64`
 - `function seconds(self: Duration): f64`
+- `function add(self: &Duration, other: &Duration): Duration`  
+  What the operators do.
+- `function subtract(self: &Duration, other: &Duration): Duration`
+- `function scale(self: &Duration, factor: i64): Duration`
+- `function negate(self: &Duration): Duration`
 - `function plus(self: Duration, other: Duration): Duration`
 - `function minus(self: Duration, other: Duration): Duration`
 - `function times(self: Duration, factor: i64): Duration`

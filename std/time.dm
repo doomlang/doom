@@ -6,7 +6,7 @@ extern "C" {
 }
 
 // A signed span of time with nanosecond precision, up to about 292 years.
-export struct Duration implements Display, Equal, Ordered {
+export struct Duration implements Add, Display, Equal, Negate, Ordered, Scale<i64>, Subtract {
     readonly nanoseconds: i64;
 
     function fromNanoseconds(count: i64): Duration {
@@ -32,6 +32,12 @@ export struct Duration implements Display, Equal, Ordered {
     function seconds(self: Duration): f64 {
         return self.nanoseconds as f64 / 1000000000.0;
     }
+
+    // What the operators do.
+    function add(self: &Duration, other: &Duration): Duration { return self.plus(*other); }
+    function subtract(self: &Duration, other: &Duration): Duration { return self.minus(*other); }
+    function scale(self: &Duration, factor: i64): Duration { return self.times(factor); }
+    function negate(self: &Duration): Duration { return self.times(-1); }
 
     function plus(self: Duration, other: Duration): Duration {
         return Duration { nanoseconds: self.nanoseconds + other.nanoseconds };

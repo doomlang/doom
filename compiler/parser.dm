@@ -1,7 +1,7 @@
 import { replace } from "std/memory";
 import { Failure, Tok, Token, isContextual, lex } from "./lexer.dm";
 import { Sources } from "./source.dm";
-import { FUTURE, MOVE, Symbols, THREAD_SAFE, UNDERSCORE, VOID_NAME } from "./symbols.dm";
+import { FUTURE, MOVE, SELF, Symbols, THREAD_SAFE, UNDERSCORE, VOID_NAME } from "./symbols.dm";
 import { OWNED, SHAREABLE } from "./types.dm";
 import {
     ASYNC, Ast, CALLER, COMPTIME, EXPORTED, EXTERN_C, INTRINSIC, KERNEL, Kind, MUTABLE, Node, PRIVATE, READONLY, UNION,
@@ -324,6 +324,15 @@ struct Parser {
                 const name = self.ident()?;
                 const params = self.typeParams()?;
                 const methods = self.methods()?;
+                for (const i of 0..self.ast.count(methods)) {
+                    const list = self.ast.get(self.ast.item(methods, i)).c;
+                    for (const p of 0..self.ast.count(list)) {
+                        const value = self.ast.get(self.ast.item(list, p)).c;
+                        if (value == 0) { continue; }
+                        const at = self.ast.get(value);
+                        self.sources.error(at.start, at.end, String.from("parameters of interfaces have no default values"));
+                    }
+                }
                 self.add(Kind.Interface, start, name, params, methods, flags)
             },
             Extend => {
@@ -467,7 +476,7 @@ struct Parser {
                 continue;
             }
             const name = self.ident()?;
-            const payload = self.take(Tok.LeftParen) ? self.parameters(true)? : 0;
+            const payload = self.take(Tok.LeftParen) ? self.parameters(true, false)? : 0;
             const value = self.take(Tok.Equal) ? self.expression()? : 0;
             variants.push(self.add(Kind.Variant, start, name, payload, value, 0));
             if (!self.take(Tok.Comma) && self.kind() != Tok.RightBrace) {
@@ -593,8 +602,9 @@ struct Parser {
     }
 
     // Parameters up to the closing parenthesis. Only closures infer types.
-    function parameters(self: &mut Parser, typed: bool): Parsed {
+    function parameters(self: &mut Parser, typed: bool, defaults: bool): Parsed {
         let items = Vector<u32>.new();
+        let hasDefault = false;
         while (self.kind() != Tok.RightParen) {
             if (self.kind() == Tok.DotDot && self.ahead(1) == Tok.Dot) {
                 self.at += 2;
@@ -607,6 +617,16 @@ struct Parser {
                 self.at -= 1;
                 const name = self.symbols.text(last.a).toString();
                 return Err(self.fail(&`parameter '${name}' needs a type, such as '${name}: i32'`));
+            }
+            if (self.kind() == Tok.Equal) {
+                if (!defaults || last.a == SELF) { return Err(self.fail("only parameters of functions with a body can have default values")); }
+                self.at += 1;
+                const value = self.expression()?;
+                self.ast.nodes[items[items.length - 1]].c = value;
+                hasDefault = true;
+            } else if (hasDefault) {
+                const name = self.symbols.text(last.a);
+                self.sources.error(last.start, last.end, `parameter '${name}' needs a default value too, because the one before it has one`);
             }
             if (!self.take(Tok.Comma)) { break; }
         }
@@ -628,7 +648,7 @@ struct Parser {
         const params = self.typeParams()?;
         self.expect(Tok.LeftParen)?;
         self.variadic = false;
-        const list = self.parameters(true)?;
+        const list = self.parameters(true, hasBody)?;
         const variadic: u32 = replace(&mut self.variadic, false) ? VARIADIC : 0;
         if (variadic != 0 && ((flags & EXTERN_C) == 0 || hasBody)) {
             self.at -= 1;
@@ -1051,7 +1071,7 @@ struct Parser {
         if (owned == 1) { self.at += 1; }
         let params: u32 = 0;
         if (self.take(Tok.LeftParen)) {
-            params = self.parameters(false)?;
+            params = self.parameters(false, false)?;
         } else {
             const param = [self.parameter()?];
             params = self.ast.addList(&param);

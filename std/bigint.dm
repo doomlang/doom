@@ -7,7 +7,7 @@ const HALVES: usize = 40;
 const CHUNK: u64 = 10000000000000000000;
 const CHUNK_DIGITS: usize = 19;
 
-export struct BigInt implements Clone, Display, Equal, Hashable, Ordered {
+export struct BigInt implements Add, Clone, Display, Divide, Equal, Hashable, Multiply, Negate, Ordered, Remainder, Subtract {
     // From low to high, without zeros at the end.
     private words: Vector<u64>;
     private negative: bool;
@@ -105,6 +105,16 @@ export struct BigInt implements Clone, Display, Equal, Hashable, Ordered {
     function abs(self: &BigInt): BigInt {
         return BigInt.signed(self.words.clone(), false);
     }
+
+    // What the operators do.
+    function add(self: &BigInt, other: &BigInt): BigInt { return self.plus(other); }
+    function subtract(self: &BigInt, other: &BigInt): BigInt { return self.minus(other); }
+    function multiply(self: &BigInt, other: &BigInt): BigInt { return self.times(other); }
+    @caller
+    function divide(self: &BigInt, other: &BigInt): BigInt { return self.divideBy(other).0; }
+    @caller
+    function remainder(self: &BigInt, other: &BigInt): BigInt { return self.divideBy(other).1; }
+    function negate(self: &BigInt): BigInt { return self.negated(); }
 
     function plus(self: &BigInt, other: &BigInt): BigInt {
         return self.combined(other, other.negative);

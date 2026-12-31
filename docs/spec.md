@@ -92,7 +92,8 @@ declaration  = { attribute } [ "export" ]
 attribute    = "@" "repr" "(" "\"C\"" ")" | "@" "caller" ;
 function     = [ "extern" "\"C\"" ] [ "async" ] [ "unsafe" ] ( "function" | "kernel" ) signature block ;
 signature    = name [ typeParams ] "(" [ params ] ")" [ ":" type ] ;
-params       = name ":" type { "," name ":" type } ;
+params       = param { "," param } ;
+param        = name ":" type [ "=" expression ] ;
 typeParams   = "<" typeParam { "," typeParam } ">" ;
 typeParam    = name [ "extends" type { "&" type } ] | "const" name ":" "usize" ;
 struct       = "struct" name [ typeParams ] [ implements ] "{" { field | method } "}" ;
@@ -332,7 +333,15 @@ report the place of the call.
 
 ## Functions and closures
 
-Parameters cannot be assigned. There are no default values and no overloads.
+Parameters cannot be assigned, and there are no overloads.
+
+The last parameters of a function with a body can have default values, as in
+`function open(path: str, limit: usize = 1024)`. A call that leaves out such an
+argument computes the value each time, after the other arguments. The value sees
+the names of the module of the function, but no other parameter and nothing around
+the call. The type of a function does not include default values, so a call of a
+variable that holds a function names every argument. Interfaces cannot declare
+them.
 
 A closure `(x) => x + offset` borrows what it uses and allocates nothing. It
 cannot outlive what it borrows. `move (x) => x + offset` owns what it uses, in
@@ -407,6 +416,21 @@ another such parameter, or a constant expression in braces, as in
 `Grid<i32, 3>` are different types. A number is inferred from the length of an
 array, the lanes of a vector, or another type argument, as long as the parameter
 stands there on its own and not inside of an expression.
+
+Types get operators from interfaces of the core library:
+
+| Operator | Interface | Method |
+|---|---|---|
+| `==` `!=` | `Equal` | `equals` |
+| `<` `<=` `>` `>=` | `Ordered` | `compare` |
+| `+` `-` `*` `/` `%` | `Add` `Subtract` `Multiply` `Divide` `Remainder` | `add` `subtract` `multiply` `divide` `remainder` |
+| `-value` | `Negate` | `negate` |
+| `value * factor` and `factor * value` | `Scale<N>` | `scale` |
+
+The methods borrow both sides. `Scale` is for a factor of another type `N`, and
+literals adopt it. `a += b` means `a = a + b`. Numbers satisfy these interfaces,
+so `T extends Add` accepts them too. The other operators are for built-in types
+only.
 
 `&dyn Shape` picks the method while the program runs. Methods with type
 parameters, or that take `self` by value, are not available through it.

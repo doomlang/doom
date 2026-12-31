@@ -381,8 +381,12 @@ extend Compiler {
         // The message of an assertion defaults to its source.
         const isShort = (info.flags & INTRINSIC) != 0 && self.text(n.a) == "assert" && items.length == 1;
         const extra = (info.flags & VARIADIC) != 0 && items.length > total as usize;
-        if ((total - skip) as usize != items.length && !isShort && !extra) {
-            self.errorAt(node, `'${self.text(n.a)}' expects ${plural(total - skip, "argument")}, found ${items.length}`);
+        const required = self.required(n.c);
+        const isFilled = items.length + skip as usize >= required as usize && items.length + (skip as usize) < total as usize;
+        if ((total - skip) as usize != items.length && !isShort && !extra && !isFilled) {
+            const least = required.max(skip) - skip;
+            const count = plural(total - skip, "argument");
+            self.errorAt(node, `'${self.text(n.a)}' expects ${required < total ? `${least} to ` : String.new()}${count}, found ${items.length}`);
             return nothing(ERROR);
         }
         if (want != ANY && items.length == 0 && !self.allBound(params, &env)) {
@@ -407,7 +411,7 @@ extend Compiler {
                 const value = self.argument(item, param.b, params, method.module, &mut env);
                 if (value.type == ERROR) { return nothing(ERROR); }
                 if (value.type == NEVER) { operands[i + skip as usize] = self.use(value, item); }
-                operands[i + skip as usize] = self.hold(value, skip == 1 || i + 1 < items.length, item);
+                operands[i + skip as usize] = self.hold(value, skip == 1 || isFilled || i + 1 < items.length, item);
             }
         }
         if (want != ANY && !self.allBound(params, &env)) {
@@ -444,9 +448,52 @@ extend Compiler {
             operands[0] = self.use(value, node);
         }
         if ((info.flags & INTRINSIC) != 0) { return self.intrinsic(node, n.a, &bound, &operands, result); }
+        if (isFilled) {
+            for (const i of items.length as u32 + skip..total) {
+                const value = self.defaultValue(self.ast.item(n.c, i), &method, &env);
+                if (value.type == ERROR || value.type == NEVER) { return value; }
+                operands[i] = self.use(value, node);
+            }
+        }
         const instance = self.instanceFor(node, method.node, method.module, env);
         const list = self.frame.body.addList(&operands);
         return self.finishCall(Op.Call, node, instance, list, 0, result);
+    }
+
+    // How many parameters have no default value.
+    private function required(self: &Compiler, params: u32): u32 {
+        let count = self.ast.count(params);
+        while (count > 0 && self.ast.get(self.ast.item(params, count - 1)).c != 0) { count -= 1; }
+        return count;
+    }
+
+    // Lower the default value of a parameter for one call. It sees the names
+    // around the function, but not those around the call.
+    private function defaultValue(self: &mut Compiler, param: u32, method: &Method, env: &Env): Value {
+        const n = self.ast.get(param);
+        const bindings = replace(&mut self.frame.bindings, Vector.new());
+        const isClosure = replace(&mut self.frame.isClosure, false);
+        const depth = replace(&mut self.frame.unsafeDepth, 0);
+        const saved = self.enter(method.module, env.clone());
+        const type = self.resolveValue(n.b);
+        const value = type == ERROR ? nothing(ERROR) : self.expr(n.c, type);
+        self.leave(saved);
+        self.frame.unsafeDepth = depth;
+        self.frame.isClosure = isClosure;
+        self.frame.bindings = bindings;
+        return value;
+    }
+
+    // Report mistakes in default values where they are declared, even if no
+    // call uses them.
+    private function checkDefaults(self: &mut Compiler, index: u32, params: u32): void {
+        for (const i of self.required(params)..self.ast.count(params)) {
+            const type = self.instances[index].parameters[i];
+            if (type == ERROR) { continue; }
+            self.begin(Frame.new(self.instances[index].module, self.instances[index].env.clone(), VOID));
+            self.expr(self.ast.get(self.ast.item(params, i)).c, type);
+            self.finish();
+        }
     }
 
     // C passes extra arguments by their own type and widens small ones.
@@ -704,6 +751,7 @@ extend Compiler {
             self.errorAt(node, `'${self.text(n.a)}' has no body`);
             return;
         }
+        self.checkDefaults(index, n.c);
         self.begin(Frame.new(module, self.instances[index as usize].env.clone(), result));
         if ((info.flags & UNSAFE) != 0) { self.frame.unsafeDepth = 1; }
         for (const i of 0..self.ast.count(n.c)) {

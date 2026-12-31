@@ -2,7 +2,8 @@
 export { finishMain, Option, Result } from "./core/option.dm";
 export { Range } from "./core/iterators.dm";
 export {
-    Clone, Display, Equal, Ordered, Hashable, Iterator, Integer, Simd, Float, Copy, Drop, ThreadSafe,
+    Add, Clone, Copy, Display, Divide, Drop, Equal, Float, Hashable, Integer, Iterator, Multiply, Negate, Ordered, Remainder, Scale,
+    Simd, Subtract, ThreadSafe,
 } from "./core/interfaces.dm";
 export { panic, assert, copyOf, sizeOf, alignOf, truncate } from "./core/intrinsics.dm";
 export { String } from "./string.dm";

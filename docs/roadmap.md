@@ -19,7 +19,6 @@ The [status page](status.md) has what already works.
 
 - Data that stays on the graphics card between two kernels
 - The number type `f16`
-- Numbers as type parameters of your own types
 - Allocators that you pass to collections
 
 ## Before 1.0

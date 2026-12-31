@@ -191,6 +191,19 @@ function main(): void {
 }
 ```
 
+The last parameters can have default values, which calls can leave out:
+
+```typescript
+function join(parts: []str, separator: str = ", "): String {
+    return parts.join(separator);
+}
+
+function main(): void {
+    println(join(["a", "b"]));          // a, b
+    println(join(["a", "b"], "-"));     // a-b
+}
+```
+
 An arrow function can use variables around it, like `offset` above. It only
 borrows them, so it cannot live longer than they do. Write `move` to give the
 variables to the function. Then you can return or store it, and its type is
@@ -488,6 +501,36 @@ function main(): void {
     println(left.times(&right).cells[0][0]);
 }
 ```
+
+### Operators for your own types
+
+Types that implement `Add`, `Subtract`, `Multiply`, `Divide`, `Remainder`, or
+`Negate` work with the operators. `Scale` is for a factor of another type, such as
+a vector times a number:
+
+```typescript
+struct Point implements Add, Copy, Display, Scale<f64> {
+    x: f64;
+    y: f64;
+
+    function add(self: &Point, other: &Point): Point { return Point { x: self.x + other.x, y: self.y + other.y }; }
+    function scale(self: &Point, factor: f64): Point { return Point { x: self.x * factor, y: self.y * factor }; }
+}
+
+function sum<T extends Add & Copy>(items: []T, start: T): T {
+    let total = start;
+    for (const item of items) { total += *item; }
+    return total;
+}
+
+function main(): void {
+    const (a, b) = (Point { x: 1.0, y: 2.0 }, Point { x: 3.0, y: 4.0 });
+    println(a + b * 2);
+    println(sum([a, b], a).x + sum([1.5, 2.5], 0.0));
+}
+```
+
+Numbers have all these interfaces, so `sum` works for them as well.
 
 ## Text and collections
 

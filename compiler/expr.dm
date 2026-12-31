@@ -5,7 +5,7 @@ import { Tok } from "./lexer.dm";
 import { Value, nothing } from "./lower.dm";
 import { Op, OperandKind, Place, Projection } from "./mir.dm";
 import {
-    AS_MUT_SLICE, AT, AT_MUT, COMPARE, DISPLAY, EMPTY, EQUALS, ERR, FAIL, FORMAT, LENGTH, NEW, NONE, OK, OPTION, POINTER, RANGE, RESULT, SOME,
+    ADD, AS_MUT_SLICE, AT, AT_MUT, COMPARE, DISPLAY, EMPTY, EQUALS, ERR, FAIL, FORMAT, LENGTH, NEGATE, NEW, NONE, OK, OPERATOR_METHODS, OPTION, POINTER, RANGE, RESULT, SCALE, SOME,
     STRING,
 } from "./symbols.dm";
 import { ANY, BOOL, ERROR, F64, I32, I64, NEVER, NULL, STR, TypeKind, U8, USIZE, VOID } from "./types.dm";
@@ -398,6 +398,13 @@ extend Compiler {
         const allowed = minus
             ? self.types.isFloat(self.types.laneOf(value.type)) || self.types.isSigned(self.types.laneOf(value.type))
             : self.types.isInteger(self.types.laneOf(value.type));
+        const own = minus && !allowed ? self.operatorMethod(value.type, NEGATE) : null;
+        if (own != null) { return self.callMethod(node, own!, value); }
+        const kind = self.types.kind(value.type);
+        if (minus && (kind == TypeKind.Struct || kind == TypeKind.Enum && !self.isOption(value.type))) {
+            self.errorAt(node, `operator '-' needs ${self.describe(value.type)} to implement Negate`);
+            return nothing(ERROR);
+        }
         if (!allowed) {
             self.errorAt(node, `operator '${minus ? "-" : "~"}' does not accept ${self.describe(value.type)}`);
             return nothing(ERROR);
@@ -482,7 +489,8 @@ extend Compiler {
         if (self.isLiteral(left) && !self.isLiteral(right)) {
             const raw = self.raw(right, want);
             const second = self.follow(raw, right);
-            const first = self.expr(left, second.type);
+            // Structs have no literals, so this is a number next to one.
+            const first = self.expr(left, self.types.kind(second.type) == TypeKind.Struct ? ANY : second.type);
             return (first, second);
         }
         const raw = self.raw(left, want);
@@ -519,6 +527,9 @@ extend Compiler {
             const both = self.pair(n.a, n.b, self.hint(want));
             left = both.0;
             right = both.1;
+            // Literals adopt the type of number that a struct is scaled by.
+            if (n.c == Tok.Star as u32 && self.isLiteral(n.b) && !self.isLiteral(n.a)) { right = self.factor(left.type, n.b, right); }
+            if (n.c == Tok.Star as u32 && self.isLiteral(n.a) && !self.isLiteral(n.b)) { left = self.factor(right.type, n.a, left); }
         }
         return self.arithmetic(node, n.c, left, right);
     }
@@ -530,6 +541,8 @@ extend Compiler {
         const shift = operator == Tok.LessLess as u32 || operator == Tok.GreaterGreater as u32;
         const bitwise = shift || operator == Tok.Amp as u32 || operator == Tok.Pipe as u32 || operator == Tok.Caret as u32;
         const symbol = operatorText(operator);
+        const own = bitwise ? null : self.ownOperator(node, operator, left, right);
+        if (own != null) { return own!; }
         if (shift) {
             if (!self.types.isInteger(left.type) || !self.types.isInteger(right.type)) {
                 const wrong = self.types.isInteger(left.type) ? right.type : left.type;
@@ -547,6 +560,18 @@ extend Compiler {
                 const isText = operator == Tok.Plus as u32 && (left.type == STR || self.describe(left.type) == "String");
                 const target = self.types.stripReferences(left.type);
                 const isReference = target != left.type && (self.types.isInteger(target) || self.types.isFloat(target));
+                const isOwn = self.types.kind(target) == TypeKind.Struct || self.types.kind(target) == TypeKind.Enum;
+                const contract = bitwise || !isOwn || isText || self.isOption(target) ? null : interfaceOf(operator);
+                const scaled = operator == Tok.Star as u32 && left.type != right.type ? self.operatorMethod(left.type, SCALE) : null;
+                if (scaled != null) {
+                    const factor = self.describe(self.secondParameter(&scaled!));
+                    self.errorAt(node, `${self.describe(left.type)} can be scaled by ${factor}, found ${self.describe(right.type)}`);
+                    return nothing(ERROR);
+                }
+                if (contract != null) {
+                    self.errorAt(node, `operator '${symbol}' needs ${self.describe(target)} to implement ${self.text(contract!)}`);
+                    return nothing(ERROR);
+                }
                 const advice = isText ? ", join text with a template: `${a}${b}`" : isReference ? ", read the number with '*'" : "";
                 self.errorAt(node, `operator '${symbol}' does not accept ${self.describe(left.type)}${advice}`);
                 return nothing(ERROR);
@@ -560,6 +585,54 @@ extend Compiler {
         const first = self.use(left, node);
         const second = self.use(right, node);
         return self.compute(Op.Binary, operator, left.type, first, second, 0, node);
+    }
+
+    // The method of a type for an operator, if it implements the interface.
+    private function operatorMethod(self: &mut Compiler, type: u32, contract: u32): Method | null {
+        const kind = self.types.kind(type);
+        if (kind != TypeKind.Struct && kind != TypeKind.Enum) { return null; }
+        const method = self.findMethod(type, contract + OPERATOR_METHODS);
+        // A pinned standard library can be older.
+        const entity = self.exported(0, contract);
+        if (method == null || entity == null) { return null; }
+        const factor = contract == SCALE ? self.secondParameter(&method!) : ERROR;
+        const items = contract == SCALE ? Vector.from([factor]) : Vector<u32>.new();
+        return self.implementsInterface(type, entity!.id, &items) ? method : null;
+    }
+
+    private function secondParameter(self: &mut Compiler, method: &Method): u32 {
+        const n = self.ast.get(method.node);
+        if (self.ast.count(n.c) < 2) { return ERROR; }
+        const saved = self.enter(method.module, method.env.clone());
+        const type = self.resolveValue(self.ast.get(self.ast.item(n.c, 1)).b);
+        self.leave(saved);
+        return type;
+    }
+
+    // Lower a literal again with the type by which a struct can be scaled.
+    function factor(self: &mut Compiler, type: u32, literal: u32, value: Value): Value {
+        const method = self.operatorMethod(type, SCALE);
+        return method == null ? value : self.expr(literal, self.secondParameter(&method!));
+    }
+
+    // Use a method for an operator between structs or enums, or between one
+    // of them and a number. Returns null when this is for the compiler.
+    private function ownOperator(self: &mut Compiler, node: u32, operator: u32, left: Value, right: Value): Value | null {
+        const contract = interfaceOf(operator);
+        if (contract == null) { return null; }
+        if (left.type == right.type) {
+            const method = self.operatorMethod(left.type, contract!);
+            if (method == null) { return null; }
+            const other = self.borrow(self.materialize(right, node), false, node);
+            return self.callWith(node, method!, left, [other]);
+        }
+        if (operator != Tok.Star as u32) { return null; }
+        for (const (owner, factor) of [(left, right), (right, left)]) {
+            const method = self.operatorMethod(owner.type, SCALE);
+            if (method == null || self.secondParameter(&method!) != factor.type) { continue; }
+            return self.callWith(node, method!, *owner, [*factor]);
+        }
+        return null;
     }
 
     private function logical(self: &mut Compiler, node: u32, n: Node): Value {
@@ -1539,6 +1612,13 @@ function search(bindings: &Vector<Binding>, name: u32): u32 | null {
 export function isComparison(operator: u32): bool {
     return operator == Tok.EqualEqual as u32 || operator == Tok.BangEqual as u32 || operator == Tok.Less as u32
         || operator == Tok.LessEqual as u32 || operator == Tok.Greater as u32 || operator == Tok.GreaterEqual as u32;
+}
+
+// The interface that gives a type an operator.
+function interfaceOf(operator: u32): u32 | null {
+    const operators = [Tok.Plus, Tok.Minus, Tok.Star, Tok.Slash, Tok.Percent];
+    for (const i of 0..operators.length) { if (operators[i] as u32 == operator) { return Some(ADD + i as u32); } }
+    return null;
 }
 
 function operatorText(operator: u32): str {

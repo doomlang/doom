@@ -154,8 +154,12 @@ test "parse" {
 ## Common mistakes
 
 - Statements need semicolons, blocks need braces, conditions must be `bool`.
-- Parameters and results need types. There are no default or optional
-  parameters, no overloads, no classes, no exceptions, and no `undefined`.
+- Parameters and results need types. The last ones can have default values:
+  `(name: str, count: i32 = 1)`. There are no parameters with `?`, no
+  overloads, no classes, no exceptions, and no `undefined`.
+- `+ - * / %` and `-x` work on your types when they implement `Add`, `Subtract`,
+  `Multiply`, `Divide`, `Remainder`, or `Negate`. `implements Scale<f64>` with
+  `scale(self: &Self, factor: f64)` allows `value * 2.0`.
 - Fields of structs end with `;`, cases of enums and `match` with `,`. The
   payload of an enum case has names: `Circle(radius: f64)`.
 - Numbers never convert on their own: write `count as i64`. Integer literals

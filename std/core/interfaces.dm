@@ -32,6 +32,39 @@ export interface Ordered {
     function compare(self: &Self, other: &Self): i32;
 }
 
+// The operators of a type: `+`, `-`, `*`, `/`, `%`, and `-` before a value.
+// They also enable `+=` and the others that change a variable. All numbers
+// have them, so generic functions can ask for `T extends Add & Multiply`.
+export interface Add {
+    function add(self: &Self, other: &Self): Self;
+}
+
+export interface Subtract {
+    function subtract(self: &Self, other: &Self): Self;
+}
+
+export interface Multiply {
+    function multiply(self: &Self, other: &Self): Self;
+}
+
+export interface Divide {
+    function divide(self: &Self, other: &Self): Self;
+}
+
+export interface Remainder {
+    function remainder(self: &Self, other: &Self): Self;
+}
+
+export interface Negate {
+    function negate(self: &Self): Self;
+}
+
+// Enables `value * factor` and `factor * value` with another type, such as a
+// vector and a number.
+export interface Scale<N> {
+    function scale(self: &Self, factor: N): Self;
+}
+
 // Equal values must return equal hashes for the same seed. Every run of a
 // program uses another one, so nobody can choose keys that collide in a map.
 // For several parts, the hash of one is the seed of the next:

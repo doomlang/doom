@@ -14,7 +14,7 @@ export enum Kind {
     Global,     // name, type, initializer, flags
     Test,       // name text, body
     TypeParam,  // name, interface bounds, type of a parameter that is a number
-    Param,      // name, type
+    Param,      // name, type, default value
     Field,      // name, type, flags
     Variant,    // name, payload parameters, discriminant
 

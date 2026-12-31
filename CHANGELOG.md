@@ -13,6 +13,10 @@ listed as `std`.
 
 - Type parameters can stand for numbers: `struct Matrix<T, const ROWS: usize,
   const COLUMNS: usize>`. Functions infer them from the length of an array.
+- Operators for your own types: `+`, `-`, `*`, `/`, and `%` call the methods of the
+  interfaces `Add`, `Subtract`, `Multiply`, `Divide`, `Remainder`, and `Negate`. `Scale`
+  is for a factor of another type. `BigInt` and `Duration` have them.
+- The last parameters of a function can have default values, as in `limit: usize = 10`.
 - `std/testing` with `assertEqual`, `assertText`, and `assertNear`, which show both
   values when a test fails.
 - `std/web` for web applications: a `Router`, forms, uploaded files, cookies, and
