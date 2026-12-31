@@ -29,12 +29,6 @@ export struct Library {
             }
             if (names.length > 0) { break; }
         }
-        for (const path of [`${home}/DOOM_LANGUAGE_SPEC.md`, `${home}/../../DOOM_LANGUAGE_SPEC.md`]) {
-            const text = readText(path).ok();
-            if (text == null) { continue; }
-            library.add("spec", &text!);
-            break;
-        }
         for (const below of ["", "/core"]) {
             let names = readDirectory(`${home}/std${*below}`).ok() ?? Vector<String>.new();
             names.sort();
