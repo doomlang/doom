@@ -31,6 +31,7 @@ test "results" {
     let source = down(5);
     assert(source.find((x) => *x < 3) == 2);
     assert(source.next() == 1);
+    assert(down(3).sorted() == [0, 1, 2]);
     let total = 0;
     down(4).forEach((x) => { total += x; });
     assert(total == 6);

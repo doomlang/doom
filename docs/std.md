@@ -1407,6 +1407,11 @@ export struct Peekable<I, T> {
 - `function peek(self: &mut Peekable<I, T>): (&T) | null`  
   The next item, which stays in the iterator.
 
+### `extend<I extends Iterator<T>, T extends Ordered> I`
+
+- `function sorted(self: I): Vector<T>`  
+  All items from the smallest to the largest.
+
 ### `extend<I extends Iterator<&T>, T extends Clone> I`
 
 - `function cloned(self: I): Mapped<I, &T, T>`  

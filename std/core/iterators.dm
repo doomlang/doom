@@ -334,6 +334,15 @@ extend<I extends Iterator<T>, T> Peekable<I, T> implements Iterator<T> {
     }
 }
 
+extend<I extends Iterator<T>, T extends Ordered> I {
+    // All items from the smallest to the largest.
+    function sorted(self: I): Vector<T> {
+        let items = self.collect();
+        items.sort();
+        return items;
+    }
+}
+
 extend<I extends Iterator<&T>, T extends Clone> I {
     // Copies of the items that references point to.
     function cloned(self: I): Mapped<I, &T, T> {
