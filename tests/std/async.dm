@@ -213,10 +213,10 @@ test "waiting for both directions of a socket" {
     }
 }
 
-async function countTicks(ticks: &Cell<i32>): void {
+async function countTicks(ticks: Rc<Cell<i32>>): void {
     while (true) {
         await sleep(ms(5));
-        ticks.update((n) => { *n += 1; });
+        ticks.get().update((n) => { *n += 1; });
     }
 }
 
@@ -226,12 +226,12 @@ async function isSeven(work: Future<Result<i32, IoError>>): bool {
 
 test "work on a thread of its own" {
     if (system() == System.Wasi) { return; }
-    const ticks = Cell.new<i32>(0);
+    const ticks = Rc.new(Cell.new<i32>(0));
     const work = inThread(() => {
         pause(ms(60));
         return 7;
     });
-    assert(run(alongside(countTicks(&ticks), isSeven(work))) && ticks.get() > 2, "other tasks run meanwhile");
+    assert(run(alongside(countTicks(ticks.share()), isSeven(work))) && ticks.get().get() > 2, "other tasks run meanwhile");
 }
 
 test "connecting without blocking" {

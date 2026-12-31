@@ -7,12 +7,12 @@
 // used later. Functions need no lifetime annotations, because each one gets
 // a summary of how loans flow from its parameters to its result.
 import { Kind } from "./ast.dm";
-import { Compiler, InstanceKind } from "./compiler.dm";
+import { Compiler, InstanceKind, NO_METHOD } from "./compiler.dm";
 import { Body, Instruction, Op, OperandKind, Projection } from "./mir.dm";
 import { Lent, threadsFor } from "./share.dm";
 import { Severity } from "./source.dm";
 import { EMPTY, SELF } from "./symbols.dm";
-import { OWNED, SHAREABLE, TypeKind } from "./types.dm";
+import { OWNED, SHAREABLE, TypeKind, VOID } from "./types.dm";
 import { pointerAdd } from "std/core/intrinsics";
 import { replace } from "std/memory";
 import { Atomic, Mutex } from "std/sync";
@@ -89,8 +89,10 @@ struct Held {
 }
 
 // Effect of a call on loans. Parameter i is symbol 2i for its own reference
-// and 2i + 1 for the references behind it.
+// and 2i + 1 for the references behind it. The captured variables of a closure
+// follow its parameters, as if it received a mutable reference to each one.
 struct Summary {
+    parameters: usize;
     outer: Vector<u32>;
     inner: Vector<u32>;
     // Symbols stored behind each symbol.
@@ -107,8 +109,15 @@ struct Block {
 }
 
 const NONE: u32 = 0xFFFFFFFF;
-// Root of paths that start at a captured variable.
-const CAPTURED: u32 = 0xFFFFFFFE;
+
+// Parameters that some function of a type passes on to where they live until
+// the program ends. Whoever calls a function of that type has to expect it.
+struct Escape {
+    // Types of the parameters and the result.
+    signature: Vector<u32>;
+    // Numbers of parameters as in a summary.
+    symbols: Vector<u32>;
+}
 
 // An error with notes about other places.
 struct Found {
@@ -125,6 +134,7 @@ struct Checker {
     // Summaries of all functions. Other threads only write those that this
     // one does not read yet.
     summaries: *mut Summary;
+    escapes: &Vector<Escape>;
     // Errors, and the position in the order of functions that each belongs to.
     log: Vector<Found>;
     position: usize;
@@ -137,6 +147,12 @@ struct Checker {
     loans: Vector<Loan>;
     loanIds: Map<u64, u32>;
     parameters: u32;
+    // Types of the captured variables of a closure, and whether it changes
+    // them. Their references are locals after those of the body.
+    captures: Vector<u32>;
+    changed: Vector<bool>;
+    // The node of the current instruction.
+    current: u32;
     // Loans held by each local.
     held: Vector<Held>;
     active: Vector<u32>;
@@ -228,14 +244,18 @@ function merge(into: &mut Vector<u32>, items: []u32): bool {
 function emptySummary(parameters: usize): Summary {
     let flows = Vector<Vector<u32>>.new();
     for (const _ of 0..parameters * 2) { flows.push(Vector.new()); }
-    return Summary { outer: Vector.new(), inner: Vector.new(), flows: flows, escapes: Vector.new() };
+    return Summary { parameters: parameters, outer: Vector.new(), inner: Vector.new(), flows: flows, escapes: Vector.new() };
 }
 
 extend Checker {
-    private function new(compiler: &Compiler, summaries: *mut Summary): Checker {
+    private function new(compiler: &Compiler, summaries: *mut Summary, escapes: &Vector<Escape>): Checker {
         return Checker {
             compiler: compiler,
             summaries: summaries,
+            escapes: escapes,
+            captures: Vector.new(),
+            changed: Vector.new(),
+            current: 0,
             log: Vector.new(),
             position: 0,
             instance: 0,
@@ -295,6 +315,7 @@ extend Checker {
     private function buildPaths(self: &mut Checker, body: &Body): void {
         self.elements.clear();
         self.paths.clear();
+        self.captures.clear();
         for (const id of 0..body.places.length) {
             const place = body.places[id];
             const first = self.elements.length as u32;
@@ -307,8 +328,10 @@ extend Checker {
                 const kind = self.compiler.types.kind(type);
                 const isView = kind == TypeKind.Slice || kind == TypeKind.Str;
                 if (step.kind == Projection.Capture) {
-                    root = CAPTURED;
-                    self.elements.push(Element { kind: Part.Field, index: step.index });
+                    root = body.locals.length as u32 + step.index;
+                    while (self.captures.length <= step.index as usize) { self.captures.push(VOID); }
+                    self.captures[step.index] = step.type;
+                    self.elements.push(Element { kind: Part.Exclusive, index: 0 });
                 } else if (step.kind == Projection.Dereference || step.kind == Projection.Index && (isView || kind == TypeKind.Pointer)) {
                     const isPointer = kind == TypeKind.Pointer;
                     if (isPointer) { isRaw = true; }
@@ -324,6 +347,19 @@ extend Checker {
             }
             const count = self.elements.length as u32 - first;
             self.paths.push(Path { root: root, first: first, count: count, isGlobal: place.isGlobal, isRaw: isRaw });
+        }
+    }
+
+    // Find the captured variables that a closure changes.
+    private function findChanges(self: &mut Checker, body: &Body): void {
+        self.changed.clear();
+        self.changed.resize(self.captures.length, false);
+        if (self.captures.isEmpty()) { return; }
+        for (const i of &body.code) {
+            const id = if (i.op == Op.Borrow) { i.kind == 1 ? i.a : 0 } else { i.dest };
+            if (id == 0) { continue; }
+            const path = self.paths[id as usize];
+            if (!path.isGlobal && path.root as usize >= body.locals.length) { self.changed[path.root as usize - body.locals.length] = true; }
         }
     }
 
@@ -482,7 +518,7 @@ extend Checker {
 
     // Name a path for diagnostics.
     private function describe(self: &Checker, body: &Body, path: Path): String {
-        if (path.root == CAPTURED) { return String.from("a captured value"); }
+        if (!path.isGlobal && path.root as usize >= body.locals.length) { return String.from("a captured value"); }
         if (path.isGlobal) { return String.from("a global"); }
         const local = body.locals[path.root as usize];
         if (local.name == EMPTY) { return String.from("a temporary value"); }
@@ -509,7 +545,13 @@ extend Checker {
     // Loans
 
     private function symbols(self: &Checker): u32 {
-        return self.parameters * 2;
+        return (self.parameters + self.captures.length as u32) * 2;
+    }
+
+    // The type of a local, or of a captured variable.
+    private function typeAt(self: &Checker, body: &Body, local: u32): u32 {
+        const count = body.locals.length;
+        return local as usize < count ? body.locals[local].type : self.captures[local as usize - count];
     }
 
     // A reference made from a raw pointer, and a value read through one.
@@ -528,9 +570,8 @@ extend Checker {
     private function loan(self: &mut Checker, key: u64, path: Path, type: u32, exclusive: bool, node: u32): u32 {
         const known = self.loanIds.get(key);
         if (known != null) { return *known!; }
-        const isLocal = !path.isGlobal && path.root != CAPTURED;
         const index = self.loans.length as u32;
-        const next = isLocal ? replace(&mut self.borrowed[path.root], index) : NONE;
+        const next = path.isGlobal ? NONE : replace(&mut self.borrowed[path.root], index);
         const holds = self.compiler.shapes.holdsBorrow(type);
         const opens = holds && self.compiler.shapes.opens(type);
         self.loans.push(Loan { path: path, exclusive: exclusive, holds: holds, opens: opens, node: node, next: next });
@@ -576,7 +617,7 @@ extend Checker {
         for (const id of &held.outer) {
             if (*id < first) { continue; }
             const loan = self.loans[(*id - first) as usize];
-            if (holders == 1 && !loan.holds || loan.path.isGlobal || loan.path.root == CAPTURED) { continue; }
+            if (holders == 1 && !loan.holds || loan.path.isGlobal) { continue; }
             if (!self.knotted[loan.path.root]) { own.push(*id); }
         }
         let inner = held.inner;
@@ -599,7 +640,6 @@ extend Checker {
             const unknown = self.unknownValue();
             return self.fit(type, Held { outer: Vector.from([unknown]), inner: Vector.from([unknown]) });
         }
-        if (path.root == CAPTURED) { return Held.empty(); }
         const root = &self.held[path.root as usize];
         const held = path.count == 0
             ? Held { outer: root.outer.clone(), inner: root.inner.clone() }
@@ -619,7 +659,7 @@ extend Checker {
         if (isMove && path.count == 0 && !path.isGlobal) { self.assignLocal(path.root, Held.empty()); }
         const kind = self.compiler.types.kind(operand.type);
         const isView = kind == TypeKind.Reference || kind == TypeKind.Slice;
-        const isTemporary = !path.isGlobal && path.count == 0 && body.locals[path.root as usize].temporary;
+        const isTemporary = !path.isGlobal && path.count == 0 && path.root as usize < body.locals.length && body.locals[path.root as usize].temporary;
         if (isView && self.compiler.types.isMutable(operand.type) && !isTemporary && !path.isGlobal && !path.isRaw) {
             const target = self.extended(path);
             self.access(body, target, true, false, node);
@@ -661,7 +701,7 @@ extend Checker {
 
     // Add loans to the values stored in a local.
     private function addInner(self: &mut Checker, local: u32, body: &Body, loans: []u32): void {
-        if (loans.length == 0 || !self.compiler.shapes.holdsBorrow(body.locals[local as usize].type)) { return; }
+        if (loans.length == 0 || !self.compiler.shapes.holdsBorrow(self.typeAt(body, local))) { return; }
         const wasEmpty = self.held[local as usize].isEmpty();
         merge(&mut self.held[local as usize].inner, loans);
         self.noteKnot(local, loans);
@@ -676,11 +716,17 @@ extend Checker {
         for (const target of targets) {
             if (*target < self.symbols()) {
                 // Nobody can store anything behind a `str`, for example.
-                const type = body.locals[(*target / 2) as usize + 1].type;
-                if (!isShared && !self.compiler.shapes.canChange(type) && !self.compiler.shapes.opens(type)) { continue; }
+                const isCapture = *target / 2 >= self.parameters;
+                const type = isCapture ? self.captures[*target / 2 - self.parameters] : body.locals[*target / 2 + 1].type;
+                const isOwn = isCapture && *target % 2 == 0;
+                if (isOwn && !self.compiler.shapes.holdsBorrow(type)) { continue; }
+                if (!isShared && !isOwn && !self.compiler.shapes.canChange(type) && !self.compiler.shapes.opens(type)) { continue; }
                 self.outlive(loans);
                 let symbols = Vector<u32>.new();
                 for (const loan of loans) { if (*loan < self.symbols()) { symbols.push(*loan); } }
+                if (isCapture && self.report && !body.resumable && symbols.iterate().some((symbol) => *symbol / 2 < self.parameters)) {
+                    self.fail(self.current, String.from("a closure cannot keep a reference that it receives as an argument"));
+                }
                 merge(&mut self.result.flows[*target as usize], &symbols);
             } else if (*target < first) {
                 self.storeUnknown(body, loans);
@@ -688,7 +734,7 @@ extend Checker {
                 const loan = self.loans[(*target - first) as usize];
                 // A guard gives write access to what it only shares.
                 const isOpen = loan.exclusive || !isShared && loan.opens;
-                if (isOpen && !loan.path.isGlobal && loan.path.root < CAPTURED) { self.addInner(loan.path.root, body, loans); }
+                if (isOpen && !loan.path.isGlobal) { self.addInner(loan.path.root, body, loans); }
             }
         }
     }
@@ -700,7 +746,7 @@ extend Checker {
         for (const target of targets) {
             if (*target < first) { continue; }
             const loan = self.loans[(*target - first) as usize];
-            if (!loan.exclusive && !loan.path.isGlobal && loan.path.root < CAPTURED) { self.addInner(loan.path.root, body, loans); }
+            if (!loan.exclusive && !loan.path.isGlobal) { self.addInner(loan.path.root, body, loans); }
         }
     }
 
@@ -725,15 +771,8 @@ extend Checker {
         self.access(body, path, true, true, node);
         const type = body.place(place).type;
         const kept = self.fit(type, held);
-        if (path.isGlobal || path.root == CAPTURED) {
-            const loans = kept.all();
-            self.outlive(&loans);
-            let symbols = Vector<u32>.new();
-            for (const loan of &loans) { if (*loan < self.symbols()) { symbols.push(*loan); } }
-            merge(&mut self.result.escapes, &symbols);
-            if (symbols.length > 0 && self.report && path.root == CAPTURED) {
-                self.fail(node, String.from("a closure cannot keep a reference that it receives as an argument"));
-            }
+        if (path.isGlobal) {
+            self.outliveAll(&kept.all());
             return;
         }
         if (path.count == 0) {
@@ -815,7 +854,7 @@ extend Checker {
     // Check a read or write against live loans. A shallow write replaces a
     // place without touching what references in it point to.
     private function access(self: &mut Checker, body: &Body, path: Path, write: bool, shallow: bool, node: u32): void {
-        if (path.isGlobal || path.root == CAPTURED || !self.canConflict(path, write, shallow)) { return; }
+        if (path.isGlobal || !self.canConflict(path, write, shallow)) { return; }
         const first = self.firstLoan();
         for (const n of 0..self.active.length + 1) {
             const isEscape = n == self.active.length;
@@ -902,6 +941,7 @@ extend Checker {
 
     private function step(self: &mut Checker, body: &Body, at: usize, dying: []u32): void {
         const i = body.code[at];
+        self.current = i.node;
         match (i.op) {
             Label | Jump | Trap | Unreachable | Live | Empty => { return; },
             Borrow => {
@@ -935,6 +975,7 @@ extend Checker {
                 const inner = self.exported(body, &held.inner);
                 merge(&mut self.result.outer, &outer);
                 merge(&mut self.result.inner, &inner);
+                if (self.report && !body.resumable) { self.checkReturned(&outer, &inner, i.node); }
                 return;
             },
             _ => {},
@@ -948,7 +989,18 @@ extend Checker {
         let held = Held.empty();
         match (i.op) {
             Call => { held = self.applySummary(body, i.a, &values); },
-            CallValue | CallMethod => {
+            CallMethod => {
+                // The method can be that of any type behind such a reference.
+                const type = self.compiler.types.argument(body.operand(i.a).type, 0);
+                for (const table of 0..self.compiler.tables.length) {
+                    const method = self.compiler.methodOf(table, type, i.c);
+                    if (method == null) { continue; }
+                    const some = self.applySummary(body, method!, &values);
+                    merge(&mut held.outer, &some.outer);
+                    merge(&mut held.inner, &some.inner);
+                }
+            },
+            CallValue => {
                 // Nothing is known about the callee, so its result can hold
                 // everything it receives, and mutable arguments can store
                 // the others. Closures never keep their arguments.
@@ -964,6 +1016,18 @@ extend Checker {
                     self.storeBehind(body, &targets, &given, false);
                 }
                 held = Held { outer: all.clone(), inner: all };
+                if (!self.escapes.isEmpty()) {
+                    const signature = self.compiler.types.argumentList(body.operand(i.a).type);
+                    const escapes = self.escapes;
+                    for (const escape of escapes) {
+                        if (escape.signature != signature) { continue; }
+                        // The first value is the function.
+                        for (const symbol of &escape.symbols) {
+                            const value = &values[*symbol / 2 + 1];
+                            self.outliveAll(*symbol % 2 == 0 ? &value.outer : &value.inner);
+                        }
+                    }
+                }
             },
             Intrinsic => {
                 if (self.compiler.text(i.a) == "requireStatic") { self.outliveAll(&values[0].inner); }
@@ -988,6 +1052,7 @@ extend Checker {
                 }
             },
         }
+        if (i.op == Op.MakeClosure) { self.applyCaptures(body, i, &values); }
         if (i.op == Op.MakeClosure && self.compiler.types.get(body.place(i.dest).type).data == (OWNED | SHAREABLE)) {
             // Another thread can run the function after this one returns.
             self.outliveAll(&held.all());
@@ -1021,17 +1086,15 @@ extend Checker {
             index -= 1;
             const kind = self.element(path, index).kind;
             if (kind != Part.Shared && kind != Part.Exclusive) { continue; }
-            if (path.root != CAPTURED) {
-                const root = &self.held[path.root as usize];
-                merge(&mut outer, index == 0 ? &root.outer : &root.inner);
-            }
+            const root = &self.held[path.root as usize];
+            merge(&mut outer, index == 0 ? &root.outer : &root.inner);
             if (kind == Part.Shared) {
                 shared = true;
                 break;
             }
         }
         // Data behind a shared reference cannot change, so it needs no loan.
-        if (!shared && path.root != CAPTURED) {
+        if (!shared) {
             const loan = self.loan(place as u64 | (exclusive ? 1 as u64 << 63 : 0), path, type, exclusive, node);
             merge(&mut outer, [loan]);
         }
@@ -1043,7 +1106,7 @@ extend Checker {
     // place behind the reference.
     private function sharedSource(self: &Checker, path: Path): Vector<u32> {
         let found = Vector<u32>.new();
-        if (path.isGlobal || path.root == CAPTURED) { return found; }
+        if (path.isGlobal) { return found; }
         for (const i of 0..path.count) {
             const kind = self.element(path, i).kind;
             if (kind == Part.Raw) { break; }
@@ -1056,7 +1119,7 @@ extend Checker {
     }
 
     private function dropLocal(self: &mut Checker, body: &Body, path: Path, node: u32): void {
-        if (path.isGlobal || path.root == CAPTURED || !self.canConflict(path, true, true)) { return; }
+        if (path.isGlobal || !self.canConflict(path, true, true)) { return; }
         const first = self.firstLoan();
         for (const n of 0..self.active.length) {
             const local = self.active[n];
@@ -1121,14 +1184,45 @@ extend Checker {
             self.storeBehind(body, &targets, &flow, isShared);
             if (isShared) { self.storeShared(body, isInner ? &value.inner : &value.outer, &flow); }
         }
-        const escapes = translated(&self.summary(id).escapes, values);
-        if (escapes.length > 0) {
-            self.outlive(&escapes);
-            let symbols = Vector<u32>.new();
-            for (const loan of &escapes) { if (*loan < self.symbols()) { symbols.push(*loan); } }
-            merge(&mut self.result.escapes, &symbols);
-        }
+        self.outliveAll(&translated(&self.summary(id).escapes, values));
         return Held { outer: outer, inner: inner };
+    }
+
+    // What a closure does with its captured variables can happen at any time
+    // after it was made.
+    private function applyCaptures(self: &mut Checker, body: &Body, i: Instruction, captured: &Vector<Held>): void {
+        const parameters = self.summary(i.a).parameters;
+        const count = self.summary(i.a).flows.length;
+        if (count == parameters * 2) { return; }
+        const isOwned = i.kind == 1;
+        let values = Vector<Held>.new();
+        for (const _ of 0..parameters) { values.push(Held.empty()); }
+        for (const value of captured) { values.push(isOwned ? Held { outer: Vector.new(), inner: value.all() } : value.clone()); }
+        for (const symbol of parameters * 2..count) {
+            const flow = translated(&self.summary(i.a).flows[symbol], &values);
+            if (flow.isEmpty()) { continue; }
+            const value = &values[symbol / 2];
+            const isInner = symbol % 2 == 1;
+            // What stays in a closure that owns its variables is a part of it.
+            if (isOwned && !isInner) { continue; }
+            const type = body.operand(body.item(i.c, (symbol / 2 - parameters) as u32)).type;
+            const targets = isInner ? value.all() : self.targetsOf(value, type);
+            const isShared = self.compiler.types.kind(type) == TypeKind.Reference && !self.compiler.types.isMutable(type);
+            self.storeBehind(body, &targets, &flow, isShared && !isOwned);
+            if (isShared) { self.storeShared(body, isInner ? &value.inner : &value.outer, &flow); }
+        }
+        self.outliveAll(&translated(&self.summary(i.a).escapes, &values));
+    }
+
+    // A closure can be called again while its last result is still used, so
+    // that result must not refer to something that the closure changes.
+    private function checkReturned(self: &mut Checker, outer: &Vector<u32>, inner: &Vector<u32>, node: u32): void {
+        for (const k of 0..self.captures.length) {
+            const symbol = (self.parameters + k as u32) * 2;
+            if (!self.changed[k] || !outer.contains(&symbol) && !inner.contains(&symbol)) { continue; }
+            self.fail(node, String.from("a closure cannot return a reference to a captured variable that it changes"));
+            return;
+        }
     }
 
     // Liveness
@@ -1164,14 +1258,14 @@ extend Checker {
     }
 
     private function addUse(self: &Checker, path: Path, uses: &mut Vector<u32>): void {
-        if (!path.isGlobal && path.root != CAPTURED && self.tracked[path.root as usize]) { uses.push(path.root); }
+        if (!path.isGlobal && self.tracked[path.root as usize]) { uses.push(path.root); }
     }
 
     // Compute the live tracked locals at the start of every block, and the
     // last uses within each one.
     private function liveness(self: &mut Checker, body: &Body): BitTable {
         const count = self.blocks.length;
-        const locals = body.locals.length;
+        const locals = body.locals.length + self.captures.length;
         let uses = Vector<u32>.new();
         // What each instruction uses and defines.
         let starts = Vector<u32>.withCapacity(body.code.length + 1);
@@ -1247,24 +1341,28 @@ extend Checker {
         self.buildOperands(body);
         if (report) { self.checkMoves(body); }
         self.parameters = body.parameters;
+        self.findChanges(body);
         self.loans.clear();
         self.loanIds.clear();
         self.escaped.clear();
-        self.result = emptySummary(body.parameters as usize);
+        const total = body.locals.length + self.captures.length;
+        self.result = emptySummary(body.parameters as usize + self.captures.length);
+        self.result.parameters = body.parameters as usize;
         self.tracked.clear();
         self.knotted.clear();
-        self.knotted.resize(body.locals.length, false);
+        self.knotted.resize(total, false);
         self.borrowed.clear();
-        self.borrowed.resize(body.locals.length, NONE);
+        self.borrowed.resize(total, NONE);
         self.active.clear();
         self.held.clear();
-        for (const _ of 0..body.locals.length) { self.held.push(Held.empty()); }
-        let any = false;
+        for (const _ of 0..total) { self.held.push(Held.empty()); }
+        let any = !self.captures.isEmpty();
         for (const local of &body.locals) {
             const holds = self.compiler.shapes.holdsBorrow(local.type);
             if (holds) { any = true; }
             self.tracked.push(holds);
         }
+        for (const _ of &self.captures) { self.tracked.push(true); }
         if (!any || self.blocks.length == 0) { return false; }
         const live = self.liveness(body);
         // Loans held at the start of every block.
@@ -1278,6 +1376,11 @@ extend Checker {
             const type = body.locals[i as usize + 1].type;
             const held = self.fit(type, Held { outer: Vector.from([i * 2]), inner: Vector.from([i * 2 + 1]) });
             if (!held.isEmpty()) { entry[0].push((i + 1, held)); }
+        }
+        for (const k of 0..self.captures.length) {
+            const symbol = (self.parameters + k as u32) * 2;
+            const inner = self.compiler.shapes.holdsBorrow(self.captures[k]) ? Vector.from([symbol + 1]) : Vector.new();
+            entry[0].push(((body.locals.length + k) as u32, Held { outer: Vector.from([symbol]), inner: inner }));
         }
         self.report = false;
         let changed = true;
@@ -1350,7 +1453,7 @@ extend Checker {
         // Nothing can be stored behind a parameter whose type has no room for
         // a reference.
         for (const i of 0..self.result.flows.length) {
-            if (self.result.flows[i].isEmpty()) { continue; }
+            if (self.result.flows[i].isEmpty() || i >= self.result.parameters * 2) { continue; }
             const type = self.compiler.instances[id].parameters[i / 2];
             const kind = self.compiler.types.kind(type);
             if (kind != TypeKind.Reference || self.compiler.types.kind(self.compiler.types.argument(type, 0)) == TypeKind.Dyn) { continue; }
@@ -1360,6 +1463,7 @@ extend Checker {
         let changed = merge(&mut known.outer, &self.result.outer);
         if (merge(&mut known.inner, &self.result.inner)) { changed = true; }
         if (merge(&mut known.escapes, &self.result.escapes)) { changed = true; }
+        while (known.flows.length < self.result.flows.length) { known.flows.push(Vector.new()); }
         for (const i of 0..self.result.flows.length) {
             if (merge(&mut known.flows[i], &self.result.flows[i])) { changed = true; }
         }
@@ -1412,34 +1516,16 @@ export function checkOwnership(compiler: &mut Compiler): void {
     compiler.describeShapes();
     findGuards(compiler);
     const before = compiler.sources.diagnostics.length;
-    let summaries = Vector<Summary>.new();
-    let finished = Vector<Atomic<bool>>.new();
-    let work: usize = 0;
-    for (const instance of &compiler.instances) {
-        summaries.push(emptySummary(instance.parameters.length));
-        finished.push(Atomic.new(false));
-        work += match (&instance.body) { Some(body) => body.code.length, None => 0 };
-    }
     const groups = callGroups(compiler);
-    const next = Atomic.new<usize>(0);
-    const logs = Mutex.new(Vector<Found>.new());
-    const lent = Lent.new<Compiler>(compiler);
-    const address = &mut summaries[0] as *mut Summary as usize;
-    parallelFor(threadsFor(work, 20000), (_) => {
-        const shared = lent.get();
-        let checker = Checker.new(shared, address as *mut Summary);
-        while (true) {
-            const position = next.add(1);
-            if (position >= groups.length) { break; }
-            const group = &groups[position];
-            for (const id of group) { waitForCalls(shared, group, *id, &finished); }
-            checker.position = position;
-            checker.checkGroup(group);
-            for (const id of group) { finished[*id].store(true); }
-        }
-        logs.with((all) => { for (const found of replace(&mut checker.log, Vector.new()).intoIterator()) { all.push(found); } });
-    });
-    let found = replace(logs.lock().getMut(), Vector.new());
+    let escapes = Vector<Escape>.new();
+    let (summaries, found) = checkAll(compiler, &groups, &escapes);
+    while (true) {
+        // Most programs have no function values with such parameters.
+        const more = escapesOf(compiler, &summaries);
+        if (more.length == escapes.length && more.iterate().zip(escapes.iterate()).every((pair) => pair.0.symbols == pair.1.symbols)) { break; }
+        escapes = more;
+        (summaries, found) = checkAll(compiler, &groups, &escapes);
+    }
     found.sortBy((a, b) => a.position.compare(&b.position));
     for (const item of found.intoIterator()) {
         const errors = compiler.sources.errors;
@@ -1453,6 +1539,55 @@ export function checkOwnership(compiler: &mut Compiler): void {
     }
     checkVisitors(compiler, &summaries);
     compiler.sources.sortFrom(before);
+}
+
+function checkAll(compiler: &mut Compiler, groups: &Vector<Vector<u32>>, escapes: &Vector<Escape>): (Vector<Summary>, Vector<Found>) {
+    let summaries = Vector<Summary>.new();
+    let finished = Vector<Atomic<bool>>.new();
+    let work: usize = 0;
+    for (const instance of &compiler.instances) {
+        summaries.push(emptySummary(instance.parameters.length));
+        finished.push(Atomic.new(false));
+        work += match (&instance.body) { Some(body) => body.code.length, None => 0 };
+    }
+    const next = Atomic.new<usize>(0);
+    const logs = Mutex.new(Vector<Found>.new());
+    const lent = Lent.new<Compiler>(compiler);
+    const address = &mut summaries[0] as *mut Summary as usize;
+    parallelFor(threadsFor(work, 20000), (_) => {
+        const shared = lent.get();
+        let checker = Checker.new(shared, address as *mut Summary, escapes);
+        while (true) {
+            const position = next.add(1);
+            if (position >= groups.length) { break; }
+            const group = &groups[position];
+            for (const id of group) { waitForCalls(shared, group, *id, &finished); }
+            checker.position = position;
+            checker.checkGroup(group);
+            for (const id of group) { finished[*id].store(true); }
+        }
+        logs.with((all) => { for (const found of replace(&mut checker.log, Vector.new()).intoIterator()) { all.push(found); } });
+    });
+    return (summaries, replace(logs.lock().getMut(), Vector.new()));
+}
+
+// The parameters that functions used as values let escape, by their types.
+function escapesOf(compiler: &Compiler, summaries: &Vector<Summary>): Vector<Escape> {
+    let out = Vector<Escape>.new();
+    for (const instance of &compiler.instances) {
+        const body = &instance.body;
+        if (body == null) { continue; }
+        for (const i of &body!.code) {
+            if (i.op != Op.MakeClosure) { continue; }
+            const { parameters, escapes } = &summaries[i.a];
+            const symbols = escapes.filter((symbol) => symbol as usize < *parameters * 2);
+            if (symbols.isEmpty()) { continue; }
+            const signature = compiler.types.argumentList(body!.place(i.dest).type);
+            const known = out.findIndex((escape) => escape.signature == signature);
+            if (known == null) { out.push(Escape { signature, symbols }); } else { merge(&mut out[known!].symbols, &symbols); }
+        }
+    }
+    return out;
 }
 
 // Remember the types whose contents unsafe code borrows mutably through a
@@ -1591,8 +1726,8 @@ function keeps(body: &Body, summaries: &Vector<Summary>, local: u32, depth: u32)
             MakeClosure => {
                 const summary = &summaries[i.a];
                 // Even numbers stand for the references themselves.
-                if (summary.outer.asSlice().some((symbol) => *symbol % 2 == 0)) { return true; }
-                if (summary.inner.asSlice().some((symbol) => *symbol % 2 == 0)) { return true; }
+                const isArgument = (symbol: &u32): bool => *symbol % 2 == 0 && *symbol as usize < summary.parameters * 2;
+                if (summary.outer.asSlice().some(isArgument) || summary.inner.asSlice().some(isArgument)) { return true; }
             },
             Assign => {
                 const source = localOf(body, i.a);
@@ -1608,18 +1743,43 @@ function waitForCalls(compiler: &Compiler, group: &Vector<u32>, id: u32, finishe
     const body = &compiler.instances[id].body;
     if (body == null) { return; }
     for (const i of &body!.code) {
-        if (i.op != Op.Call || finished[i.a].load() || group.contains(&i.a)) { continue; }
-        while (!finished[i.a].load()) { yieldNow(); }
+        for (const n of 0..compiler.calleeCount(*i)) {
+            const callee = compiler.calleeOf(&body!, *i, n) ?? continue;
+            if (group.contains(&callee)) { continue; }
+            while (!finished[callee].load()) { yieldNow(); }
+        }
     }
 }
 
 extend Compiler {
+    // The functions whose summaries matter for an instruction. There is one
+    // for each method table when a method is only known while the program runs.
+    private function calleeCount(self: &Compiler, i: Instruction): usize {
+        return match (i.op) {
+            Call | MakeClosure => 1,
+            CallMethod => self.tables.length,
+            _ => 0,
+        };
+    }
+
+    private function calleeOf(self: &Compiler, body: &Body, i: Instruction, n: usize): u32 | null {
+        if (i.op != Op.CallMethod) { return Some(i.a); }
+        return self.methodOf(n, self.types.argument(body.operand(i.a).type, 0), i.c);
+    }
+
+    // The method in a slot of a table, if the table belongs to an interface.
+    private function methodOf(self: &Compiler, table: usize, contract: u32, slot: u32): u32 | null {
+        const { contract: own, methods } = &self.tables[table];
+        return *own != contract || methods[slot] == NO_METHOD ? null : Some(methods[slot]);
+    }
+
     private function calls(self: &Compiler, from: u32, to: u32): bool {
         const body = &self.instances[from].body;
-        return match (body) {
-            Some(body) => body.code.iterate().some((i) => i.op == Op.Call && i.a == to),
-            None => false,
-        };
+        if (body == null) { return false; }
+        for (const i of &body!.code) {
+            for (const n of 0..self.calleeCount(*i)) { if (self.calleeOf(&body!, *i, n) == Some(to)) { return true; } }
+        }
+        return false;
     }
 }
 
@@ -1627,6 +1787,8 @@ extend Compiler {
 struct Visit {
     id: u32;
     next: usize;
+    // Functions of the next instruction that were already visited.
+    callee: usize;
 }
 
 // Functions that call each other in groups, each one after the groups it
@@ -1645,11 +1807,11 @@ function callGroups(compiler: &Compiler): Vector<Vector<u32>> {
     let reached: u32 = 0;
     for (const root of 0..count) {
         if (order[root] != NONE) { continue; }
-        path.push(Visit { id: root as u32, next: 0 });
+        path.push(Visit { id: root as u32, next: 0, callee: 0 });
         while (path.length > 0) {
             const last = path.length - 1;
             const id = path[last].id;
-            if (path[last].next == 0) {
+            if (order[id] == NONE) {
                 order[id] = reached;
                 lowest[id] = reached;
                 reached += 1;
@@ -1659,19 +1821,24 @@ function callGroups(compiler: &Compiler): Vector<Vector<u32>> {
             let callee = NONE;
             match (&compiler.instances[id].body) {
                 Some(body) => {
-                    let at = path[last].next;
+                    let (at, n) = (path[last].next, path[last].callee);
                     while (at < body.code.length && callee == NONE) {
                         const i = body.code[at];
-                        at += 1;
-                        if (i.op != Op.Call) { continue; }
-                        if (order[i.a] == NONE) { callee = i.a; } else if (isOpen[i.a]) { lowest[id] = lowest[id].min(order[i.a]); }
+                        if (n >= compiler.calleeCount(i)) {
+                            (at, n) = (at + 1, 0);
+                            continue;
+                        }
+                        n += 1;
+                        const next = compiler.calleeOf(body, i, n - 1) ?? continue;
+                        if (order[next] == NONE) { callee = next; } else if (isOpen[next]) { lowest[id] = lowest[id].min(order[next]); }
                     }
-                    path[last].next = at.max(1);
+                    path[last].next = at;
+                    path[last].callee = n;
                 },
                 None => {},
             }
             if (callee != NONE) {
-                path.push(Visit { id: callee, next: 0 });
+                path.push(Visit { id: callee, next: 0, callee: 0 });
                 continue;
             }
             path.pop();
@@ -1702,7 +1869,11 @@ function byDepth(compiler: &Compiler, groups: Vector<Vector<u32>>): Vector<Vecto
         let depth: u32 = 0;
         for (const id of &group) {
             match (&compiler.instances[*id].body) {
-                Some(body) => { for (const i of &body.code) { if (i.op == Op.Call) { depth = depth.max(depths[i.a]); } } },
+                Some(body) => {
+                    for (const i of &body.code) {
+                        for (const n of 0..compiler.calleeCount(*i)) { depth = depth.max(compiler.calleeOf(body, *i, n).map((id) => depths[id]) ?? 0); }
+                    }
+                },
                 None => {},
             }
         }

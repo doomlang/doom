@@ -38,3 +38,4 @@ recent record and take the next number.
 - [0057 Publish the standard library as a package](0057-standard-library-as-a-package.md)
 - [0058 Operators for own types, and default values](0058-operators-and-default-values.md)
 - [0059 Struct patterns, items of maps, and more defaults](0059-struct-patterns-and-items.md)
+- [0060 Check captured variables like references, and `dyn` calls by implementation](0060-closures-in-the-borrow-checker.md)

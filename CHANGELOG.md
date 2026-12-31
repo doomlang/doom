@@ -57,6 +57,13 @@ listed as `std`.
 - The compiler notices when a function given to `with` on `Mutex` or `update` on `Cell`
   returns a reference to the value inside, which others can change or free afterwards.
   If your program stops compiling because of this, return a copy
+- The compiler checks what closures do with references in captured variables: storing
+  them, handing them to threads, and changing a value while something still refers to it.
+  These were gaps that could lead to references to freed memory. If your program stops
+  compiling because of this, the message names the place
+- Calls through `&mut dyn` no longer keep their arguments borrowed when no type behind the
+  interface keeps them
+- Errors in a type no longer lead to more errors inside of the library
 - The compiler notices when a reference that is stored in a `Mutex` through the guard of
   `lock` ends before the mutex
 - `map.get(5)` works for maps whose keys are not `i32`, and `has` and `remove` too

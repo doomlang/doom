@@ -396,8 +396,13 @@ point in a program:
 
 A borrow lasts until its last use. Lifetimes are not part of the syntax. For
 each function the compiler infers which parameters the result can borrow from,
-and checks every call with that. For interface methods, function types, and
-recursive functions it assumes every parameter that could.
+and checks every call with that. A call through `&dyn` follows the rules of every
+type of the program that is used behind that interface. For function types the
+compiler assumes every parameter that could.
+
+A closure uses its captured variables like references that it received, one for each.
+It cannot store a reference that is one of its arguments in them, and cannot return a
+reference to a captured variable that it changes.
 
 If a parameter has the type `&T` and `T` is a type parameter of the function,
 an argument that is not a reference is borrowed. That is why `println(list)`
