@@ -323,6 +323,7 @@ struct Parser {
                 self.at += 1;
                 const name = self.ident()?;
                 const params = self.typeParams()?;
+                self.withoutDefaults(params);
                 const methods = self.methods()?;
                 for (const i of 0..self.ast.count(methods)) {
                     const list = self.ast.get(self.ast.item(methods, i)).c;
@@ -338,6 +339,7 @@ struct Parser {
             Extend => {
                 self.at += 1;
                 const params = self.typeParams()?;
+                self.withoutDefaults(params);
                 const target = self.type()?;
                 const interfaces = self.implements()?;
                 for (const i of 0..self.ast.count(interfaces)) {
@@ -561,12 +563,26 @@ struct Parser {
                 }
             }
             const list = self.ast.addList(&bounds);
-            items.push(self.add(Kind.TypeParam, start, name, list, 0, 0));
+            const fallback = self.take(Tok.Equal) ? self.type()? : 0;
+            items.push(self.add(Kind.TypeParam, start, name, list, 0, fallback));
             if (!self.take(Tok.Comma)) { break; }
         }
         self.closeAngle()?;
         self.distinct(&items);
+        for (const i of 1..items.length) {
+            const (before, item) = (self.ast.get(items[i - 1]), self.ast.get(items[i]));
+            if (before.d == 0 || item.d != 0) { continue; }
+            const name = self.symbols.text(item.a);
+            self.sources.error(item.start, item.end, `type parameter '${name}' needs a default too, because the one before it has one`);
+        }
         return Ok(self.ast.addList(&items));
+    }
+
+    private function withoutDefaults(self: &mut Parser, params: u32): void {
+        for (const i of 0..self.ast.count(params)) {
+            const param = self.ast.get(self.ast.item(params, i));
+            if (param.d != 0) { self.sources.error(param.start, param.end, String.from("only types and functions can have defaults for type parameters")); }
+        }
     }
 
     // Report declarations with the same name in one list.
@@ -950,28 +966,12 @@ struct Parser {
             self.expect(Tok.RightParen)?;
             return Ok(self.add(Kind.TuplePattern, start, self.ast.addList(&items), 0, 0, 0));
         }
+        if (self.take(Tok.LeftBrace)) { return self.structPattern(start, false); }
         const name = self.ident()?;
+        self.withoutType(name)?;
         return Ok(self.add(name == UNDERSCORE ? Kind.AnyPattern : Kind.BindPattern, start, name, 0, 0, 0));
     }
 
-    function condition(self: &mut Parser): Parsed {
-        self.expect(Tok.LeftParen)?;
-        const node = self.expression()?;
-        self.expect(Tok.RightParen)?;
-        return Ok(node);
-    }
-
-    function conditional(self: &mut Parser, start: u32): Parsed {
-        self.enter()?;
-        const condition = self.condition()?;
-        const yes = self.block()?;
-        let no: u32 = 0;
-        if (self.take(Tok.LeftBrace)) { return self.structPattern(start, false); }
-        if (self.take(Tok.Else)) {
-        self.withoutType(name)?;
-            const start = self.start();
-            no = self.take(Tok.If) ? self.conditional(start)? : self.block()?;
-        }
     // Other languages repeat the type of a struct in front of its fields.
     private function withoutType(self: &mut Parser, name: u32): Result<void, Failure> {
         if (self.kind() != Tok.LeftBrace) { return Ok(); }
@@ -997,6 +997,22 @@ struct Parser {
         return Ok(self.add(Kind.StructPattern, start, self.ast.addList(&items), 0, 0, 0));
     }
 
+    function condition(self: &mut Parser): Parsed {
+        self.expect(Tok.LeftParen)?;
+        const node = self.expression()?;
+        self.expect(Tok.RightParen)?;
+        return Ok(node);
+    }
+
+    function conditional(self: &mut Parser, start: u32): Parsed {
+        self.enter()?;
+        const condition = self.condition()?;
+        const yes = self.block()?;
+        let no: u32 = 0;
+        if (self.take(Tok.Else)) {
+            const start = self.start();
+            no = self.take(Tok.If) ? self.conditional(start)? : self.block()?;
+        }
         self.depth -= 1;
         return Ok(self.add(Kind.If, start, condition, yes, no, 0));
     }
@@ -1526,6 +1542,7 @@ struct Parser {
             const items = self.patterns()?;
             return Ok(self.add(Kind.TuplePattern, start, items, 0, 0, 0));
         }
+        if (self.take(Tok.LeftBrace)) { return self.structPattern(start, true); }
         const isRange = self.ahead(1) == Tok.DotDot || self.ahead(1) == Tok.DotDotEqual;
         if (!self.isName(0) || isRange) {
             let value = self.unary()?;
@@ -1542,13 +1559,13 @@ struct Parser {
         if (self.take(Tok.Dot)) {
             owner = name;
             name = self.ident()?;
-        if (self.take(Tok.LeftBrace)) { return self.structPattern(start, true); }
         }
         if (self.take(Tok.LeftParen)) {
             const items = self.patterns()?;
             return Ok(self.add(Kind.VariantPattern, start, owner, name, items, 0));
         }
         if (owner != 0) { return Ok(self.add(Kind.VariantPattern, start, owner, name, 0, 0)); }
+        self.withoutType(name)?;
         return Ok(self.add(Kind.BindPattern, start, name, 0, 0, 0));
     }
 }
@@ -1565,7 +1582,6 @@ export function parse(ast: &mut Ast, sources: &mut Sources, symbols: &mut Symbol
 export function parseTokens(ast: &mut Ast, sources: &mut Sources, symbols: &mut Symbols, tokens: Vector<Token>): Vector<u32> {
     let parser = Parser { ast: ast, sources: sources, symbols: symbols, tokens: tokens, at: 0, depth: 0, variadic: false, beforeArrow: false };
     return parser.module();
-        self.withoutType(name)?;
 }
 
 // Parse a registered file that contains only functions.

@@ -325,6 +325,7 @@ extend Compiler {
             self.unify(param.b, type, params, &mut env);
             self.leave(saved);
         }
+        self.useDefaults(params, method.module, &mut env);
         let arguments = Vector<u32>.new();
         for (const i of 0..self.ast.count(params)) {
             const bound = env.get(self.ast.get(self.ast.item(params, i)).a);
@@ -424,6 +425,7 @@ extend Compiler {
             const saved = self.enter(method.module, env.clone());
             self.inferBounds(params, &mut env);
             self.leave(saved);
+            self.useDefaults(params, method.module, &mut env);
         }
         let bound = Vector<u32>.new();
         for (const i of 0..self.ast.count(params)) {
@@ -572,7 +574,7 @@ extend Compiler {
             value = self.closure(item, n, &known, result, shape.d);
         } else {
             // Pass on the known shape, such as `&T` for `&value`.
-            value = self.raw(item, ANY);
+            value = self.raw(item, self.isLiteral(item) ? self.numberFor(type, params, module, env) : ANY);
         }
         if (value.type == ERROR || value.type == NEVER) { return value; }
         if (!self.requireValue(item, value.type)) { return nothing(ERROR); }
@@ -584,6 +586,16 @@ extend Compiler {
         const want = complete ? self.resolveValue(type) : ANY;
         self.leave(saved);
         return borrows ? self.adapt(item, value, want) : self.coerce(item, value, want);
+    }
+
+    // The type of a plain number that is passed for a type parameter with a
+    // default, or `ANY`.
+    private function numberFor(self: &mut Compiler, type: u32, params: u32, module: u32, env: &Env): u32 {
+        if (!self.isParamName(type, params)) { return ANY; }
+        let filled = env.clone();
+        self.useDefaults(params, module, &mut filled);
+        const found = filled.get(self.ast.get(type).b) ?? ANY;
+        return self.types.isInteger(found) || self.types.isFloat(found) ? found : ANY;
     }
 
     private function isParamName(self: &Compiler, type: u32, params: u32): bool {

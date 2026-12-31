@@ -197,9 +197,22 @@ extend Compiler {
     // Instantiate a struct, enum, or alias declaration.
     function apply(self: &mut Compiler, node: u32, declaration: u32, items: []u32): u32 {
         const n = self.ast.get(declaration);
-        if (self.ast.count(n.b) as usize != items.length) {
+        const total = self.ast.count(n.b);
+        if (items.length < total as usize && self.ast.get(self.ast.item(n.b, items.length as u32)).d != 0) {
+            const params = self.ast.itemsOf(n.b);
+            let env = Env.new();
+            for (const i of 0..items.length) { env.add(self.ast.get(params[i]).a, items[i]); }
+            self.useDefaults(n.b, self.owner(declaration), &mut env);
+            let all = Vector<u32>.new();
+            for (const param of &params) { all.push(env.get(self.ast.get(*param).a) ?? ERROR); }
+            return all.contains(&ERROR) ? ERROR : self.apply(node, declaration, &all);
+        }
+        if (total as usize != items.length) {
             const name = self.text(n.a);
-            self.errorAt(node, `'${name}' expects ${plural(self.ast.count(n.b), "type argument")}, found ${items.length}`);
+            let least: u32 = 0;
+            while (least < total && self.ast.get(self.ast.item(n.b, least)).d == 0) { least += 1; }
+            const range = least < total ? `${least} to ` : String.new();
+            self.errorAt(node, `'${name}' expects ${range}${plural(total, "type argument")}, found ${items.length}`);
             return ERROR;
         }
         if (!self.checkBounds(node, n.b, declaration, items)) { return ERROR; }
@@ -218,6 +231,18 @@ extend Compiler {
                 ERROR
             },
         };
+    }
+
+    // Give type parameters that nothing else decides their defaults.
+    function useDefaults(self: &mut Compiler, params: u32, module: u32, env: &mut Env): void {
+        for (const i of 0..self.ast.count(params)) {
+            const param = self.ast.get(self.ast.item(params, i));
+            if (param.d == 0 || env.get(param.a) != null) { continue; }
+            const saved = self.enter(module, env.clone());
+            const type = self.resolveValue(param.d);
+            self.leave(saved);
+            env.add(param.a, type);
+        }
     }
 
     // Verify `T extends Interface` constraints.

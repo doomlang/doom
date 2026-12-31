@@ -1327,6 +1327,7 @@ extend Compiler {
                 self.leave(saved);
             }
         }
+        self.useDefaults(params, self.owner(declaration!), &mut env);
         let items = Vector<u32>.new();
         for (const i of 0..self.ast.count(params)) {
             const bound = env.get(self.ast.get(self.ast.item(params, i)).a);

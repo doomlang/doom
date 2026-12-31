@@ -28,12 +28,12 @@ export struct Set<T> implements Clone {
         return isNew;
     }
 
-    function has<Q>(self: &Set<T>, value: Q): bool {
+    function has<Q = T>(self: &Set<T>, value: Q): bool {
         return self.items.has(value);
     }
 
     // Remove a value and return whether it was present.
-    function remove<Q>(self: &mut Set<T>, value: Q): bool {
+    function remove<Q = T>(self: &mut Set<T>, value: Q): bool {
         const isFound = self.items.remove(value) != null;
         self.length = self.items.length;
         return isFound;
