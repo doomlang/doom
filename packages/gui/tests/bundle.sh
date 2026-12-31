@@ -45,7 +45,7 @@ key = "{sys.argv[1]}"
 open('doom.toml', 'w').write(text)
 PYTHON
 pages=web
-[ -d web/dist ] || [ ! -f web/package.json ] || pages=web/dist
+[ ! -f web/package.json ] || pages=web/dist
 cat > src/main.dm <<DOOM
 import { App, Assets, Feature, WindowEvent } from "pkg/gui";
 import { embedDirectory, embedText } from "std/embed";
@@ -70,7 +70,7 @@ function log(text: str): void {
 function main(): void {
     const app = App.fromPackage(embedText("../doom.toml")).expect("start");
     log(&\`start \${app.version()} \${readText(&\`\${app.resources()}/extra/note.txt\`).ok() ?? "no resource".toString()}\`.trim());
-    app.setAssets(Assets.files(&embedDirectory("../$pages")));
+    if (!app.useDevelopment()) { app.setAssets(Assets.files(&embedDirectory("../$pages"))); }
     app.offer([Feature.Updates]);
     app.handle("log", (text: String) => log(&text));
     const own = app.remote();
@@ -81,6 +81,16 @@ function main(): void {
     app.run();
 }
 DOOM
+
+# During development, there is no server with updates, so the program ends at once.
+SAMPLE_LOG=$work/dev.txt "$gui" dev
+cat ../dev.txt
+grep -q "start 0.1.0 a resource" ../dev.txt
+grep -q "error cannot look for updates" ../dev.txt
+if (echo > /dev/tcp/127.0.0.1/5173) 2>/dev/null || (echo > /dev/tcp/::1/5173) 2>/dev/null; then
+    echo "the server for the pages still runs"
+    exit 1
+fi
 
 "$gui" build
 mv target/bundle ../one
