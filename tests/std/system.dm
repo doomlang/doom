@@ -125,6 +125,41 @@ test "processes" {
     assert(match (Command.new("doom-no-such-program").run()) { Err(error) => error == IoError.NotFound, Ok(_) => false }, "missing");
 }
 
+test "processes that ended" {
+    if (system() == System.Wasi) { return; }
+    let zero = Command.new("sh");
+    for (const argument of ["-c", "exit 0\0; exit 1"]) { zero.arg(*argument); }
+    assert(zero.run().err() == IoError.InvalidInput, "a zero in an argument");
+    if (system() == System.Windows) { return; }
+    let quick = Command.new("sh");
+    for (const argument of ["-c", "exit 4"]) { quick.arg(*argument); }
+    let child = quick.spawn().expect("start");
+    // The number of the process can belong to another one afterwards.
+    assert(child.waitFor(Duration.fromNanoseconds(9223372036854775807)).expect("wait") == 4 && child.wait().expect("again") == 4);
+    assert(child.kill().err() == IoError.InvalidInput && child.stop().err() == IoError.InvalidInput);
+    assert(child.waitFor(Duration.fromSeconds(1)).expect("again") == 4);
+}
+
+test "trees with links" {
+    if (system() == System.Wasi || system() == System.Windows) { return; }
+    const root = scratch("links");
+    fs.createDirectories(&`${root}/tree/a/b`).expect("create");
+    fs.createDirectories(&`${root}/kept`).expect("create");
+    fs.writeText(&`${root}/kept/file`, "x").expect("write");
+    for (const i of 0..300) { fs.writeText(&`${root}/tree/a/${i}`, "x").expect("write"); }
+    let link = Command.new("ln");
+    for (const argument of ["-s".toString(), `${root}/kept`, `${root}/tree/a/link`]) { link.arg(&argument); }
+    assert(link.run().expect("ln") == 0);
+    let outer = Command.new("ln");
+    for (const argument of ["-s".toString(), `${root}/kept`, `${root}/outer`]) { outer.arg(&argument); }
+    assert(outer.run().expect("ln") == 0);
+    fs.removeTree(&`${root}/tree`).expect("remove");
+    fs.removeTree(&`${root}/outer/`).expect("remove a link");
+    assert(!fs.exists(&`${root}/tree`) && !fs.exists(&`${root}/outer`) && fs.exists(&`${root}/kept/file`), "links are not followed");
+    assert(fs.removeTree(&`${root}/tree`).err() == IoError.NotFound, "missing");
+    fs.removeTree(&root).expect("remove");
+}
+
 test "tcp" {
     if (system() == System.Wasi) { return; }
     const listener = TcpListener.bind("127.0.0.1", 0).expect("bind");

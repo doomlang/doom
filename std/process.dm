@@ -139,7 +139,12 @@ export struct Command {
         self.streams[2] = -1 - (stream as i64);
     }
 
+    // Fails with `InvalidInput` when a text contains a zero, because other
+    // programs would only see what comes before it.
     function spawn(self: &Command): Result<Child, IoError> {
+        const isWhole = (text: &String): bool => text.indexOf("\0") == text.length - 1;
+        if (!self.arguments.asSlice().every(isWhole) || !self.variables.asSlice().every(isWhole)) { return Err(IoError.InvalidInput); }
+        if (!self.directory.isEmpty() && !isWhole(&self.directory)) { return Err(IoError.InvalidInput); }
         const pointers = terminated(&self.arguments);
         const changes = terminated(&self.variables);
         let streams = self.streams;
@@ -147,7 +152,7 @@ export struct Command {
         const process = checkStatus(unsafe {
             doom_rt_spawn(pointers.asSlice().pointer, directory, changes.asSlice().pointer, &mut streams[0])
         })?;
-        return Ok(Child { process: process, streams: streams, waited: false });
+        return Ok(Child { process: process, streams: streams, status: null });
     }
 
     // Run to completion and return the exit status.
@@ -208,7 +213,9 @@ function readAll(file: i64): Vector<u8> {
 export struct Child {
     readonly process: i64;
     private streams: [i64; 3];
-    private waited: bool;
+    // The result after the end. The system can give the number of the process
+    // to another one from then on.
+    private status: i32 | null;
 
     // Write to a piped standard input.
     function write(self: &mut Child, bytes: []u8): Result<void, IoError> {
@@ -238,16 +245,19 @@ export struct Child {
     // Close standard input and wait. Signals report 128 plus their number.
     function wait(self: &mut Child): Result<i32, IoError> {
         self.closeInput();
-        self.waited = true;
-        return Ok(checkStatus(unsafe { doom_rt_wait(self.process) })? as i32);
+        if (self.status != null) { return Ok(self.status!); }
+        const status = checkStatus(unsafe { doom_rt_wait(self.process) })? as i32;
+        self.status = status;
+        return Ok(status);
     }
 
     // Wait for a limited time and return null when the program still runs.
     function waitFor(self: &mut Child, limit: Duration): Result<i32 | null, IoError> {
+        if (self.status != null) { return Ok(self.status); }
         const status = unsafe { doom_rt_wait_for(self.process, limit.nanoseconds) };
         return match (checkStatus(status)) {
             Ok(status) => {
-                self.waited = true;
+                self.status = status as i32;
                 Ok(Some(status as i32))
             },
             Err(TimedOut) => Ok(null),
@@ -255,14 +265,17 @@ export struct Child {
         };
     }
 
-    // Ask the process to finish. Unsupported on Windows, where only `kill`
+    // Ask the process to finish. `InvalidInput` after its end was noticed.
+    // Unsupported on Windows, where only `kill`
     // works.
     function stop(self: &mut Child): Result<void, IoError> {
+        if (self.status != null) { return Err(IoError.InvalidInput); }
         checkStatus(unsafe { doom_rt_stop(self.process) })?;
         return Ok();
     }
 
     function kill(self: &mut Child): Result<void, IoError> {
+        if (self.status != null) { return Err(IoError.InvalidInput); }
         checkStatus(unsafe { doom_rt_kill(self.process) })?;
         return Ok();
     }
