@@ -21,7 +21,7 @@ struct OptionHelp {
 const BUILD = "-o --release --emit --target --cc --cflag --link --freestanding --jobs --timings --locked --json";
 const RUN = "--release --target --runner --cc --cflag --link --timings --locked --json --timeout";
 
-const COMMANDS: [CommandHelp; 31] = [
+const COMMANDS: [CommandHelp; 32] = [
     CommandHelp { group: "programs", name: "run", arguments: "[FILE] [ARGS]", summary: "build and run a program", options: RUN,
         examples: "doom run\ndoom run app.dm --port 80\ndoom run --release" },
     CommandHelp { group: "programs", name: "build", arguments: "[FILE]", summary: "build a program or library", options: BUILD,
@@ -68,6 +68,8 @@ const COMMANDS: [CommandHelp; 31] = [
     CommandHelp { group: "help and tools", name: "mcp", arguments: "", summary: "serve AI agents over the Model Context Protocol", options: "", examples: "claude mcp add doom -- doom mcp" },
     CommandHelp { group: "help and tools", name: "lsp", arguments: "", summary: "serve editors over standard input and output", options: "", examples: "" },
     CommandHelp { group: "help and tools", name: "doctor", arguments: "", summary: "check the installation", options: "--cc", examples: "" },
+    CommandHelp { group: "help and tools", name: "upgrade", arguments: "[VERSION]", summary: "install the newest version of DOOM, or report it with --check", options: "--check",
+        examples: "doom upgrade\ndoom upgrade --check\ndoom upgrade 0.5.0" },
     CommandHelp { group: "help and tools", name: "clean", arguments: "", summary: "delete what builds of the package left, and --all the cache", options: "--all",
         examples: "doom clean --all" },
     CommandHelp { group: "help and tools", name: "completions", arguments: "SHELL", summary: "print completions for bash, zsh, or fish", options: "",

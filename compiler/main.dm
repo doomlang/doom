@@ -17,6 +17,7 @@ import { collectSources, Session } from "./session.dm";
 import { Sources } from "./source.dm";
 import { clear, counted, enableProgress, isInteractive, printProblem, printSuccess, show, styleOf, Style } from "./terminal.dm";
 import { targetSystem } from "./toolchain.dm";
+import { upgrade } from "./upgrade.dm";
 import { commandUsage, unknownCommand, usage } from "./usage.dm";
 import { isTerminal, printError, readInput, readLine } from "std/io";
 import { Requirement } from "std/semver";
@@ -410,6 +411,7 @@ function main(): i32 {
         "doc" => { return describeFiles(&options); },
         "init" | "new" | "add" | "remove" | "update" | "tree" | "publish" | "pack" | "search" | "login" | "yank" => { return finish(managePackage(&options)); },
         "completions" => { return finish(commands.completions(&options.input, &usage(Style.plain()))); },
+        "upgrade" => { return finish(options.paths.length > 1 ? Err(String.from("'doom upgrade' takes one version")) : upgrade(&options.input, options.checkOnly)); },
         "clean" => { return finish(commands.clean(&options)); },
         "watch" => { return commands.watch(&args()); },
         "check" | "build" | "run" | "test" | "bench" | "eval" | "install" | "fix" | "docs" | "skill" | "doctor" | "lsp" | "mcp" => {},
