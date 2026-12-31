@@ -1,7 +1,7 @@
 // Finds what was probably meant when a name does not exist.
 import { Kind, PRIVATE } from "./ast.dm";
 import { editDistance } from "./distance.dm";
-import { Compiler, Env } from "./compiler.dm";
+import { Compiler, EntityKind, Env } from "./compiler.dm";
 import { AS_STR, RESULT } from "./symbols.dm";
 import { ERROR, STR, TypeKind } from "./types.dm";
 
@@ -64,6 +64,11 @@ extend Compiler {
         let nearest = Nearest.new(&word);
         for (const binding of &self.frame.bindings) { nearest.consider(self.text(binding.name)); }
         for (const known of self.modules[self.frame.module as usize].scope.keys()) { nearest.consider(self.text(*known)); }
+        // Everything knows the names of the prelude. Its types are no values.
+        for (const known of self.modules[0].exports.keys()) {
+            const entity = self.exported(0, *known) ?? continue;
+            if (entity.kind == EntityKind.Function) { nearest.consider(self.text(*known)); }
+        }
         if (nearest.distance > 0 && self.missingImport(node, &word, "name")) { return; }
         const start = self.ast.get(node).start;
         if (nearest.distance > 1 && self.explainName(start, "name", &word)) { return; }
