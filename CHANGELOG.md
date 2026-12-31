@@ -25,6 +25,8 @@ listed as `std`.
 - Messages suggest functions that need no import, such as `println` for `prinln`, and
   functions of the library for methods that do not exist, such as `isDigit(byte)`.
 - `doom fix` adds the braces that are missing after `if`, `else`, `while`, and `for`.
+- `await load()?` works without parentheses.
+- `Request.new("GET")` takes its path from the address that a client sends it to.
 - `const { previous, next } = links[0];` works for a struct that is not copied, when its
   named fields are.
 - A type that does not work with a function of the library is reported where you call the
