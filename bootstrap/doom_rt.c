@@ -29,6 +29,7 @@
 #include <direct.h>
 #include <io.h>
 #include <process.h>
+#include <wchar.h>
 #else
 #include <dirent.h>
 #include <unistd.h>
