@@ -23,6 +23,7 @@ listed as `std`.
   `waitFor` on `Condition`, and `receiveWithin` on `Receiver`.
 - Iterators have `filterMap`, `skipWhile`, `peekable`, `partition`, `product`, and
   `minBy`.
+- `std/zip` reads and writes ZIP archives, and `extractZip` unpacks them safely.
 - `std/fs`: `walkDirectory` and `createTemporaryDirectory`.
 
 ### Fixed

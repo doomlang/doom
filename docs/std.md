@@ -4178,6 +4178,13 @@ that exist are replaced, and nothing is written through links, as long as
 nobody else changes the directory meanwhile. Entries before the one that
 fails stay.
 
+```doom
+export function extractEntries(entries: []Entry, directory: str): Result<void, IoError>
+```
+
+Write entries of any archive into a directory, with the same rules as
+`extractTar`.
+
 ## std/testing
 
 Checks for tests that show both values when they fail.
@@ -4882,4 +4889,32 @@ export struct WebSocket {
   connection. Answers questions whether this side is still there.
 - `function close(self: &mut WebSocket): Result<void, IoError>`  
   Tell the other side that no more messages follow.
+
+## std/zip
+
+ZIP archives with the entries of `std/tar`. Archives and files stay below
+4 GiB, and encrypted archives cannot be read.
+
+```doom
+export function packZip(entries: []Entry): Vector<u8> | null
+```
+
+Join entries into an archive. The result is null when they do not fit into
+the format, which has room for 65534 entries. Times are kept in steps of two
+seconds, from 1980 to 2107.
+
+```doom
+export function unpackZip(bytes: []u8, limit: usize): Result<Vector<Entry>, CompressError>
+```
+
+Take an archive apart. All files together may have up to `limit` bytes, so
+that a small archive cannot fill the memory. Names are not checked, so use
+`extractZip` to write files.
+
+```doom
+export function extractZip(bytes: []u8, directory: str, limit: usize): Result<void, IoError>
+```
+
+Unpack an archive from anybody into a directory, with the rules of
+`extractTar`. All files together may have up to `limit` bytes.
 

@@ -197,15 +197,20 @@ export function unpackTar(bytes: []u8): Vector<Entry> | null {
 // nobody else changes the directory meanwhile. Entries before the one that
 // fails stay.
 export function extractTar(bytes: []u8, directory: str): Result<void, IoError> {
-    const entries = unpackTar(bytes).okOr(IoError.InvalidData)?;
+    return extractEntries(&unpackTar(bytes).okOr(IoError.InvalidData)?, directory);
+}
+
+// Write entries of any archive into a directory, with the same rules as
+// `extractTar`.
+export function extractEntries(entries: []Entry, directory: str): Result<void, IoError> {
     // Look at everything first, so that most bad archives leave nothing.
-    for (const entry of &entries) {
+    for (const entry of entries) {
         if (!isAllowed(entry)) { return Err(IoError.InvalidData); }
     }
     createDirectories(directory)?;
     // Links come last, so that no other entry can use them.
     for (const wantsLinks of [false, true]) {
-        for (const entry of &entries) {
+        for (const entry of entries) {
             const isLink = match (&entry.kind) { Link(_) => true, _ => false };
             if (isLink != *wantsLinks) { continue; }
             const parts = entry.name.split("/").filter((part) => !part.isEmpty() && *part != ".").collect();
