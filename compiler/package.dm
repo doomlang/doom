@@ -1,12 +1,13 @@
 // Packages: `doom.toml` manifests, dependency resolution, and `doom.lock`.
 import { VERSION } from "./options.dm";
+import { placeFrom } from "./paths.dm";
 import { show } from "./terminal.dm";
 import * as registry from "./registry.dm";
 import { encode } from "std/hex";
 import { Sha256 } from "std/hash";
 import { Json, writeJsonText } from "std/json";
 import { Requirement, Version } from "std/semver";
-import { environment, id, Command } from "std/process";
+import { id, Command } from "std/process";
 import {
     canonicalPath, createDirectories, exists, isDirectory, linkMetadata, readBytes, readDirectory, readText,
     removeTree, rename, writeAtomic,
@@ -296,9 +297,9 @@ export function checksumOf(root: str): Step<String> {
 
 // Where downloaded packages and compiled objects are kept.
 export function cacheDirectory(): Step<String> {
-    const own = environment("DOOM_CACHE");
+    const own = placeFrom("DOOM_CACHE");
     if (own != null) { return Ok(own!); }
-    const home = environment("HOME") ?? environment("LOCALAPPDATA");
+    const home = placeFrom("HOME") ?? placeFrom("LOCALAPPDATA");
     if (home == null) { return Err(String.from("set DOOM_CACHE to a directory for downloads and objects")); }
     return Ok(`${home!}/.cache/doom`);
 }

@@ -1,5 +1,6 @@
 // The `doom` command.
 import * as commands from "./commands.dm";
+import { placeFrom } from "./paths.dm";
 import { document } from "./document.dm";
 import { evaluate, open, openToRun, Task } from "./evaluate.dm";
 import { Final } from "./snippet.dm";
@@ -18,7 +19,7 @@ import { clear, counted, enableProgress, isInteractive, printProblem, printSucce
 import { commandUsage, unknownCommand, usage } from "./usage.dm";
 import { isTerminal, printError, readInput, readLine } from "std/io";
 import { Requirement } from "std/semver";
-import { args, environment, executablePath } from "std/process";
+import { args, executablePath } from "std/process";
 import { writeJsonText } from "std/json";
 import { IoError } from "std/os";
 import { fileName, relative } from "std/path";
@@ -26,7 +27,7 @@ import { canonicalPath, createDirectories, exists, isDirectory, readText, writeT
 
 // Directory that holds `std` and `runtime`.
 function findHome(): Result<String, String> {
-    const custom = environment("DOOM_HOME");
+    const custom = placeFrom("DOOM_HOME");
     if (custom != null) { return Ok(custom!); }
     const path = executablePath();
     const program = match (path) {

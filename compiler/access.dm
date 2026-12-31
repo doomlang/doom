@@ -1,5 +1,6 @@
 // Who may change something in a registry: tokens that `doom login` stores,
 // tokens from the environment, and builds that prove what they are.
+import { placeFrom } from "./paths.dm";
 import { ask, isRemote, textAt } from "./requests.dm";
 import { System, system } from "std/os";
 import { clear, isInteractive, show, styleOf } from "./terminal.dm";
@@ -31,9 +32,9 @@ export function tokenPage(place: str): String | null {
 }
 
 function credentialsFile(): String | null {
-    const own = environment("DOOM_CREDENTIALS");
+    const own = placeFrom("DOOM_CREDENTIALS");
     if (own != null) { return own; }
-    return (environment("HOME") ?? environment("APPDATA")).map((home) => `${home}/.config/doom/credentials.json`);
+    return (placeFrom("HOME") ?? placeFrom("APPDATA")).map((home) => `${home}/.config/doom/credentials.json`);
 }
 
 function credentials(): Json {

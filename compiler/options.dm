@@ -1,5 +1,6 @@
 // Command-line options.
 import { Graph } from "./package.dm";
+import { withSlashes } from "./paths.dm";
 import { unknownOption } from "./usage.dm";
 import { environment } from "std/process";
 import { Duration } from "std/time";
@@ -147,8 +148,10 @@ export function parseOptions(all: []String): Result<Options, String> {
             continue;
         }
         if (!item.startsWith("-") || item == "-") {
-            options.input = String.from(item);
-            options.paths.push(String.from(item));
+            // `doom eval` gets a program here instead of a path.
+            const path = options.command == "eval" ? String.from(item) : withSlashes(item);
+            options.input = path.clone();
+            options.paths.push(path);
             if (options.command == "run" || options.command == "eval") {
                 while (i < all.length) {
                     options.rest.push(all[i].clone());
@@ -168,7 +171,7 @@ export function parseOptions(all: []String): Result<Options, String> {
         const value = all[i].clone();
         i += 1;
         match (item) {
-            "-o" => { options.output = value; },
+            "-o" => { options.output = withSlashes(&value); },
             "--emit" => { options.emit = value; },
             "--jobs" => {
                 const count = value.parseU64();
