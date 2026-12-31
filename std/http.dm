@@ -175,7 +175,9 @@ export struct Request implements Clone {
     headers: Headers;
     body: Vector<u8>;
 
-    function new(method: str, target: str): Request {
+    // Without a target, clients take the path and query of the address that
+    // they send it to.
+    function new(method: str, target: str = ""): Request {
         return Request { method: String.from(method), target: String.from(target), headers: Headers.new(), body: Vector.new() };
     }
 
@@ -686,7 +688,7 @@ export struct Client {
     // The response has it only if the status is not from 200 to 299:
     //
     //     let file = File.create("data.zip")?;
-    //     client.receive(url, Request.new("GET", "/data.zip"), (bytes) => file.write(bytes))?;
+    //     client.receive(url, Request.new("GET"), (bytes) => file.write(bytes))?;
     //
     // This always uses HTTP/1.1, and asks for bodies without compression.
     function receive(self: &mut Client, url: str, request: Request, take: ([]u8) => Result<void, IoError>): Result<Response, IoError> {
@@ -709,7 +711,7 @@ export struct Client {
         const place = origin(url);
         if (place == null) { return Err(IoError.InvalidInput); }
         const place = place!;
-        const (own, _) = completed(&self.headers, &place, request, hasLeft);
+        const (own, _) = completed(&self.headers, url, &place, request, hasLeft);
         const isOld = match (self.idle.get(&place.key)) { Some(channel) => channel.engine.isNone(), None => false };
         const known = isOld && !own.isStream() ? self.idle.remove(&place.key) : null;
         if (known != null) {
@@ -758,7 +760,7 @@ export struct Client {
         const place = origin(url);
         if (place == null) { return Err(IoError.InvalidInput); }
         const place = place!;
-        const (own, unpacks) = completed(&self.headers, &place, request, hasLeft);
+        const (own, unpacks) = completed(&self.headers, url, &place, request, hasLeft);
         const isHead = own.method == "HEAD";
         // A body that can be sent only once needs a connection that is not old.
         const known = own.isStream() ? null : self.idle.remove(&place.key);
@@ -858,8 +860,9 @@ function isSuccess(start: str): bool {
 
 // A request with everything that the caller left out, and whether the body of
 // the response needs to be unpacked.
-function completed(defaults: &Headers, place: &Origin, request: &Request, hasLeft: bool): (Request, bool) {
+function completed(defaults: &Headers, url: str, place: &Origin, request: &Request, hasLeft: bool): (Request, bool) {
     let own = request.clone();
+    if (own.target.isEmpty()) { own.target = target(url); }
     if (request.headers.get("Host") == null) { own.headers.set("Host", &hostHeader(place)); }
     for (const (name, value) of defaults.iterate()) {
         const isPrivate = hasLeft && PRIVATE.iterate().some((other) => sameName(name, *other));
@@ -1030,7 +1033,7 @@ export struct AsyncClient {
         const place = origin(url);
         if (place == null) { return Err(IoError.InvalidInput); }
         const place = place!;
-        const (own, unpacks) = completed(&self.headers, &place, request, hasLeft);
+        const (own, unpacks) = completed(&self.headers, url, &place, request, hasLeft);
         const host = self.hostOf(&place);
         let attempts: u32 = 0;
         while (true) {
@@ -1073,8 +1076,8 @@ export struct AsyncClient {
     // `next` of the result gives the body while it arrives, so it can be
     // larger than the memory and `bodyLimit`:
     //
-    //     let download = (await client.download(url, Request.new("GET", "/data.zip")))?;
-    //     while ((await download.next())? is Some(bytes)) { file.write(&bytes)?; }
+    //     let download = await client.download(url, Request.new("GET"))?;
+    //     while (await download.next()? is Some(bytes)) { file.write(&bytes)?; }
     //
     // This always uses HTTP/1.1, and asks for bodies without compression.
     async function download(self: &AsyncClient, url: str, request: Request): Result<Download, IoError> {
@@ -1093,7 +1096,7 @@ export struct AsyncClient {
 
     private async function begin(self: &AsyncClient, url: str, request: &Request, hasLeft: bool): Result<Download, IoError> {
         const place = origin(url).okOr(IoError.InvalidInput)?;
-        const (own, _) = completed(&self.headers, &place, request, hasLeft);
+        const (own, _) = completed(&self.headers, url, &place, request, hasLeft);
         const host = self.hostOf(&place);
         while (true) {
             const route = (await self.connect(&host, &place, false, own.isStream()))?;
@@ -1174,7 +1177,7 @@ export struct AsyncClient {
     // connection comes with its response. Does not follow redirects.
     async function upgrade(self: &AsyncClient, url: str, request: Request): Result<(Response, Upgraded | null), IoError> {
         const place = origin(url).okOr(IoError.InvalidInput)?;
-        const (own, unpacks) = completed(&self.headers, &place, &request, false);
+        const (own, unpacks) = completed(&self.headers, url, &place, &request, false);
         const (opened, _) = (await self.open(&place, false))?;
         let link = opened;
         let reader = Reader.new(self.bodyLimit);

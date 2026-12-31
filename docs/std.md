@@ -2795,7 +2795,9 @@ export struct Request implements Clone {
 }
 ```
 
-- `function new(method: str, target: str): Request`
+- `function new(method: str, target: str = ""): Request`  
+  Without a target, clients take the path and query of the address that
+  they send it to.
 - `function stream(method: str, target: str, next: (move () => Future<BodyPart>) & ThreadSafe): Request`  
   A request whose body the client sends part by part, such as a large
   upload. The function gives one part after the other, and null at the
@@ -2885,7 +2887,7 @@ Sends requests and keeps connections open for the next ones.
   The response has it only if the status is not from 200 to 299:
   
   let file = File.create("data.zip")?;
-  client.receive(url, Request.new("GET", "/data.zip"), (bytes) => file.write(bytes))?;
+  client.receive(url, Request.new("GET"), (bytes) => file.write(bytes))?;
   
   This always uses HTTP/1.1, and asks for bodies without compression.
 
@@ -2922,8 +2924,8 @@ Connections stay open for the next requests.
   `next` of the result gives the body while it arrives, so it can be
   larger than the memory and `bodyLimit`:
   
-  let download = (await client.download(url, Request.new("GET", "/data.zip")))?;
-  while ((await download.next())? is Some(bytes)) { file.write(&bytes)?; }
+  let download = await client.download(url, Request.new("GET"))?;
+  while (await download.next()? is Some(bytes)) { file.write(&bytes)?; }
   
   This always uses HTTP/1.1, and asks for bodies without compression.
 - `async function upgrade(self: &AsyncClient, url: str, request: Request): Result<(Response, Upgraded | null), IoError>`  

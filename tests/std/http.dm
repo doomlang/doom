@@ -92,6 +92,7 @@ test "client and server" {
     const echo = post(`http://${address}/echo`, "text/plain", &body)!;
     assert(echo.status == 201 && echo.body == body && echo.headers.get("X-Type") == "text/plain");
     const head = send(`http://${address}/hello?x=1`, Request.new("HEAD", "/hello?x=1"))!;
+    assert(send(`http://${address}/hello?x=1`, Request.new("HEAD"))!.status == head.status, "target of the address");
     assert(head.status == 200 && head.body.isEmpty() && head.headers.get("Content-Length") == "10");
 }
 
