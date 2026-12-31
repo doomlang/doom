@@ -107,7 +107,7 @@ function compilerAnswer(options: &Options, question: str): String {
     if (known != null) { return known!; }
     let command = compilerCommand(options);
     for (const flag of &options.flags) { command.arg(flag); }
-    command.arg(question);
+    for (const word of question.split(" ")) { command.arg(word); }
     command.stderr(Stream.Discard);
     const result = command.output().ok();
     if (result == null || result!.status != 0) { return String.new(); }
@@ -122,12 +122,13 @@ export function isMicrosoft(options: &Options): bool {
     return targetSystem(options) == System.Windows && compilerAnswer(options, "-dumpmachine").contains("msvc");
 }
 
-// Clang for Windows comes with `llvm-ar` only.
+// Clang from llvm.org comes with `llvm-ar` only.
 function findArchiver(options: &Options): String {
-    for (const name of ["ar", "llvm-ar"]) { if (findProgram(*name) != null) { return String.from(*name); } }
-    const compiler = findProgram(&commandWords(&options.cc)[0]);
+    // Git and other programs bring an `ar` that does not know Windows paths.
+    const compiler = system() == System.Windows ? findProgram(&commandWords(&options.cc)[0]) : null;
     const near = compiler == null ? null : findProgram(path.join(path.directory(&compiler!), "llvm-ar"));
-    return near ?? String.from("ar");
+    if (near != null) { return near!; }
+    return String.from(findProgram("ar") == null && findProgram("llvm-ar") != null ? "llvm-ar" : "ar");
 }
 
 // Reads C headers like the generated C would.
@@ -329,8 +330,11 @@ export function compileC(options: &Options, home: str, units: []String, director
     }
     link.arg("-o");
     link.arg(output);
-    for (const file of &objects.files) { link.arg(file); }
     const forMicrosoft = !options.freestanding && isMicrosoft(options);
+    for (const file of &objects.files) {
+        // That linker takes everything after a leading slash for an option.
+        link.arg(forMicrosoft && file.startsWith("/") ? file.replace("/", "\\") : file.clone());
+    }
     for (const item of &options.links) {
         // These are parts of the C library there.
         if (forMicrosoft && (item == "-lm" || item == "-lpthread" || item == "-pthread")) { continue; }
@@ -347,7 +351,8 @@ export function compileC(options: &Options, home: str, units: []String, director
         link.arg(forMicrosoft ? "-Wl,/STACK:8388608" : "-Wl,--stack,8388608");
     }
     if (forMicrosoft) {
-        const builtins = compilerAnswer(options, "-print-libgcc-file-name");
+        // Numbers with 128 bits need functions that only Clang has.
+        const builtins = compilerAnswer(options, "-rtlib=compiler-rt -print-libgcc-file-name");
         if (builtins.endsWith(".lib") && exists(&builtins)) { link.arg(&builtins); }
     }
     show(options.release ? "optimizing" : "linking");
