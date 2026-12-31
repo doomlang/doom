@@ -409,6 +409,9 @@ the error from the function, whose error type must be the same. If it is
 `String`, any error that implements `Display` is converted to text. `x?` also
 works on `T | null` in a function that returns an `Option`.
 
+A function with the result `Result<void, E>` returns `Ok()` when it reaches its
+end, and `return;` does the same.
+
 Ignoring a `Result` is an error. `const _ = f();` does it on purpose.
 
 ### Panics

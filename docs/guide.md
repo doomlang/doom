@@ -317,7 +317,7 @@ or `Hashable` after `implements`. `ToJson` and `FromJson` from `std/json` work t
 same way:
 
 ```typescript
-import { FromJson, Json, ToJson } from "std/json";
+import { FromJson, parseJson, ToJson } from "std/json";
 
 struct Settings implements FromJson, ToJson {
     name: String;
@@ -325,9 +325,8 @@ struct Settings implements FromJson, ToJson {
 }
 
 function main(): Result<void, String> {
-    const settings = Json.parse("{\"name\": \"demo\"}")?.decode<Settings>()?;
+    const settings = parseJson<Settings>("{\"name\": \"demo\"}")?;
     println(settings.toJson());
-    return Ok();
 }
 ```
 
@@ -866,6 +865,27 @@ async function sum(): i32 {
 async function main(): void { println(await sum()); }
 ```
 
+`spawn` starts a task that runs next to the current one, and its handle gives the result
+or stops it:
+
+```typescript
+import { sleep, spawn } from "std/async";
+import { Duration } from "std/time";
+
+async function countWords(text: String): usize {
+    await sleep(Duration.fromMilliseconds(10));
+    return text.split(" ").count();
+}
+
+async function main(): void {
+    const words = await spawn(countWords("one two three".toString()));
+    const endless = await spawn(sleep(Duration.fromSeconds(1000)));
+    println("both run now");
+    println(await words.join());
+    endless.cancel();
+}
+```
+
 ## Web applications
 
 `std/http` has a client and a server, and `std/web` adds what a web application
@@ -899,8 +919,8 @@ function main(): Result<void, IoError> {
 
 `fileResponse` only sends files below its directory, and lets browsers continue a
 download or skip a file that they already have. `std/web` also reads forms, uploaded
-files, and cookies. For answers that wait for something, such as a database, use
-`serveAsync`. The [example server](../examples/server.dm) keeps notes as JSON.
+files, and cookies. When an answer waits for something, such as a database, give `serve`
+an async function. The [example server](../examples/server.dm) keeps notes as JSON.
 
 A WebSocket stays open and carries messages in both directions. Any thread can send
 through a `sender`, so a chat only needs a list of them:

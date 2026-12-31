@@ -24,7 +24,20 @@ listed as `std`.
   function that takes a reference to the value. Your own types can do the same with
   `implements Holder<T>`.
 - `Owned.new` does the same as `Owned.from`.
+- A function that returns `Result<void, E>` needs no `return Ok();` at its end, and a plain
+  `return;` means success.
+- `spawn` takes futures with a value. Its handle has `join` for the result and `cancel`:
+  `const task = await spawn(load());`.
+- `serve` also takes async functions, and options as its last argument.
+- `parseJson<T>(text)` reads a value from JSON in one step.
+- `groupBy` for iterators makes a map of lists.
+- Messages say to loop over `list.intoIterator()` when a loop moves the items out, how to
+  call a function that belongs to a type and not to a value, and to `lock()` a mutex first.
 - `async function main()` works, and tests and `doom eval` can use `await`.
+
+### Fixed
+
+- A declared function can be passed where a generic function takes a `move` function.
 
 ## std 0.5.0 (2027-01-01)
 

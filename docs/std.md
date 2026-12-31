@@ -136,11 +136,30 @@ export function run<T>(future: Future<T>): T
 Run a future to its end and return its result. Tasks from `spawn` run at
 the same time, and those that are unfinished at the end are canceled.
 
+### Spawned
+
 ```doom
-export function spawn(future: Future<void>): Future<void>
+export struct Spawned<T> {}
 ```
 
-Start a task that runs next to the current one: `await spawn(work());`.
+A task that runs next to others. It also runs to its end without this handle.
+
+- `function join(self: Spawned<T>): Future<T>`  
+  Wait for the result. Panics if the task was canceled.
+- `function cancel(self: &Spawned<T>): void`  
+  Stop the task where it waits, and destroy what it owns.
+- `function isFinished(self: &Spawned<T>): bool`  
+  Whether there is nothing left to do, because of the end or `cancel`.
+
+```doom
+export function spawn<T>(future: Future<T>): Future<Spawned<T>>
+```
+
+Start a task that runs next to the current one: `await spawn(work());`. The
+handle gives its result later:
+
+const task = await spawn(load());
+const page = await task.join();
 
 ```doom
 export function yieldNow(): Future<void>
@@ -1438,6 +1457,11 @@ export struct Peekable<I, T> {
 
 - `function collectMap(self: I): Map<K, V>`  
   A map of keys and values, of which the last one counts for each key.
+
+### `extend<I extends Iterator<T>, T> I`
+
+- `function groupBy<K extends Hashable>(self: I, key: (&T) => K): Map<K, Vector<T>>`  
+  The items by the key that a function returns, each group in order.
 
 ### `extend<I extends Iterator<T>, T extends Integer> I`
 
@@ -2986,20 +3010,46 @@ export struct ServerOptions implements Clone {
 
 - `function new(): ServerOptions`
 
+### Handler
+
 ```doom
-export function serve(listener: AsyncListener, handle: move (Request) => Response): Future<Result<void, IoError>>
+export enum Handler {
+    Plain(run: move (Request) => Response),
+    Waiting(run: move (Request) => Future<Response>),
+}
+```
+
+### Answer
+
+What the function of a server can return: a response, or one that comes
+later.
+
+- `function handler(handle: move (Request) => Self): Handler`
+
+### `extend Response implements Answer`
+
+- `function handler(handle: move (Request) => Response): Handler`
+
+### `extend Future<Response> implements Answer`
+
+- `function handler(handle: move (Request) => Future<Response>): Handler`
+
+```doom
+export function serve<R extends Answer>(listener: AsyncListener, handle: move (Request) => R, options: ServerOptions = ServerOptions.new()): Future<Result<void, IoError>>
 ```
 
 Answer requests until accepting connections fails. Every connection has its
 own task, and `handle` runs on the thread of the executor.
 
+An async `handle` can wait for something while other requests are answered.
+Several threads can serve one address, each with its own executor and a
+`share` of the listener.
+
 ```doom
 export function serveAsync(listener: AsyncListener, options: ServerOptions, handle: move (Request) => Future<Response>): Future<Result<void, IoError>>
 ```
 
-Like `serve`, for functions that wait for something. Other requests are
-answered in the meantime. Several threads can serve one address, each with
-its own executor and a `share` of the listener.
+The same as `serve` with a function that waits, from before `serve` took one.
 
 ### Upgraded
 
@@ -3286,9 +3336,15 @@ method takes the fields of an object with the names of its own, and an enum
 takes what `ToJson` writes. Fields that are not known are ignored, and
 missing ones are only fine for optional values.
 
-const user = Json.parse(text)?.decode<User>()?;
+const user = parseJson<User>(text)?;
 
 - `function fromJson(value: &Json): Result<Self, String>`
+
+```doom
+export function parseJson<T extends FromJson>(text: str): Result<T, String>
+```
+
+Read a value from JSON text. Errors say what is wrong and where.
 
 ### `extend Json`
 
