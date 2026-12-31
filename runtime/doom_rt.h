@@ -16,6 +16,12 @@
 #define DOOM_TEXT(text) DOOM_TEXT_OF(text)
 #define DOOM_SYMBOL(name) __asm__(DOOM_TEXT(__USER_LABEL_PREFIX__) name)
 #define DOOM_HIDDEN __attribute__((visibility("hidden")))
+// The linker of Visual Studio only exports what the code names.
+#if defined(_MSC_VER) && defined(DOOM_SHARED)
+#define DOOM_EXPORT __attribute__((dllexport))
+#else
+#define DOOM_EXPORT
+#endif
 
 #if !defined(__GNUC__) && !defined(__clang__)
 #error "DOOM needs GCC or Clang"

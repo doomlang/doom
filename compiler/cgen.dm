@@ -262,7 +262,7 @@ struct Emitter {
         const exported = self.compiler.instances[id as usize].exported;
         const name = self.functionName(id);
         const text = self.signature(id, &name, kind == InstanceKind.Closure, names);
-        return kind == InstanceKind.Foreign ? `extern ${text}` : exported ? text : `${self.scope}${text}`;
+        return kind == InstanceKind.Foreign ? `extern ${text}` : exported ? `DOOM_EXPORT ${text}` : `${self.scope}${text}`;
     }
 
     // "file:line:column" as a C string.
@@ -1547,7 +1547,7 @@ struct Emitter {
     private function entry(self: &mut Emitter, main: u32 | null): void {
         self.globals();
         if (main == null) {
-            self.out.push("\nvoid doom_initialize(void) { doom_globals(); }\n");
+            self.out.push("\nDOOM_EXPORT void doom_initialize(void) { doom_globals(); }\n");
             return;
         }
         const result = self.compiler.instances[main! as usize].result;
