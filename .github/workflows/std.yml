@@ -1,0 +1,59 @@
+name: std
+
+# Pushing a tag such as std-v0.3.1 publishes the standard library as the package
+# `std` on doompkg.org. A manual run only tests it. docs/maintaining.md explains
+# how to set this up.
+on:
+  push:
+    tags: ["std-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Compare the tag with the version of the package
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' packages/std/doom.toml)
+          if [ "std-v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::the tag is $GITHUB_REF_NAME, but packages/std/doom.toml has version $version"
+            exit 1
+          fi
+      - run: sh tools/bootstrap.sh
+      - name: Test with this compiler
+        run: sh tools/std.sh
+      - name: Test with the oldest compiler that the package allows
+        run: |
+          oldest=$(sed -n 's/^doom = "^\(.*\)"$/\1/p' packages/std/doom.toml)
+          test -n "$oldest"
+          if gh release view "v$oldest" >/dev/null 2>&1; then
+            sh installers/install.sh --version "$oldest" --dir "$RUNNER_TEMP/doom" --no-path
+            DOOM="$RUNNER_TEMP/doom/bin/doom" sh tools/std.sh
+          else
+            echo "::notice::doom $oldest is not released yet, so only the compiler of this commit was tested"
+          fi
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment:
+      name: registry
+      url: https://doompkg.org/packages/std
+    permissions:
+      contents: read
+      # Proves to the registry which workflow this is.
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - run: sh tools/bootstrap.sh
+      - run: sh tools/std.sh publish
