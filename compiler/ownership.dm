@@ -957,7 +957,7 @@ extend Checker {
             Drop => {
                 const path = self.paths[i.dest as usize];
                 self.kill(dying, 0);
-                if (self.report) { self.dropLocal(body, path, i.node); }
+                if (self.report) { self.dropLocal(body, path, i.kind == 1, i.node); }
                 return;
             },
             DropValue => {
@@ -1118,7 +1118,7 @@ extend Checker {
         return found;
     }
 
-    private function dropLocal(self: &mut Checker, body: &Body, path: Path, node: u32): void {
+    private function dropLocal(self: &mut Checker, body: &Body, path: Path, replaced: bool, node: u32): void {
         if (path.isGlobal || !self.canConflict(path, true, true)) { return; }
         const first = self.firstLoan();
         for (const n of 0..self.active.length) {
@@ -1128,7 +1128,7 @@ extend Checker {
                 if (*id < first) { continue; }
                 const loan = self.loans[(*id - first) as usize];
                 if (!self.conflicts(path, loan, true)) { continue; }
-                self.tooShort(body, path, loan.node);
+                if (replaced) { self.reportConflict(body, path, loan, true, node); } else { self.tooShort(body, path, loan.node); }
                 return;
             }
         }

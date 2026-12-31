@@ -68,6 +68,7 @@ listed as `std`.
 - The compiler notices when a reference that is stored in a `Mutex` through the guard of
   `lock` ends before the mutex
 - `map.get(5)` works for maps whose keys are not `i32`, and `has` and `remove` too
+- Assigning to a borrowed variable is reported once, not twice
 - Changing items of a `Deque` with brackets, as in `queue[0] = 1`, was always an error
 - `AsyncClient` no longer keeps other tasks waiting while it connects
 - Connecting to a name with several addresses tries the next one after a moment instead of

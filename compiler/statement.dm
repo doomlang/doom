@@ -412,7 +412,7 @@ extend Compiler {
             self.requireDrop(place.type);
             // Keep the new value alive while the old one is destroyed.
             const isLocal = place.count == 0 && !place.isGlobal;
-            self.emit(isLocal ? Op.Drop : Op.DropValue, 0, dest, 0, 0, 0, node);
+            self.emit(isLocal ? Op.Drop : Op.DropValue, 1, dest, 0, 0, 0, node);
         }
         self.initialize(dest, operand, node);
     }
