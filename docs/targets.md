@@ -23,11 +23,30 @@ doom test tests --target wasm32-wasip1 --cc "$WASI_SDK/bin/clang" --runner "wasm
 |---|---|---|
 | Linux, x86-64 and ARM64 | complete | glibc 2.35 or newer, or musl. With musl you can link everything into one file |
 | macOS, ARM64 and x86-64 | complete | |
-| Windows, x86-64 | complete | needs MinGW Clang or `zig cc`. The Microsoft compiler is not supported |
+| Windows, x86-64 | complete | needs Clang or `zig cc`, see [Windows](#windows) |
 | WASI | no threads, processes, or sockets | functions that need them return `IoError.Unsupported` |
 | no operating system | `std/core`, text, collections, and other modules without I/O | see [bare metal](../examples/bare-metal/README.md) |
 
 The [status page](status.md#platforms) says how each one is tested.
+
+## Windows
+
+Every Clang for Windows works, and each one brings or needs different libraries:
+
+- Clang from [llvm.org](https://github.com/llvm/llvm-project/releases), also
+  `winget install LLVM.LLVM`, uses the linker and libraries of Visual Studio.
+  Install the
+  [Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with
+  "Desktop development with C++".
+- [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw), Clang from
+  [MSYS2](https://www.msys2.org), and `zig cc` have everything with them.
+
+DOOM asks the compiler which kind it is, so there is nothing to set. The compiler
+of Visual Studio itself, `cl`, is not supported.
+
+With the linker of Visual Studio, a shared library `shapes.dll` comes with a file
+`shapes.lib`, and C programs link to that one. Only functions with
+`export extern "C"` are visible outside.
 
 ## Differences between systems
 

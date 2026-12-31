@@ -11,6 +11,27 @@ listed as `std`.
 
 Nothing yet.
 
+## [0.3.1] (2026-12-31)
+
+Mostly fixes for Windows. If you use DOOM there, please update.
+
+### Fixed
+
+- Building works with Clang from llvm.org, which uses the linker of Visual Studio.
+  Before, every program failed with "could not open '8388608'"
+  ([#2](https://github.com/doomlang/doom/issues/2))
+- With that Clang, shared libraries export their functions, static libraries no longer
+  need `ar`, and 128-bit integers can be divided
+- Paths with `\` work in commands. `doom run src\main.dm` did not find the files that
+  `main.dm` imports
+- `DOOM_CC` and `--cc` accept a path with spaces, such as
+  `C:\Program Files\LLVM\bin\clang.exe`
+- `doom install` and `doom build -o NAME` add `.exe` on Windows, and `doom install` finds
+  the home directory without `HOME`
+- Source files, TOML, and JSON can start with a byte order mark, which some editors on
+  Windows write
+- `doom fmt` keeps the line endings of a file from Windows instead of mixing two kinds
+
 ## [0.3.0] (2026-12-31)
 
 The first release. There is nothing to upgrade from, so this is a tour of what is in
@@ -142,4 +163,5 @@ it. The [status page](docs/status.md) has the known limits.
 The compiler is written in DOOM and builds itself. It needs Clang 14 or GCC 11, or
 newer versions of them.
 
+[0.3.1]: https://github.com/doomlang/doom/releases/tag/v0.3.1
 [0.3.0]: https://github.com/doomlang/doom/releases/tag/v0.3.0

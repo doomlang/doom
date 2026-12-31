@@ -10,7 +10,7 @@ it yet with something that has to be secure or must not break after an update.
 |---|---|
 | macOS, ARM64 and x86-64 | everything |
 | Linux, x86-64 and ARM64 | everything, with glibc on Ubuntu 22.04 and 24.04. Alpine with musl was tested by hand |
-| Windows, x86-64 | the language and the standard library |
+| Windows, x86-64 | everything, with Clang from MSYS2 and from LLVM |
 | WebAssembly (WASI) | the language and the standard library, without threads, processes, and sockets |
 | RISC-V without an operating system | the [bare metal example](../examples/bare-metal/README.md) in an emulator, by hand |
 
