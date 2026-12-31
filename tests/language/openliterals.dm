@@ -46,7 +46,11 @@ test "generic and nested literals" {
     const boxed: Box<Point> = Box.new({ x: 7 });
     assertEqual(boxed.x, 7);
     const mapped = [1, 2].iterate().map((x): Point => ({ x: *x })).collect();
+    const plain = [1, 2].iterate().map((x): Point => { x: *x, y: 1 }).collect();
+    assertEqual(plain[1], { x: 2, y: 1 });
+    const other = maybe(-1) ?? { x: 8 };
+    assertEqual(other.x, 8);
     assertEqual(mapped[1].x, 2);
-    const chosen: Point = match (mapped.length) { 2 => ({ x: 5 }), _ => ({ x: 6 }) };
+    const chosen: Point = match (mapped.length) { 2 => { x: 5 }, _ => { x: 6 } };
     assertEqual(chosen.x, 5);
 }

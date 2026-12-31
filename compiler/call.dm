@@ -135,12 +135,16 @@ extend Compiler {
             return base;
         }
         if (base.type == NEVER) { return base; }
-        if ((self.hasIndex(callee.a) || self.loans != loans) && self.takesMutable(base.type, callee.b)) {
+        if ((self.hasIndex(callee.a) || self.loans != loans) && self.changesValue(base.type, callee.b)) {
             self.rollback(state);
             const exclusive = self.placeOf(callee.a, true, ANY);
             return self.methodCall(node, exclusive, callee.b, items, types, want);
         }
         return self.methodCall(node, base, callee.b, items, types, want);
+    }
+
+    private function changesValue(self: &mut Compiler, base: u32, name: u32): bool {
+        return self.takesMutable(base, name) || self.takesMutableSlice(self.types.stripReferences(base), name);
     }
 
     // Whether a method call changes its receiver.
@@ -149,7 +153,7 @@ extend Compiler {
         const method = self.findMethod(type, name);
         if (method == null) {
             const held = self.heldBy(type);
-            if (held != ERROR) { return self.takesMutable(held, name) || self.takesMutableSlice(held, name); }
+            if (held != ERROR) { return self.changesValue(held, name); }
             if (self.types.kind(type) == TypeKind.Dyn) {
                 const declared = self.namedMethod(self.ast.get(self.types.get(type).data).c, name);
                 return declared != 0 && self.changesReceiver(declared);

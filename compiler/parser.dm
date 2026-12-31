@@ -857,15 +857,20 @@ struct Parser {
 
     // Statements
 
+    // Whether a `{` starts the fields of a struct. A block could start with a
+    // name as well, but not with one before `,`, or before `:` without a loop.
+    private function atFields(self: &Parser): bool {
+        const (first, second, third) = (self.ahead(1), self.ahead(2), self.ahead(3));
+        if (first == Tok.DotDot && second == Tok.Dot) { return true; }
+        return first == Tok.Ident && (second == Tok.Comma || second == Tok.Colon && third != Tok.While && third != Tok.For);
+    }
+
     function block(self: &mut Parser): Parsed {
         self.enter()?;
         const start = self.expect(Tok.LeftBrace)?.start;
-        const next = self.ahead(2);
-        const isLabel = next == Tok.While || next == Tok.For;
-        if (self.kind() == Tok.Ident && self.ahead(1) == Tok.Colon && !isLabel || self.kind() == Tok.DotDot && self.ahead(1) == Tok.Dot) {
-            self.at -= 1;
-            return Err(self.fail("'{' starts a block here, write '({ ... })' for a struct"));
-        }
+        self.at -= 1;
+        if (self.atFields()) { return Err(self.fail("'{' starts a block here, write '({ ... })' for a struct")); }
+        self.at += 1;
         let items = Vector<u32>.new();
         let tail: u32 = 0;
         while (self.kind() != Tok.RightBrace && self.kind() != Tok.Eof) {
@@ -1234,7 +1239,7 @@ struct Parser {
             result = self.type()?;
         }
         self.expect(Tok.Arrow)?;
-        const body = self.kind() == Tok.LeftBrace ? self.block()? : self.expression()?;
+        const body = self.kind() == Tok.LeftBrace && !self.atFields() ? self.block()? : self.expression()?;
         return Ok(self.add(Kind.Closure, start, params, result, body, owned));
     }
 
@@ -1257,7 +1262,7 @@ struct Parser {
             const next = self.kind();
             const leaves = isFallback && (next == Tok.Return || next == Tok.Break || next == Tok.Continue);
             const right = leaves ? self.armBody(false)?
-                : isFallback && next == Tok.LeftBrace ? self.block()?
+                : isFallback && next == Tok.LeftBrace && !self.atFields() ? self.block()?
                 : self.binary(isFallback ? level : level + 1)?;
             left = self.add(Kind.Binary, start, left, right, operator as u32, 0);
         }
@@ -1628,7 +1633,7 @@ struct Parser {
             const pattern = self.pattern()?;
             const guard = self.take(Tok.If) ? self.condition()? : 0;
             self.expect(Tok.Arrow)?;
-            const block = self.kind() == Tok.LeftBrace;
+            const block = self.kind() == Tok.LeftBrace && !self.atFields();
             const body = block ? self.block()? : self.armBody(true)?;
             arms.push(self.add(Kind.Arm, start, pattern, guard, body, 0));
             if (!self.take(Tok.Comma) && !block && self.kind() != Tok.RightBrace) {

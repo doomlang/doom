@@ -2,5 +2,5 @@
 struct Point { x: i32; }
 
 function main(): void {
-    const points: Vector<Point> = [1, 2].iterate().map((x) => { x: *x }).collect(); //! '{' starts a block here, write '({ ... })' for a struct
+    const point: Point = if (true) { x: 1 } else { x: 2 }; //! '{' starts a block here, write '({ ... })' for a struct
 }

@@ -17,7 +17,7 @@ function conversions(item: Item, count: i32, maybe: i32 | null): void {
     const sure: i32 = maybe; //! use '??' for another value or '!' to stop when it is null
     if (maybe) { println(wide); } //! expected bool, found i32 | null, compare it with 'null'
     if (wrong([])) { println(sure); } //! call 'isOk()'
-    const text: String = "a"; //! expected String, found str, call 'toString()'
+    const text: String = "a"; //! expected String, found str, write it in backticks or call 'toString()'
     const read: String = readText("a"); //! expected String, found Result<String, IoError>, pass the error on with '?', or stop with 'expect("...")'
     println(`${text}${read}`);
 }
@@ -43,6 +43,12 @@ function holders(box: Box<Item>, shared: &Rc<Item>): void {
 function changes(shared: &mut Rc<Item>, item: &mut Item): void {
     shared.name.push("a"); //! Rc<Item> shares its value only for reading, put what changes in a 'Cell' or 'Mutex'
     changes(shared, shared.getMut()!);
+}
+function bytes(items: []u8): usize { return items.length; }
+function sends(text: String): void {
+    const _ = bytes("a"); //! expected []u8, found str, call 'bytes()'
+    const _ = bytes(&text); //! expected []u8, found &String, call 'bytes()'
+    println(text, 1); //! 'println' expects 1 argument, found 2, put several values into a template
 }
 function guarded(mutex: &Mutex<Item>): usize { return mutex.name.length; } //! Mutex<Item> has no field 'name', call 'lock()' first
 function sent(value: u32): u32 { return value; }

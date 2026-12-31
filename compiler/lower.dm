@@ -1,10 +1,10 @@
 // Building blocks for lowering: locals, places, operands, coercions, and
 // scope cleanup.
-import { MUTABLE, READONLY } from "./ast.dm";
+import { Kind, MUTABLE, READONLY } from "./ast.dm";
 import { Binding, Cleanup, CleanupKind, Compiler } from "./compiler.dm";
 import { Body, Instruction, Local, Op, OperandKind, Place, Projection } from "./mir.dm";
-import { AS_MUT_SLICE, AS_SLICE, AS_STR, CLONE, EMPTY, RESULT } from "./symbols.dm";
-import { ANY, BOOL, ERROR, NEVER, NULL, OWNED, SHAREABLE, STR, TypeKind, USIZE, VOID } from "./types.dm";
+import { AS_MUT_SLICE, AS_SLICE, AS_STR, CLONE, EMPTY, RESULT, STRING } from "./symbols.dm";
+import { ANY, BOOL, ERROR, NEVER, NULL, OWNED, SHAREABLE, STR, TypeKind, U8, USIZE, VOID } from "./types.dm";
 
 // The result of lowering an expression. A place can be read later, while an
 // operand is a constant. Both are 0 for void and diverging expressions.
@@ -354,6 +354,9 @@ extend Compiler {
             return (String.from(", pass the error on with '?', or stop with 'expect(\"...\")'"), String.new());
         }
         const target = self.types.get(want);
+        if (target.kind == TypeKind.Slice && self.types.argument(want, 0) == U8 && target.data == 0 && (inner == STR || self.isDeclared(inner, STRING))) {
+            return hint(String.from(", call 'bytes()'"), ".bytes()");
+        }
         if (self.types.kind(found) == TypeKind.Array && target.kind == TypeKind.Struct && self.elementOf(want) == self.types.argument(found, 0)) {
             const isEmpty = self.types.get(found).data == 0;
             const type = self.text(self.ast.get(target.data).a).toString();
@@ -367,6 +370,9 @@ extend Compiler {
             return self.lentBy(inner, self.symbols.add(name)) == want ? hint(`, call '${name}()'`, `.${name}()`) : (String.new(), String.new());
         }
         if (target.kind != TypeKind.Struct && target.kind != TypeKind.Enum) { return (String.new(), String.new()); }
+        if (found == STR && self.isDeclared(want, STRING) && self.ast.get(node).kind == Kind.Str) {
+            return hint(String.from(", write it in backticks or call 'toString()'"), ".toString()");
+        }
         const name = `to${self.text(self.ast.get(target.data).a)}`;
         const symbol = self.symbols.add(&name);
         const method = self.findMethod(inner, symbol);

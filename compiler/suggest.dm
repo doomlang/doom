@@ -17,7 +17,7 @@ const FAMILIAR = [
     ("into_iter", "intoIterator"), ("entries", "iterate"), ("find", "indexOf"), ("unwrap", "expect"),
     ("is_empty", "isEmpty"), ("empty", "isEmpty"), ("toUpperCase", "toUpperAscii"), ("toUpper", "toUpperAscii"),
     ("toLowerCase", "toLowerAscii"), ("toLower", "toLowerAscii"), ("splice", "removeRange"), ("remove", "removeAt"),
-    ("sort_by", "sortBy"), ("any", "some"), ("all", "every"), ("fold", "reduce"), ("recv", "receive"), ("parseInt", "parseI64"),
+    ("sort_by", "sortBy"), ("any", "some"), ("all", "every"), ("fold", "reduce"), ("recv", "receive"), ("parseInt", "parseI64"), ("parseU32", "parseInteger"), ("parseU8", "parseInteger"), ("parseUsize", "parseInteger"),
     ("parseFloat", "parseF64"), ("peek", "last"), ("collect", "toVector"),
     ("position", "findIndex"), ("isMatch", "matches"), ("is_match", "matches"), ("test", "matches"), ("getOrDefault", "getOrSet"), ("getOrInsert", "getOrSet"), ("rev", "reverse"),
     ("create", "new"), ("splitWhitespace", "words"), ("split_whitespace", "words"), ("compile", "parse"), ("spawn", "start"), ("unique", "dedup"),
@@ -247,6 +247,7 @@ extend Compiler {
     // The method to call when one gets arguments it does not have.
     function argumentHint(self: &Compiler, name: u32): str {
         return match (self.text(name)) {
+            "print" | "println" | "printError" => ", put several values into a template such as `${a} ${b}`",
             "sort" => ", 'sortBy' takes a comparison",
             "collect" => ", 'collectResults' and 'collectMap' make other collections",
             _ => "",

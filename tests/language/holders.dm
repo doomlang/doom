@@ -108,6 +108,12 @@ test "items of lists in holders" {
     assertEqual(list[3], 13);
     assertEqual(list[1..3].length, 2 as usize);
     assertEqual(list.length, 4 as usize);
+    let grid = Box.new(Vector.of([Vector.of([2, 1])]));
+    grid[0].sort();
+    assertEqual(grid[0][0], 1);
+    let plain = Vector.of([Vector.of([2, 1])]);
+    plain[0].sort();
+    assertEqual(plain[0][0], 1);
     let nested = Box.new(Box.new(Vector.from([1])));
     nested.push(2);
     nested[1] = 7;
