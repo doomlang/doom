@@ -781,6 +781,60 @@ int64_t doom_rt_remove(const uint8_t *path, uintptr_t length, bool directory) {
     return (directory ? rmdir(name) : unlink(name)) < 0 ? status_of(errno) : 0;
 #endif
 }
+#if !defined(_WIN32) && !defined(__wasi__)
+// Remove a name in an open directory. Names below it are always looked up in
+// the directory that was opened, so nobody can lead the way out of the tree
+// by replacing a directory with a link.
+static int64_t remove_entry(int parent, const char *name) {
+    struct stat info;
+    if (fstatat(parent, name, &info, AT_SYMLINK_NOFOLLOW) < 0) return status_of(errno);
+    if (!S_ISDIR(info.st_mode)) return unlinkat(parent, name, 0) < 0 ? status_of(errno) : 0;
+    int file = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (file < 0) return status_of(errno);
+    DIR *entries = fdopendir(file);
+    if (!entries) {
+        int64_t status = status_of(errno);
+        close(file);
+        return status;
+    }
+    int64_t status = 0;
+    // Some systems skip names when others are removed while reading, so read
+    // again until nothing is left.
+    for (bool removed = true; removed && status == 0;) {
+        removed = false;
+        rewinddir(entries);
+        for (;;) {
+            errno = 0;
+            struct dirent *entry = readdir(entries);
+            if (!entry) {
+                if (errno) status = status_of(errno);
+                break;
+            }
+            if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
+            status = remove_entry(file, entry->d_name);
+            // Somebody else can remove files at the same time.
+            if (status == -RT_NOT_FOUND) status = 0;
+            if (status < 0) break;
+            removed = true;
+        }
+    }
+    closedir(entries);
+    if (status < 0) return status;
+    return unlinkat(parent, name, AT_REMOVEDIR) < 0 ? status_of(errno) : 0;
+}
+#endif
+int64_t doom_rt_remove_tree(const uint8_t *path, uintptr_t length) {
+#if defined(_WIN32) || defined(__wasi__)
+    (void)path;
+    (void)length;
+    return -RT_UNSUPPORTED;
+#else
+    // A slash at the end would follow a link.
+    while (length > 1 && path[length - 1] == '/') length--;
+    WITH_PATH(name);
+    return remove_entry(AT_FDCWD, name);
+#endif
+}
 int64_t doom_rt_rename(const uint8_t *path, uintptr_t length, const uint8_t *target, uintptr_t target_length) {
     WITH_PATH(name);
 #if defined(_WIN32)
@@ -954,7 +1008,9 @@ uintptr_t doom_rt_find(const uint8_t *text, uintptr_t length, const uint8_t *wan
 void doom_rt_sleep(int64_t nanoseconds) {
     if (nanoseconds <= 0) return;
 #if defined(_WIN32)
-    Sleep((DWORD)((nanoseconds + 999999) / 1000000));
+    // One call can wait for up to 49 days.
+    for (int64_t left = nanoseconds / 1000000 + (nanoseconds % 1000000 != 0); left > 0; left -= 1000000000)
+        Sleep((DWORD)(left < 1000000000 ? left : 1000000000));
 #else
     struct timespec wait = {(time_t)(nanoseconds / 1000000000), (long)(nanoseconds % 1000000000)};
     while (nanosleep(&wait, &wait) < 0 && errno == EINTR) {
@@ -1372,11 +1428,14 @@ int64_t doom_rt_wait_for(int64_t process, int64_t nanoseconds) {
     (void)nanoseconds;
     return -RT_UNSUPPORTED;
 #elif defined(_WIN32)
-    DWORD limit = (DWORD)(nanoseconds / 1000000);
+    // The largest number would wait forever.
+    int64_t wait = nanoseconds < 0 ? 0 : nanoseconds / 1000000;
+    DWORD limit = wait < INFINITE ? (DWORD)wait : INFINITE - 1;
     if (WaitForSingleObject((HANDLE)(intptr_t)process, limit) == WAIT_TIMEOUT) return -RT_TIMED_OUT;
     return doom_rt_wait(process);
 #else
-    int64_t end = doom_rt_time(true) + nanoseconds;
+    int64_t end;
+    if (__builtin_add_overflow(doom_rt_time(true), nanoseconds, &end)) end = INT64_MAX;
     int64_t pause = 50000;
     for (;;) {
         int status = 0;
@@ -1857,7 +1916,7 @@ int64_t doom_rt_socket_shutdown(int64_t socket_id) {
 }
 int64_t doom_rt_socket_timeout(int64_t socket_id, int64_t milliseconds) {
 #if defined(_WIN32)
-    DWORD wait = (DWORD)milliseconds;
+    DWORD wait = milliseconds < INFINITE ? (DWORD)milliseconds : INFINITE - 1;
 #else
     struct timeval wait = {(time_t)(milliseconds / 1000), (suseconds_t)(milliseconds % 1000 * 1000)};
 #endif
@@ -1933,7 +1992,7 @@ int64_t doom_rt_poll(int64_t *items, uintptr_t count, int64_t milliseconds) {
         list[index].events = (short)(((items[index * 2 + 1] & 1) ? POLLIN : 0) | ((items[index * 2 + 1] & 2) ? POLLOUT : 0));
         list[index].revents = 0;
     }
-    int ready = poll(list, (unsigned)count, (int)milliseconds);
+    int ready = poll(list, (unsigned)count, milliseconds > INT_MAX ? INT_MAX : (int)milliseconds);
     int64_t status = ready;
 #if defined(_WIN32)
     if (ready < 0) status = socket_status();

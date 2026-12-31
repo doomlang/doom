@@ -11,6 +11,7 @@ extern "C" {
     function doom_rt_set_mode(path: *const u8, length: usize, mode: u32): i64;
     function doom_rt_make_directory(path: *const u8, length: usize): i64;
     function doom_rt_remove(path: *const u8, length: usize, directory: bool): i64;
+    function doom_rt_remove_tree(path: *const u8, length: usize): i64;
     function doom_rt_rename(path: *const u8, length: usize, target: *const u8, targetLength: usize): i64;
     function doom_rt_canonical(path: *const u8, length: usize, to: *mut u8, limit: usize): i64;
     function doom_rt_current_directory(to: *mut u8, limit: usize): i64;
@@ -224,12 +225,20 @@ export function removeDirectory(path: str): Result<void, IoError> {
     return Ok();
 }
 
-// Remove a directory tree without following symbolic links.
+// Remove a directory tree without following symbolic links, even when
+// somebody replaces a directory by a link in the meantime. Only Windows and
+// WASI have no protection against that.
 export function removeTree(path: str): Result<void, IoError> {
+    const done = checkStatus(unsafe { doom_rt_remove_tree(path.pointer, path.length) });
+    if (done.err() != IoError.Unsupported) { return done.map((_) => {}); }
+    return removeTreeByName(path);
+}
+
+function removeTreeByName(path: str): Result<void, IoError> {
     const info = linkMetadata(path)?;
     if (info.kind != FileKind.Directory) { return removeFile(path); }
     const names = readDirectory(path)?;
-    for (const name of &names) { removeTree(&`${path}/${name}`)?; }
+    for (const name of &names) { removeTreeByName(&`${path}/${name}`)?; }
     return removeDirectory(path);
 }
 
