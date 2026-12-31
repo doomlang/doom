@@ -93,3 +93,32 @@ test "names for plain fields leave the value whole" {
     const ({ next: after }, number) = pair;
     assert(after == 4 && number == 7 && pair.0.name == "b");
 }
+
+struct Style implements Clone { font: String; size: i32 = 12; bold: bool = false; }
+struct Sized<T> { value: T; size: i32; }
+
+function larger(style: &Style): Style { return Style { ...style.clone(), size: style.size * 2 }; }
+
+test "a literal takes other fields from a value" {
+    const text = Style { font: "Inter".toString(), bold: true };
+    const title = larger(&text);
+    assert(title.font == "Inter" && title.size == 24 && title.bold);
+    // Only the fields that are taken move.
+    const code = Style { ...text, font: "Mono".toString() };
+    assert(code.font == "Mono" && code.bold && text.font == "Inter");
+    const made = Style { ...Style { font: "Made".toString() }, size: 1 };
+    assert(made.font == "Made" && made.size == 1);
+    const sized = Sized { ...Sized { value: "x", size: 1 }, size: 2 };
+    assert(sized.value == "x" && sized.size == 2);
+}
+
+function change(sized: &mut Sized<i32>): i32 {
+    sized.value = 9;
+    return sized.size + 1;
+}
+
+test "values of a literal see its base before the change" {
+    let counted = Sized { value: 1, size: 1 };
+    const next = Sized { ...counted, size: change(&mut counted) };
+    assert(next.value == 1 && next.size == 2 && counted.value == 9);
+}

@@ -1359,6 +1359,8 @@ extend Compiler {
         let operands = Vector<u32>.new();
         operands.resize(count as usize, 0);
         const given = self.ast.count(n.b);
+        if (n.c != 0 && !self.takeFields(node, n, type, foreign, &mut operands)) { return nothing(ERROR); }
+        let seen = Vector<u32>.new();
         for (const i of 0..given) {
             const id = self.ast.item(n.b, i);
             const init = self.ast.get(id);
@@ -1371,9 +1373,10 @@ extend Compiler {
             if (foreign && (field!.flags & PRIVATE) != 0) {
                 self.errorAt(id, `field '${self.text(init.a)}' is private`);
             }
-            if (operands[field!.index as usize] != 0) {
+            if (seen.contains(&field!.index)) {
                 self.errorAt(id, `field '${self.text(init.a)}' is set more than once`);
             }
+            seen.push(field!.index);
             const value = self.expr(init.b, field!.type);
             operands[field!.index as usize] = self.hold(value, i + 1 < given, init.b);
         }
@@ -1408,6 +1411,35 @@ extend Compiler {
         return self.compute(Op.Aggregate, 0, type, self.frame.body.addList(&operands), 0, 0, node);
     }
 
+    // Take the fields that a literal does not name out of the value after
+    // `...`, before the literal computes the others.
+    private function takeFields(self: &mut Compiler, node: u32, n: Node, type: u32, foreign: bool, operands: &mut Vector<u32>): bool {
+        const raw = self.raw(n.c, type);
+        if (raw.type == ERROR || raw.type == NEVER) { return false; }
+        const base = self.follow(raw, n.c);
+        if (base.type != type) {
+            self.errorAt(n.c, `expected ${self.describe(type)}, found ${self.describe(base.type)}`);
+            return false;
+        }
+        if (self.isUnion(type)) {
+            self.errorAt(n.c, "a union value sets exactly one field");
+            return false;
+        }
+        const place = self.materialize(base, n.c);
+        const fields = self.ast.get(self.types.get(type).data).c;
+        for (const i of 0..self.fieldCount(type)) {
+            const field = self.ast.get(self.ast.item(fields, i));
+            if ((0..self.ast.count(n.b)).some((at) => self.ast.get(self.ast.item(n.b, at)).a == field.a)) { continue; }
+            if (foreign && (field.c & PRIVATE) != 0) {
+                self.errorAt(node, `field '${self.text(field.a)}' is private`);
+                return false;
+            }
+            const part = self.placeValue(self.project(place, Projection.Field, i, 0, self.fieldType(type, i)));
+            operands[i as usize] = self.hold(part, true, n.c);
+        }
+        return true;
+    }
+
     private function literalType(self: &mut Compiler, node: u32, n: Node, want: u32): u32 {
         const head = self.ast.get(n.a);
         const declaration = self.namedEntity(head);
@@ -1417,6 +1449,10 @@ extend Compiler {
         const inner = self.hint(want);
         const ty = self.types.get(inner);
         if (ty.kind == TypeKind.Struct && ty.data == declaration!) { return inner; }
+        if (n.c != 0) {
+            const base = self.types.stripReferences(self.typeOf(n.c, ANY));
+            if (self.types.kind(base) == TypeKind.Struct && self.types.get(base).data == declaration!) { return base; }
+        }
         // Infer the arguments from the field values.
         let env = Env.new();
         for (const i of 0..self.ast.count(n.b)) {
@@ -1504,7 +1540,7 @@ extend Compiler {
             Int | Float | Str | Bool => true,
             Unary => item.b == Tok.Minus as u32 && self.isConstantItem(self.ast.get(item.a)),
             Tuple => (0..self.ast.count(item.a)).every((i) => self.isConstantItem(self.ast.get(self.ast.item(item.a, i)))),
-            StructLiteral => (0..self.ast.count(item.b)).every((i) => self.isConstantItem(self.ast.get(self.ast.get(self.ast.item(item.b, i)).b))),
+            StructLiteral => item.c == 0 && (0..self.ast.count(item.b)).every((i) => self.isConstantItem(self.ast.get(self.ast.get(self.ast.item(item.b, i)).b))),
             Array => self.isConstantList(item, false),
             Borrow => item.b == 0 && self.ast.get(item.a).kind == Kind.Array && self.isConstantItem(self.ast.get(item.a)),
             _ => false,

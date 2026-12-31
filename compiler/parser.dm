@@ -1476,8 +1476,17 @@ struct Parser {
     function structLiteral(self: &mut Parser, start: u32, ty: u32): Parsed {
         self.expect(Tok.LeftBrace)?;
         let items = Vector<u32>.new();
+        let rest: u32 = 0;
         while (self.kind() != Tok.RightBrace) {
             const start = self.start();
+            if (self.kind() == Tok.DotDot) {
+                if (self.ahead(1) != Tok.Dot) { return Err(self.fail("write '...value' to take the other fields from a value")); }
+                if (!items.isEmpty() || rest != 0) { return Err(self.fail("a value for the other fields comes first, such as 'Point { ...point, x: 1.0 }'")); }
+                self.at += 2;
+                rest = self.expression()?;
+                if (!self.take(Tok.Comma)) { break; }
+                continue;
+            }
             const name = self.ident()?;
             // `{ name }` is short for `{ name: name }`.
             const value = self.take(Tok.Colon) ? self.expression()? : self.add(Kind.Name, start, name, 0, 0, 0);
@@ -1485,7 +1494,7 @@ struct Parser {
             if (!self.take(Tok.Comma)) { break; }
         }
         self.expect(Tok.RightBrace)?;
-        return Ok(self.add(Kind.StructLiteral, start, ty, self.ast.addList(&items), 0, 0));
+        return Ok(self.add(Kind.StructLiteral, start, ty, self.ast.addList(&items), rest, 0));
     }
 
     function primary(self: &mut Parser): Parsed {

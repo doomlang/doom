@@ -63,7 +63,7 @@ export enum Kind {
     Index,      // base, index
     Range,      // start, end, 1 for inclusive
     Position,   // operand of an index, which can have any integer type
-    StructLiteral, // type, FieldInit list
+    StructLiteral, // type, FieldInit list, value of the other fields
     FieldInit,  // name, value
     Array,      // elements
     Repeat,     // value, count
