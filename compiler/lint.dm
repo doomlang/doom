@@ -152,4 +152,7 @@ function bindings(ast: &Ast, pattern: u32, out: &mut Vector<u32>): void {
     if (node.kind == Kind.TuplePattern) {
         for (const i of 0..ast.count(node.a)) { bindings(ast, ast.item(node.a, i), out); }
     }
+    if (node.kind == Kind.StructPattern) {
+        for (const i of 0..ast.count(node.a)) { bindings(ast, ast.get(ast.item(node.a, i)).b, out); }
+    }
 }

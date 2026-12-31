@@ -589,7 +589,11 @@ struct Parser {
                 out.push(pattern);
                 0
             },
-            TuplePattern => node.a,
+            FieldPattern => {
+                self.names(node.b, out);
+                0
+            },
+            TuplePattern | StructPattern => node.a,
             _ => 0,
         };
         for (const i of 0..self.ast.count(parts)) { self.names(self.ast.item(parts, i), out); }
@@ -962,10 +966,37 @@ struct Parser {
         const condition = self.condition()?;
         const yes = self.block()?;
         let no: u32 = 0;
+        if (self.take(Tok.LeftBrace)) { return self.structPattern(start, false); }
         if (self.take(Tok.Else)) {
+        self.withoutType(name)?;
             const start = self.start();
             no = self.take(Tok.If) ? self.conditional(start)? : self.block()?;
         }
+    // Other languages repeat the type of a struct in front of its fields.
+    private function withoutType(self: &mut Parser, name: u32): Result<void, Failure> {
+        if (self.kind() != Tok.LeftBrace) { return Ok(); }
+        const text = self.symbols.text(name).toString();
+        return Err(self.fail(&`leave out '${text}', the fields alone are the pattern, such as '{ x, y }'`));
+    }
+
+    // The fields of a struct after the opening brace. Those of a `match` can
+    // compare values, the others only give names.
+    function structPattern(self: &mut Parser, start: u32, compares: bool): Parsed {
+        let items = Vector<u32>.new();
+        while (self.kind() != Tok.RightBrace) {
+            const start = self.start();
+            const name = self.ident()?;
+            // `{ name }` is short for `{ name: name }`.
+            const inner = !self.take(Tok.Colon) ? self.add(Kind.BindPattern, start, name, 0, 0, 0)
+                : compares ? self.pattern()? : self.bindingPattern()?;
+            items.push(self.add(Kind.FieldPattern, start, name, inner, 0, 0));
+            if (!self.take(Tok.Comma)) { break; }
+        }
+        self.expect(Tok.RightBrace)?;
+        self.distinct(&items);
+        return Ok(self.add(Kind.StructPattern, start, self.ast.addList(&items), 0, 0, 0));
+    }
+
         self.depth -= 1;
         return Ok(self.add(Kind.If, start, condition, yes, no, 0));
     }
@@ -1511,6 +1542,7 @@ struct Parser {
         if (self.take(Tok.Dot)) {
             owner = name;
             name = self.ident()?;
+        if (self.take(Tok.LeftBrace)) { return self.structPattern(start, true); }
         }
         if (self.take(Tok.LeftParen)) {
             const items = self.patterns()?;
@@ -1533,6 +1565,7 @@ export function parse(ast: &mut Ast, sources: &mut Sources, symbols: &mut Symbol
 export function parseTokens(ast: &mut Ast, sources: &mut Sources, symbols: &mut Symbols, tokens: Vector<Token>): Vector<u32> {
     let parser = Parser { ast: ast, sources: sources, symbols: symbols, tokens: tokens, at: 0, depth: 0, variadic: false, beforeArrow: false };
     return parser.module();
+        self.withoutType(name)?;
 }
 
 // Parse a registered file that contains only functions.

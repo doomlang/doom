@@ -217,7 +217,7 @@ extend Compiler {
         }
         // Temporaries live as long as a variable that can borrow from them.
         const extended = self.holdsBorrow(value.type);
-        if (pattern.kind == Kind.TuplePattern) {
+        if (pattern.kind == Kind.TuplePattern || pattern.kind == Kind.StructPattern) {
             const source = self.types.kind(value.type) == TypeKind.Reference ? self.follow(value, n.c) : value;
             const borrowed = source.type != value.type;
             let place = self.materialize(source, n.c);
@@ -255,8 +255,10 @@ extend Compiler {
             self.frame.bindings.push(Binding { name: p.a, place: place, type: type, narrowed: false });
         }
     }
+        } else if (p.kind == Kind.StructPattern) {
+            for (const i of 0..self.ast.count(p.a)) { self.declareNames(self.ast.get(self.ast.item(p.a, i)).b, ERROR); }
 
-    // Bind the elements of a tuple place. Mode 0 moves them, and modes 1 and
+    // Bind the parts of a tuple or struct in a place. Mode 0 moves them, and modes 1 and
     // 2 borrow them.
     private function destructure(self: &mut Compiler, pattern: u32, place: u32, mode: u32, mutable: bool): void {
         const p = self.ast.get(pattern);
@@ -267,6 +269,24 @@ extend Compiler {
             if (ty.kind != TypeKind.Tuple || ty.count != self.ast.count(p.a)) {
                 self.errorAt(pattern, `this pattern does not match ${self.describe(type)}`);
                 self.declareNames(pattern, ERROR);
+        const hasParts = p.kind == Kind.TuplePattern || p.kind == Kind.StructPattern;
+        if (hasParts && self.types.kind(type) == TypeKind.Reference) {
+            const target = self.dereference(self.placeValue(place), pattern);
+            const inner: u32 = mode == 1 || !self.types.isMutable(type) ? 1 : 2;
+            self.destructure(pattern, target.place, inner, mutable);
+            return;
+        }
+        if (p.kind == Kind.StructPattern) {
+            if (!self.checkFields(pattern, p, type)) {
+                self.declareNames(pattern, ERROR);
+                return;
+            }
+            for (const (field, inner) of &self.patternFields(p, type)) {
+                const part = self.project(place, Projection.Field, field.index, 0, field.type);
+                self.destructure(*inner, part, mode, mutable);
+            }
+            return;
+        }
                 return;
             }
             for (const i of 0..ty.count) {
@@ -598,12 +618,7 @@ extend Compiler {
         self.branch(present, exit, node);
         const inner = self.types.argument(item.type, 0);
         const payload = self.project(item.place, Projection.Payload, 0, 1, inner);
-        if (self.ast.get(n.a).kind == Kind.TuplePattern && self.types.kind(inner) == TypeKind.Reference) {
-            const target = self.dereference(self.placeValue(payload), n.a);
-            self.destructure(n.a, target.place, self.types.isMutable(inner) ? 2 : 1, n.d == 1);
-        } else {
-            self.destructure(n.a, payload, 0, n.d == 1);
-        }
+        self.destructure(n.a, payload, 0, n.d == 1);
         self.frame.loops.push(Loop { label: replace(&mut self.frame.label, 0), exit: exit, next: next, cleanups: mark });
         self.block(n.c, VOID);
         self.frame.loops.pop();

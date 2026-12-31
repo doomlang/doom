@@ -85,6 +85,8 @@ export enum Kind {
     LiteralPattern, // literal or range
     VariantPattern, // enum name, variant, payload patterns
     TuplePattern,   // elements
+    StructPattern,  // FieldPattern list
+    FieldPattern,   // name, pattern
     OrPattern,      // alternatives
 }
 

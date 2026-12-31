@@ -1,11 +1,12 @@
 // Lowering of `match` expressions and patterns.
-import { Kind, MUTABLE, Node } from "./ast.dm";
+import { Kind, MUTABLE, Node, PRIVATE } from "./ast.dm";
 import { Binding, Compiler, EntityKind } from "./compiler.dm";
 import { Tok } from "./lexer.dm";
 import { Value, nothing } from "./lower.dm";
 import { Op, Projection } from "./mir.dm";
 import { EMPTY } from "./symbols.dm";
 import { ANY, BOOL, ERROR, I64, NEVER, STR, TypeKind, VOID } from "./types.dm";
+import { FieldInfo } from "./typing.dm";
 import { truncate } from "std/core/intrinsics";
 
 // How a scrutinee place is reached.
@@ -116,9 +117,51 @@ extend Compiler {
                     if (self.patternMoves(self.ast.item(p.a, i), self.types.argument(type, i))) { return true; }
                 }
             },
+            StructPattern => {
+                for (const (field, inner) of &self.patternFields(p, type)) {
+                    if (self.patternMoves(*inner, field.type)) { return true; }
+                }
+            },
             _ => {},
         }
         return false;
+    }
+
+    // The fields a pattern names, with the pattern for each one. Fields that
+    // do not exist are left out, `checkFields` reports them.
+    function patternFields(self: &mut Compiler, p: Node, type: u32): Vector<(FieldInfo, u32)> {
+        let out = Vector<(FieldInfo, u32)>.new();
+        if (self.types.kind(type) != TypeKind.Struct) { return out; }
+        for (const i of 0..self.ast.count(p.a)) {
+            const item = self.ast.get(self.ast.item(p.a, i));
+            const info = self.findField(type, item.a);
+            if (info != null) { out.push((info!, item.b)); }
+        }
+        return out;
+    }
+
+    // Report the fields of a pattern that cannot be used.
+    function checkFields(self: &mut Compiler, pattern: u32, p: Node, type: u32): bool {
+        if (self.types.kind(type) != TypeKind.Struct || self.isUnion(type)) {
+            self.errorAt(pattern, `this pattern does not match ${self.describe(type)}`);
+            return false;
+        }
+        const declaration = self.types.get(type).data;
+        const isForeign = self.owner(declaration) != self.frame.module;
+        let isFine = true;
+        for (const i of 0..self.ast.count(p.a)) {
+            const id = self.ast.item(p.a, i);
+            const name = self.ast.get(id).a;
+            const info = self.findField(type, name);
+            if (info == null) {
+                self.unknownField(id, type, name);
+                isFine = false;
+                continue;
+            }
+            self.observe(id, name, info!.type, self.ast.item(self.ast.get(declaration).c, info!.index));
+            if (isForeign && (info!.flags & PRIVATE) != 0) { self.errorAt(id, `field '${self.text(name)}' is private`); }
+        }
+        return isFine;
     }
 
     // The variant a pattern names, if it is one.
@@ -213,6 +256,13 @@ extend Compiler {
                     self.test(self.ast.item(p.a, i), part, otherwise);
                 }
             },
+            StructPattern => {
+                if (!self.checkFields(pattern, p, type)) { return; }
+                for (const (field, inner) of &self.patternFields(p, type)) {
+                    const part = self.project(place, Projection.Field, field.index, 0, field.type);
+                    self.test(*inner, part, otherwise);
+                }
+            },
             LiteralPattern => {
                 const literal = self.ast.get(p.a);
                 if (literal.kind == Kind.Range) {
@@ -299,6 +349,11 @@ extend Compiler {
                     if (self.bindsNames(self.ast.item(p.a, i), self.types.argument(inner, i))) { return true; }
                 }
             },
+            StructPattern => {
+                for (const (field, part) of &self.patternFields(p, inner)) {
+                    if (self.bindsNames(*part, field.type)) { return true; }
+                }
+            },
             _ => {},
         }
         return false;
@@ -308,7 +363,7 @@ extend Compiler {
     private function bind(self: &mut Compiler, pattern: u32, start: u32, mode: u32): void {
         const p = self.ast.get(pattern);
         const kind = p.kind;
-        if (kind != Kind.BindPattern && kind != Kind.VariantPattern && kind != Kind.TuplePattern) { return; }
+        if (kind != Kind.BindPattern && kind != Kind.VariantPattern && kind != Kind.TuplePattern && kind != Kind.StructPattern) { return; }
         const first = self.placeValue(start);
         const value = self.follow(first, pattern);
         const type = value.type;
@@ -327,6 +382,13 @@ extend Compiler {
             for (const i of 0..self.ast.count(p.a).min(self.types.get(type).count)) {
                 const part = self.project(value.place, Projection.Field, i, 0, self.types.argument(type, i));
                 self.bind(self.ast.item(p.a, i), part, inner);
+            }
+            return;
+        }
+        if (kind == Kind.StructPattern) {
+            for (const (field, name) of &self.patternFields(p, type)) {
+                const part = self.project(value.place, Projection.Field, field.index, 0, field.type);
+                self.bind(*name, part, inner);
             }
             return;
         }
@@ -425,6 +487,26 @@ extend Compiler {
                 const p = self.ast.get(row[0]);
                 let next = p.kind == Kind.TuplePattern ? self.ast.itemsOf(p.a) : Vector<u32>.new();
                 next.resize(count, 0);
+                next.append(row[1..]);
+                matching.push(next);
+            }
+            return self.uncovered(&matching, &rest);
+        }
+        if (kind == TypeKind.Struct && flat.iterate().some((row) => self.ast.get(row[0]).kind == Kind.StructPattern)) {
+            const count = self.fieldCount(type);
+            let rest = Vector<u32>.new();
+            for (const i of 0..count) { rest.push(self.fieldType(type, i)); }
+            rest.append(types[1..]);
+            let matching = Vector<Vector<u32>>.new();
+            for (const row of &flat) {
+                const p = self.ast.get(row[0]);
+                // Text can be compared with literals, which match few values.
+                if (self.comparesValue(p, type)) { continue; }
+                let next = Vector<u32>.new();
+                next.resize(count as usize, 0);
+                if (p.kind == Kind.StructPattern) {
+                    for (const (field, inner) of &self.patternFields(p, type)) { next[field.index as usize] = *inner; }
+                }
                 next.append(row[1..]);
                 matching.push(next);
             }
