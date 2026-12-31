@@ -1,4 +1,4 @@
-import { all, AsyncListener, AsyncStream, both, race, run, Signal, sleep, spawn, timeout, Workers, yieldNow } from "std/async";
+import { all, AsyncListener, AsyncStream, both, inThread, race, run, Signal, sleep, spawn, timeout, Workers, yieldNow } from "std/async";
 import { Cell, Rc } from "std/box";
 import { UdpSocket } from "std/net";
 import { IoError, System, system } from "std/os";
@@ -209,4 +209,35 @@ test "waiting for both directions of a socket" {
         const moved = run(alongside(answerLater(listener, *reads), fillAndWait(stream, *reads)));
         assert(moved && start.elapsed() < Duration.fromSeconds(1), "the other side has to wake the task");
     }
+}
+
+async function countTicks(ticks: &Cell<i32>): void {
+    while (true) {
+        await sleep(ms(5));
+        ticks.update((n) => { *n += 1; });
+    }
+}
+
+async function isSeven(work: Future<Result<i32, IoError>>): bool {
+    return (await work)! == 7;
+}
+
+test "work on a thread of its own" {
+    if (system() == System.Wasi) { return; }
+    const ticks = Cell.new<i32>(0);
+    const work = inThread(() => {
+        pause(ms(60));
+        return 7;
+    });
+    assert(run(alongside(countTicks(&ticks), isSeven(work))) && ticks.get() > 2, "other tasks run meanwhile");
+}
+
+test "connecting without blocking" {
+    if (system() == System.Wasi) { return; }
+    const listener = AsyncListener.bind("127.0.0.1", 0).expect("bind");
+    const port = listener.port().expect("port");
+    const stream = run(AsyncStream.connectWithin("127.0.0.1", port, Duration.fromSeconds(5)));
+    assert(stream.isOk());
+    const missing = run(AsyncStream.connectWithin("name.invalid", port, Duration.fromSeconds(20)));
+    assert(missing.isErr());
 }

@@ -25,12 +25,19 @@ listed as `std`.
   `minBy`.
 - `std/zip` reads and writes ZIP archives, and `extractZip` unpacks them safely.
 - `std/fs`: `walkDirectory` and `createTemporaryDirectory`.
+- `std/async`: `connectWithin` connects without keeping other tasks waiting, also while
+  it looks up the name, and `inThread` runs work on a thread of its own.
 
 ### Fixed
 
 - The compiler notices when a function given to `with` on `Mutex` or `update` on `Cell`
   returns a reference to the value inside, which others can change or free afterwards.
   If your program stops compiling because of this, return a copy
+- The compiler notices when a reference that is stored in a `Mutex` through the guard of
+  `lock` ends before the mutex
+- `AsyncClient` no longer keeps other tasks waiting while it connects
+- A thread that locks a `Mutex` twice gets a panic instead of waiting forever. On WASI it
+  got access twice
 
 ## std 0.3.1 (2026-12-31)
 

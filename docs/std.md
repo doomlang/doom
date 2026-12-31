@@ -138,7 +138,11 @@ A connection whose reads and writes let other tasks run.
 
 - `function from(stream: TcpStream): Result<AsyncStream, IoError>`
 - `function connect(host: str, port: u16): Result<AsyncStream, IoError>`  
-  Resolving the name and connecting blocks the thread.
+  Resolving the name and connecting blocks all tasks. Prefer
+  `connectWithin`, which does not.
+- `async function connectWithin(host: str, port: u16, limit: Duration): Result<AsyncStream, IoError>`  
+  Connect within a time, which includes looking up the name. Other tasks
+  run meanwhile.
 - `async function read(self: &mut AsyncStream, limit: usize, out: &mut Vector<u8>): Result<usize, IoError>`  
   Append up to `limit` bytes. Zero means that the peer finished sending.
 - `function handle(self: &AsyncStream): i64`  
@@ -168,6 +172,14 @@ Lets tasks of one executor tell each other that something happened.
 - `function notifyOne(self: &Signal): void`  
   Continue the task that waits longest.
 - `function notifyAll(self: &Signal): void`
+
+```doom
+export function inThread<R>(work: (move () => R) & ThreadSafe): Future<Result<R, IoError>>
+```
+
+Do work that waits, such as reading a file, on a thread of its own while
+other tasks run. It starts now, and still runs to its end when the future
+is dropped. For a lot of short work, `Workers` start fewer threads.
 
 ### Workers
 
@@ -2498,9 +2510,7 @@ Sends requests from async functions, several at the same time:
 const client = AsyncClient.new();
 const responses = await all(urls.map((url) => client.get(url)));
 
-Connections stay open for the next requests. Looking up the name of a
-server and connecting block the thread, and everything else lets other
-tasks run.
+Connections stay open for the next requests.
 
 - `function new(): AsyncClient`
 - `async function get(self: &AsyncClient, url: str): Result<Response, IoError>`
@@ -4008,12 +4018,13 @@ Shares a value between owners on any thread. The last owner destroys it.
 export struct Mutex<T> {}
 ```
 
-Gives one thread at a time access to a value. Locking twice on one thread
-deadlocks.
+Gives one thread at a time access to a value. A thread that locks it again
+before the first guard ends would wait for itself, which is a panic.
 
 - `function new(value: T): Mutex<T>`
 - `function lock(self: &Mutex<T>): MutexGuard<T>`  
-  Wait for access, which lasts until the guard is destroyed.
+  Wait for access, which lasts until the guard is destroyed. A variable
+  for a reference from the guard keeps it until the variable ends.
 - `function with<R>(self: &Mutex<T>, change: (&mut T) => R): R`  
   Run a function with access.
 - `function drop(self: &mut Mutex<T>): void`

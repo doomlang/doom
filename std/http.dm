@@ -751,9 +751,7 @@ function multiplex(connection: &mut Connection, engine: &mut Http2, reader: &mut
 //     const client = AsyncClient.new();
 //     const responses = await all(urls.map((url) => client.get(url)));
 //
-// Connections stay open for the next requests. Looking up the name of a
-// server and connecting block the thread, and everything else lets other
-// tasks run.
+// Connections stay open for the next requests.
 export struct AsyncClient {
     // How long connecting, and each wait for the server, may take.
     timeout: Duration;
@@ -874,7 +872,7 @@ export struct AsyncClient {
         if (self.http2) { own.isConnecting.replace(true); }
         // This counts the connection as closed again when something fails.
         let lease = Lease { host: host.share(), link: null, wasUsed: false, isReusable: false, isFirst: self.http2 };
-        const stream = AsyncStream.from(TcpStream.connectWithin(&place.host, place.port, self.timeout)?)?;
+        const stream = (await AsyncStream.connectWithin(&place.host, place.port, self.timeout))?;
         let isNew = self.http2;
         if (place.isSecure) {
             let options = TlsOptions.new();

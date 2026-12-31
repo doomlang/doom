@@ -354,9 +354,19 @@ export struct AsyncStream {
         return Ok(AsyncStream { inner: inner });
     }
 
-    // Resolving the name and connecting blocks the thread.
+    // Resolving the name and connecting blocks all tasks. Prefer
+    // `connectWithin`, which does not.
     function connect(host: str, port: u16): Result<AsyncStream, IoError> {
         return AsyncStream.from(TcpStream.connect(host, port)?);
+    }
+
+    // Connect within a time, which includes looking up the name. Other tasks
+    // run meanwhile.
+    async function connectWithin(host: str, port: u16, limit: Duration): Result<AsyncStream, IoError> {
+        const name = host.toString();
+        const attempt = inThread(move () => TcpStream.connectWithin(&name, port, limit));
+        const stream = ((await timeout(attempt, limit)).okOr(IoError.TimedOut)?)?;
+        return AsyncStream.from(stream?);
     }
 
     // Append up to `limit` bytes. Zero means that the peer finished sending.
@@ -474,6 +484,52 @@ struct Outcome<R> {
     waker: Waker | null;
 }
 
+// Where a thread leaves its result for a task.
+struct Handover<R> {
+    place: Arc<Mutex<Outcome<R>>>;
+
+    function new(): Handover<R> {
+        return Handover<R> { place: Arc.new(Mutex.new(Outcome<R> { result: null, waker: null })) };
+    }
+
+    function share(self: &Handover<R>): Handover<R> {
+        return Handover<R> { place: self.place.share() };
+    }
+
+    function finish(self: &Handover<R>, result: R): void {
+        let state = self.place.get().lock();
+        state.getMut().result = result;
+        const waker = state.getMut().waker.take();
+        drop(state);
+        if (waker != null) { waker!.wake(); }
+    }
+
+    // The result, or null after remembering whom to wake.
+    function take(self: &Handover<R>, context: &mut FutureContext): R | null {
+        let state = self.place.get().lock();
+        const result = state.getMut().result.take();
+        if (result == null) { state.getMut().waker = context.waker(); }
+        return result;
+    }
+}
+
+// Do work that waits, such as reading a file, on a thread of its own while
+// other tasks run. It starts now, and still runs to its end when the future
+// is dropped. For a lot of short work, `Workers` start fewer threads.
+export function inThread<R>(work: (move () => R) & ThreadSafe): Future<Result<R, IoError>> {
+    const handover = Handover<R>.new();
+    const own = handover.share();
+    let failure = Thread.start(move () => own.finish(work())).err();
+    return unsafe {
+        Future.fromStep(move (context) => {
+            const error = failure.take();
+            if (error != null) { return Some(Err(error!)); }
+            const result = handover.take(context);
+            return result == null ? null : Some(Ok(result));
+        })
+    };
+}
+
 // Threads for work that would keep the other tasks of an executor waiting,
 // such as long calculations. They end after the value was destroyed.
 export struct Workers {
@@ -503,23 +559,9 @@ export struct Workers {
     // Do work on one of the threads. It starts now, and still runs to its
     // end when the future is dropped.
     function run<R>(self: &Workers, work: (move () => R) & ThreadSafe): Future<R> {
-        const outcome = Arc.new(Mutex.new(Outcome<R> { result: null, waker: null }));
-        const place = outcome.share();
-        const _ = self.jobs.send(move () => {
-            const result = work();
-            let state = place.get().lock();
-            state.getMut().result = result;
-            const waker = state.getMut().waker.take();
-            drop(state);
-            if (waker != null) { waker!.wake(); }
-        });
-        return unsafe {
-            Future.fromStep(move (context) => {
-                let state = outcome.get().lock();
-                const result = state.getMut().result.take();
-                if (result == null) { state.getMut().waker = context.waker(); }
-                return result;
-            })
-        };
+        const handover = Handover<R>.new();
+        const own = handover.share();
+        const _ = self.jobs.send(move () => own.finish(work()));
+        return unsafe { Future.fromStep(move (context) => handover.take(context)) };
     }
 }
