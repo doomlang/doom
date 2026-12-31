@@ -15,6 +15,8 @@ listed as `std`.
   const COLUMNS: usize>`. Functions infer them from the length of an array.
 - `std/testing` with `assertEqual`, `assertText`, and `assertNear`, which show both
   values when a test fails.
+- `std/web` for web applications: a `Router`, forms, uploaded files, cookies, and
+  `fileResponse` for files of a directory.
 
 ## [0.3.2] (2026-12-31)
 

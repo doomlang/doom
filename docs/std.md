@@ -4473,6 +4473,153 @@ export struct VectorIterator<T> implements Iterator<T> {}
 
 - `function hash(self: &Vector<T>, seed: u64): u64`
 
+## std/web
+
+Parts of web applications: routes, forms, cookies, and files for browsers.
+
+### Router
+
+```doom
+export struct Router<T> {}
+```
+
+Finds what belongs to the method and the path of a request, often a
+function. In a pattern, ":name" stands for one part of the path and "*name"
+at the end for all the rest: "/users/:id/posts" or "/files/*path". Fixed
+parts win over names, no matter which route was added first.
+
+- `function new(): Router<T>`
+- `function get(self: &mut Router<T>, pattern: str, value: T): void`
+- `function post(self: &mut Router<T>, pattern: str, value: T): void`
+- `function put(self: &mut Router<T>, pattern: str, value: T): void`
+- `function patch(self: &mut Router<T>, pattern: str, value: T): void`
+- `function delete(self: &mut Router<T>, pattern: str, value: T): void`
+- `function add(self: &mut Router<T>, method: str, pattern: str, value: T): void`  
+  Add a route. Panics when the pattern is wrong or already taken.
+- `function find(self: &Router<T>, request: &Request): Result<Route<T>, Response>`  
+  The route of a request, or the response for requests without one: 404,
+  405 when the path only has other methods, or the methods for OPTIONS.
+  HEAD finds the routes of GET.
+
+### Route
+
+```doom
+export struct Route<T> {
+    value: &T;
+    parameters: Parameters;
+}
+```
+
+### Parameters
+
+```doom
+export struct Parameters {}
+```
+
+The parts of a path that the names of a pattern stand for.
+
+- `function get(self: &Parameters, name: str): str`  
+  The decoded part for a name. It can contain any character, also a
+  slash, so check it before it becomes a file name.
+
+```doom
+export function redirect(target: str): Response
+```
+
+A response that sends the browser to another address. The status is 303,
+so the browser continues with GET.
+
+```doom
+export function html(status: u16, content: str): Response
+```
+
+```doom
+export function escapeHtml(text: str): String
+```
+
+Text that shows as it is in HTML, also inside of quoted attributes.
+
+```doom
+export function readForm(request: &Request): Vector<(String, String)> | null
+```
+
+The fields of a form that a browser sent without files.
+
+### FormPart
+
+```doom
+export struct FormPart implements Clone {
+    name: String;
+    fileName: String | null;
+    contentType: String | null;
+    bytes: Vector<u8>;
+}
+```
+
+One field of a form with files.
+
+```doom
+export function readMultipart(request: &Request): Vector<FormPart> | null
+```
+
+The fields and files of a form with `enctype="multipart/form-data"`, or
+null when the body is something else or damaged.
+
+```doom
+export function readCookie(request: &Request, name: str): str | null
+```
+
+The value of a cookie that the browser sent.
+
+### SameSite
+
+```doom
+export enum SameSite {
+    Strict,
+    Lax,
+    None,
+}
+```
+
+### Cookie
+
+```doom
+export struct Cookie implements Clone {
+    name: String;
+    value: String;
+    path: String;
+    maxAge: Duration | null;
+    secure: bool;
+    httpOnly: bool;
+    sameSite: SameSite;
+}
+```
+
+A cookie for the browser. A new one is safe for a session: scripts cannot
+read it, and it only travels over encrypted connections, or to localhost.
+
+- `function new(name: str, value: str): Cookie`
+- `function set(self: &Cookie, response: &mut Response): void`  
+  Add the cookie to a response. Panics when a part has characters that
+  cookies cannot have. Encode free text, for example with `std/uri`.
+- `function remove(self: &Cookie, response: &mut Response): void`  
+  Tell the browser to forget the cookie.
+
+```doom
+export function contentType(path: str): str
+```
+
+The type of a file by the end of its name.
+
+```doom
+export function fileResponse(request: &Request, root: str, path: str): Response
+```
+
+Answer with a file below `root`. The path is relative and decoded, such as
+the rest of a route. Directories answer with their "index.html". Everything
+that is missing, hidden, or outside of `root` gets a 404. Browsers can ask
+for a part of the file and whether it changed.
+
 ## std/websocket
 
 WebSockets, for messages in both directions over one connection, following

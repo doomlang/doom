@@ -22,6 +22,7 @@ standard library.
 - [Compile time](#compile-time)
 - [Threads](#threads)
 - [Async functions](#async-functions)
+- [Web applications](#web-applications)
 - [Vectors of numbers](#vectors-of-numbers)
 - [Kernels](#kernels)
 - [Calling C](#calling-c)
@@ -607,6 +608,42 @@ async function sum(): i32 {
 function main(): void { println(run(sum())); }
 ```
 
+## Web applications
+
+`std/http` has a client and a server, and `std/web` adds what a web application
+needs. A `Router` finds the function for a request, and answers with 404 or 405 when
+there is none.
+
+```typescript
+import { AsyncListener, run } from "std/async";
+import { Request, Response, serve } from "std/http";
+import { IoError } from "std/os";
+import { escapeHtml, fileResponse, html, Parameters, Router } from "std/web";
+
+type Handler = (&Request, &Parameters) => Response;
+
+function hello(_: &Request, parameters: &Parameters): Response {
+    return html(200, &`<h1>Hello ${escapeHtml(parameters.get("name"))}</h1>`);
+}
+
+function main(): Result<void, IoError> {
+    let router = Router<Handler>.new();
+    router.get("/hello/:name", hello);
+    router.get("/static/*path", (request, parameters) => fileResponse(request, "public", parameters.get("path")));
+
+    const listener = AsyncListener.bind("127.0.0.1", 8080)?;
+    return run(serve(listener, move (request) => match (router.find(&request)) {
+        Ok(route) => (*route.value)(&request, &route.parameters),
+        Err(response) => response,
+    }));
+}
+```
+
+`fileResponse` only sends files below its directory, and lets browsers continue a
+download or skip a file that they already have. `std/web` also reads forms, uploaded
+files, and cookies. For answers that wait for something, such as a database, use
+`serveAsync`. The [example server](../examples/server.dm) keeps notes as JSON.
+
 ## Vectors of numbers
 
 Processors can add or multiply several numbers with one instruction. `simd<f32, 8>`
@@ -711,6 +748,9 @@ test "doubling" {
     assert(double(-1) == -2, "negative numbers");
 }
 ```
+
+`assertEqual` from `std/testing` shows both values when they differ, and `assertText`
+shows the first line of two texts that differs.
 
 ## Where to go next
 
