@@ -65,12 +65,18 @@ extend Compiler {
                 return nothing(ERROR);
             }
             const method = self.namedMethod(self.ast.typeInfo(declaration).methods, callee.b);
+            const extension = method == 0 ? self.extensionWith(inner!, callee.b) : 0;
+            if (extension != 0) {
+                const place = self.ast.get(extension);
+                const found = Method { node: self.namedMethod(place.c, callee.b), module: self.owner(extension), env: Env.new() };
+                return self.invokeGeneric(node, found, place.b, inner!, extension, items, types, want);
+            }
             if (method == 0) {
                 self.errorAt(node, `'${self.text(declaration.a)}' has no function '${self.text(callee.b)}'`);
                 return nothing(ERROR);
             }
             const found = Method { node: method, module: self.owner(inner!), env: Env.new() };
-            return self.invokeGeneric(node, found, declaration.b, inner!, items, types, want);
+            return self.invokeGeneric(node, found, declaration.b, inner!, 0, items, types, want);
         }
         if (self.findVariant(type, callee.b) != null) { return self.construct(node, type, callee.b, n.b); }
         const method = self.findMethod(type, callee.b);
@@ -79,6 +85,21 @@ extend Compiler {
             return nothing(ERROR);
         }
         return self.invoke(node, method!, null, items, types, want);
+    }
+
+    // The extension of a generic type that has a function.
+    private function extensionWith(self: &mut Compiler, declaration: u32, name: u32): u32 {
+        for (const i of 0..self.extensions.length) {
+            const extension = self.extensions[i];
+            const n = self.ast.get(extension);
+            const target = self.ast.get(n.a);
+            if (target.kind != Kind.TypeName || self.namedMethod(n.c, name) == 0) { continue; }
+            const saved = self.enter(self.owner(extension), Env.new());
+            const entity = self.namedEntity(target);
+            self.leave(saved);
+            if (entity == declaration) { return extension; }
+        }
+        return 0;
     }
 
     private function openType(self: &mut Compiler, node: u32): u32 | null {
@@ -306,7 +327,7 @@ extend Compiler {
 
     // Call a function of a generic type whose arguments are still open.
     private function invokeGeneric(
-        self: &mut Compiler, node: u32, method: Method, params: u32, declaration: u32, items: []u32, types: []u32, want: u32,
+        self: &mut Compiler, node: u32, method: Method, params: u32, declaration: u32, extension: u32, items: []u32, types: []u32, want: u32,
     ): Value {
         const n = self.ast.get(method.node);
         if (types.length > 0 && n.b == 0 && types.length == self.ast.count(params) as usize) {
@@ -336,10 +357,23 @@ extend Compiler {
             }
             arguments.push(bound!);
         }
-        const type = self.apply(node, declaration, &arguments);
+        let type = ERROR;
+        if (extension == 0) {
+            type = self.apply(node, declaration, &arguments);
+        } else {
+            const saved = self.enter(method.module, env.clone());
+            type = self.resolve(self.ast.get(extension).a);
+            self.leave(saved);
+        }
         if (type == ERROR) { return nothing(ERROR); }
         const found = self.findMethod(type, n.a);
-        return self.invoke(node, found!, null, items, types, want);
+        if (found == null) {
+            const (part, bound) = self.lackingInterface(type, n.a) ?? (type, 0);
+            const reason = bound == 0 ? String.new() : `, ${self.describe(part)} does not implement ${self.text(self.ast.get(bound).b)}`;
+            self.errorAt(node, `${self.describe(type)} has no function '${self.text(n.a)}'${reason}`);
+            return nothing(ERROR);
+        }
+        return self.invoke(node, found, null, items, types, want);
     }
 
     private function allBound(self: &Compiler, params: u32, env: &Env): bool {

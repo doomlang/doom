@@ -145,7 +145,7 @@ extend Compiler {
     }
 
     // The interface that a part of a type misses for a method.
-    private function lackingInterface(self: &mut Compiler, type: u32, name: u32): (u32, u32) | null {
+    function lackingInterface(self: &mut Compiler, type: u32, name: u32): (u32, u32) | null {
         const element = self.elementOf(type);
         const view = element == ERROR ? type : self.types.slice(element, false);
         for (const i of 0..self.extensions.length) {

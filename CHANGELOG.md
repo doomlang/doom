@@ -72,6 +72,8 @@ listed as `std`.
 
 - `await` releases what a call borrowed as soon as it has the result. Before, a loop such as
   `while (await socket.receive() is ...)` could not use `socket` in its body
+- `Grid.new(3)` finds functions that are written in an `extend` block, and infers the type
+  arguments. Before, it needed `Grid<i32>.new(3)`
 - `(x): i32 => x + 1` works without a type for `x`, as the specification says
 - The compiler notices when a function given to `with` on `Mutex` or `update` on `Cell`
   returns a reference to the value inside, which others can change or free afterwards.
