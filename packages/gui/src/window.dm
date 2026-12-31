@@ -1,10 +1,10 @@
 // One window of a program.
 import { Rc } from "std/box";
-import { fromC } from "std/c";
 import { ToJson, writeJsonText } from "std/json";
-import { State } from "./app.dm";
+import { Menu } from "./menu.dm";
+import { State } from "./state.dm";
 import {
-    c, doom_gui_fact, doom_gui_file_dialog, doom_gui_free, doom_gui_message, Fact, Order, order, setText, Text,
+    c, doom_gui_file_dialog, doom_gui_message, doom_gui_save, Fact, fact, Order, order, setText, take, Text,
 } from "./native.dm";
 
 export struct WindowOptions {
@@ -26,6 +26,22 @@ export struct WindowOptions {
     isHidden: bool = false;
     // Whether the menu of the right mouse button opens the tools for developers.
     hasInspector: bool = false;
+    isMaximized: bool = false;
+    isFullscreen: bool = false;
+    // A name such as "main", under which the window finds its last size and place.
+    remember: str = "";
+    // The color before the page has painted, such as "#1e1e2e". Without it, dark
+    // pages start with a white flash.
+    background: str = "";
+    // Shows what is behind the window where the page paints nothing.
+    isTransparent: bool = false;
+    // The blurred background that macOS and Windows 11 have for windows. The page
+    // needs a transparent background.
+    hasMaterial: bool = false;
+    // On macOS, the page reaches below the title bar, whose buttons stay.
+    hasOverlayTitle: bool = false;
+    // The window stays above this one.
+    parent: &Window | null = null;
 }
 
 export enum WindowEvent {
@@ -33,9 +49,13 @@ export enum WindowEvent {
     Loaded,
     // The new size of the page.
     Resized(width: i32, height: i32),
+    // The new place of the top left corner.
+    Moved(x: i32, y: i32),
     Focused,
     Blurred,
     Closed,
+    // Files were dropped onto this point of the page.
+    Dropped(paths: Vector<String>, x: i32, y: i32),
     // A page could not be loaded, with the reason.
     Failed(message: String),
 }
@@ -106,6 +126,64 @@ export struct Window {
     // Needs `hasInspector`.
     function openInspector(self: &Window): void { order(self.id, Order.Inspector); }
 
+    // Show a menu at the mouse, and run what is chosen.
+    function showMenu(self: &Window, menu: Menu): void {
+        self.state.get().setMenu(1, Vector.of([menu]));
+        order(self.id, Order.Popup);
+    }
+
+    // Open the dialog that prints the page.
+    function print(self: &Window): void { order(self.id, Order.Print); }
+
+    // Write the page to a PDF file, and run a function when that is done.
+    function savePdf(self: &Window, path: str, done: move (Result<void, String>) => void): void { self.save(1, path, done); }
+
+    // Write what the window shows to a PNG file.
+    function savePicture(self: &Window, path: str, done: move (Result<void, String>) => void): void { self.save(2, path, done); }
+
+    private function save(self: &Window, kind: i32, path: str, done: move (Result<void, String>) => void): void {
+        const number = self.state.get().nextNumber();
+        const _ = self.state.get().saved.get().set(number, Rc.new(done));
+        unsafe { doom_gui_save(self.id, kind, number, c(path).pointer()); }
+    }
+
+    // A color such as "#1e1e2e".
+    @caller
+    function setBackground(self: &Window, color: str): void {
+        const value = color.stripPrefix("#").filter((digits) => digits.length == 6).andThen((digits) => digits.parseInteger<i64>(16));
+        order(self.id, Order.Background, value ?? panic(`'${color}' is no color, write it like "#1e1e2e"`));
+    }
+
+    // 100 is opaque.
+    function setOpacity(self: &Window, percent: i32): void { order(self.id, Order.Opacity, percent as i64); }
+
+    function setResizable(self: &Window, isResizable: bool): void { order(self.id, Order.SetResizable, isResizable ? 1 : 0); }
+
+    // Leave the window out of the task bar and of the list of windows.
+    function setSkipsTaskbar(self: &Window, skips: bool): void { order(self.id, Order.SkipTaskbar, skips ? 1 : 0); }
+
+    // Progress on the icon in the dock or task bar, from 0 to 100, or null for none.
+    // Not on Linux.
+    function setProgress(self: &Window, percent: i32 | null): void {
+        order(self.id, Order.Progress, percent.map((percent) => percent.clamp(0, 100) as i64) ?? -1);
+    }
+
+    // Make the icon in the dock or task bar move, because something needs the user.
+    function requestAttention(self: &Window): void { order(self.id, Order.Attention); }
+
+    // Keep the window out of pictures and videos of the screen. Not on Linux.
+    function setProtected(self: &Window, isProtected: bool): void { order(self.id, Order.Protect, isProtected ? 1 : 0); }
+
+    // Let clicks go to what is behind the window.
+    function setIgnoresMouse(self: &Window, ignores: bool): void { order(self.id, Order.IgnoreMouse, ignores ? 1 : 0); }
+
+    // Stay above another window.
+    function setParent(self: &Window, parent: &Window): void { order(self.id, Order.Parent, parent.id); }
+
+    function goBack(self: &Window): void { order(self.id, Order.Back); }
+
+    function goForward(self: &Window): void { order(self.id, Order.Forward); }
+
     // The size of the page.
     function size(self: &Window): (i32, i32) { return (self.fact(Fact.Width) as i32, self.fact(Fact.Height) as i32); }
 
@@ -115,9 +193,17 @@ export struct Window {
 
     function isVisible(self: &Window): bool { return self.fact(Fact.IsVisible) != 0; }
 
+    function isMinimized(self: &Window): bool { return self.fact(Fact.IsMinimized) != 0; }
+
+    // The top left corner. Always 0 on Wayland.
+    function position(self: &Window): (i32, i32) { return (self.fact(Fact.X) as i32, self.fact(Fact.Y) as i32); }
+
+    // 2 on a screen where a point of the page has two dots in each direction.
+    function scale(self: &Window): f64 { return self.fact(Fact.Scale) as f64 / 100.0; }
+
     function isFocused(self: &Window): bool { return self.fact(Fact.IsFocused) != 0; }
 
-    private function fact(self: &Window, what: Fact): i64 { return unsafe { doom_gui_fact(self.id, what as i32) }; }
+    private function fact(self: &Window, what: Fact): i64 { return fact(self.id, what); }
 
     // Close the window without asking `onClose`.
     function close(self: &Window): void { order(self.id, Order.Destroy); }
@@ -151,14 +237,8 @@ export struct Window {
 
     private function fileDialog(self: &Window, kind: i32, title: str, name: str, filters: [](str, str)): Vector<String> {
         const filter = filters.map((entry) => `${entry.0.replace("|", " ")}|${entry.1}`).join("|");
-        let paths = Vector<String>.new();
-        unsafe {
-            const found = doom_gui_file_dialog(self.id, kind, c(title).pointer(), c(name).pointer(), c(&filter).pointer());
-            if (found == null) { return paths; }
-            if (fromC(found) is Some(text)) { for (const path of text.split("\n")) { paths.push(path.toString()); } }
-            doom_gui_free(found);
-        }
-        return paths;
+        const found = unsafe { take(doom_gui_file_dialog(self.id, kind, c(title).pointer(), c(name).pointer(), c(&filter).pointer())) };
+        return found.map((text) => text.split("\n").map((path) => path.toString()).collect()) ?? Vector.new();
     }
 
     function showMessage(self: &Window, title: str, text: str): void { const _ = self.message(false, title, text, "OK", ""); }

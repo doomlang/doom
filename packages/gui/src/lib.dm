@@ -15,7 +15,10 @@
 //         const _ = app.open().expect("open");
 //         app.run();
 //     }
-export { App, GuiError, Handlers, Remote } from "./app.dm";
-export { Assets } from "./assets.dm";
-export { Menu } from "./menu.dm";
+export { App, GuiError, Handlers, Permission, Remote, Tray } from "./app.dm";
+export { Asset, Assets } from "./assets.dm";
+export { Directory, Settings } from "./directory.dm";
+export { Menu, Role } from "./menu.dm";
+export { Feature } from "./offer.dm";
+export { Area, Screen } from "./place.dm";
 export { Window, WindowEvent, WindowOptions } from "./window.dm";

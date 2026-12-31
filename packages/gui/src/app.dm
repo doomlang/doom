@@ -1,27 +1,25 @@
-// The program behind the windows: handlers, events, and the main loop.
+// The program behind the windows.
 import { Rc } from "std/box";
-import { cBytes, fromC } from "std/c";
-import { Deque } from "std/deque";
 import { encode } from "std/hex";
-import { FromJson, Json, ToJson, writeJsonText } from "std/json";
-import { replace } from "std/memory";
+import { FromJson, Json, ToJson } from "std/json";
 import { secureBytes } from "std/random";
-import { System, system } from "std/os";
-import { Arc, Atomic, Mutex } from "std/sync";
+import { IoError, System, system } from "std/os";
+import { Arc, Atomic } from "std/sync";
 import { Thread } from "std/thread";
-import { decodeComponent } from "std/uri";
 import { Assets } from "./assets.dm";
 import { BRIDGE } from "./bridge.dm";
-import { Outcome } from "./outcome.dm";
-import { Slot } from "./slot.dm";
-import { Menu } from "./menu.dm";
+import { Directory, directoryOf, safeName, Settings } from "./directory.dm";
+import { claim, givenItems, isAtLogin, setAtLogin, startAgain } from "./instance.dm";
+import { Menu, readKey } from "./menu.dm";
 import {
-    c, doom_gui_allow, doom_gui_clipboard, doom_gui_fact, doom_gui_free, doom_gui_menu, doom_gui_open, doom_gui_open_link, doom_gui_respond, doom_gui_run,
-    doom_gui_set_clipboard, doom_gui_start, doom_gui_stop, doom_gui_wake, Event, Fact, Order, order, setText, Text,
+    c, doom_gui_allow, doom_gui_clipboard, doom_gui_icon, doom_gui_notify, doom_gui_open, doom_gui_path, doom_gui_run, doom_gui_secret,
+    doom_gui_set_clipboard, doom_gui_shortcut, doom_gui_start, doom_gui_tray, Fact, fact, Order, order, setText, take, Text,
 } from "./native.dm";
+import { Outcome } from "./outcome.dm";
+import { Screen, screens, storedPlace } from "./place.dm";
+import { Slot } from "./slot.dm";
+import { Action, answerScript, Handler, Mailbox, onEvent, Opened, openLink, Post, State } from "./state.dm";
 import { eventScript, Window, WindowEvent, WindowOptions } from "./window.dm";
-
-const POLICY = "default-src 'self' 'unsafe-inline' data: blob:";
 
 export enum GuiError implements Display {
     // There is no screen, or `App.new` was not called on the main thread.
@@ -44,286 +42,47 @@ export enum GuiError implements Display {
     }
 }
 
-// Answers a call: window, number of the call, and the value.
-type Handler = move (&State, i64, i64, &Json) => void;
-
-struct Opened {
-    isLoaded: Slot<bool>;
-    // Scripts that wait for the page.
-    waiting: Slot<Vector<String>>;
-    close: Slot<Rc<move () => bool> | null>;
-    listen: Slot<Rc<move (WindowEvent) => void> | null>;
+// The icon next to the clock, which is in the menu bar on macOS.
+export struct Tray {
+    // A PNG, with about 32 to 64 dots on each side.
+    icon: []u8;
+    tooltip: str = "";
+    // On macOS, the icon is black and transparent and gets the color of the bar.
+    isTemplate: bool = false;
+    menu: Menu | null = null;
+    // Runs for a click. Without it, a click opens the menu. Most desktops of Linux
+    // always open the menu, so put everything there as well.
+    onClick: Action | null = null;
 }
 
-// Something from the system that a function of the program has to handle.
-enum Task { Message(window: i64, text: String), Close(window: i64), Choose(item: i64), Tell(window: i64, event: WindowEvent), Closed(listen: Rc<move (WindowEvent) => void>), Quit }
-
-// What other threads want from the main thread.
-enum Post {
-    Answer(window: i64, script: String),
-    Emit(script: String),
-    Run(run: (move () => void) & ThreadSafe),
-    Quit,
-}
-
-struct Mailbox {
-    posts: Mutex<Vector<Post>>;
-    isOpen: Mutex<bool>;
-
-    function send(self: &Mailbox, post: Post): void {
-        const isOpen = self.isOpen.lock();
-        if (!*isOpen.get()) { return; }
-        self.posts.lock().getMut().push(post);
-        unsafe { doom_gui_wake(); }
-    }
-}
-
-export struct State {
-    private name: String;
-    private origin: String;
-    private token: String;
-    private origins: Slot<Vector<String>>;
-    private server: Slot<String | null>;
-    private assets: Slot<Rc<Assets>>;
-    private policy: Slot<String>;
-    private handlers: Slot<Map<String, Rc<Handler>>>;
-    private windows: Slot<Map<i64, Rc<Opened>>>;
-    private choices: Slot<Vector<Rc<move () => void>>>;
-    private lastWindow: Slot<i64>;
-    private staysOpen: Slot<bool>;
-    // One function of the program runs at a time, also while a dialog is open.
-    private tasks: Slot<Deque<Task>>;
-    private isBusy: Slot<bool>;
-    private isRunning: Slot<bool>;
-    private mailbox: Arc<Mailbox>;
-
-    function hasWindow(self: &State, id: i64): bool { return self.windows.get().has(id); }
-
-    private function opened(self: &State, id: i64): Rc<Opened> | null {
-        return self.windows.get().get(id).map((window) => window.share());
-    }
-
-    function setCloser(self: &State, id: i64, decide: move () => bool): void {
-        if (self.opened(id) is Some(window)) { window.get().close.set(Some(Rc.new(decide))); }
-    }
-
-    function setListener(self: &State, id: i64, listen: move (WindowEvent) => void): void {
-        if (self.opened(id) is Some(window)) { window.get().listen.set(Some(Rc.new(listen))); }
-    }
-
-    function setHandler(self: &State, name: str, handler: Handler): void {
-        const _ = self.handlers.get().set(name.toString(), Rc.new(handler));
-    }
-
-    function addressOf(self: &State, path: str): String {
-        if (path.contains("://")) { return path.toString(); }
-        const base = self.server.get().clone() ?? self.origin.clone();
-        return `${base}${path.startsWith("/") ? "" : "/"}${path}`;
-    }
-
-    function emit(self: &State, id: i64, script: String): void {
-        const window = self.opened(id) ?? return;
-        if (*window.get().isLoaded.get()) { setText(id, Text.Script, &script); } else { window.get().waiting.get().push(script); }
-    }
-
-    private function emitAll(self: &State, script: str): void {
-        for (const id of self.windows.get().keys().cloned().collect()) { self.emit(id, script.toString()); }
-    }
-
-    // Take events of the system. Only what needs no function of the program happens
-    // at once.
-    private function receive(self: &State, kind: i32, window: i64, a: i64, b: i64, text: *const u8): void {
-        const content = (): String => String.fromUtf8Lossy(unsafe { cBytes(text) });
-        if (kind == Event.Request as i32) { return self.respond(a, &content()); }
-        if (kind == Event.Link as i32) {
-            const _ = openLink(&content());
-            return;
-        }
-        if (kind == Event.Closed as i32) { self.forget(window); }
-        if (kind == Event.Loaded as i32) { self.flush(window); }
-        if (kind == Event.Wake as i32) { self.readMail(); }
-        const task = match (kind) {
-            1 => Some(Task.Message(window, content())),
-            3 => Some(Task.Close(window)),
-            5 => Some(Task.Tell(window, WindowEvent.Resized(a as i32, b as i32))),
-            6 => Some(Task.Tell(window, a == 1 ? WindowEvent.Focused : WindowEvent.Blurred)),
-            7 => Some(Task.Tell(window, WindowEvent.Loaded)),
-            9 => Some(Task.Choose(a)),
-            11 => Some(Task.Quit),
-            12 => Some(Task.Tell(window, WindowEvent.Failed(content()))),
-            _ => null,
-        };
-        if (task is Some(next)) { self.later(next); }
-        self.work();
-    }
-
-    private function later(self: &State, task: Task): void { self.tasks.get().pushBack(task); }
-
-    // Do what waits, unless a function of the program is still running.
-    private function work(self: &State): void {
-        if (self.isBusy.swap(true)) { return; }
-        while (self.tasks.get().popFront() is Some(task)) {
-            match (task) {
-                Message(window, text) => self.answer(window, &text),
-                Close(window) => self.askToClose(window),
-                Choose(item) => {
-                    const run = self.choices.get().get(item as usize).map((run) => run.share());
-                    if (run is Some(found)) { (found.get())(); }
-                },
-                Tell(window, event) => {
-                    const listen = self.opened(window).andThen((window) => shareOf(&window.get().listen));
-                    if (listen is Some(found)) { (found.get())(event); }
-                },
-                Closed(listen) => (listen.get())(WindowEvent.Closed),
-                Quit => self.quit(),
-            }
-        }
-        self.isBusy.set(false);
-    }
-
-    private function askToClose(self: &State, id: i64): void {
-        const window = self.opened(id) ?? return;
-        const decide = shareOf(&window.get().close);
-        if (decide is Some(found) && !(found.get())()) { return; }
-        order(id, Order.Destroy);
-    }
-
-    // Close every window that agrees.
-    private function quit(self: &State): void {
-        for (const id of self.windows.get().keys().cloned().collect()) { self.askToClose(id); }
-        if (self.windows.get().isEmpty()) { self.stop(); }
-    }
-
-    function stop(self: &State): void { if (self.isRunning.swap(false)) { unsafe { doom_gui_stop(); } } }
-
-    private function forget(self: &State, id: i64): void {
-        const window = self.windows.get().remove(id) ?? return;
-        const listen = window.get().listen.swap(null);
-        if (listen is Some(found)) { self.later(Task.Closed(found)); }
-        if (!*self.staysOpen.get() && self.windows.get().isEmpty()) { self.stop(); }
-    }
-
-    private function flush(self: &State, id: i64): void {
-        const window = self.opened(id) ?? return;
-        window.get().isLoaded.set(true);
-        for (const script of window.get().waiting.swap(Vector.new())) { setText(id, Text.Script, &script); }
-    }
-
-    private function readMail(self: &State): void {
-        const posts = self.mailbox.get().posts.with((posts) => replace(posts, Vector.new()));
-        for (const post of posts.intoIterator()) {
-            match (post) {
-                Answer(window, script) => { if (self.hasWindow(window)) { setText(window, Text.Script, &script); } },
-                Emit(script) => self.emitAll(&script),
-                Run(run) => run(),
-                Quit => self.later(Task.Quit),
-            }
-        }
-    }
-
-    private function respond(self: &State, request: i64, address: str): void {
-        const inside = address.stripPrefix(&self.origin) ?? "";
-        const path = inside[..inside.indexOf("?") ?? inside.length];
-        const plain = decodeComponent(path[..path.indexOf("#") ?? path.length]) ?? String.new();
-        const assets = self.assets.get().share();
-        const asset = assets.get().find(&plain);
-        const policy = asset.contentType.startsWith("text/html") ? self.policy.get().clone() : String.new();
-        unsafe {
-            doom_gui_respond(
-                request, asset.status, c(&asset.contentType).pointer(), c(&policy).pointer(), asset.bytes.asSlice().pointer, asset.bytes.length,
-            );
-        }
-    }
-
-    // Answer a call of a page, which is an array of a number, a name, and a value.
-    private function answer(self: &State, window: i64, text: str): void {
-        const content = text.stripPrefix(&self.token) ?? return;
-        const message = Json.parse(content).ok() ?? return;
-        const parts = message.asArray();
-        if (parts.length != 3) { return; }
-        const id = parts[0].asInt() ?? return;
-        const name = parts[1].asText() ?? return;
-        if (id == 0) { return self.command(window, name, &parts[2]); }
-        const handler = self.handlers.get().get(name).map((handler) => handler.share());
-        if (handler is Some(found)) {
-            (found.get())(self, window, id, &parts[2]);
-        } else {
-            setText(window, Text.Script, &answerScript(id, Err(`the program has no handler '${name}'`)));
-        }
-    }
-
-    // What pages can do with their own window.
-    private function command(self: &State, id: i64, name: str, value: &Json): void {
-        const isMaximized = unsafe { doom_gui_fact(id, Fact.IsMaximized as i32) } != 0;
-        match (name) {
-            "window.close" => self.askToClose(id),
-            "window.minimize" => order(id, Order.Minimize),
-            "window.maximize" => order(id, Order.Maximize),
-            "window.restore" => order(id, Order.Restore),
-            "window.toggleMaximize" => order(id, isMaximized ? Order.Restore : Order.Maximize),
-            "window.fullscreen" => order(id, Order.Fullscreen, value.asBool() == Some(false) ? 0 : 1),
-            "window.setTitle" => setText(id, Text.Title, value.asText() ?? ""),
-            "window.drag" => order(id, Order.Drag),
-            _ => {},
-        }
-    }
-}
-
-function shareOf<T>(slot: &Slot<Rc<T> | null>): Rc<T> | null {
-    return match (&*slot.get()) {
-        Some(run) => Some(run.share()),
-        None => null,
-    };
-}
-
-// The script that settles the promise of a call.
-function answerScript(id: i64, result: Result<Json, String>): String {
-    let script = `window.doom && doom.$answer(${id}, ${result.isOk()}, `;
-    match (result) {
-        Ok(value) => value.format(&mut script),
-        Err(message) => writeJsonText(&message, &mut script),
-    }
-    script.push(")");
-    return script;
-}
-
-extern "C" function onEvent(context: *mut void, kind: i32, window: i64, a: i64, b: i64, text: *const u8): void {
-    unsafe { (&*(context as *const State)).receive(kind, window, a, b, text); }
-}
-
-// Open an address in the browser or mail program of the user. Other kinds of
-// addresses could start programs, so they are refused.
-function openLink(address: str): bool {
-    const isFine = ["https://", "http://", "mailto:"].some((start) => address.toLowerAscii().startsWith(*start));
-    return isFine && unsafe { doom_gui_open_link(c(address).pointer()) };
-}
+// What pages may ask the user for.
+export enum Permission { Camera = 1, Microphone = 2, Location = 4 }
 
 const IS_STARTED = Atomic.new(false);
 
 // The program. Create it on the main thread, open a window, and call `run`.
 export struct App {
     private state: Rc<State>;
+    private isOwner: bool;
 
-    // The name appears in the title of windows and in the menu of macOS.
-    function new(name: str): Result<App, GuiError> {
+    // The name appears in the title of windows and in the menu of macOS. The
+    // identifier is like "com.example.notes". It never changes, because it names
+    // the directories of the program and tells systems which one it is.
+    function new(name: str, identifier: str = ""): Result<App, GuiError> {
         if (IS_STARTED.swap(true)) { return Err(GuiError.AlreadyStarted); }
         let random = [0 as u8; 32];
         secureBytes(&mut random).expect("random bytes");
         // Windows cannot use its own kind of address for pages.
         const origin = system() == System.Windows ? "https://app.localhost" : "app://localhost";
-        const state = Rc.new(State {
-            name: name.toString(), origin: origin.toString(), token: encode(&random), origins: Slot.new(Vector.of([origin.toString()])),
-            server: Slot.new<String | null>(null), assets: Slot.new(Rc.new(Assets.Files(Map.new()))), policy: Slot.new(POLICY.toString()),
-            handlers: Slot.new(Map.new()), windows: Slot.new(Map.new()), choices: Slot.new(Vector.new()), lastWindow: Slot.new(0),
-            staysOpen: Slot.new(false), tasks: Slot.new(Deque.new()), isBusy: Slot.new(false), isRunning: Slot.new(false),
-            mailbox: Arc.new(Mailbox { posts: Mutex.new(Vector.new()), isOpen: Mutex.new(true) }),
-        });
-        const status = unsafe { doom_gui_start(c(name).pointer(), c(origin).pointer(), onEvent, state.get() as *const State as *mut void) };
+        const own = safeName(identifier.isEmpty() ? name : identifier);
+        const state = Rc.new(State.new(name, &own, origin, encode(&random)));
+        const context = state.get() as *const State as *mut void;
+        const status = unsafe { doom_gui_start(c(name).pointer(), c(&own).pointer(), c(origin).pointer(), onEvent, context) };
         if (status != 0) {
             IS_STARTED.store(false);
             return Err(status == 1 ? GuiError.NoScreen : GuiError.NoWebView);
         }
-        return Ok(App { state: state });
+        return Ok(App { state: state, isOwner: true });
     }
 
     // Where the pages come from.
@@ -380,13 +139,31 @@ export struct App {
     //     files.handle("close", (files, _: Json) => files.close());
     function with<T>(self: &App, value: Rc<T>): Handlers<T> { return Handlers { state: self.state.share(), value: value }; }
 
+    // Like `handle`, with the window of the page and the value as it came.
+    function handleRaw(self: &App, name: str, run: move (&Window, &Json) => Json): void {
+        const state = self.state.share();
+        self.setHandler(name, move (_, id, number, value) => {
+            const window = Window.from(state.share(), id);
+            setText(id, Text.Script, &answerScript(number, Ok(run(&window, value))));
+        });
+    }
+
+    // Another handle of the program for functions that need it. The program ends
+    // with the one that `new` returned.
+    function share(self: &App): App { return App { state: self.state.share(), isOwner: false }; }
+
     private function setHandler(self: &App, name: str, handler: Handler): void { self.state.get().setHandler(name, handler); }
 
     function open(self: &App, options: WindowOptions = WindowOptions {}): Result<Window, GuiError> {
         const state = self.state.get();
-        const id = *state.lastWindow.get() + 1;
-        state.lastWindow.set(id);
-        const flags = [options.isResizable, options.isFrameless, options.isHidden, options.hasInspector, options.isOnTop];
+        const id = state.nextNumber();
+        const last = options.remember.isEmpty() ? null : storedPlace(&state.identifier, options.remember);
+        // A window that moves before it appears does not jump.
+        const isMoved = last.isSome() || options.isMaximized || options.isFullscreen;
+        const flags = [
+            options.isResizable, options.isFrameless, options.isHidden || isMoved, options.hasInspector, options.isOnTop, options.isTransparent,
+            options.hasMaterial, options.hasOverlayTitle,
+        ];
         let bits: u32 = 0;
         for (const i of 0..flags.length) { if (flags[i]) { bits |= 1 << i as u32; } }
         let origins = String.new();
@@ -395,42 +172,164 @@ export struct App {
         const title = options.title.isEmpty() ? state.name.asStr() : options.title;
         const _ = state.windows.get().set(id, Rc.new(Opened {
             isLoaded: Slot.new(false), waiting: Slot.new(Vector.new()), close: Slot.new<Rc<move () => bool> | null>(null),
-            listen: Slot.new<Rc<move (WindowEvent) => void> | null>(null),
+            listen: Slot.new<Rc<move (WindowEvent) => void> | null>(null), remember: options.remember.toString(), place: Slot.new(last.clone()),
         }));
-        if (!unsafe { doom_gui_open(id, c(title).pointer(), options.width, options.height, bits, c(&script).pointer()) }) {
+        const (width, height) = match (&last) { Some(place) => (place.width, place.height), None => (options.width, options.height) };
+        if (!unsafe { doom_gui_open(id, c(title).pointer(), width, height, bits, c(&script).pointer()) }) {
             const _ = state.windows.get().remove(id);
             return Err(GuiError.NoWindow);
         }
         const window = Window.from(self.state.share(), id);
         if (options.minWidth > 0 || options.minHeight > 0) { window.setMinimumSize(options.minWidth, options.minHeight); }
+        if (!options.background.isEmpty()) { window.setBackground(options.background); }
+        if (options.parent is Some(parent)) { window.setParent(parent); }
+        if (last is Some(place)) { window.setPosition(place.x, place.y); }
+        if (options.isMaximized || last.map((place) => place.isMaximized) == Some(true)) { window.maximize(); }
+        if (isMoved && !options.isHidden) { window.show(); }
+        if (options.isFullscreen) { window.setFullscreen(true); }
         window.load(options.path);
         return Ok(window);
     }
 
     // Put menus into the bar at the top of the screen on macOS, and into every
-    // window opened later on other systems. macOS adds those for the program,
-    // for editing, and for windows.
-    function setMenus(self: &App, menus: Vector<Menu>): void {
-        let choices = Vector<Rc<move () => void>>.new();
-        const add = (kind: i32, title: str, id: i32, key: i32, modifiers: i32): void => {
-            unsafe { doom_gui_menu(kind, c(title).pointer(), id, key, modifiers); }
-        };
-        add(0, "", 0, 0, 0);
-        for (const menu of menus.intoIterator()) {
-            add(1, &menu.title, 0, 0, 0);
-            for (const entry of menu.entries.intoIterator()) {
-                match (entry.run) {
-                    Some(run) => {
-                        add(2, &entry.title, choices.length as i32, entry.key, entry.modifiers);
-                        choices.push(Rc.new(run));
-                    },
-                    None => add(3, "", 0, 0, 0),
-                }
-            }
-        }
-        add(4, "", 0, 0, 0);
-        self.state.get().choices.set(choices);
+    // window on other systems. Set them again to change them. macOS adds those for
+    // the program, for editing, and for windows.
+    function setMenus(self: &App, menus: Vector<Menu>): void { self.state.get().setMenu(0, menus); }
+
+    // Show an icon next to the clock, or change it. False when the system has no
+    // place for it, or the picture is no PNG. A program that should go on without
+    // windows also needs `setStaysOpen`.
+    function setTray(self: &App, tray: Tray): bool {
+        const state = self.state.get();
+        state.setMenu(2, tray.menu.map((menu) => Vector.of([menu])) ?? Vector.new());
+        const hears = tray.onClick.isSome();
+        state.trayClick.set(tray.onClick.map((run) => Rc.new(run)));
+        return unsafe { doom_gui_tray(tray.icon.pointer, tray.icon.length, c(tray.tooltip).pointer(), tray.isTemplate, hears) };
     }
+
+    function removeTray(self: &App): void {
+        const _ = unsafe { doom_gui_tray("".pointer, 0, c("").pointer(), false, false) };
+    }
+
+    // Show a message of the system, and run a function when it is clicked. The user
+    // decides whether they appear. False when the system has none.
+    function notify(self: &App, title: str, text: str, onClick: Action | null = null): bool {
+        const number = unsafe { doom_gui_notify(c(title).pointer(), c(text).pointer()) };
+        if (number != 0 && onClick is Some(run)) { const _ = self.state.get().notified.get().set(number, Rc.new(run)); }
+        return number != 0;
+    }
+
+    // Run a function for a key such as "Main+Shift+Space", whichever program has the
+    // focus. False when another program has it, and on Wayland.
+    @caller
+    function addShortcut(self: &App, key: str, run: Action): bool {
+        const (code, modifiers) = readKey(key).filter((found) => found.0 != 0) ?? panic(`'${key}' is no key, write it like "Main+Shift+Space"`);
+        self.removeShortcut(key);
+        const number = self.state.get().nextNumber();
+        if (!unsafe { doom_gui_shortcut(number, code, modifiers) }) { return false; }
+        const _ = self.state.get().shortcuts.get().set(number, (key.toString(), Rc.new(run)));
+        return true;
+    }
+
+    function removeShortcut(self: &App, key: str): void {
+        const shortcuts = self.state.get().shortcuts.get();
+        const number = shortcuts.iterate().find((entry) => entry.1.0 == key).map((entry) => *entry.0) ?? return;
+        const _ = shortcuts.remove(&number);
+        const _ = unsafe { doom_gui_shortcut(number, 0, 0) };
+    }
+
+    // The icon of windows and in the dock while the program runs, as a PNG. The one
+    // of the program itself comes with its installer.
+    function setIcon(self: &App, png: []u8): void { unsafe { doom_gui_icon(png.pointer, png.length); } }
+
+    // A number on the icon of the program, or 0 for none. Not on Linux.
+    function setBadge(self: &App, count: i32): void { order(0, Order.Badge, count as i64); }
+
+    // Whether the program is in the dock of macOS. One that only has an icon in the
+    // menu bar is not.
+    function setShowsInDock(self: &App, isShown: bool): void { order(0, Order.ShowInDock, isShown ? 1 : 0); }
+
+    // Keep the screen on, for example for a video or a long export.
+    function setKeepsAwake(self: &App, isAwake: bool): void { order(0, Order.KeepAwake, isAwake ? 1 : 0); }
+
+    // Let pages use the camera, the microphone, or the location. The system asks the
+    // user as well.
+    function permit(self: &App, permissions: []Permission): void {
+        let bits: i64 = 0;
+        for (const permission of permissions) { bits |= *permission as i32 as i64; }
+        order(0, Order.Permit, bits);
+    }
+
+    // Whether the system prefers dark windows. Pages have the media query
+    // `prefers-color-scheme` for that.
+    function isDark(self: &App): bool { return fact(0, Fact.IsDark) != 0; }
+
+    function onThemeChange(self: &App, listen: move (bool) => void): void { self.state.get().themer.set(Some(Rc.new(listen))); }
+
+    function screens(self: &App): Vector<Screen> { return screens(); }
+
+    // Hear of files and addresses that somebody opens with the program: those it was
+    // started with, and later ones. See `isFirst` for the systems that start the
+    // program again for them.
+    function onOpen(self: &App, open: move (String) => void): void {
+        const state = self.state.get();
+        if (system() != System.MacOs) { for (const item of givenItems().intoIterator()) { state.arrived.get().push(item); } }
+        state.setOpener(open);
+    }
+
+    // For programs that run only once. False when another one with the same
+    // identifier is running, which then comes to the front, and hears of the files
+    // and addresses in `onOpen`. End the program in this case.
+    function isFirst(self: &App): bool {
+        const mailbox = self.state.get().mailbox.share();
+        return claim(&self.state.get().identifier, move (items) => mailbox.get().send(Post.Arrived(items)));
+    }
+
+    // End the program and start it again, for example after an update.
+    function restart(self: &App): Result<void, IoError> {
+        startAgain()?;
+        self.quit();
+        return Ok();
+    }
+
+    // Start the program when the user logs in.
+    function setStartsAtLogin(self: &App, isWanted: bool): Result<void, IoError> {
+        return setAtLogin(&self.state.get().identifier, &self.state.get().name, isWanted);
+    }
+
+    function startsAtLogin(self: &App): bool { return isAtLogin(&self.state.get().identifier); }
+
+    // A directory for files of this program. It exists afterwards.
+    function directory(self: &App, kind: Directory): Result<String, IoError> { return directoryOf(kind, &self.state.get().identifier); }
+
+    // Values that stay, in the file settings.json of the directory `Config`.
+    function settings(self: &App): Result<Settings, IoError> {
+        return self.directory(Directory.Config).map((path) => Settings.load(&`${path}/settings.json`));
+    }
+
+    // Passwords and keys, which the system keeps encrypted: in the keychain of
+    // macOS, the credentials of Windows, and the secret service of Linux.
+    function secret(self: &App, name: str): String | null { return self.keep(1, name, ""); }
+
+    // False when the system refuses, or has no such place.
+    function setSecret(self: &App, name: str, value: str): bool { return self.keep(2, name, value).isSome(); }
+
+    function removeSecret(self: &App, name: str): bool { return self.keep(3, name, "").isSome(); }
+
+    private function keep(self: &App, kind: i32, name: str, value: str): String | null {
+        const service = c(&self.state.get().identifier);
+        return unsafe { take(doom_gui_secret(kind, service.pointer(), c(name).pointer(), c(value).pointer())) };
+    }
+
+    // Open a file or directory with the program that the user has for it. Do not
+    // pass on what a page asks for, because this also starts programs.
+    function openPath(self: &App, path: str): bool { return unsafe { doom_gui_path(1, c(path).pointer()) }; }
+
+    // Show a file in the file manager.
+    function revealPath(self: &App, path: str): bool { return unsafe { doom_gui_path(2, c(path).pointer()) }; }
+
+    // Move a file or directory to the trash.
+    function trashPath(self: &App, path: str): bool { return unsafe { doom_gui_path(3, c(path).pointer()) }; }
 
     // Show the windows and handle their events. Returns when the last one is
     // closed, or after `quit`.
@@ -448,6 +347,10 @@ export struct App {
     // Ask all windows to close, and end `run` if they do.
     function quit(self: &App): void { self.remote().quit(); }
 
+    // End `run` without asking the windows, for programs that stay open without
+    // one, or that only hide them.
+    function stop(self: &App): void { self.remote().stop(); }
+
     // Tell the pages of all windows about an event.
     function emit<T extends ToJson>(self: &App, name: str, value: &T): void { self.state.get().emitAll(&eventScript(name, value)); }
 
@@ -456,13 +359,7 @@ export struct App {
 
     // Text in the clipboard, or null when it holds something else.
     function clipboard(self: &App): String | null {
-        return unsafe {
-            const found = doom_gui_clipboard();
-            if (found == null) { return null; }
-            const text = fromC(found);
-            doom_gui_free(found);
-            text
-        };
+        return unsafe { take(doom_gui_clipboard()) };
     }
 
     function setClipboard(self: &App, text: str): void { unsafe { doom_gui_set_clipboard(c(text).pointer()); } }
@@ -472,12 +369,12 @@ export struct App {
     function openLink(self: &App, address: str): bool { return openLink(address); }
 
     function drop(self: &mut App): void {
+        if (!self.isOwner) { return; }
         const state = self.state.get();
         *state.mailbox.get().isOpen.lock().getMut() = false;
         for (const id of state.windows.get().keys().cloned().collect()) { order(id, Order.Destroy); }
         // Functions of the program can hold windows, which hold this state.
-        state.handlers.set(Map.new());
-        state.choices.set(Vector.new());
+        state.clear();
     }
 }
 
@@ -512,5 +409,12 @@ export struct Remote {
     // Run a function on the main thread.
     function run(self: &Remote, work: (move () => void) & ThreadSafe): void { self.mailbox.get().send(Post.Run(work)); }
 
+    // Show a message of the system.
+    function notify(self: &Remote, title: str, text: str): void {
+        self.mailbox.get().send(Post.Notify(title.toString(), text.toString()));
+    }
+
     function quit(self: &Remote): void { self.mailbox.get().send(Post.Quit); }
+
+    function stop(self: &Remote): void { self.mailbox.get().send(Post.Stop); }
 }
