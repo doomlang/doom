@@ -3,7 +3,8 @@ import * as fs from "std/fs";
 import { catchInterrupts, Command, Stream, environment, id, interrupted } from "std/process";
 import { IoError, System, system } from "std/os";
 import { Interest, TcpListener, TcpStream, poll } from "std/net";
-import { Thread, yieldNow } from "std/thread";
+import { Atomic } from "std/sync";
+import { parallelFor, Thread, yieldNow } from "std/thread";
 import { Duration, Instant, sleep } from "std/time";
 import { measure } from "std/bench";
 import { BufferedWriter } from "std/io";
@@ -86,6 +87,64 @@ test "errors of files" {
     assert(failsWith(fs.removeFile(&`${root}/none`), IoError.NotFound), "missing file");
     assert(fs.removeFile(&`${root}/full`).isErr() && fs.exists(&`${root}/full/inner`), "directory");
     assert(fs.readDirectory(&path).isErr() && fs.readDirectory(&`${root}/none`).isErr(), "list");
+    fs.removeTree(&root).expect("remove");
+}
+
+test "replacing a file from many threads" {
+    const root = scratch("atomic");
+    const path = `${root}/file`;
+    const failed = Atomic.new<usize>(0);
+    parallelFor(500, (_) => {
+        if (fs.writeAtomic(&path, "hello".bytes()).isErr()) { failed.add(1); }
+    });
+    assert(failed.load() == 0, `${failed.load()} failed`);
+    assert(fs.readText(&path)! == "hello" && fs.readDirectory(&root)!.length == 1, "leftovers");
+    // Nothing stays behind when the file cannot be replaced.
+    fs.createDirectories(&`${root}/full/inner`).expect("create");
+    assert(fs.writeAtomic(&`${root}/full`, "x".bytes()).isErr() && fs.readDirectory(&root)!.length == 2, "a directory");
+    if (system() != System.Windows && system() != System.Wasi) {
+        fs.setMode(&path, 0o640).expect("mode");
+        fs.writeAtomic(&path, "new".bytes()).expect("write");
+        assert(fs.metadata(&path)!.mode == 0o640, "permissions");
+        fs.File.createPrivate(&`${root}/key`).expect("create").writeText("x").expect("write");
+        assert(fs.metadata(&`${root}/key`)!.mode == 0o600 && fs.File.createPrivate(&`${root}/key`).isErr(), "a private file");
+    }
+    assert(fs.copyFile(&path, &`${root}/./file`).err() == IoError.InvalidInput && fs.metadata(&path)!.size > 0, "a copy of itself");
+    fs.removeTree(&root).expect("remove");
+}
+
+test "links" {
+    const root = scratch("names");
+    fs.createDirectories(&`${root}/inner`).expect("create");
+    fs.writeText(&`${root}/inner/a`, "one").expect("write");
+    fs.hardLink(&`${root}/inner/a`, &`${root}/b`).expect("hard link");
+    fs.writeText(&`${root}/b`, "two").expect("write");
+    assert(fs.readText(&`${root}/inner/a`)! == "two", "the same file");
+    assert(fs.hardLink(&`${root}/none`, &`${root}/c`).isErr() && fs.hardLink(&`${root}/b`, &`${root}/inner/a`).isErr(), "errors");
+    const made = fs.symbolicLink("inner/a", &`${root}/link`);
+    // Windows wants a privilege for this.
+    if (system() == System.Windows && made.err() == IoError.PermissionDenied) { return; }
+    made.expect("symbolic link");
+    fs.symbolicLink("inner", &`${root}/folder`).expect("symbolic link");
+    fs.symbolicLink("none", &`${root}/broken`).expect("symbolic link");
+    assert(fs.readText(&`${root}/link`)! == "two" && fs.readText(&`${root}/folder/a`)! == "two", "through links");
+    assert(fs.linkMetadata(&`${root}/link`)!.kind == fs.FileKind.SymbolicLink && !fs.exists(&`${root}/broken`), "kinds");
+    assert(fs.readLink(&`${root}/link`)! == "inner/a" && fs.readLink(&`${root}/b`).isErr(), "targets");
+    fs.removeTree(&root).expect("remove");
+}
+
+test "short paths in long directories" {
+    const root = scratch("long");
+    const before = fs.currentDirectory().expect("directory");
+    const base = `${root}/${"a".repeat(60)}/${"b".repeat(60)}`;
+    const inner = `${"c".repeat(60)}/${"d".repeat(60)}`;
+    fs.createDirectories(&`${base}/${inner}`).expect("create");
+    fs.writeText(&`${base}/${inner}/file.txt`, "hi").expect("write");
+    fs.changeDirectory(&base).expect("change");
+    const text = fs.readText(&`${inner}/file.txt`);
+    const names = fs.readDirectory(&inner);
+    fs.changeDirectory(&before).expect("change");
+    assert(text.ok() == Some("hi".toString()) && names.map((list) => list.length).ok() == Some(1), "a relative path");
     fs.removeTree(&root).expect("remove");
 }
 
