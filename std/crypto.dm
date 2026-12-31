@@ -1,9 +1,13 @@
-// Message authentication, keys from passwords, and encryption with a shared
-// key. The time of these functions does not depend on secret values.
+// Message authentication, passwords, encryption with a shared key, signatures,
+// and keys that two sides agree on. The time of these functions does not
+// depend on secret values, except for scrypt, whose memory accesses do.
 //
 // For connections use `std/tls`, and for random keys `secureBytes` from
 // `std/random`.
 import { Sha256 } from "./hash.dm";
+
+export { checkSignature, ExchangeKey, SigningKey } from "./curve25519.dm";
+export { checkPassword, hashPassword, scrypt } from "./password.dm";
 
 // Whether two texts are equal, in a time that does not tell where they differ.
 export function constantTimeEquals(left: []u8, right: []u8): bool {
@@ -54,7 +58,8 @@ export struct Hmac implements Clone {
 }
 
 // Fill a key from a password: PBKDF2 with HMAC and SHA-256. Use a random salt
-// of 16 bytes for each password, and at least 600000 rounds.
+// of 16 bytes for each password, and at least 600000 rounds. To store
+// passwords, use `hashPassword`.
 @caller
 export function keyFromPassword(password: []u8, salt: []u8, rounds: u32, out: []mut u8): void {
     assert(rounds > 0, "at least one round is needed");

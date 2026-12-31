@@ -17,6 +17,8 @@ listed as `std`.
   values when a test fails.
 - `std/web` for web applications: a `Router`, forms, uploaded files, cookies, and
   `fileResponse` for files of a directory.
+- `std/crypto`: signatures with `SigningKey` (Ed25519), shared secrets with
+  `ExchangeKey` (X25519), and `hashPassword`, `checkPassword`, and `scrypt`.
 
 ## [0.3.2] (2026-12-31)
 
