@@ -548,6 +548,18 @@ static LRESULT CALLBACK mailbox_event(HWND window, UINT message, WPARAM w, LPARA
     return 0;
 }
 
+// Buttons in the style of this Windows. Programs ask for them in a manifest, and
+// the one inside of a system library works for those without.
+static void use_new_style(void) {
+    WCHAR system[MAX_PATH];
+    if (!GetSystemDirectoryW(system, MAX_PATH)) return;
+    ACTCTXW wanted = {.cbSize = sizeof wanted, .dwFlags = ACTCTX_FLAG_RESOURCE_NAME_VALID | ACTCTX_FLAG_ASSEMBLY_DIRECTORY_VALID,
+        .lpSource = L"shell32.dll", .lpAssemblyDirectory = system, .lpResourceName = MAKEINTRESOURCEW(124)};
+    HANDLE context = CreateActCtxW(&wanted);
+    ULONG_PTR cookie;
+    if (context != INVALID_HANDLE_VALUE) ActivateActCtx(context, &cookie);
+}
+
 int32_t doom_gui_start(const uint8_t *name, const uint8_t *origin, doom_gui_event event, void *context) {
     HMODULE user = GetModuleHandleW(L"user32.dll");
     HMODULE ole = LoadLibraryExW(L"ole32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32), shell = LoadLibraryExW(L"shlwapi.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -564,6 +576,7 @@ int32_t doom_gui_start(const uint8_t *name, const uint8_t *origin, doom_gui_even
     // Sharp on every screen. Without it, Windows stretches the picture.
     BOOL(WINAPI * be_sharp)(HANDLE) = (BOOL(WINAPI *)(HANDLE))(void *)GetProcAddress(user, "SetProcessDpiAwarenessContext");
     if (!be_sharp || !be_sharp((HANDLE)-4)) SetProcessDPIAware();
+    use_new_style();
     // A console that was opened only for this program.
     DWORD shared[2];
     if (GetConsoleProcessList(shared, 2) == 1) FreeConsole();
