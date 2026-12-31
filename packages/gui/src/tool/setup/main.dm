@@ -9,6 +9,7 @@ import { embedText } from "std/embed";
 import { copyFile, exists, removeFile, removeTree, rename } from "std/fs";
 import { FromJson, Json } from "std/json";
 import { args, Command, environment, executablePath, exit, id, Stream } from "std/process";
+import { printError } from "std/io";
 import { sliceFrom } from "std/memory";
 import { Duration, Instant, sleep } from "std/time";
 import { extractZip } from "std/zip";
@@ -74,6 +75,7 @@ struct Setup {
     }
 
     function fail(self: &Setup, problem: str): never {
+        printError(&problem);
         unsafe {
             setup_close();
             if (!self.isSilent) { const _ = setup_message(1, c(&self.settings.name).pointer(), c(problem).pointer()); }
@@ -99,6 +101,7 @@ struct Setup {
                 continue;
             }
             const text = `Close ${self.settings.name} and try again.`;
+            if (self.isSilent) { printError(&text); }
             if (self.isSilent || !unsafe { setup_message(3, c(&self.settings.name).pointer(), c(&text).pointer()) }) { exit(1); }
         }
     }

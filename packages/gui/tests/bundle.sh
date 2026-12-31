@@ -92,6 +92,7 @@ cd ..
 ls -l one two
 "$python" -m http.server "$port" --bind 127.0.0.1 --directory two > server.txt 2>&1 &
 
+[ -z "${CI:-}" ] || set -x
 export SAMPLE_LOG=$work/log.txt
 wait_for() {
     for _ in $(seq 40); do
