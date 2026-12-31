@@ -43,3 +43,15 @@ jobs:
       - name: Test
         run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} ../../build/doom test tests
         working-directory: packages/gui
+      - name: Use the editor
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ../../build/doom build examples/editor.dm -o editor.exe
+          ./tests/look.ps1 -Program ./editor.exe
+        working-directory: packages/gui
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        with:
+          name: pictures-${{ matrix.os }}
+          path: packages/gui/pictures
