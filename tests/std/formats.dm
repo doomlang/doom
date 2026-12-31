@@ -60,7 +60,7 @@ test "digests" {
 
 test "versions" {
     const ordered = [
-        "1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2", "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0", "1.0.1",
+        "1.0.0-9", "1.0.0-99999999999999999999", "1.0.0-100000000000000000000", "1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2", "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0", "1.0.1",
     ];
     for (const i of 1..ordered.length) {
         assert(Version.parse(ordered[i - 1])! < Version.parse(ordered[i])!, ordered[i]);
@@ -77,6 +77,9 @@ test "versions" {
         const accepted = Requirement.parse(*requirement)!.accepts(&Version.parse(*version)!);
         assert(accepted == *expected, `${requirement} with ${version}`);
     }
+    // The largest number has no next one.
+    const most = "18446744073709551615";
+    for (const bad of [`^${most}.0.0`, `~1.${most}.0`, `>0.0.${most}`, `=0.0.${most}`]) { assert(Requirement.parse(&bad) == null, &bad); }
     assert(Requirement.parse("^x") == null && Requirement.parse("") == null, "errors");
 }
 

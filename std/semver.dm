@@ -1,4 +1,6 @@
 // Semantic versions and requirements, following semver.org 2.0.0.
+import { maxValue } from "./core/intrinsics.dm";
+
 export struct Version implements Clone, Display, Equal, Ordered {
     major: u64;
     minor: u64;
@@ -53,8 +55,10 @@ export struct Version implements Clone, Display, Equal, Ordered {
         const left = self.prerelease.split(".").collect();
         const right = other.prerelease.split(".").collect();
         for (const i of 0..left.length.min(right.length)) {
-            const (a, b) = (left[i].parseU64(), right[i].parseU64());
-            const order = a != null && b != null ? a.compare(&b) : a != null ? -1 : b != null ? 1 : left[i].compare(&right[i]);
+            // Numbers come before texts, and can have any number of digits.
+            const (a, b) = (isNumber(left[i]), isNumber(right[i]));
+            const isLonger = a && b && left[i].length != right[i].length;
+            const order = a != b ? (a ? -1 : 1) : isLonger ? left[i].length.compare(&right[i].length) : left[i].compare(&right[i]);
             if (order != 0) { return order; }
         }
         return left.length.compare(&right.length);
@@ -63,7 +67,13 @@ export struct Version implements Clone, Display, Equal, Ordered {
 
 function component(text: str): u64 | null {
     if (text.length > 1 && text[0] == '0') { return null; }
-    return text.parseU64();
+    // Requirements need the next number too.
+    const value = text.parseU64();
+    return value == maxValue<u64>() ? null : value;
+}
+
+function isNumber(text: str): bool {
+    return text.bytes().every((byte) => *byte >= '0' && *byte <= '9');
 }
 
 function validParts(text: str, strict: bool): bool {
