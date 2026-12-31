@@ -192,6 +192,10 @@ export struct Compiler {
     // How often a holder such as `Box` lent its value for a field or an item.
     loans: u32;
     isSettled: bool;
+    // The current function has variables that start with plain numbers, and
+    // whether later uses decide their types.
+    hasNumbers: bool;
+    opensNumbers: bool;
     // Unsaved files by path.
     overlays: Map<String, String>;
     // A program that imports the root file and has extensions for it, or
@@ -257,6 +261,8 @@ export struct Compiler {
             certain: 0,
             loans: 0,
             isSettled: false,
+            hasNumbers: false,
+            opensNumbers: false,
             overlays: Map.new(),
             companion: String.new(),
             observing: false,

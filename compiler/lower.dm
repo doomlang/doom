@@ -354,6 +354,13 @@ extend Compiler {
             return (String.from(", pass the error on with '?', or stop with 'expect(\"...\")'"), String.new());
         }
         const target = self.types.get(want);
+        if (self.types.kind(found) == TypeKind.Array && target.kind == TypeKind.Struct && self.elementOf(want) == self.types.argument(found, 0)) {
+            const isEmpty = self.types.get(found).data == 0;
+            const type = self.text(self.ast.get(target.data).a).toString();
+            const hasOf = self.findMethod(want, self.symbols.add("of")) != null;
+            const text = isEmpty ? `, write '${type}.new()'` : hasOf ? `, write '${type}.of([...])'` : String.new();
+            return (text, String.new());
+        }
         if (target.kind == TypeKind.Reference) {
             // Holders such as `Box` and `Arc` lend their value.
             const name = self.types.isMutable(want) ? "getMut" : "get";

@@ -4,7 +4,10 @@
 // on trial until their uses settle the types. Then everything since the
 // variable is undone and lowered again with the types that were found.
 import { Kind, Node } from "./ast.dm";
-import { Compiler } from "./compiler.dm";
+import { Compiler, Fact, InstanceKind } from "./compiler.dm";
+import { Body, Instruction, Op } from "./mir.dm";
+import { Diagnostic } from "./source.dm";
+import { replace } from "std/memory";
 import { EMPTY } from "./symbols.dm";
 import { Snapshot, Value } from "./lower.dm";
 import { ANY, ERROR, F64, NEVER, NULL, TypeKind, VOID } from "./types.dm";
@@ -37,6 +40,76 @@ extend Compiler {
         self.openingIds.set(key, type);
         self.isSettled = false;
         return type;
+    }
+
+    // The type of a variable that starts with the number at `node`. It is
+    // `ANY` as long as the usual type of the number fits, see `lowerNumbers`.
+    function startType(self: &mut Compiler, node: u32): u32 {
+        if (!self.isLiteral(node) || self.ast.get(node).kind == Kind.Null) { return ANY; }
+        self.hasNumbers = true;
+        if (!self.opensNumbers) { return ANY; }
+        const waiting = replace(&mut self.frame.waiting, !self.frame.decided);
+        const later = self.laterType(node, 0);
+        self.frame.waiting = waiting;
+        return later ?? ANY;
+    }
+
+    // Whether a loop counts with plain numbers.
+    function countsNumbers(self: &Compiler, n: Node): bool {
+        if (n.kind == Kind.Labeled) { return self.countsNumbers(self.ast.get(n.b)); }
+        if (n.kind == Kind.For && n.a != 0) {
+            const start = self.ast.get(n.a);
+            return start.kind == Kind.Let && start.b == 0 && start.c != 0 && self.isLiteral(start.c);
+        }
+        if (n.kind != Kind.ForOf) { return false; }
+        const range = self.ast.get(n.b);
+        return range.kind == Kind.Range && range.a != 0 && range.b != 0 && self.isLiteral(range.a) && self.isLiteral(range.b);
+    }
+
+    // Numbers without a suffix are `i32` or `f64`. When a function with such
+    // variables has mistakes, their uses decide the types instead, and that
+    // counts if it leaves fewer mistakes. So correct functions cost nothing.
+    function lowerNumbers(self: &mut Compiler, index: u32): void {
+        const (hasNumbers, opensNumbers) = (self.hasNumbers, self.opensNumbers);
+        const (errors, first) = (self.sources.errors, self.sources.diagnostics.length);
+        const (facts, before) = (self.facts.length, self.instances.length);
+        self.hasNumbers = false;
+        self.opensNumbers = false;
+        self.lowerBody(index);
+        const mistakes = self.sources.errors - errors;
+        if (mistakes != 0 && self.hasNumbers) {
+            const after = self.instances.length;
+            let kept = Vector<Diagnostic>.new();
+            while (self.sources.diagnostics.length > first) { kept.push(self.sources.diagnostics.pop()!); }
+            const keptFacts = Vector<Fact>.from(self.facts[facts..]);
+            self.facts.truncate(facts);
+            self.sources.errors = errors;
+            self.opensNumbers = true;
+            self.lowerBody(index);
+            if (self.sources.errors - errors < mistakes) {
+                self.dropClosures(before, after);
+            } else {
+                self.sources.diagnostics.truncate(first);
+                while (kept.pop() is Some(item)) { self.sources.diagnostics.push(item); }
+                self.sources.errors = errors + mistakes;
+                self.facts.truncate(facts);
+                self.facts.append(&keptFacts);
+            }
+        }
+        self.hasNumbers = hasNumbers;
+        self.opensNumbers = opensNumbers;
+    }
+
+    // Nothing calls the closures of the first attempt any more.
+    private function dropClosures(self: &mut Compiler, start: usize, end: usize): void {
+        for (const i of start..end) {
+            if (self.instances[i].kind != InstanceKind.Closure) { continue; }
+            let body = Body.new(VOID);
+            body.code.push(Instruction { op: Op.Unreachable, kind: 0, dest: 0, a: 0, b: 0, c: 0, node: self.instances[i].node });
+            self.instances[i].body = body;
+            self.instances[i].parameters.clear();
+            self.instances[i].result = VOID;
+        }
     }
 
     // Lower a variable, and look ahead when its type stays open. `next` is the

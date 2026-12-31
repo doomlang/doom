@@ -974,12 +974,12 @@ extend Compiler {
         const errors = self.sources.errors;
         const first = self.sources.diagnostics.length;
         const outer = replace(&mut self.current, index);
-        self.lowerBody(index);
+        self.lowerNumbers(index);
         self.current = outer;
         if (self.sources.errors != errors && !self.blameCaller(index, first)) { self.explainUse(index); }
     }
 
-    private function lowerBody(self: &mut Compiler, index: u32): void {
+    function lowerBody(self: &mut Compiler, index: u32): void {
         const node = self.instances[index as usize].node;
         const n = self.ast.get(node);
         const module = self.instances[index as usize].module;

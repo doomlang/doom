@@ -14,10 +14,12 @@ extend Compiler {
         const n = self.ast.get(node);
         const mark = self.frame.cleanups.length;
         const names = self.frame.bindings.length;
+        // Only the variable around a block is decided, not those inside.
+        self.frame.decided = false;
         for (const i of 0..self.ast.count(n.a)) {
             const item = self.ast.item(n.a, i);
             const first = self.ast.get(item);
-            const canWait = first.kind == Kind.Let && first.b == 0 && first.c != 0 && !self.frame.trial;
+            const canWait = !self.frame.trial && (first.kind == Kind.Let && first.b == 0 && first.c != 0 || self.opensNumbers && self.countsNumbers(first));
             if (canWait) { self.lateDeclaration(item, n, i + 1, want); } else { self.statement(item); }
         }
         let result = nothing(VOID);
@@ -218,7 +220,8 @@ extend Compiler {
         }
         const waiting = self.frame.waiting;
         self.frame.waiting = n.b == 0 && !self.frame.decided;
-        let value = self.expr(n.c, want);
+        const number = n.b == 0 && pattern.kind == Kind.BindPattern ? self.startType(n.c) : ANY;
+        let value = self.types.kind(number) == TypeKind.Open ? self.placeValue(self.local(EMPTY, number, true, node)) : self.expr(n.c, number == ANY ? want : number);
         if (value.type == NULL && pattern.kind == Kind.BindPattern) {
             const later = self.laterType(n.c, 0);
             if (later != null) { value = self.coerce(n.c, value, self.isOption(later!) ? later! : self.optionOf(later!)); }
@@ -443,6 +446,9 @@ extend Compiler {
         const shift = n.c == Tok.LessLess as u32 || n.c == Tok.GreaterGreater as u32;
         const isScaled = n.c == Tok.Star as u32 && self.isLiteral(n.b) && self.types.kind(type) == TypeKind.Struct;
         let value = self.raw(n.b, shift && !self.isLiteral(n.b) || isScaled ? ANY : type);
+        if (n.c != 0 && !shift && self.frame.trial && value.type != ERROR && (self.types.isOpen(type) || self.types.isOpen(value.type))) {
+            const _ = self.coerceOpen(n.b, value, type);
+        }
         if (isScaled) { value = self.factor(type, n.b, value); }
         value = n.c == 0 ? self.coerce(n.b, value, type) : self.follow(value, n.b);
         if (value.type == ERROR) { return; }
@@ -626,7 +632,15 @@ extend Compiler {
             self.errorAt(n.b, "a loop range needs a start and an end");
             return;
         }
-        const (first, last) = self.pair(range.a, range.b, ANY);
+        const number = self.isLiteral(range.b) ? self.startType(range.a) : ANY;
+        if (self.types.kind(number) == TypeKind.Open) {
+            const local = self.local(EMPTY, number, true, node);
+            self.frame.bindings.push(Binding { name: self.ast.get(n.a).a, place: local, type: number, narrowed: false, node: n.a });
+            self.body(n.c, self.label(), self.label());
+            self.frame.live = true;
+            return;
+        }
+        const (first, last) = number == ANY ? self.pair(range.a, range.b, ANY) : (self.expr(range.a, number), self.expr(range.b, number));
         if (first.type == ERROR || last.type == ERROR || first.type == NEVER || last.type == NEVER) { return; }
         if (first.type != last.type || !self.types.isInteger(first.type)) {
             const types = `${self.describe(first.type)} and ${self.describe(last.type)}`;
