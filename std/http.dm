@@ -473,8 +473,13 @@ function parseRequest(message: Message): Request | null {
 
 function parseStatus(start: str): u16 | null {
     if (!start.startsWith("HTTP/1.") || start.length < 12) { return null; }
-    const status = start[9..12].parseU64();
-    return status == null ? null : Some(status as u16);
+    // The rest of the line can have any characters, so look at bytes.
+    let status: u16 = 0;
+    for (const digit of start.bytes()[9..12]) {
+        if (*digit < '0' || *digit > '9') { return null; }
+        status = status * 10 + (*digit - '0') as u16;
+    }
+    return status < 100 ? null : Some(status);
 }
 
 enum Connection {

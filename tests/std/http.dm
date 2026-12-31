@@ -173,6 +173,22 @@ test "a redirect keeps the headers of a client away from other servers" {
     }
 }
 
+test "broken answers are errors" {
+    if (system() == System.Wasi) { return; }
+    const lines = ["HTTP/1.1 20\u{20AC} OK", "HTTP/1.1 2\u{E4}0 OK", "HTTP/1.\u{1F600}\u{1F600}", "HTTP/1.1 +20 OK", "HTTP/1.1 099 No", "HTTP/1.1 20", ""];
+    const listener = TcpListener.bind("127.0.0.1", 0)!;
+    const port = listener.port()!;
+    const _thread = Thread.start(move () => {
+        for (const line of lines) {
+            let stream = listener.accept()!;
+            let request = Vector<u8>.new();
+            while (!request.endsWith("\r\n\r\n".bytes())) { if ((stream.read(1000, &mut request).ok() ?? 0) == 0) { break; } }
+            stream.writeText(`${*line}\r\nContent-Length: 0\r\n\r\n`)!;
+        }
+    })!;
+    for (const line of lines) { assert(get(`http://127.0.0.1:${port}/`).isErr(), *line); }
+}
+
 // Answer a number of requests on every connection, and count connections.
 function countConnections(perConnection: usize): (u16, Receiver<usize>) {
     const (sender, counts) = channel<usize>();
