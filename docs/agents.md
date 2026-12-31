@@ -177,6 +177,8 @@ test "parse" {
 - `value is pattern` is a condition: `if (map.get(key) is Some(x) && *x > 2) { }`,
   `while (list.pop() is Some(item)) { }`, `if (!(shape is Circle(r))) { return; }` with
   `r` usable afterwards. `&value is ...` does not move the value.
+- Lists match by their elements: `match (args) { [] => ..., ["add", name] => ...,
+  [first, ..rest] => ... }`. The names are references.
 - `match` must cover every case. A name of a constant compares with its value,
   other names are new variables. Its arms are expressions or blocks, guards
   need parentheses: `n if (n < 0) => ...`.

@@ -178,6 +178,24 @@ function main(): void {
 Like `match`, this moves a value if the pattern names a part of it. Write `&value is ...`
 to keep it.
 
+Patterns also look into lists. `..` stands for the elements in between, and `..names`
+gives them a name:
+
+```typescript
+function run(args: []str): void {
+    match (args) {
+        [] | ["help"] => println("try 'add NAME...'"),
+        ["add", ..names] => println(`adding ${names.length}`),
+        [other, ..] => println(`unknown command ${other}`),
+    }
+}
+
+function main(): void {
+    run(["add", "tea", "bread"]);
+    run(["sing"]);
+}
+```
+
 `defer` runs a block at the end of the surrounding one, however it ends.
 
 ```typescript

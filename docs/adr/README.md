@@ -39,3 +39,5 @@ recent record and take the next number.
 - [0058 Operators for own types, and default values](0058-operators-and-default-values.md)
 - [0059 Struct patterns, items of maps, and more defaults](0059-struct-patterns-and-items.md)
 - [0060 Check captured variables like references, and `dyn` calls by implementation](0060-closures-in-the-borrow-checker.md)
+- [0061 Patterns in conditions with `is`](0061-patterns-in-conditions.md)
+- [0062 Patterns for lists](0062-list-patterns.md)

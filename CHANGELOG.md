@@ -23,6 +23,9 @@ listed as `std`.
 - `value is pattern` compares with a pattern in any condition and names the parts:
   `while (queue.pop() is Some(job))`. After `if (!(shape is Circle(radius))) { return; }`,
   `radius` can be used.
+- Patterns for lists: `match (args) { ["add", ..names] => ..., [] => ... }`. They work for
+  arrays, slices, and `Vector`.
+- Two elements of an array can be changed at once if their indices are different constants
 - Guards of `match` can check for `null` like `if`, and use the value.
 - Fields can have default values, as in `port: u16 = 80;`. Literals can leave them out, and
   `FromJson` uses them for fields that are missing.

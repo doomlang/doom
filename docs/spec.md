@@ -146,7 +146,9 @@ pattern      = single { "|" single } ;
 single       = "_" | name | literal | literal ( ".." | "..=" ) literal
              | [ name "." ] name [ "(" [ pattern { "," pattern } ] ")" ]
              | "(" pattern { "," pattern } ")"
+             | "[" [ element { "," element } [ "," ] ] "]"
              | "{" [ name [ ":" pattern ] { "," name [ ":" pattern ] } [ "," ] ] "}" ;
+element      = pattern | ".." [ name ] ;
 closure      = [ "move" ] ( name | "(" [ closureParams ] ")" [ ":" type ] ) "=>" ( block | expression ) ;
 ```
 
@@ -324,6 +326,12 @@ arm with a guard does not count toward that.
 
 A name in a pattern is a new variable, unless a constant or variant has that
 name. Then it is compared.
+
+`[a, b]` matches arrays, slices, and types with an `asSlice` method that have two
+elements. One `..` stands for any number of others, and `..rest` names them as a
+slice: `[first, ..rest]`, `[.., last]`. The names are references to the elements, as in
+loops, so this never moves them out. With a `&mut` they can be changed, but only
+elements that are counted from the start can have names together.
 
 ### Patterns in conditions
 
