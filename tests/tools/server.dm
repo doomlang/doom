@@ -1,5 +1,5 @@
 import { programName } from "./workspace.dm";
-import { canonicalPath } from "std/fs";
+import { canonicalPath, createDirectories, createTemporaryDirectory, removeTree, writeText } from "std/fs";
 import { Json } from "std/json";
 import { Child, Command, environment, Stream } from "std/process";
 import { System, system } from "std/os";
@@ -36,7 +36,8 @@ struct Client {
     function request(self: &mut Client, method: str, params: str): String {
         self.next += 1;
         self.send(`{"jsonrpc":"2.0","id":${self.next},"method":"${method}","params":${params}}`);
-        const answer = self.receive();
+        let answer = self.receive();
+        while (answer.get("id") == null) { answer = self.receive(); }
         assert(answer.get("id")!.asInt() == self.next, "wrong answer");
         return `${answer.get("result") ?? answer.get("error")!}`;
     }
@@ -51,14 +52,20 @@ function quoted(text: str): String {
     return `${Json.from(text)}`;
 }
 
-test "editor requests" {
-    if (system() != System.MacOs && system() != System.Linux) { return; }
+function start(folder: str): Client {
     let command = Command.new(canonicalPath(environment("DOOM_TEST_BINARY") ?? programName("build/doom")).expect("build/doom"));
     command.arg("lsp");
     command.stdin(Stream.Pipe);
     command.stdout(Stream.Pipe);
     let client = Client { child: command.spawn().expect("start"), input: String.new(), next: 0 };
-    assert(client.request("initialize", "{}").contains("hoverProvider"), "initialize");
+    const about = client.request("initialize", `{"rootUri":${folder.isEmpty() ? "null".toString() : quoted(`file://${folder}`)}}`);
+    assert(about.contains("hoverProvider"), "initialize");
+    return client;
+}
+
+test "editor requests" {
+    if (system() != System.MacOs && system() != System.Linux) { return; }
+    let client = start("");
     const open = `{"uri":"file:///tmp/doom-server.dm","languageId":"doom","version":1,"text":${quoted(SOURCE)}}`;
     client.send(`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":${open}}}`);
     const shown = client.receive();
@@ -100,4 +107,80 @@ test "editor requests" {
     assert(client.request("shutdown", "null") == "null", "shutdown");
     client.send("{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}");
     assert(client.child.wait().expect("wait") == 0, "exit status");
+}
+
+const LIBRARY = "export struct Point { x: i32; label: str; }\nexport enum Shape { Dot(at: Point), Empty }\nexport interface Area { function area(self: &Self): i32; }\nextend Point implements Area { function area(self: &Point): i32 { return self.x; } }\nextend Point { function twice(self: &Point): i32 { return self.x * 2; } }\nexport function origin(): Point { return Point { x: 0, label: \"o\" }; }\nfunction hidden(): void {}\ntest \"hidden\" { hidden(); }\n";
+const USER = "import { origin, Point, Shape } from \"./library.dm\";\n// The x of a point.\nfunction main(): void {\n    const { x, label } = origin();\n    const point = Point { x: x, label: label };\n    const shape = Shape.Dot(point);\n    if (shape is Dot(inner)) { println(inner.x + point.twice() + point.area()); }\n    println(origin().x);\n    prinln(1);\n}\n";
+
+const PART = "import { origin } from \"./library.dm\";\nexport function part(): i32 { return origin().half(); }\n";
+
+test "editor requests across files" {
+    if (system() != System.MacOs && system() != System.Linux) { return; }
+    const folder = canonicalPath(&createTemporaryDirectory("server").expect("directory")).expect("path");
+    createDirectories(`${folder}/src`).expect("directory");
+    writeText(`${folder}/doom.toml`, "[package]\nname = \"sample\"\nversion = \"0.1.0\"\n").expect("write");
+    writeText(`${folder}/src/library.dm`, LIBRARY).expect("write");
+    writeText(`${folder}/src/main.dm`, USER).expect("write");
+    let client = start(&folder);
+    const uri = (name: str): String => `file://${folder}/src/${name}`;
+    for (const (name, text) of &[("main.dm", USER), ("library.dm", LIBRARY)]) {
+        const document = `{"uri":"${uri(name)}","languageId":"doom","version":1,"text":${quoted(text)}}`;
+        client.send(`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":${document}}}`);
+        client.receive();
+    }
+    const ask = (method: str, name: str, line: i32, character: i32, more: str): String => {
+        const place = `"position":{"line":${line},"character":${character}}`;
+        return client.request(method, `{"textDocument":{"uri":"${uri(name)}"},${place}${more}}`);
+    };
+    const count = (text: str, part: str): usize => text.split(part).count() - 1;
+
+    const uses = ask("textDocument/references", "library.dm", 5, 17, "");
+    assert(count(&uses, "main.dm") == 3 && count(&uses, "library.dm") == 1, &uses);
+    const here = ask("textDocument/documentHighlight", "main.dm", 7, 13, "");
+    assert(count(&here, "range") == 3, &here);
+
+    const rename = (name: str, line: i32, character: i32, to: str): String =>
+        ask("textDocument/rename", name, line, character, `,"newName":"${to}"`);
+    // An exported function in both files, also in the import.
+    const origin = rename("main.dm", 7, 13, "start");
+    assert(count(&origin, "\"start\"}") == 4 && origin.contains("library.dm"), &origin);
+    // A field in literals, patterns, and accesses. The short pattern keeps its variable.
+    const field = rename("library.dm", 0, 22, "column");
+    assert(count(&field, "newText") == 8 && count(&field, "\"column: x\"") == 1, &field);
+    const local = rename("main.dm", 4, 29, "place");
+    assert(count(&local, "newText") == 2 && local.contains("\"x: place\""), &local);
+    const variant = rename("main.dm", 6, 18, "Single");
+    assert(count(&variant, "newText") == 3, &variant);
+    const method = rename("main.dm", 6, 58, "double");
+    assert(count(&method, "newText") == 2, &method);
+    assert(rename("main.dm", 6, 74, "size").contains("an interface has a method"), "methods of interfaces");
+    assert(rename("main.dm", 6, 33, "print").contains("belongs to a library"), "libraries");
+    assert(rename("main.dm", 7, 13, "main").contains("already used"), "conflicts");
+    assert(rename("library.dm", 0, 22, "label").contains("does not work"), "two fields with one name");
+
+    const outline = ask("textDocument/documentSymbol", "library.dm", 0, 0, "");
+    assert(outline.contains("\"label\"") && outline.contains("\"Dot\"") && outline.contains("\"twice\""), &outline);
+
+    const whole = "\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":99,\"character\":0}}";
+    const actions = client.request("textDocument/codeAction", `{"textDocument":{"uri":"${uri("main.dm")}"},${whole}}`);
+    assert(actions.contains("Change to 'println'") && actions.contains("quickfix"), &actions);
+    const hints = client.request("textDocument/inlayHint", `{"textDocument":{"uri":"${uri("main.dm")}"},${whole}}`);
+    assert(hints.contains("\": i32\"") && hints.contains("\": str\"") && !hints.contains("\": Point\""), &hints);
+    const symbols = client.request("workspace/symbol", "{\"query\":\"twi\"}");
+    assert(count(&symbols, "\"twice\"") == 1 && symbols.contains("library.dm"), &symbols);
+
+    // The program makes extensions of other files visible to a part of it.
+    writeText(`${folder}/src/extra.dm`, "import { Point } from \"./library.dm\";\nextend Point { function half(self: &Point): i32 { return self.x / 2; } }\n").expect("write");
+    writeText(`${folder}/src/part.dm`, PART).expect("write");
+    writeText(`${folder}/src/main.dm`, "import * as extra from \"./extra.dm\";\nimport { part } from \"./part.dm\";\nfunction main(): void { println(part()); }\n").expect("write");
+    client.send(`{"jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":"${uri("main.dm")}"}}}`);
+    client.send(`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"${uri("part.dm")}","text":${quoted(PART)}}}}`);
+    let problems = client.receive();
+    while (!`${problems}`.contains("part.dm")) { problems = client.receive(); }
+    assert(problems.get("params")!.get("diagnostics")!.count() == 0, `${problems}`);
+
+    assert(client.request("shutdown", "null") == "null", "shutdown");
+    client.send("{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}");
+    assert(client.child.wait().expect("wait") == 0, "exit status");
+    removeTree(&folder).expect("clean up");
 }
