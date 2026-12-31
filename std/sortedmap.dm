@@ -3,6 +3,7 @@
 // The entries are in blocks, which split when they are full. Lookups are
 // binary searches, and changes move at most one block.
 import { replace } from "./memory.dm";
+import { VectorIterator } from "./vector.dm";
 
 const BLOCK_LIMIT: usize = 128;
 
@@ -127,6 +128,11 @@ export struct SortedMap<K, V> {
         return SortedEntries { map: self, block: 0, index: 0 };
     }
 
+    // Consume the map and yield its keys and values in the order of the keys.
+    function intoIterator(self: SortedMap<K, V>): SortedElements<K, V> {
+        return SortedElements<K, V> { blocks: self.blocks.intoIterator(), block: Vector<(K, V)>.new().intoIterator() };
+    }
+
     // The entries from a key on. Use `takeWhile` for an upper end.
     function from(self: &SortedMap<K, V>, key: &K): SortedEntries<K, V> {
         const (block, index) = self.locate(key);
@@ -144,6 +150,21 @@ extend<K extends Display, V extends Display> SortedMap<K, V> implements Display 
             out.push(`${key}: ${value}`);
         }
         out.push("}");
+    }
+}
+
+export struct SortedElements<K, V> implements Iterator<(K, V)> {
+    private blocks: VectorIterator<Vector<(K, V)>>;
+    private block: VectorIterator<(K, V)>;
+
+    function next(self: &mut SortedElements<K, V>): (K, V) | null {
+        while (true) {
+            const entry = self.block.next();
+            if (entry.isSome()) { return entry; }
+            const block = self.blocks.next();
+            if (block.isNone()) { return null; }
+            self.block = block!.intoIterator();
+        }
     }
 }
 
