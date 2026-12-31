@@ -234,3 +234,13 @@ test "references that come out of a container outlive it" {
     const parts = throughContainers("abc".bytes());
     assert(parts.length == 3 && parts[0].bytes == "a".bytes() && parts[2].bytes == "bc".bytes());
 }
+
+function countUps(text: str): usize {
+    const steps = Vector<str>.from([text, ".."]);
+    const kept = steps.iterate().filter((part) => **part != ".").collect();
+    return kept.iterate().takeWhile((part) => ***part == "..").count() + steps.iterate().map((part) => part.length).sum();
+}
+
+test "iterators over values from a parameter" {
+    assert(countUps("..") == 6 && countUps("a") == 3);
+}
