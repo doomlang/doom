@@ -8,7 +8,14 @@ export DOOM_CC="$cc" DOOM_HOME="$PWD"
 mkdir -p build
 libraries="-lm -pthread"
 case $(uname -s) in
-MINGW* | MSYS* | CYGWIN*) libraries="-lws2_32 -lbcrypt -ladvapi32 -Wl,--stack,8388608" ;;
+MINGW* | MSYS* | CYGWIN*)
+    # Clang from llvm.org uses the linker of Visual Studio.
+    case $($cc -dumpmachine) in
+    *msvc*) stack=/STACK:8388608 ;;
+    *) stack=--stack,8388608 ;;
+    esac
+    libraries="-lws2_32 -lbcrypt -ladvapi32 -Wl,$stack"
+    ;;
 esac
 $cc -std=gnu11 -O1 -w -fno-strict-aliasing -fwrapv -Ibootstrap \
     bootstrap/doom.c bootstrap/doom_rt.c -o build/doom-seed $libraries
