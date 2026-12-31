@@ -340,12 +340,14 @@ export function lex(sources: &mut Sources, symbols: &mut Symbols, file: usize): 
     for (const item of KEYWORDS) { keywords.set(symbols.add(item.0), item.1); }
     const text = sources.files[file].text.clone();
     const base = sources.files[file].base;
+    // Editors on Windows can mark a file as UTF-8 with a byte order mark.
+    const mark: usize = text.startsWith("\u{FEFF}") ? 3 : 0;
     let lexer = Lexer {
         sources: sources,
         symbols: symbols,
         text: text,
         base: base,
-        at: 0,
+        at: mark,
         tokens: Vector.new(),
         keywords: keywords,
         templates: Vector.new(),

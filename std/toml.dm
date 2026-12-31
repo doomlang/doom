@@ -12,7 +12,9 @@ export struct TomlError implements Display {
 }
 
 export function parse(text: str): Result<Json, TomlError> {
-    let parser = Parser { text: text, at: 0, closed: Set.new(), prefix: String.new(), depth: 0 };
+    // Editors on Windows can mark a file as UTF-8 with a byte order mark.
+    const mark: usize = text.startsWith("\u{FEFF}") ? 3 : 0;
+    let parser = Parser { text: text, at: mark, closed: Set.new(), prefix: String.new(), depth: 0 };
     let root = Json.object();
     match (parser.document(&mut root)) {
         Ok(_) => { return Ok(root); },

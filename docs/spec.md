@@ -38,7 +38,8 @@ do not run in DOOM.
 
 ## Source files
 
-Source files are UTF-8 and end in `.dm`. Each file is a module.
+Source files are UTF-8 and end in `.dm`. Each file is a module. A byte
+order mark at the start of a file is ignored.
 
 Identifiers consist of ASCII letters, digits, and `_`, and do not start with a
 digit. `//` starts a comment that ends with the line. `/* */` comments do not

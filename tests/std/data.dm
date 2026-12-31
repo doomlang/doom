@@ -138,3 +138,8 @@ test "json that does not fit a type" {
         assert(error == *message, &error);
     }
 }
+
+test "documents that start with a byte order mark" {
+    assert(Json.parse("\u{FEFF}[1]").isOk() && Json.parse("[\u{FEFF}1]").isErr());
+    assert(toml.parse("\u{FEFF}a = 1\r\n").expect("toml").get("a")!.asInt() == 1);
+}

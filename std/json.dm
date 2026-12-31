@@ -29,7 +29,8 @@ export enum Json implements Clone, Display, Equal {
     }
 
     function parse(text: str): Result<Json, JsonError> {
-        let parser = Parser { text: text, at: 0, depth: 0 };
+        // Some programs mark a file as UTF-8 with a byte order mark.
+        let parser = Parser { text: text, at: text.startsWith("\u{FEFF}") ? 3 : 0, depth: 0 };
         const value = parser.value()?;
         parser.space();
         if (parser.at != text.length) { return Err(parser.error("unexpected text after the document")); }
