@@ -1,0 +1,17 @@
+name: Documentation
+description: Something is wrong, missing, or hard to understand.
+labels: [documentation]
+body:
+  - type: input
+    id: where
+    attributes:
+      label: Where?
+      placeholder: docs/guide.md, or the address of the page
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What is wrong or unclear?
+    validations:
+      required: true

@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question or idea
+    url: https://github.com/doomlang/doom/discussions
+    about: Ask how something works, or propose a change to the language.
+  - name: Security problem
+    url: https://github.com/doomlang/doom/security/advisories/new
+    about: Report it in private, please.
+  - name: Problem with doompkg.org
+    url: https://github.com/doomlang/registry-server/issues
+    about: For the package registry and its website.

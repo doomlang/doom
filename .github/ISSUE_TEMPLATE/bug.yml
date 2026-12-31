@@ -1,0 +1,32 @@
+name: Bug
+description: Something crashes, gives a wrong result, or behaves differently than documented.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Say what you expected, too.
+    validations:
+      required: true
+  - type: textarea
+    id: program
+    attributes:
+      label: A program that shows it
+      description: The smaller it is, the faster we find the cause.
+      render: typescript
+  - type: textarea
+    id: output
+    attributes:
+      label: The command and its output
+      placeholder: |
+        $ doom run app.dm
+      render: text
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `doom doctor`
+      description: It shows your version, system, and C compiler. Remove names of directories if you do not want to share them.
+      render: text
+    validations:
+      required: true

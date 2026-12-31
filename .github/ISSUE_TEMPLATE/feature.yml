@@ -1,0 +1,20 @@
+name: Improvement
+description: A concrete addition to the standard library or the tools. Ideas for the language start in Discussions.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe the situation, not only the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would help?
+      description: A few lines of code that you would like to write are ideal.
+  - type: textarea
+    id: today
+    attributes:
+      label: How do you solve it today?
