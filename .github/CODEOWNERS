@@ -1,0 +1,10 @@
+# Who is asked to review a pull request. The last matching line counts.
+*                   @builtbyjonas
+
+# These can affect everyone who installs DOOM.
+/.github/           @builtbyjonas
+/bootstrap/         @builtbyjonas
+/installers/        @builtbyjonas
+/packages/          @builtbyjonas
+/tools/             @builtbyjonas
+/docs/spec.md       @builtbyjonas
