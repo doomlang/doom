@@ -105,7 +105,9 @@ test "installers" {
     refuses("install.sh", ["--version", "1.0.0"], "the download is damaged");
     assert(space.run(".", "home/.doom/bin/doom", [])! == "doom 2.0.0\n");
 
+    space.write("home/.doom/.replaced-7/doom", "left by an upgrade");
     passes("uninstall.sh", [], "Kept");
+    assert(!exists(`${root}/home/.doom/.replaced-7`));
     assert(!exists(`${root}/home/.doom/bin`) && space.read("home/.doom/mine.txt") == "mine");
     assert(space.read("home/.zshrc") == `${profile}\n`);
 

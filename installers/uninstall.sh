@@ -37,6 +37,7 @@ main() {
     while read -r part; do
         case $part in '' | . | .. | */*) ;; *) rm -rf "${directory:?}/$part" ;; esac
     done <"$directory/installed"
+    rm -rf "$directory"/.upgrade-* "$directory"/.replaced-*
     rm -f "$directory/installed"
     rmdir "$directory" 2>/dev/null || say "Kept $directory, because it has other files in it"
 

@@ -23,6 +23,8 @@ function Uninstall-Doom {
             if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
         }
     }
+    # An upgrade can leave the program that ran it.
+    Get-ChildItem -LiteralPath $directory -Force | Where-Object { $_.Name -match '^\.(upgrade|replaced)-' } | Remove-Item -Recurse -Force
     Remove-Item -LiteralPath $record -Force
     if (Get-ChildItem -LiteralPath $directory -Force | Select-Object -First 1) {
         Write-Host "Kept $directory, because it has other files in it"
