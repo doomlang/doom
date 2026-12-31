@@ -242,7 +242,7 @@ function managePackage(options: &Options): Result<void, String> {
         }
         packages.editDependency(&root, name, &entry)?;
         clear();
-        println(entry.isEmpty() ? `${mark}removed '${name}'` : `${mark}added ${entry}, import it from "pkg/${name}"`);
+        println(entry.isEmpty() ? `${mark}removed '${name}'` : `${mark}added ${entry}${name == "std" ? "" : `, import it from "pkg/${name}"`}`);
         return Ok();
     }
     if (command == "pack") {
