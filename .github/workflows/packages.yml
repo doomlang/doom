@@ -34,7 +34,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-0 xvfb
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-0 xvfb dbus-daemon dbus-user-session
       - run: sh tools/bootstrap.sh
       - name: Check formatting
         run: ../../build/doom fmt --check .
@@ -43,7 +43,7 @@ jobs:
         run: for file in examples/*.dm; do ../../build/doom check "$file"; done
         working-directory: packages/gui
       - name: Test
-        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} ../../build/doom test tests
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a dbus-run-session' || '' }} ../../build/doom test
         working-directory: packages/gui
       - name: Use the examples
         if: runner.os == 'Windows'
@@ -51,7 +51,8 @@ jobs:
         run: |
           ../../build/doom build examples/editor.dm -o editor.exe
           ../../build/doom build examples/progress.dm -o progress.exe
-          ./tests/look.ps1 -Editor ./editor.exe -Progress ./progress.exe
+          ../../build/doom build examples/reminder.dm -o reminder.exe
+          ./tests/look.ps1 -Editor ./editor.exe -Progress ./progress.exe -Reminder ./reminder.exe
         working-directory: packages/gui
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && runner.os == 'Windows' }}

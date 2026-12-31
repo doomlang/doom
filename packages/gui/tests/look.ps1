@@ -1,6 +1,6 @@
 # Uses the examples like a person would, and keeps pictures of the screen. Run it
 # in packages/gui with the paths of the built examples.
-param([string]$Editor, [string]$Progress, [string]$Pictures = "pictures")
+param([string]$Editor, [string]$Progress, [string]$Reminder, [string]$Pictures = "pictures")
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 New-Item -ItemType Directory -Force $Pictures | Out-Null
 $saved = Join-Path (Resolve-Path $Pictures) "saved.txt"
@@ -37,4 +37,19 @@ Start-Sleep 6
 # Past the buttons of the title bar.
 Send-Keys "{TAB}{TAB}{TAB} "
 Save-Screen "progress"
+$running.Kill()
+
+$running = Start-Process $Reminder -PassThru
+Start-Sleep 6
+Send-Keys "tea & cake{TAB}^a1{ENTER}"
+Save-Screen "notification"
+# Closing hides the window, and a second start brings it back.
+Send-Keys "%{F4}"
+$running.Refresh()
+if ($running.HasExited) { throw "the reminder ended with its window" }
+if ($running.MainWindowHandle -ne 0) { throw "the reminder is still visible" }
+$second = Start-Process $Reminder -PassThru
+if (-not $second.WaitForExit(5000)) { $second.Kill(); throw "the reminder runs twice" }
+Start-Sleep 2
+Save-Screen "reminder"
 $running.Kill()
