@@ -2601,6 +2601,16 @@ export struct Request implements Clone {
 ```
 
 - `function new(method: str, target: str): Request`
+- `function stream(method: str, target: str, next: (move () => Future<BodyPart>) & ThreadSafe): Request`  
+  A request whose body the client sends part by part, such as a large
+  upload. The function gives one part after the other, and null at the
+  end. Set the header "Content-Length" if you know it, because some
+  servers need it.
+  
+  This always uses HTTP/1.1. The body can be sent only once, so a redirect
+  that needs it again is the result. `fileRequest` in `std/web` sends a file.
+- `function isStream(self: &Request): bool`  
+  Whether the body comes from `stream`, so that `body` does not have it.
 - `function path(self: &Request): str`  
   The target without its query.
 - `function query(self: &Request, name: str): String | null`  
@@ -2712,11 +2722,34 @@ Connections stay open for the next requests.
 - `async function send(self: &AsyncClient, url: str, request: Request): Result<Response, IoError>`  
   Send a request and wait for the response. Bodies that the server
   compressed with gzip are restored.
+- `async function download(self: &AsyncClient, url: str, request: Request): Result<Download, IoError>`  
+  Send a request, and get the response as soon as its headers are there.
+  `next` of the result gives the body while it arrives, so it can be
+  larger than the memory and `bodyLimit`:
+  
+  let download = (await client.download(url, Request.new("GET", "/data.zip")))?;
+  while ((await download.next())? is Some(bytes)) { file.write(&bytes)?; }
+  
+  This always uses HTTP/1.1, and asks for bodies without compression.
 - `async function upgrade(self: &AsyncClient, url: str, request: Request): Result<(Response, Upgraded | null), IoError>`  
   Send a request that asks to leave HTTP, as WebSockets do, over a
   connection of its own. If the server agrees with the status 101, the
   connection comes with its response. Does not follow redirects.
 - `function drop(self: &mut AsyncClient): void`
+
+### Download
+
+```doom
+export struct Download {
+    readonly response: Response;
+}
+```
+
+A response whose body arrives part by part. Its end closes the connection if
+something of the body is missing.
+
+- `async function next(self: &mut Download): BodyPart`  
+  The next bytes of the body, or null at its end.
 
 ```doom
 export function send(url: str, request: Request): Result<Response, IoError>
@@ -5352,6 +5385,15 @@ Answer with a file below `root`. The path is relative and decoded, such as
 the rest of a route. Directories answer with their "index.html". Everything
 that is missing, hidden, or outside of `root` gets a 404. Browsers can ask
 for a part of the file and whether it changed.
+
+```doom
+export function fileRequest(method: str, target: str, path: str): Result<Request, IoError>
+```
+
+A request that uploads a file, for `Client` and `AsyncClient` in `std/http`.
+The file stays out of the memory:
+
+client.send(url, fileRequest("PUT", "/backup.zip", "backup.zip")?)?;
 
 ```doom
 export function serverEvent(name: str, data: str): String

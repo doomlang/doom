@@ -9,6 +9,13 @@ listed as `std`.
 
 ## Unreleased
 
+### Added
+
+- `AsyncClient.download` gives the headers of a response first, and then the body part by
+  part with `next`, for files that do not fit into the memory
+- `Request.stream` sends a body part by part, with `Client` and `AsyncClient`, and
+  `fileRequest` in `std/web` uploads a file this way
+
 ### Changed
 
 - `http2` of `Client` and `AsyncClient` is only for encrypted connections now, where the
@@ -18,6 +25,8 @@ listed as `std`.
 
 ### Fixed
 
+- `Client.receive` kept the whole body in the memory if the server named its length. A
+  download of 400 MB now needs 2 MB instead of 420 MB
 - `NpmRange` accepts ranges with a number after an `x`, such as `2.x.0`, and with build
   metadata after a part of a version ([#16](https://github.com/doomlang/doom/issues/16))
 

@@ -508,7 +508,20 @@ function sendFile(request: &Request, root: str, path: str): Result<Response, IoE
     return Ok(response);
 }
 
-// Reads the next bytes of a file for a response, part by part.
+// A request that uploads a file, for `Client` and `AsyncClient` in `std/http`.
+// The file stays out of the memory:
+//
+//     client.send(url, fileRequest("PUT", "/backup.zip", "backup.zip")?)?;
+export function fileRequest(method: str, target: str, path: str): Result<Request, IoError> {
+    const info = metadata(path)?;
+    if (info.kind != FileKind.File) { return Err(IoError.InvalidInput); }
+    let request = Request.stream(method, target, sendRest(File.open(path)?, info.size as usize));
+    request.headers.set("Content-Type", contentType(path));
+    request.headers.set("Content-Length", `${info.size}`);
+    return Ok(request);
+}
+
+// Reads the next bytes of a file, part by part.
 function sendRest(file: File, count: usize): (move () => Future<BodyPart>) & ThreadSafe {
     let (file, rest) = (file, count);
     return move () => {

@@ -1,12 +1,14 @@
 // Bodies that are sent and received part by part.
-import { AsyncListener, run, sleep } from "std/async";
+import { AsyncListener, both, run, sleep } from "std/async";
 import { File, removeFile } from "std/fs";
 import { AsyncClient, BodyPart, Client, Request, Response, serveAsync, ServerOptions } from "std/http";
 import { TcpListener, TcpStream } from "std/net";
 import { IoError, System, system } from "std/os";
 import { Thread } from "std/thread";
+import { sha1 } from "std/hash";
+import { encode } from "std/hex";
 import { Duration, unixNanoseconds } from "std/time";
-import { fileResponse, serverEvent } from "std/web";
+import { fileRequest, fileResponse, serverEvent } from "std/web";
 
 // Parts of 65536 equal bytes, each one other than the last.
 async function part(index: u32, count: u32, pause: i64, breaks: bool): BodyPart {
@@ -35,6 +37,12 @@ async function answer(request: Request): Response {
         "/short" => sized("300000"),
         "/long" => sized("5"),
         "/file" => fileResponse(&request, ".", request.query("name") ?? String.new()),
+        "/hash" => Response.text(200, `${request.body.length} ${encode(&sha1(&request.body))} ${request.headers.get("Transfer-Encoding") ?? "sized"}`),
+        "/moved" | "/kept" => {
+            let response = Response.new(request.path() == "/moved" ? 303 : 307);
+            response.headers.set("Location", "/few");
+            response
+        },
         _ => Response.text(404, "nothing here"),
     };
 }
@@ -174,4 +182,99 @@ test "events for browsers" {
     assert(serverEvent("", "a") == "data: a\n\n");
     assert(serverEvent("news", "a\r\nb\rc") == "event: news\ndata: a\ndata: b\ndata: c\n\n");
     assert(serverEvent("x\ndata: y", "a") == "data: a\n\n");
+}
+
+function upload(target: str, count: u32, breaks: bool): Request {
+    let index: u32 = 0;
+    return Request.stream("POST", target, move () => {
+        index += 1;
+        return part(index - 1, count, 0, breaks);
+    });
+}
+
+async function downloads(place: String): Result<void, IoError> {
+    let client = AsyncClient.new();
+    client.timeout = Duration.fromSeconds(10);
+    // More than the client would keep in the memory, and twice over one connection.
+    client.bodyLimit = 1000000;
+    for (const (path, wanted) of [("/many", 399 * 65536 as usize), ("/few", 196608), ("/sized", 196608), ("/moved", 196608)]) {
+        let download = (await client.download(`${place}${*path}`, Request.new("GET", *path)))?;
+        assert(download.response.status == 200 && download.response.body.isEmpty());
+        let total: usize = 0;
+        while ((await download.next())? is Some(bytes)) { total += bytes.length; }
+        assert(total == *wanted, `${path} ${total}`);
+        assert((await download.next())? == null);
+    }
+    for (const path of ["/broken", "/short", "/long"]) {
+        let download = (await client.download(`${place}${*path}`, Request.new("GET", *path)))?;
+        let failed = false;
+        while (!failed) {
+            match (await download.next()) { Ok(bytes) => assert(bytes != null, *path), Err(_) => { failed = true; } }
+        }
+    }
+    let missing = (await client.download(`${place}/other`, Request.new("GET", "/other")))?;
+    assert(missing.response.status == 404 && (await missing.next())? == "nothing here".bytes().toVector());
+    let head = (await client.download(`${place}/few`, Request.new("HEAD", "/few")))?;
+    assert(head.response.status == 200 && (await head.next())? == null);
+    // Two at once, and one that nobody reads to the end.
+    const (one, two) = await both(client.download(`${place}/many`, Request.new("GET", "/many")), client.get(`${place}/few`));
+    assert(one?.response.status == 200 && two?.body.length == 196608);
+    // Uploads, also after a connection was used.
+    for (const _ of 0..2) {
+        const answer = (await client.send(`${place}/hash`, upload("/hash", 3, false)))?;
+        assert(answer.asText()!.startsWith("131072 ") && answer.asText()!.endsWith(" chunked"));
+    }
+    assert((await client.send(`${place}/hash`, upload("/hash", 3, true))) is Err(InvalidData));
+    assert((await client.send(`${place}/moved`, upload("/moved", 3, false)))?.body.length == 196608);
+    assert((await client.send(`${place}/kept`, upload("/kept", 3, false)))?.status == 307);
+    let short = upload("/hash", 3, false);
+    short.headers.set("Content-Length", "5");
+    assert((await client.send(`${place}/hash`, short)) is Err(InvalidData));
+    let wrong = upload("/hash", 3, false);
+    wrong.headers.set("Content-Length", "many");
+    assert((await client.send(`${place}/hash`, wrong)) is Err(InvalidInput));
+    return Ok();
+}
+
+test "async clients receive and send in parts" {
+    if (system() == System.Wasi) { return; }
+    run(downloads(`http://127.0.0.1:${start()}`))!;
+}
+
+test "uploads" {
+    if (system() == System.Wasi) { return; }
+    const place = `http://127.0.0.1:${start()}`;
+    let client = Client.new();
+    for (const _ of 0..2) { assert(client.send(`${place}/hash`, upload("/hash", 3, false))!.asText()!.startsWith("131072 ")); }
+    assert(client.send(`${place}/hash`, upload("/hash", 3, true)).isErr());
+    assert(client.send(`${place}/kept`, upload("/kept", 3, false))!.status == 307);
+    const name = `upload-${unixNanoseconds()}.txt`;
+    let content = Vector<u8>.new();
+    for (const i of 0..3000000) { content.push((i % 251) as u8); }
+    File.create(&name)!.write(&content)!;
+    const request = fileRequest("PUT", "/hash", &name)!;
+    assert(request.isStream() && request.headers.get("Content-Type") == "text/plain; charset=utf-8");
+    const answer = client.send(`${place}/hash`, request);
+    removeFile(&name)!;
+    assert(answer!.asText()! == `3000000 ${encode(&sha1(&content))} sized`);
+    assert(fileRequest("PUT", "/", ".") is Err(InvalidInput));
+}
+
+test "a server that does not want the body" {
+    if (system() == System.Wasi) { return; }
+    const listener = TcpListener.bind("127.0.0.1", 0)!;
+    const port = listener.port()!;
+    let thread = Thread.start(move () => {
+        for (const _ of 0..2) {
+            let stream = listener.accept()!;
+            const _ = stream.read(100, &mut Vector.new());
+            const _ = stream.writeText("HTTP/1.1 413 Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        }
+    })!;
+    // The system can throw the answer away when the connection breaks, but the
+    // client must not hang.
+    const place = `http://127.0.0.1:${port}/`;
+    match (Client.new().send(&place, upload("/", 400, false))) { Ok(response) => assert(response.status == 413), Err(error) => assert(error != IoError.TimedOut) }
+    match (run(AsyncClient.new().send(&place, upload("/", 400, false)))) { Ok(response) => assert(response.status == 413), Err(error) => assert(error != IoError.TimedOut) }
+    thread.join();
 }

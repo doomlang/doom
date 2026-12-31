@@ -1,6 +1,6 @@
 // Messages, a client, and a server for HTTP/1.1 and HTTP/2, with encryption
 // on the systems that `std/tls` supports.
-import { AsyncListener, AsyncStream, Signal, sleep, spawn, timeout } from "./async.dm";
+import { AsyncListener, AsyncStream, run, Signal, sleep, spawn, timeout } from "./async.dm";
 import { Cell, Rc } from "./box.dm";
 import { gunzip } from "./compress.dm";
 import { FutureContext, Waker } from "./core/future.dm";
@@ -177,6 +177,24 @@ export struct Request implements Clone {
 
     function new(method: str, target: str): Request {
         return Request { method: String.from(method), target: String.from(target), headers: Headers.new(), body: Vector.new() };
+    }
+
+    // A request whose body the client sends part by part, such as a large
+    // upload. The function gives one part after the other, and null at the
+    // end. Set the header "Content-Length" if you know it, because some
+    // servers need it.
+    //
+    // This always uses HTTP/1.1. The body can be sent only once, so a redirect
+    // that needs it again is the result. `fileRequest` in `std/web` sends a file.
+    function stream(method: str, target: str, next: (move () => Future<BodyPart>) & ThreadSafe): Request {
+        let request = Request.new(method, target);
+        request.headers.source = Some(Source { next: Arc.new(Mutex.new(Some(next))) });
+        return request;
+    }
+
+    // Whether the body comes from `stream`, so that `body` does not have it.
+    function isStream(self: &Request): bool {
+        return self.headers.source.isSome();
     }
 
     // The target without its query.
@@ -404,9 +422,10 @@ struct Reader {
             },
         };
         if (self.message!.body.length > self.limit) { return Err(IoError.InvalidData); }
-        if (!finished) { return Ok(None); }
+        // Drop consumed bytes, so long bodies do not stay in memory twice.
         self.buffer.removeRange(0, self.used);
         self.used = 0;
+        if (!finished) { return Ok(None); }
         return Ok(self.message.take());
     }
 
@@ -692,7 +711,7 @@ export struct Client {
         const place = place!;
         const (own, _) = completed(&self.headers, &place, request, hasLeft);
         const isOld = match (self.idle.get(&place.key)) { Some(channel) => channel.engine.isNone(), None => false };
-        const known = isOld ? self.idle.remove(&place.key) : null;
+        const known = isOld && !own.isStream() ? self.idle.remove(&place.key) : null;
         if (known != null) {
             let channel = known!;
             let reader = Reader.new(maxValue<usize>());
@@ -712,7 +731,7 @@ export struct Client {
     private function attemptParts(
         self: &Client, connection: &mut Connection, reader: &mut Reader, request: &Request, take: ([]u8) => Result<void, IoError>,
     ): Result<Response, IoError> {
-        connection.write(&request.encode()?)?;
+        sendRequest(connection, request, reader)?;
         const isHead = request.method == "HEAD";
         let closed = false;
         while (true) {
@@ -741,7 +760,8 @@ export struct Client {
         const place = place!;
         const (own, unpacks) = completed(&self.headers, &place, request, hasLeft);
         const isHead = own.method == "HEAD";
-        const known = self.idle.remove(&place.key);
+        // A body that can be sent only once needs a connection that is not old.
+        const known = own.isStream() ? null : self.idle.remove(&place.key);
         if (known != null) {
             let connection = known!;
             let reader = Reader.new(self.bodyLimit);
@@ -753,7 +773,7 @@ export struct Client {
                 Err(error) => { if (reader.started || error == IoError.TimedOut || !isRepeatable(&own.method)) { return Err(error); } },
             }
         }
-        let connection = self.connect(&place, place.isSecure ? self.http2 : self.http2WithoutTls)?;
+        let connection = self.connect(&place, !own.isStream() && (place.isSecure ? self.http2 : self.http2WithoutTls))?;
         let reader = Reader.new(self.bodyLimit);
         const response = self.attempt(&mut connection, &mut reader, &own, isHead)?;
         return self.finish(&place, connection, &reader, response, unpacks);
@@ -779,7 +799,7 @@ export struct Client {
             Some(engine) => { return multiplex(connection, engine, reader, request); },
             None => {},
         }
-        connection.write(&request.encode()?)?;
+        sendRequest(connection, request, reader)?;
         let closed = false;
         while (true) {
             const message = reader.next(true, isHead, closed)?;
@@ -803,6 +823,34 @@ export struct Client {
     }
 }
 
+// Send a request with its body. A server can answer and stop reading before
+// the end, and then the response tells why.
+function sendRequest(connection: &mut Connection, request: &Request, reader: &mut Reader): Result<void, IoError> {
+    let out = request.encode()?;
+    const source = &request.headers.source;
+    if (source == null) { return connection.write(&out); }
+    let body = Outgoing.new(&request.headers)?;
+    const next = source!.next.get().with((next) => next.take()) ?? return Err(IoError.InvalidInput);
+    while (true) {
+        match (connection.write(&out)) {
+            Err(error) => {
+                if (!isGone(error)) { return Err(error); }
+                while (connection.read(&mut reader.buffer) is Ok(count) && count > 0) { reader.started = true; }
+                return reader.started ? Ok() : Err(error);
+            },
+            Ok(_) => {},
+        }
+        if (body.isDone) { return Ok(); }
+        out.clear();
+        body.add(run(next())?, &mut out)?;
+    }
+}
+
+// Errors when the other side closed the connection.
+function isGone(error: IoError): bool {
+    return error == IoError.ConnectionReset || error == IoError.BrokenPipe;
+}
+
 function isSuccess(start: str): bool {
     const status = parseStatus(start) ?? 0;
     return status >= 200 && status < 300;
@@ -817,6 +865,7 @@ function completed(defaults: &Headers, place: &Origin, request: &Request, hasLef
         const isPrivate = hasLeft && PRIVATE.iterate().some((other) => sameName(name, *other));
         if (!isPrivate && own.headers.get(name) == null) { own.headers.add(name, value); }
     }
+    if (own.isStream() && own.headers.get("Content-Length") == null) { own.headers.set("Transfer-Encoding", "chunked"); }
     const unpacks = own.headers.get("Accept-Encoding") == null;
     if (unpacks) { own.headers.set("Accept-Encoding", "gzip"); }
     return (own, unpacks);
@@ -834,8 +883,11 @@ function redirected(address: str, next: &mut Request, hasLeft: &mut bool, respon
     if (response.status == 303 && next.method != "HEAD" || response.status < 303 && next.method == "POST") {
         next.method = String.from("GET");
         next.body.clear();
+        next.headers.source = null;
         for (const name of ["Content-Type", "Content-Length", "Transfer-Encoding"]) { next.headers.remove(*name); }
     }
+    // The body is gone.
+    if (next.isStream()) { return null; }
     if (origin(address) != origin(&following!)) {
         *hasLeft = true;
         for (const name of PRIVATE) { next.headers.remove(*name); }
@@ -979,14 +1031,11 @@ export struct AsyncClient {
         if (place == null) { return Err(IoError.InvalidInput); }
         const place = place!;
         const (own, unpacks) = completed(&self.headers, &place, request, hasLeft);
-        const host = self.hosts.update((hosts) => {
-            if (hosts.get(&place.key) == null) { hosts.set(place.key.clone(), Rc.new(Host.new())); }
-            return hosts.get(&place.key)!.share();
-        });
+        const host = self.hostOf(&place);
         let attempts: u32 = 0;
         while (true) {
             attempts += 1;
-            const route = (await self.connect(&host, &place))?;
+            const route = (await self.connect(&host, &place, place.isSecure ? self.http2 : self.http2WithoutTls, own.isStream()))?;
             match (route) {
                 Shared(peer) => {
                     match (await throughPeer(peer, &own, place.isSecure)) {
@@ -1020,14 +1069,70 @@ export struct AsyncClient {
         }
     }
 
-    // Find a connection for a request, or open one.
-    private async function connect(self: &AsyncClient, host: &Rc<Host>, place: &Origin): Result<Route, IoError> {
-        const own = host.get();
-        const http2 = place.isSecure ? self.http2 : self.http2WithoutTls;
+    // Send a request, and get the response as soon as its headers are there.
+    // `next` of the result gives the body while it arrives, so it can be
+    // larger than the memory and `bodyLimit`:
+    //
+    //     let download = (await client.download(url, Request.new("GET", "/data.zip")))?;
+    //     while ((await download.next())? is Some(bytes)) { file.write(&bytes)?; }
+    //
+    // This always uses HTTP/1.1, and asks for bodies without compression.
+    async function download(self: &AsyncClient, url: str, request: Request): Result<Download, IoError> {
+        let next = request;
+        if (next.headers.get("Accept-Encoding") == null) { next.headers.set("Accept-Encoding", "identity"); }
+        let address = url.toString();
+        let hasLeft = false;
+        for (const count of 0..self.redirects + 1) {
+            const download = (await self.begin(&address, &next, hasLeft))?;
+            const following = count == self.redirects ? null : redirected(&address, &mut next, &mut hasLeft, &download.response);
+            if (following == null) { return Ok(download); }
+            address = following!;
+        }
+        return Err(IoError.InvalidData);
+    }
+
+    private async function begin(self: &AsyncClient, url: str, request: &Request, hasLeft: bool): Result<Download, IoError> {
+        const place = origin(url).okOr(IoError.InvalidInput)?;
+        const (own, _) = completed(&self.headers, &place, request, hasLeft);
+        const host = self.hostOf(&place);
         while (true) {
-            const peer = own.peer.update((known) => match (known) { Some(peer) => peer.get().isOpen() ? Some(peer.share()) : null, None => null });
+            const route = (await self.connect(&host, &place, false, own.isStream()))?;
+            let lease = match (route) { Single(lease) => lease, Shared(_) => return Err(IoError.Other) };
+            const wasUsed = lease.wasUsed;
+            let download = Download {
+                response: Response.new(0), lease: Some(lease), reader: Reader.new(maxValue<usize>()), limit: self.timeout, isHead: own.method == "HEAD",
+                isClosed: false, rest: null,
+            };
+            match (await download.start(&own)) {
+                Ok(_) => { return Ok(download); },
+                // As in `Client`, the server may have closed it.
+                Err(error) => {
+                    if (!wasUsed || download.reader.started || error == IoError.TimedOut || !isRepeatable(&own.method)) { return Err(error); }
+                },
+            }
+        }
+    }
+
+    private function hostOf(self: &AsyncClient, place: &Origin): Rc<Host> {
+        return self.hosts.update((hosts) => {
+            if (hosts.get(&place.key) == null) { hosts.set(place.key.clone(), Rc.new(Host.new())); }
+            return hosts.get(&place.key)!.share();
+        });
+    }
+
+    // Find a connection for a request, or open one. Bodies in parts need a
+    // connection of HTTP/1.1, and those that are sent one that is not old.
+    private async function connect(self: &AsyncClient, host: &Rc<Host>, place: &Origin, wantsNew: bool, isStream: bool): Result<Route, IoError> {
+        const own = host.get();
+        const http2 = wantsNew && !isStream;
+        while (true) {
+            const peer = !http2 ? null : own.peer.update((known) => match (known) { Some(peer) => peer.get().isOpen() ? Some(peer.share()) : null, None => null });
             if (peer != null) { return Ok(Route.Shared(peer!)); }
             const link = own.idle.update((links) => links.pop());
+            if (link != null && isStream) {
+                own.open.update((count) => { *count -= 1; });
+                continue;
+            }
             if (link != null) { return Ok(Route.Single(Lease { host: host.share(), link: link, wasUsed: true, isReusable: false, isFirst: false })); }
             // The first connection shows whether one is enough.
             const isWaiting = http2 && own.isConnecting.get();
@@ -1089,6 +1194,75 @@ export struct AsyncClient {
     }
 }
 
+// A response whose body arrives part by part. Its end closes the connection if
+// something of the body is missing.
+export struct Download {
+    // The status and the headers. The body is empty.
+    readonly response: Response;
+    private lease: Lease | null;
+    private reader: Reader;
+    private limit: Duration;
+    private isHead: bool;
+    private isClosed: bool;
+    // The end of the body, when it arrived together with the headers.
+    private rest: Vector<u8> | null;
+
+    // Send the request and wait for the headers.
+    private async function start(self: &mut Download, request: &Request): Result<void, IoError> {
+        (await sendThrough(&mut self.lease!.link!, &mut self.reader, request, self.limit))?;
+        while (true) {
+            const message = self.reader.next(true, self.isHead, self.isClosed)?;
+            if (message != null) {
+                let response = responseOf(message!, self.isClosed, &mut self.reader)? ?? continue;
+                self.rest = Some(replace(&mut response.body, Vector.new()));
+                self.response = response;
+                self.finish();
+                return Ok();
+            }
+            if (&self.reader.message is Some(head)) {
+                // More of the body is on the way.
+                const status = parseStatus(head.start()).okOr(IoError.InvalidData)?;
+                self.response = Response { status: status, headers: head.headers.clone(), body: Vector.new() };
+                return Ok();
+            }
+            (await self.receive())?;
+        }
+    }
+
+    // The next bytes of the body, or null at its end.
+    async function next(self: &mut Download): BodyPart {
+        while (self.lease != null) {
+            const message = self.reader.next(true, self.isHead, self.isClosed)?;
+            if (message != null) {
+                const response = responseOf(message!, self.isClosed, &mut self.reader)? ?? return Err(IoError.InvalidData);
+                self.rest = Some(response.body);
+                self.finish();
+                break;
+            }
+            const part = self.reader.part();
+            if (!part.isEmpty()) { return Ok(Some(part)); }
+            (await self.receive())?;
+        }
+        const rest = self.rest.take() ?? return Ok(None);
+        return Ok(rest.isEmpty() ? null : Some(rest));
+    }
+
+    private async function receive(self: &mut Download): Result<void, IoError> {
+        if (self.isClosed) { return Err(IoError.ConnectionReset); }
+        const count = await timeout(self.lease!.link!.read(16384, &mut self.reader.buffer), self.limit);
+        self.isClosed = (count.okOr(IoError.TimedOut)?)? == 0;
+        self.reader.started = self.reader.started || !self.isClosed;
+        return Ok();
+    }
+
+    // Give the connection back.
+    private function finish(self: &mut Download): void {
+        // Bytes after the response would be taken for the next one.
+        self.lease!.isReusable = self.reader.reusable && self.reader.buffer.isEmpty();
+        self.lease = null;
+    }
+}
+
 // What an async client knows about one server.
 struct Host {
     // Connections of HTTP/1.1 that nobody uses, and the number of all.
@@ -1133,8 +1307,30 @@ struct Lease {
     }
 }
 
+// Send a request with its body, as `sendRequest` does.
+async function sendThrough(link: &mut Link, reader: &mut Reader, request: &Request, limit: Duration): Result<void, IoError> {
+    let out = request.encode()?;
+    const source = &request.headers.source;
+    if (source == null) { return await link.write(&out, limit); }
+    let body = Outgoing.new(&request.headers)?;
+    const next = source!.next.get().with((next) => next.take()) ?? return Err(IoError.InvalidInput);
+    while (true) {
+        match (await link.write(&out, limit)) {
+            Err(error) => {
+                if (!isGone(error)) { return Err(error); }
+                while (await timeout(link.read(16384, &mut reader.buffer), limit) is Some(Ok(count)) && count > 0) { reader.started = true; }
+                return reader.started ? Ok() : Err(error);
+            },
+            Ok(_) => {},
+        }
+        if (body.isDone) { return Ok(); }
+        out.clear();
+        body.add((await next())?, &mut out)?;
+    }
+}
+
 async function throughLink(link: &mut Link, reader: &mut Reader, request: &Request, limit: Duration): Result<Response, IoError> {
-    (await link.write(&request.encode()?, limit))?;
+    (await sendThrough(link, reader, request, limit))?;
     const isHead = request.method == "HEAD";
     let closed = false;
     while (true) {
@@ -1959,26 +2155,47 @@ async function sendParts(
     link: &mut Link, out: &mut Vector<u8>, next: NextPart, response: &Response, isChunked: bool, limit: Duration,
 ): Result<void, IoError> {
     const length = response.headers.get("Content-Length");
-    let missing = length == null ? null : length!.parseU64();
+    let body = Outgoing { missing: length == null ? null : length!.parseU64(), isChunked: isChunked, isDone: false };
     while (true) {
         // What is there already should not wait for the next part.
         (await link.write(out, limit))?;
         out.clear();
-        const part = (await next())?;
-        if (part == null) { break; }
-        if (missing != null) {
-            if (part.length as u64 > missing!) { return Err(IoError.InvalidData); }
-            missing = missing! - part.length as u64;
+        if (body.isDone) { return Ok(); }
+        body.add((await next())?, out)?;
+    }
+}
+
+// Writes the parts of a body in the form that its headers announce.
+struct Outgoing {
+    // What the length still demands.
+    missing: u64 | null;
+    isChunked: bool;
+    isDone: bool;
+
+    function new(headers: &Headers): Result<Outgoing, IoError> {
+        const length = headers.get("Content-Length");
+        const missing = length == null ? null : Some(length!.parseU64().okOr(IoError.InvalidInput)?);
+        return Ok(Outgoing { missing: missing, isChunked: length == null, isDone: false });
+    }
+
+    function add(self: &mut Outgoing, part: Vector<u8> | null, out: &mut Vector<u8>): Result<void, IoError> {
+        if (part == null) {
+            if ((self.missing ?? 0) > 0) { return Err(IoError.InvalidData); }
+            if (self.isChunked) { out.append("0\r\n\r\n".bytes()); }
+            self.isDone = true;
+            return Ok();
+        }
+        if (self.missing != null) {
+            if (part.length as u64 > self.missing!) { return Err(IoError.InvalidData); }
+            self.missing = self.missing! - part.length as u64;
         }
         // An empty chunk would be the end.
-        if (part.isEmpty()) { continue; }
-        if (isChunked) { out.append(`${part.length.toBase(16)}\r\n`.bytes()); }
+        if (part.isEmpty()) { return Ok(); }
+        if (self.isChunked) { out.append(`${part.length.toBase(16)}\r\n`.bytes()); }
         out.append(&part);
-        if (isChunked) { out.append("\r\n".bytes()); }
+        if (self.isChunked) { out.append("\r\n".bytes()); }
+        return Ok();
     }
-    if (missing != null && missing! > 0) { return Err(IoError.InvalidData); }
-    if (isChunked) { (await link.write("0\r\n\r\n".bytes(), limit))?; }
-    return Ok();
 }
 
 // What a stream of HTTP/2 gets from a function that gives its body.
