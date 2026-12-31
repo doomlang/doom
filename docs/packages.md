@@ -1,7 +1,16 @@
 # Packages
 
-A package is a directory with a `doom.toml`. `doom init NAME` creates one, and
-`doom init NAME --lib` a library.
+A package is a directory with a `doom.toml`. It can be a program, a library, or
+both. `doom new hello` creates a program and `doom new shapes --lib` a library.
+
+- [The manifest](#the-manifest)
+- [Using packages](#using-packages)
+- [The standard library](#the-standard-library)
+- [Publishing](#publishing)
+- [Publishing from CI](#publishing-from-ci)
+- [Other registries](#other-registries)
+
+## The manifest
 
 ```toml
 [package]
@@ -21,57 +30,114 @@ link = ["-lsqlite3"]       # linker arguments
 cflags = ["-DFAST"]        # C compiler arguments
 ```
 
-Inside a package, `doom check`, `build`, `run`, and `test` need no file name.
-Results go to `target/debug` and `target/release`.
+Only `name` is required. `doom = "^0.3"` under `[package]` names the compilers
+that the package works with, and others refuse to build it.
 
-## Dependencies
+Inside a package, `doom check`, `build`, `run`, and `test` need no file name.
+Finished programs are in `target/debug` and `target/release`.
+
+## Using packages
+
+Find a package on [doompkg.org](https://doompkg.org) or with `doom search`, and
+add it:
+
+```sh
+doom search json
+doom add tool
+```
+
+Then import it:
+
+```text
+import { area } from "pkg/shapes";
+import { circle } from "pkg/shapes/circle";
+```
+
+The first line reads the library file of the package, and the second one the
+file `circle.dm` next to it.
 
 | Command | |
 |---|---|
-| `doom add shapes --path ../shapes` | use a directory |
-| `doom add colors --git URL` | use a Git repository |
-| `doom add tool` or `doom add tool@^1.2` | use the registry |
+| `doom add tool` | add the newest version |
+| `doom add tool@^1.2` | add a version that fits |
+| `doom add tool@beta` | add the version behind a tag |
+| `doom add shapes --path ../shapes` | use a directory on your computer |
+| `doom add colors --git URL` | use a Git repository. `--tag`, `--branch`, and `--commit` choose a version |
 | `doom remove shapes` | remove a dependency |
-| `doom update` | move to the newest allowed versions |
-| `doom tree` | show the packages of a program |
+| `doom update` | move to the newest versions that fit |
+| `doom tree` | show all packages of your program |
 
-A Git dependency can name a `tag`, a `branch`, or a `commit`. `package`
-gives the real name of a dependency when the name on the left is an alias.
+If you want another name for a dependency than its own, write
+`short = { package = "very-long-name", version = "^1" }`.
 
-`import { area } from "pkg/shapes";` reads the library file of the package,
-and `"pkg/shapes/circle"` the file `circle.dm` next to it. A package only
-sees the dependencies in its own `doom.toml`, and itself under its own name,
-which is how files in `tests` and `examples` use it.
+A package can only import what its own `doom.toml` lists. Files in `tests` and
+`examples` import your package by its name, like others do.
 
-`doom.lock` pins the version and the checksum of every dependency from Git or
-the registry. Commit it. `--locked` fails instead of changing it, which suits
-automated builds.
+### The lock file
 
-## Registry
+`doom.lock` stores the exact version and checksum of each dependency. Commit it,
+and everyone builds the same program. In CI, add `--locked`: the build then
+fails instead of changing the file.
+
+You get a warning when you choose or download a version that is deprecated or
+has a known security problem.
+
+## The standard library
+
+`std` comes with the compiler, so you never have to add it. You can still do so:
+
+```sh
+doom add std
+```
+
+Your project then uses the version in its `doom.lock` instead of the one that
+came with your compiler. That is useful when you need a fix before the next
+compiler release, or want everyone on your team to have the same library. The
+imports stay the same, and `doom remove std` goes back.
+
+`std` 0.3.x works with `doom` 0.3.x. If a version needs a newer compiler than
+yours, `doom` tells you.
+
+A program has only one standard library. If your dependencies ask for `std` too,
+the newest of those versions is used.
+
+`doom eval` and `doom docs` always use the library of the compiler.
+
+## Publishing
+
+First describe your package in `doom.toml`. A `version` is required, and a
+`description`, a `license`, and a `repository` help others find and trust it. If
+there is a `README.md`, it appears on the page of the package.
 
 ```sh
 doom login
-doom search json
-doom publish --check && doom publish
-doom yank tool@1.2.3
+doom publish --check
+doom publish
 ```
 
-Packages come from [doompkg.org](https://doompkg.org). `doom login` opens a page
-there, where you allow this computer to publish. It also prints the address, for
-computers without a browser. `doom login --token` reads an access token from
-standard input instead, and `DOOM_TOKEN` replaces both.
+`doom login` opens doompkg.org, where you allow this computer to publish. It also
+prints the address, in case there is no browser. `--check` looks for problems
+without publishing anything.
 
-A published version never changes. `doom yank` keeps new packages from choosing
-it, and existing lock files still work. `doom add json@beta` takes the version
-behind a tag. When a version or a package is deprecated, or has a security
-problem that its owners made public, commands that choose or download it print a
-warning. `doom pack` writes what `doom publish` would send into a file.
+You cannot change or replace a published version. If one is broken, take it back
+with `doom yank tool@1.2.3`. New projects no longer choose it, and projects that
+already use it keep working. `doom pack` writes the archive that would be
+published to a file, in case you want to look at it.
 
-### Automated builds
+For computers without a person, create an access token on the website and set
+`DOOM_TOKEN`, or pass it to `doom login --token` on standard input.
 
-With trusted publishing, no secret is stored. Name the repository and the
-workflow in the settings of the package on the website. Then the build proves
-what it is, and gets a token for this package and some minutes:
+## Publishing from CI
+
+GitHub Actions and GitLab CI can publish without a stored password. This is
+called trusted publishing: the build proves which repository and workflow it
+belongs to, and the registry gives it a token that works for a few minutes and
+for this package only.
+
+Publish the first version yourself. Then open the settings of the package on
+doompkg.org, and enter the repository and the name of the workflow file.
+
+On GitHub:
 
 ```yaml
 permissions:
@@ -82,7 +148,7 @@ steps:
   - run: doom publish
 ```
 
-GitLab CI gives the proof in a variable:
+On GitLab:
 
 ```yaml
 publish:
@@ -92,16 +158,12 @@ publish:
   script: doom publish
 ```
 
-`doom publish` uses `DOOM_TOKEN` first, then the proof of a build, and then the
-token of the last login. The first version of a package needs one of the tokens.
+If several of them are there, `doom publish` uses `DOOM_TOKEN` first, then the
+proof of the build, and then your login.
 
-A published package needs a `version` and should have a `description`,
-`license`, and `repository` in its `[package]` table. A `README.md` appears on
-its page.
+## Other registries
 
-### Other registries
-
-`doom login URL` or `DOOM_REGISTRY` chooses another registry. The
-[registry server](https://github.com/doomlang/registry-server) is open source
-and runs anywhere. `DOOM_REGISTRY` can also name a directory, for example on a
-shared disk.
+`doom login URL` or the variable `DOOM_REGISTRY` choose another registry. You can
+run your own with the [registry server](https://github.com/doomlang/registry-server).
+For a small team, a directory on a shared disk is enough:
+`DOOM_REGISTRY=/shared/packages`.

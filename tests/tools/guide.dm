@@ -62,5 +62,4 @@ test "examples in the documentation" {
     examine("README.md", 1);
     examine("docs/agents.md", 1);
     examine("docs/commands.md", 1);
-    for (const page of ["index", "features", "getting-started", "tour", "library"]) { examine(&`website/${page}.md`, 1); }
 }

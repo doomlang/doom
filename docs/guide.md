@@ -1,9 +1,13 @@
 # The DOOM language guide
 
-This guide shows the language as the compiler implements it today. The
-examples are complete files, and the test suite compiles every one of them.
-The [specification](../DOOM_LANGUAGE_SPEC.md) describes the goals of the
-language, and the [standard library reference](std.md) lists every module.
+This guide takes you through the whole language. It assumes that you have
+programmed before. If you know TypeScript, much will look familiar, and the
+chapter on [ownership](#ownership) is the one to take your time with.
+
+Every example is a complete program. Save it as `hello.dm` and start it with
+`doom run hello.dm`. When you need an exact rule, look in the
+[specification](spec.md). The [reference](std.md) lists every function of the
+standard library.
 
 - [Programs](#programs)
 - [Values and types](#values-and-types)
@@ -19,12 +23,13 @@ language, and the [standard library reference](std.md) lists every module.
 - [Threads](#threads)
 - [Async functions](#async-functions)
 - [Vectors of numbers](#vectors-of-numbers)
+- [Kernels](#kernels)
 - [Calling C](#calling-c)
 - [Tests](#tests)
 
 ## Programs
 
-A program starts at `main`. Run a file with `doom run hello.dm`.
+A program starts at `main`:
 
 ```typescript
 function main(): void {
@@ -33,15 +38,19 @@ function main(): void {
 }
 ```
 
-Statements end with a semicolon and blocks always have braces. `main` returns
-`void`, an `i32` exit status, or a `Result`, whose error is printed and ends
-the program with status 1. A failed check, such as an index out of bounds,
-prints its location and ends the program with status 101.
+Statements end with a semicolon, and blocks always have braces.
+
+`main` can also return an `i32`, which becomes the exit status, or a `Result`. If
+that is an error, it is printed and the status is 1.
+
+When something goes wrong that the program does not handle, such as an index out
+of bounds, it stops and prints the file and line. This is called a panic, and the
+status is 101.
 
 ## Values and types
 
-`const` introduces a name that never changes and `let` one that can.
-Types are inferred from the value or written after a colon.
+Use `const` for a value that stays the same and `let` for one that changes. The
+compiler finds out the type, or you write it after a colon.
 
 ```typescript
 function main(): void {
@@ -59,8 +68,8 @@ function main(): void {
 }
 ```
 
-A variable can get its value later. The compiler checks that this happens
-before it is used. An assignment to a tuple changes several variables at once.
+You can give a variable its value later. The compiler makes sure that it has one
+before you use it. With a tuple you can change several variables at once.
 
 ```typescript
 function main(): void {
@@ -86,9 +95,12 @@ function main(): void {
 | `T \| null` | a value that may be missing |
 | `simd<T, N>` | vectors of numbers |
 
-Numbers never convert on their own. `as` converts explicitly and checks that
-an integer fits. `truncate` keeps the low bits instead. Arithmetic is checked
-in every build. The `wrapping` methods opt out of it.
+Numbers never convert on their own. Use `as` to convert one, which stops the
+program if the value does not fit. `truncate` cuts off the upper bits instead.
+
+Arithmetic is checked too: if a sum is too large for its type, the program stops
+instead of going on with a wrong number. This is also true in release builds.
+When you want numbers to wrap around, use methods such as `wrappingAdd`.
 
 ```typescript
 function main(): void {
@@ -102,8 +114,9 @@ function main(): void {
 
 ## Control flow
 
-Conditions are always `bool`. `if`, `while`, and `for` work as in TypeScript.
-`a..b` excludes `b` and `a..=b` includes it. A label names an outer loop.
+`if`, `while`, and `for` work as in TypeScript, but conditions must be a `bool`.
+`0..3` counts 0, 1, 2, and `1..=3` includes the 3. Give a loop a label to leave it
+from an inner one.
 
 ```typescript
 function main(): void {
@@ -122,12 +135,12 @@ function main(): void {
 }
 ```
 
-Ranges are iterators outside of `for`, such as in `(0..10).reverse()` or
+Ranges are also useful outside of loops, for example `(0..10).reverse()` or
 `(1..=5).map((n) => n * n)`.
 
-`match` picks the first pattern that fits and must cover every case. A guard
-follows the pattern in parentheses. The name of a constant compares with its
-value, and any other name is a new variable for the value.
+`match` picks the first pattern that fits. If you forget a case, the program does
+not compile. You can add a condition with `if`. A new name in a pattern holds the
+value, and the name of a constant compares with it.
 
 ```typescript
 function describe(value: i32): str {
@@ -145,7 +158,7 @@ function main(): void {
 }
 ```
 
-`defer` runs a block when the surrounding scope ends.
+`defer` runs a block at the end of the surrounding one, however it ends.
 
 ```typescript
 function main(): void {
@@ -156,8 +169,8 @@ function main(): void {
 
 ## Functions and closures
 
-Parameters and results have written types. Arrow functions can leave them out
-when the surrounding code decides them.
+Functions declare the types of their parameters and their result. Arrow functions
+can leave them out when they are clear from the context.
 
 ```typescript
 function apply(values: []i32, change: (i32) => i32): Vector<i32> {
@@ -177,15 +190,16 @@ function main(): void {
 }
 ```
 
-A plain closure borrows what it uses and cannot outlive it. A `move` closure
-owns its captures, so it can be returned or stored. Its type is written
+An arrow function can use variables around it, like `offset` above. It only
+borrows them, so it cannot live longer than they do. Write `move` to give the
+variables to the function. Then you can return or store it, and its type is
 `move (i32) => i32`.
 
 ## Structs and enums
 
-Structs hold fields, and enums hold one of several cases that can have
-fields. Both can have methods. A function without `self` is called on the
-type.
+A struct groups fields. An enum is one of several cases, and each case can carry
+values of its own. Both can have methods. A function without `self` is called on
+the type, like `Point.origin()`.
 
 ```typescript
 struct Point implements Clone, Display, Equal {
@@ -231,9 +245,10 @@ function main(): void {
 }
 ```
 
-The compiler writes the methods of `Clone`, `Display`, `Equal`, `Ordered`,
-and `Hashable` for a type that declares them without a body. `ToJson` and
-`FromJson` from `std/json` work the same way:
+`Point` has no method for printing or comparing, but the last line prints it. The
+compiler writes such methods when you list `Clone`, `Display`, `Equal`, `Ordered`,
+or `Hashable` after `implements`. `ToJson` and `FromJson` from `std/json` work the
+same way:
 
 ```typescript
 import { FromJson, Json, ToJson } from "std/json";
@@ -250,8 +265,8 @@ function main(): Result<void, String> {
 }
 ```
 
-Types with `Equal` and `Hashable` can be keys of a `Map`, which remembers the
-order of insertion:
+Types with `Equal` and `Hashable` can be the keys of a `Map`. A map remembers the
+order in which you added its entries:
 
 ```typescript
 import { Map } from "std/map";
@@ -265,12 +280,12 @@ function main(): void {
 
 ## Missing values and errors
 
-There is no null pointer. `T | null` is a different type than `T`, and the
-compiler asks for a check before the value is used.
+A value can only be missing if its type says so: `T | null`. The compiler makes you
+check before you use it. There are three ways:
 
-- `value ?? other` replaces a missing value.
-- `value!` takes the value and stops the program when it is missing.
-- A comparison with `null` narrows a `const` in the code that follows.
+- `value ?? other` uses `other` if the value is missing.
+- `if (value != null)` lets you use a `const` as an ordinary value inside.
+- `value!` stops the program if the value is missing. Use it when you are sure.
 
 ```typescript
 function find(names: []str, wanted: str): usize | null {
@@ -288,8 +303,9 @@ function main(): void {
 }
 ```
 
-Functions that can fail return a `Result<T, E>`. `?` returns the error to the
-caller, and so there are no exceptions.
+DOOM has no exceptions. A function that can fail returns a `Result<T, E>`, which is
+either `Ok` or `Err`. A `?` after a call takes the value, or returns the error to
+your own caller:
 
 ```typescript
 import { readText } from "std/fs";
@@ -311,14 +327,19 @@ function main(): void {
 }
 ```
 
-In a function whose error is a `String`, `?` turns any other error that can be
-printed into its text, so `mapErr` is only needed to say more.
+If your function returns `Result<T, String>`, `?` turns other errors into text by
+itself. You only need `mapErr` to add something, like the path above.
 
 ## Ownership
 
-Every value has one owner and is destroyed when its owner goes out of scope.
-There is no garbage collector. Passing or assigning a value that owns
-something moves it, and the old name can no longer be used.
+DOOM has no garbage collector, and you do not free memory yourself. Instead, each
+value has one owner, usually a variable. When the variable goes out of scope, the
+value is freed.
+
+If you assign a value to another variable or pass it to a function, the ownership
+moves there, and you can no longer use the old name. Often you only want to let a
+function look at a value. Then you lend it: `&text` for reading, and `&mut text`
+for changing it. If you need two independent values, use `clone`.
 
 ```typescript
 function measure(text: &String): usize { return text.length; }
@@ -336,21 +357,21 @@ function main(): void {
 }
 ```
 
-References follow two rules that the compiler checks:
+The compiler checks two rules for references:
 
-1. A value has either any number of shared references or one exclusive
-   reference at a time.
-2. A reference never outlives the value it points to.
+1. At any time, a value has either many references that read it, or a single one
+   that changes it.
+2. A reference never lives longer than the value it points to.
 
-Lifetimes are inferred, including those between the parameters and the result
-of a function, so there is no syntax for them. A borrow ends after its last
-use. Numbers, `bool`, `str`, shared references, and other small values
-without resources are copied instead of moved.
+A reference counts until the last time you use it. If you know Rust: there are no
+lifetimes to write, because the compiler infers them, also across functions.
 
-Functions that take `&T` for any type, such as `println`, borrow what you pass
-on their own. Others show it at the call: `area(&square)`.
+Numbers, `bool`, `str`, and other small values that own nothing are copied, so
+these rules rarely matter for them. And `println` borrows what you pass without an
+`&`, like all functions that accept a reference to any type.
 
-A type can release a resource with a `drop` method.
+If your type holds something that has to be released, such as a file, give it a
+`drop` method. It runs when the owner goes away:
 
 ```typescript
 struct Guard {
@@ -366,13 +387,14 @@ function main(): void {
 }
 ```
 
-This prints `working`, `closing second`, and `closing first`. When one owner
-is not enough, `std/box` has `Rc` for shared ownership on one thread and
-`Cell` for changes behind a shared reference, and `std/sync` has `Arc` and
-`Mutex` for several threads.
+This prints `working`, `closing second`, and `closing first`.
 
-Raw pointers and calls into C need an `unsafe` block, which does not turn off
-any other check.
+Sometimes one owner is not enough. `Rc` from `std/box` lets several parts of a
+program own a value, and `Cell` changes a value behind a shared reference. Between
+threads, use `Arc` and `Mutex` from `std/sync`.
+
+Raw pointers and calls to C need an `unsafe` block. Inside it, you are responsible
+for the pointers. All other checks stay on.
 
 ```typescript
 function main(): void {
@@ -383,8 +405,8 @@ function main(): void {
 }
 ```
 
-A failure inside a function marked with `@caller` is reported where the
-function was called, which helps with functions that check their arguments.
+If a function checks its arguments, an error message with the place of the call
+helps more than one inside the function. Mark it with `@caller` for that:
 
 ```typescript
 @caller
@@ -400,9 +422,9 @@ function main(): void {
 
 ## Interfaces and generics
 
-An interface lists methods and can provide some of them. Types name the
-interfaces they implement. `extend` adds methods or an interface to a type
-from elsewhere.
+An interface lists methods that a type must have, and can already contain some of
+them. A type names the interfaces it implements. With `extend` you can add methods
+to a type that exists already, even to `i32`.
 
 ```typescript
 interface Animal {
@@ -436,15 +458,18 @@ function main(): void {
 }
 ```
 
-Generic code is compiled once for each type it is used with. `&dyn Animal`
-chooses the method while the program runs, and `Owned<dyn Animal>` from
+`largest` works with every type that can be ordered, and the compiler creates a
+fast version for each type you use. `&dyn Animal` accepts different types in one
+list and finds the right method while the program runs. `Owned<dyn Animal>` from
 `std/box` owns such a value.
 
 ## Text and collections
 
-`str` is a view of UTF-8 text and `String` owns and grows it. Template
-literals build a `String` from any value that implements `Display`.
-`Vector`, `Map`, and `String` need no import.
+There are two types for text. A `String` owns its text and can grow. A `str` is a
+view of text that somebody else owns, such as a literal or a part of a `String`.
+Both are UTF-8. A template like `` `${name}: ${count}` `` creates a `String`.
+
+`Vector` is a list that grows. `Vector`, `Map`, and `String` need no import.
 
 ```typescript
 import { Set } from "std/set";
@@ -467,13 +492,13 @@ function main(): void {
 }
 ```
 
-`for (const item of values)` visits references to the elements of an array,
-slice, or `Vector`. `values.intoIterator()` takes the elements out instead, and
-`for (let item of ...)` gives a variable that can change.
+A loop over a `Vector`, array, or slice gives you references, so you write `*value`
+for the number itself. Use `values.intoIterator()` to take the elements out of the
+vector.
 
 ## Modules
 
-Every file is a module. `export` makes a declaration visible to others.
+Every file is a module. Others can only use what you mark with `export`.
 
 ```typescript
 import * as path from "std/path";
@@ -487,14 +512,14 @@ export function extension(file: str): str {
 }
 ```
 
-`"./shapes.dm"` is a file next to the importing one, `"std/..."` is the
-standard library, and `"pkg/..."` is a dependency. See
-[packages](packages.md).
+Paths that start with `./` or `../` are files relative to yours. `std/` is the
+standard library, and `pkg/` is a [package](packages.md) that you added.
 
 ## Compile time
 
-`comptime` runs ordinary code while compiling. It has no access to files, the
-network, or the clock, and stops after a fixed number of steps.
+`comptime` runs code while your program is compiled, for example to compute a table
+once instead of at every start. It is ordinary code, but it cannot reach files, the
+network, or the clock.
 
 ```typescript
 function squares(): [u32; 8] {
@@ -510,8 +535,9 @@ function main(): void { println(SQUARES[7]); }
 
 ## Threads
 
-The type system prevents data races. Only values that are `ThreadSafe` can
-move to another thread, which the compiler derives from their parts.
+Two threads that change the same value at the same time are a compile error. To
+share a value, put it into a `Mutex`, and the `Mutex` into an `Arc`. For work on a
+list, `parallelMap` is often all you need.
 
 ```typescript
 import { Arc, Mutex } from "std/sync";
@@ -532,9 +558,12 @@ function main(): void {
 
 ## Async functions
 
-An `async` function returns a `Future`, which does nothing until something
-awaits it. `std/async` runs futures on one thread and has timers, sockets,
-and tasks. Programs that do not use it carry no runtime for it.
+Async functions suit programs that wait a lot, such as servers with many
+connections. As in TypeScript, you write `async` and `await`. One difference:
+calling an async function does not start it. It starts when you await it. To run
+two at once, await both of them with `both`.
+
+`std/async` has timers, sockets, and tasks, and runs everything on one thread.
 
 ```typescript
 import { both, run, sleep } from "std/async";
@@ -555,8 +584,9 @@ function main(): void { println(run(sum())); }
 
 ## Vectors of numbers
 
-`simd<T, N>` holds 2 to 64 lanes. Operators work on every lane at once and
-compile to vector instructions where the target has them.
+Processors can add or multiply several numbers with one instruction. `simd<f32, 8>`
+holds eight numbers, and its operators work on all of them at once. It works on
+every system, and is fast where the processor supports it.
 
 ```typescript
 function dot(left: []f32, right: []f32): f32 {
@@ -579,9 +609,9 @@ function main(): void { println(dot([1.0; 20], [2.0; 20])); }
 
 ## Kernels
 
-A `kernel` is a function that is called once for every index below a count.
-`dispatch` makes all calls at the same time, with threads and with the
-graphics card if that is faster:
+A `kernel` does the same small piece of work for every element of an array. You call
+it with `dispatch` and the number of elements. DOOM spreads the calls over all
+processor cores, or over the graphics card if that is faster:
 
 ```typescript
 kernel brighten(index: usize, out: []mut f32, from: []f32, by: f32): void {
@@ -596,24 +626,23 @@ function main(): void {
 }
 ```
 
-The parameters after the index are numbers, structs of numbers, and slices of
-them. A kernel can call other functions, but it cannot use the heap, text,
-closures, or recursion. Checks work as everywhere: an index out of bounds
-stops the program.
+The first parameter is the index. The others can be numbers, structs of numbers,
+and slices of them. A kernel can call other functions, but it cannot use the heap,
+text, closures, or recursion. An index out of bounds stops the program, as
+everywhere else.
 
-The calls run in any order. Two of them should only change the same element
-through `Atomic<u32>` or `Atomic<i32>` of `std/sync`. The compiler does not
-check this.
+The calls run in any order, so two of them should not change the same element. The
+compiler does not check this. If you need it, for example to count something, use
+`Atomic<u32>` or `Atomic<i32>` from `std/sync`.
 
-Graphics cards can round functions such as `sin` differently in the last
-digit. Start a program with `DOOM_GPU=off` to only use threads, or with
-`DOOM_GPU=require` to only use the card and learn why if it cannot.
-`graphicsCard()` of `std/gpu` returns its name.
+Graphics cards may round functions such as `sin` differently in the last digit. For
+the same result everywhere, start your program with `DOOM_GPU=off`. With
+`DOOM_GPU=require` it only uses the card and tells you if it cannot.
 
 ## Calling C
 
-Import a header and use its functions, types, and constants. The compiler
-reads it with Clang.
+You can import a C header and use what it declares. This needs Clang, even if you
+build with another compiler.
 
 ```typescript
 import c "math.h";
@@ -621,9 +650,10 @@ import c "math.h";
 function main(): void { println(unsafe { c.hypot(3.0, 4.0) }); }
 ```
 
-Functions and variables can also be declared by hand, and `export extern "C"` makes a
-function available to C. `doom build library.dm --emit header` writes the
-header for it, and `--emit lib` or `--emit shared` the library.
+You can also declare functions and variables by hand. In the other direction,
+`export extern "C"` makes a function available to C. Build the library with
+`doom build library.dm --emit lib` or `--emit shared`, and its header with
+`--emit header`.
 
 ```typescript
 extern "C" {
@@ -641,12 +671,12 @@ export extern "C" function pair_sum(pair: Pair): f64 {
 function main(): void { println(unsafe { abs(-5) }); }
 ```
 
-See [examples/sqlite.dm](../examples/sqlite.dm) for a safe wrapper around a C
-library.
+[examples/sqlite.dm](../examples/sqlite.dm) shows how to write a safe wrapper
+around a C library.
 
 ## Tests
 
-`test` blocks live next to the code they test. `doom test` runs them.
+Write tests next to the code they test, and run them with `doom test`.
 
 ```typescript
 function double(value: i32): i32 { return value * 2; }
@@ -656,3 +686,10 @@ test "doubling" {
     assert(double(-1) == -2, "negative numbers");
 }
 ```
+
+## Where to go next
+
+- [Packages](packages.md): use the work of others and publish your own
+- [Commands](commands.md): everything `doom` can do
+- [Examples](../examples): a web server, a wrapper for SQLite, and more
+- [The standard library](std.md): or `doom docs Vector` in your terminal

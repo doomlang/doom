@@ -1,18 +1,17 @@
 # Editors and debuggers
 
-How to use DOOM with an editor, and how to step through programs.
+DOOM has a language server, so your editor can show errors while you type,
+complete names, jump to definitions, find references, and format files. It is
+part of `doom` and starts with `doom lsp`. Any editor that supports the Language
+Server Protocol can use it.
 
-## Language server
-
-`doom lsp` speaks the Language Server Protocol over standard input and output.
-Point any client at it for `.dm` files. It provides errors and warnings while
-typing, hover, go to definition, references, symbols, completion, and
-formatting.
+## Setting up your editor
 
 ### Visual Studio Code
 
-The extension in `editors/vscode` has the syntax colors and starts the
-server. It is not in the marketplace yet. Package it with
+The extension is not in the marketplace yet. With a copy of the
+[repository](https://github.com/doomlang/doom) and Node.js, you can install it
+yourself:
 
 ```sh
 cd editors/vscode
@@ -21,7 +20,7 @@ npx @vscode/vsce package
 code --install-extension doom-language-*.vsix
 ```
 
-Set `doom.path` when `doom` is not on your `PATH`.
+If `doom` is not on your `PATH`, enter where it is in the setting `doom.path`.
 
 ### Neovim
 
@@ -49,10 +48,9 @@ language-servers = ["doom"]
 
 ## Debuggers
 
-Builds without `--release` contain debug information that refers to the DOOM
-source. Breakpoints, stepping, and backtraces use `.dm` files and lines.
-Variables and fields keep their names, and `tools/debugger.py` shows text and
-vectors as their contents.
+gdb and lldb work with programs that you build without `--release`. You can set
+breakpoints in `.dm` files, step through them, and look at variables by name.
+Load `tools/debugger.py` as well, which makes text and vectors readable:
 
 ```sh
 doom build main.dm -o app
@@ -66,5 +64,6 @@ lldb -o "command script import tools/debugger.py" app
 (gdb) info locals
 ```
 
-`--cflag -fsanitize=address,undefined` and `--cflag -fsanitize=thread` run a
-program with the checks of the C compiler, which helps with `unsafe` code.
+If you write `unsafe` code or call C, the sanitizers of the C compiler can find
+mistakes. Turn them on with `--cflag -fsanitize=address,undefined` or
+`--cflag -fsanitize=thread`.

@@ -1,8 +1,28 @@
 # DOOM for AI agents
 
-A short summary for writing correct DOOM code, and the tools to check it.
-DOOM looks like TypeScript and manages memory like Rust, without lifetimes to
-write. Do not guess: `doom eval` answers in milliseconds.
+Language models have seen little DOOM code, so they guess. This page has what an
+agent needs to write correct code: the tools to check it, the language on one
+page, and the mistakes that happen most.
+
+## Connecting an agent
+
+Agents that can run commands only need to know that this page exists. Packages
+made with `doom new` contain an `AGENTS.md` that tells them. Otherwise, add this
+line to the instructions of your agent:
+
+```text
+This project is written in DOOM. Read `doom docs agents` before you write code.
+```
+
+For agents that support the Model Context Protocol, add `doom mcp` as a server.
+It has the tools `doom_check`, `doom_run`, `doom_test`, `doom_format`, and
+`doom_docs`:
+
+```json
+{ "mcpServers": { "doom": { "command": "doom", "args": ["mcp"] } } }
+```
+
+The rest of this page is written for the agent.
 
 ## Tools
 
@@ -15,11 +35,11 @@ write. Do not guess: `doom eval` answers in milliseconds.
 | `doom docs QUERY` | this page, `guide`, `spec`, `std/json`, `Vector.push`, or any words |
 | `doom fmt [FILE]` | format |
 
-Pieces of code need no `main` and no imports from the standard library. Write
-`-` instead of the code to read it from standard input, which avoids quoting.
-Most pieces run inside the compiler in about ten milliseconds. Those that
-use files, threads, or much time are compiled first. Exit codes are 0 for
-success, 1 for errors, and 101 for a panic.
+When you are not sure how something behaves, try it with `doom eval`. Most pieces
+of code take about ten milliseconds. They need no `main` and no imports from the
+standard library. Write `-` instead of the code to read it from standard input,
+which avoids quoting. Exit codes are 0 for success, 1 for errors, and 101 for a
+panic.
 
 ```sh
 doom eval 'const v = Vector.from([3, 1, 2]); v.iterate().map((x) => *x * 2).collect()'
@@ -27,14 +47,9 @@ doom eval --json - < piece.dm
 doom test --json - < piece_with_tests.dm
 ```
 
-`doom mcp` serves the same over the Model Context Protocol, with the tools
-`doom_check`, `doom_run`, `doom_test`, `doom_format`, and `doom_docs`:
+### Results as JSON
 
-```json
-{ "mcpServers": { "doom": { "command": "doom", "args": ["mcp"] } } }
-```
-
-With `--json`, results are one object. `ok` tells whether everything worked.
+With `--json`, the result is one object. `ok` says whether everything worked.
 
 | Field | |
 |---|---|
@@ -44,6 +59,8 @@ With `--json`, results are one object. `ok` tells whether everything worked.
 | `passed` `failed` `tests` | after `test`, with `name`, `ok`, and `output` of each test |
 
 ## The language on one page
+
+DOOM looks like TypeScript and manages memory like Rust, without lifetimes.
 
 ```typescript
 import { readText } from "std/fs";
@@ -106,7 +123,7 @@ test "parse" {
 }
 ```
 
-## Differences that cause most mistakes
+## Common mistakes
 
 - Statements need semicolons, blocks need braces, conditions must be `bool`.
 - Parameters and results need types. There are no default or optional

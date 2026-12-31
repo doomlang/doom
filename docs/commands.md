@@ -1,26 +1,28 @@
 # The doom command
 
-What the commands do beyond the summary of `doom help`. `doom help COMMAND`
-or `doom COMMAND --help` lists the options of one command with examples.
+`doom help` lists all commands, and `doom help build` shows the options of one.
+This page explains what they do in more detail.
 
-In a terminal, commands use colors, show progress when something takes longer
-than a moment, and describe tests by file with the failures expanded. Scripts
-and agents that read the output through a pipe get plain text that keeps its
-format. `NO_COLOR=1` turns colors off, and `CLICOLOR_FORCE=1` keeps them in a
-pipe.
+- [Running and building](#running-and-building)
+- [Trying things out](#trying-things-out)
+- [Tests and benchmarks](#tests-and-benchmarks)
+- [Fixing and formatting](#fixing-and-formatting)
+- [Output for scripts](#output-for-scripts)
+- [Documentation](#documentation)
+- [Environment](#environment)
 
 ## Running and building
 
-`doom run app.dm` builds a program and starts it. The result stays in a
-cache, so the next start of an unchanged program takes a few milliseconds.
-Everything after the file belongs to the program: `doom run app.dm --port 80`.
+`doom run app.dm` builds a program and starts it. If nothing changed since the
+last time, it starts right away. Everything after the file is passed to your
+program: `doom run app.dm --port 80`.
 
 `doom build` writes the program to the current directory, or to
-`target/debug` and `target/release` inside a package. Programs are built for
-fast compilation and debugging unless `--release` is given. Both check
-overflow, casts, and indexes.
+`target/debug` inside a package. Add `--release` for an optimized one in
+`target/release`. It takes longer to build and runs faster. Checks for overflow,
+casts, and indexes stay on in both.
 
-`--timings` shows where the time goes. `doom install` builds an optimized
+`--timings` shows how long each step takes. `doom install` builds an optimized
 program and copies it to `~/.local/bin`, or to the directory in `DOOM_BIN`.
 
 ## Trying things out
@@ -30,19 +32,21 @@ doom eval '(1..=10).reduce(1, (a, b) => a * b)'
 echo 'println("hi");' | doom eval -
 ```
 
-`doom eval` accepts statements and declarations in any order, prints the last
-expression when it has no semicolon, and imports names of the standard
-library by itself. Pieces of code that only compute and print run inside the
-compiler. Everything else is compiled first. `--release` always compiles.
+`doom eval` runs a piece of code without a file. You need no `main` and no
+imports from the standard library. If the last line is an expression without a
+semicolon, its value is printed. Code that only computes and prints runs inside
+the compiler, which takes a few milliseconds.
 
-`doom watch run app.dm` repeats a command after every change of a source
-file. It works with all commands, such as `doom watch test`.
+`doom watch test` repeats a command whenever you save a source file. It works
+with all commands.
 
 ## Tests and benchmarks
 
 `doom test` finds the tests in all files below a directory and runs each file
-in its own process. A failed test does not stop the others. `doom bench` runs
-the programs in `bench/` with optimizations. `std/bench` measures functions in them:
+in its own process, so a failed test does not stop the others.
+
+`doom bench` runs the programs in `bench/` with optimizations. Measure functions
+in them with `std/bench`:
 
 ```typescript
 import { bench } from "std/bench";
@@ -55,37 +59,44 @@ function main(): void {
 
 ## Fixing and formatting
 
-`doom check` finds errors and warnings without building. Many errors come with
-a fix, which `doom fix` applies: missing imports, misspelled names, and
-missing `let`. `doom fmt` formats, `doom fmt --check` only reports.
+`doom check` finds errors and warnings without building. For many of them the
+compiler knows the solution, for example a missing import, a misspelled name, or
+a `const` that should be a `let`. `doom fix` applies it.
 
-## Machine-readable results
+`doom fmt` formats your files. `doom fmt --check` changes nothing and fails if a
+file is not formatted, which is what you want in CI.
 
-`check`, `eval`, `run`, and `test` print one JSON object with `--json`. The
-page [for AI agents](agents.md) describes the fields and `doom mcp`.
+## Output for scripts
+
+With `--json`, `check`, `eval`, `run`, and `test` print one JSON object. The
+[page for agents](agents.md#results-as-json) describes its fields.
+
+Colors and progress only appear in a terminal. `NO_COLOR=1` turns colors off,
+and `CLICOLOR_FORCE=1` keeps them in a pipe.
 
 ## Documentation
 
-`doom docs` lists the pages that are installed with the compiler, `doom docs
-guide` prints one, and `doom docs Vector.push` finds a declaration. The library
-reference comes from the installed sources, so it always fits the compiler.
-`doom doc src` describes the declarations of your own files.
+The documentation is installed with the compiler. `doom docs` lists the pages,
+`doom docs guide` prints one, and `doom docs Vector.push` finds a function.
+
+`doom doc src` writes a reference for your own code, from the comments above
+exported declarations.
 
 ## Environment
 
-| Variable | |
+| Variable | What it sets |
 |---|---|
 | `DOOM_CC` | C compiler, `clang` by default |
 | `DOOM_CACHE` | where compiled objects and downloads are kept |
-| `DOOM_HOME` | directory with `std` and `runtime`, found by itself in an installation |
+| `DOOM_HOME` | directory with `std` and `runtime`. An installed `doom` finds it by itself |
 | `DOOM_REGISTRY` | registry for packages, `https://api.doompkg.org` by default |
 
-`doom doctor` shows these settings and builds a small program to test them.
-`doom clean` deletes what builds of a package left, `doom clean --all` the
-cache as well.
+If something does not work, run `doom doctor`. It shows these settings and builds
+a small program to test them. `doom clean` deletes the results of builds in a
+package, and `doom clean --all` also empties the cache.
 
 ## New programs start slowly on macOS
 
-macOS examines every new program before its first start, which takes 150 to
-250 milliseconds. It does not do this for programs of a terminal that is
-allowed under *Privacy & Security > Developer Tools* in the system settings.
+macOS inspects every new program before its first start, which takes 150 to 250
+milliseconds. To avoid that, open *System Settings > Privacy & Security >
+Developer Tools* and allow your terminal.
