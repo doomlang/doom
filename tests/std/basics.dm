@@ -79,6 +79,9 @@ test "durations and dates" {
     assert(`${DateTime.fromUnix(-1000000)}` == "1969-12-31T23:59:59.999Z", "before the epoch");
     const moment = DateTime.parse("2024-05-01T12:30:15.250+02:00")!;
     assert(`${moment}` == "2024-05-01T10:30:15.250Z" && moment.weekday() == 3, `${moment}`);
+    // These are outside of the years with four digits.
+    assert(DateTime.parse("0000-01-01T00:00:00+01:00") == null && DateTime.parse("9999-12-31T23:59:59-01:00") == null, "years");
+    assert(DateTime.fromUnixSeconds(-62167219201).toString() == "-0001-12-31T23:59:59Z", "a negative year");
     assert(DateTime.parse("2023-02-29T00:00:00Z") == null && daysInMonth(2024, 2) == 29, "validation");
     for (const day of 0..50000) {
         const date = DateTime.fromUnix(day as i64 * 86400000000000);

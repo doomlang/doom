@@ -184,7 +184,9 @@ export struct DateTime implements Display, Equal, Ordered {
         }
         if (at != text.length) { return null; }
         const local = DateTime { year: year as i32, month, day, hour, minute, second, nanosecond };
-        return local.plusSeconds(-offset);
+        const time = local.plusSeconds(-offset);
+        // An offset can lead out of the years that this form can express.
+        return time.year < 0 || time.year > 9999 ? null : Some(time);
     }
 
     function plusSeconds(self: &DateTime, seconds: i64): DateTime {
@@ -220,7 +222,7 @@ export struct DateTime implements Display, Equal, Ordered {
         out.push(", ");
         padded(self.day, 2, &mut out);
         out.push(` ${months[month..month + 3]} `);
-        padded(self.year as u32, 4, &mut out);
+        writeYear(self.year, &mut out);
         for (const (before, value) of [(" ", self.hour), (":", self.minute), (":", self.second)]) {
             out.push(*before);
             padded(*value, 2, &mut out);
@@ -231,7 +233,7 @@ export struct DateTime implements Display, Equal, Ordered {
 
     // RFC 3339, with milliseconds when there is a fraction.
     function format(self: &DateTime, out: &mut String): void {
-        padded(self.year as u32, 4, out);
+        writeYear(self.year, out);
         out.push("-");
         padded(self.month, 2, out);
         out.push("-");
@@ -274,6 +276,11 @@ function digits(text: str, start: usize, count: usize): u32 | null {
         value = value * 10 + (text[i] - '0') as u32;
     }
     return value;
+}
+
+function writeYear(year: i32, out: &mut String): void {
+    if (year < 0) { out.push("-"); }
+    padded((year < 0 ? -year : year) as u32, 4, out);
 }
 
 function padded(value: u32, width: usize, out: &mut String): void {
