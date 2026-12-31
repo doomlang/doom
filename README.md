@@ -156,6 +156,17 @@ takes 0.64 seconds with the same checks. These are small programs on one
 machine, so measure your own before you decide. The
 [benchmarks](benchmarks/README.md) explain each number and how to repeat them.
 
+## In GitHub Actions
+
+```yaml
+- uses: actions/checkout@v7
+- uses: doomlang/setup-doom@v1
+- run: doom test
+```
+
+[setup-doom](https://github.com/doomlang/setup-doom) installs the version that your
+`doom.toml` allows, and caches compiled files and packages.
+
 ## Working with AI agents
 
 Coding agents can use the same tool you do. `doom check --json` gives them

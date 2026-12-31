@@ -145,6 +145,10 @@ permissions:
   id-token: write
 steps:
   - uses: actions/checkout@v7
+  - uses: doomlang/setup-doom@v1
+    with:
+      cache: false
+  - run: doom test
   - run: doom publish
 ```
 

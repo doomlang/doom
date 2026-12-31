@@ -8,6 +8,7 @@ This page explains what they do in more detail.
 - [Tests and benchmarks](#tests-and-benchmarks)
 - [Fixing and formatting](#fixing-and-formatting)
 - [Output for scripts](#output-for-scripts)
+- [GitHub Actions](#github-actions)
 - [Documentation](#documentation)
 - [Environment](#environment)
 
@@ -73,6 +74,35 @@ With `--json`, `check`, `eval`, `run`, and `test` print one JSON object. The
 
 Colors and progress only appear in a terminal. `NO_COLOR=1` turns colors off,
 and `CLICOLOR_FORCE=1` keeps them in a pipe.
+
+## GitHub Actions
+
+[`doomlang/setup-doom`](https://github.com/doomlang/setup-doom) installs DOOM in a
+workflow. It takes the version that your `doom.toml` allows, and keeps compiled files
+and packages in the cache of GitHub, so that later runs only build what changed.
+Errors appear next to the code in pull requests.
+
+```yaml
+# .github/workflows/ci.yml
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: doomlang/setup-doom@v1
+      - run: doom fmt --check
+      - run: doom check --locked
+      - run: doom test
+```
+
+[Its README](https://github.com/doomlang/setup-doom#readme) explains all settings.
 
 ## Documentation
 

@@ -115,6 +115,11 @@ it. The [status page](docs/status.md) has the known limits.
 - An extension for VS Code, and settings for Neovim and Helix
 - Breakpoints, stepping, and variables in gdb and lldb
 
+### GitHub Actions
+
+- `doomlang/setup-doom@v1` installs DOOM in a workflow, and caches compiled files and
+  packages between runs
+
 ### AI agents
 
 - `--json` for errors, suggested fixes, and the results of tests and programs

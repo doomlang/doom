@@ -44,6 +44,8 @@ package from the registry, and `doom search WORDS` finds one.
 - When the compiler reports a borrow or a move, change who owns the value. Add
   `.clone()` only if a copy is really needed.
 - Add tests for new behavior.
+- In GitHub Actions, install DOOM with `uses: doomlang/setup-doom@v1`. It also caches
+  compiled files and packages.
 
 ## Before you finish
 
