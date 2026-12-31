@@ -56,6 +56,15 @@ test "the library reference is current" {
     assert(space.read("std.md") == readText("docs/std.md").expect("docs/std.md"), "run `doom doc std -o docs/std.md`");
 }
 
+// The skill repeats the page for agents, so that an agent has to read one file.
+test "the skill for agents is current" {
+    const skill = readText("skills/doom/SKILL.md").expect("skill");
+    const page = readText("docs/agents.md").expect("page");
+    const part = &page[page.indexOf("\n## Tools\n").expect("tools")..];
+    assert(skill.startsWith("---\nname: doom\ndescription: "));
+    assert(skill.endsWith(part), "run `sh tools/skill.sh`");
+}
+
 test "examples in the documentation" {
     if (!supported()) { return; }
     examine("docs/guide.md", 20);

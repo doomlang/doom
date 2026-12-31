@@ -6,9 +6,22 @@ page, and the mistakes that happen most.
 
 ## Connecting an agent
 
-Agents that can run commands only need to know that this page exists. Packages
-made with `doom new` contain an `AGENTS.md` that tells them. Otherwise, add this
-line to the instructions of your agent:
+The quickest way is the skill. Run this in your project, or with `--global` once for
+all projects:
+
+```sh
+doom skill
+```
+
+It writes `SKILL.md` to `.claude/skills/doom` for Claude Code, and to
+`.agents/skills/doom` for Codex, Cursor, and most other agents. An agent loads it by
+itself as soon as it meets a `.dm` file, and then knows the tools and the language.
+Run the command again after an update of DOOM. It replaces the file. Without DOOM
+installed, `npx skills add doomlang/doom` gets the same skill.
+
+Agents without skills only need to know that this page exists. Packages made with `doom new`
+contain an `AGENTS.md` that tells them. Otherwise, add this line to the instructions
+of your agent:
 
 ```text
 This project is written in DOOM. Read `doom docs agents` before you write code.

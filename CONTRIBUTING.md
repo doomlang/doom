@@ -55,10 +55,12 @@ Before you open a pull request:
 ```sh
 build/doom2 fmt compiler std tests/std tests/language
 build/doom2 doc std -o docs/std.md
+sh tools/skill.sh
 ```
 
 The second command updates the reference, which is made from the comments in
-`std`. Do not edit `docs/std.md` by hand.
+`std`. Do not edit `docs/std.md` by hand. The third one copies `docs/agents.md` into
+the skill for AI agents.
 
 ### Where things are
 
@@ -72,6 +74,7 @@ The second command updates the reference, which is made from the comments in
 | `tests/language` `tests/std` | programs that must work |
 | `tests/errors` | programs that must be rejected. `//! message` marks each expected error |
 | `tests/tools` | tests of the `doom` command |
+| `skills/` | the skill for AI agents that `doom skill` installs |
 | `docs/` | the documentation. `docs/adr` has the reasons behind big decisions |
 | `benchmarks/` `examples/` `editors/` `installers/` | what the names say |
 
