@@ -8,7 +8,7 @@
 // a summary of how loans flow from its parameters to its result.
 import { Kind } from "./ast.dm";
 import { Compiler, InstanceKind, NO_METHOD } from "./compiler.dm";
-import { Body, Instruction, Op, OperandKind, Projection } from "./mir.dm";
+import { Body, Instruction, Op, OperandKind, Projection, Step } from "./mir.dm";
 import { Lent, threadsFor } from "./share.dm";
 import { Severity } from "./source.dm";
 import { EMPTY, SELF } from "./symbols.dm";
@@ -337,10 +337,10 @@ extend Checker {
                     if (isPointer) { isRaw = true; }
                     const exclusive = self.compiler.types.isMutable(type);
                     self.elements.push(Element { kind: isPointer ? Part.Raw : exclusive ? Part.Exclusive : Part.Shared, index: 0 });
-                    if (step.kind == Projection.Index) { self.elements.push(Element { kind: Part.Index, index: 0 }); }
+                    if (step.kind == Projection.Index) { self.elements.push(Element { kind: Part.Index, index: knownIndex(body, step) }); }
                 } else {
                     const part = match (step.kind) { Field => Part.Field, Payload => Part.Payload, _ => Part.Index };
-                    const index = part == Part.Index ? 0 : step.index + step.variant * 65536;
+                    const index = part == Part.Index ? knownIndex(body, step) : step.index + step.variant * 65536;
                     self.elements.push(Element { kind: part, index: index });
                 }
                 type = step.type;
@@ -387,7 +387,9 @@ extend Checker {
         for (const i of 0..left.count.min(right.count)) {
             const a = self.element(left, i);
             const b = self.element(right, i);
-            if (a.kind != b.kind || a.index != b.index) { return false; }
+            if (a.kind != b.kind) { return false; }
+            // An index that is not known can be any other.
+            if (a.index != b.index && (a.kind != Part.Index || a.index != 0 && b.index != 0)) { return false; }
         }
         return true;
     }
@@ -1884,4 +1886,10 @@ function byDepth(compiler: &Compiler, groups: Vector<Vector<u32>>): Vector<Vecto
     let out = Vector<Vector<u32>>.new();
     for (const level of levels.intoIterator()) { for (const group of level.intoIterator()) { out.push(group); } }
     return out;
+}
+
+// A number for the element that a constant index selects, or zero.
+function knownIndex(body: &Body, step: Step): u32 {
+    const operand = body.operand(step.index);
+    return operand.kind == OperandKind.Integer && operand.value < 1000000 ? operand.value as u32 + 1 : 0;
 }
