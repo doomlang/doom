@@ -1,6 +1,6 @@
 # 0032 Resolve packages inside the compiler
 
-Supersedes 0015, 0018, and 0020 to 0026.
+Replaces 0015, 0018, and 0020 to 0026.
 
 ## Decision
 
@@ -13,5 +13,5 @@ dependencies it declares itself, and a package cannot depend on itself.
 Two packages can require different versions of a third one. Both are then part
 of the program, and their types are different types.
 
-The registry is a directory, so any file sharing can host one. A hosted
-registry needs decisions about identity and trust and is left open.
+The registry is a directory, so any shared disk can hold one.
+[0051](0051-registry-with-accounts.md) added registries on a server.

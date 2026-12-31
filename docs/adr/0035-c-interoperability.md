@@ -1,7 +1,5 @@
 # 0035 Import headers with Clang
 
-Supersedes 0005 for `extern`.
-
 ## Decision
 
 `import c "sqlite3.h";` runs Clang on the header, reads its syntax tree as

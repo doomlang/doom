@@ -1,7 +1,6 @@
 # 0055 Kernels are functions that also run on graphics cards
 
-This replaces [0045](0045-no-gpu-kernels-yet.md). The specification calls its
-syntax illustrative and leaves dispatch, bounds, and the memory model open.
+Replaces 0045, which had left graphics cards out of the first release.
 
 ## Decision
 
@@ -31,9 +30,9 @@ scale.dispatch(from.length, &mut out, &from, 2.0);
 
 ## Reasons
 
-- 0045 feared that kernels could not stop the program. A shared number that
-  the host reads afterwards is enough.
-- It also feared a second backend. OpenCL C is close to the C that the
+- The worry in 0045 was that kernels could not stop the program. A shared
+  number that the host reads afterwards is enough.
+- The other worry was a second backend. OpenCL C is close to the C that the
   compiler writes anyway, has 64-bit integers, `goto`, and pointers, and exists
   for the cards of Apple, NVIDIA, AMD, and Intel. Metal and WGSL lack `goto`,
   Vulkan needs a compiler for SPIR-V, and CUDA is limited to one maker.

@@ -1,6 +1,6 @@
 # 0029 Infer lifetimes and check borrows on instructions
 
-Supersedes 0006 and 0007.
+Replaces 0006 and 0007.
 
 ## Decision
 

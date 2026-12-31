@@ -1,6 +1,6 @@
 # 0038 Build vectors into the type system
 
-Supersedes the SIMD part of 0010.
+Replaces the vectors of 0010.
 
 ## Decision
 

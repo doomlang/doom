@@ -1,6 +1,7 @@
 # 0039 Split debug builds and cache objects
 
-Supersedes 0011 and 0012.
+Replaces 0011 and 0012. [0044](0044-release-builds-of-several-files.md) changed release
+builds.
 
 ## Decision
 

@@ -1,6 +1,6 @@
 # 0028 Write everything in DOOM and bootstrap from generated C
 
-Supersedes 0001, 0003, 0004, 0008 to 0014, 0017, 0019, and 0027.
+Replaces the [compiler in Rust](history.md#the-compiler-in-rust).
 
 ## Decision
 
@@ -22,8 +22,8 @@ binaries in the repository.
 
 ## Consequences
 
-- The specification lists a VM, Cranelift, and LLVM as backends. They are
-  replaced by C, and by an interpreter for compile-time code (0033).
+- There is one backend. Compile-time code runs in an interpreter, see
+  [0033](0033-compile-time-code.md).
 - Building programs needs a C compiler.
 - New language features used by the compiler itself take two steps, see
   [CONTRIBUTING.md](../../CONTRIBUTING.md).

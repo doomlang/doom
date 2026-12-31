@@ -1,6 +1,6 @@
 # 0030 Check numbers in every build
 
-Supersedes 0002.
+Replaces 0002.
 
 ## Decision
 

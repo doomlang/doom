@@ -1,6 +1,6 @@
 # 0051 A registry with accounts at doompkg.org
 
-Replaces 0042.
+Replaces 0042, a server that kept its data in files.
 
 ## Decision
 
@@ -17,7 +17,10 @@ package and to a time.
 chooses another registry. It asks for `packages/NAME/versions`, which has only
 what is needed to choose a version.
 
-What 0042 says about names, final versions, and checksums stays.
+Some rules of 0042 stay. The first person who publishes a name owns it. A
+published version never changes and can only be taken back, which keeps new
+packages from choosing it. The server computes the checksum of every archive
+itself, and `doom` compares it with what it downloads.
 
 ## Reasons
 
