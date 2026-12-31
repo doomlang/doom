@@ -57,6 +57,8 @@ listed as `std`.
   known as Unix domain sockets. Servers of `std/http` accept them with `AsyncListener.from`.
 - `String` has `pop`, `insert`, and `removeRange`, and `padStart` and `padEnd` can fill with
   other characters than spaces.
+- `DateTime` has `plus`, `plusMonths`, `since`, `fromDate`, `startOfDay`, and `dayOfYear`, and
+  `toText` and `parseText` for forms such as `"%d %b %Y"`.
 - `std/websocket` for async programs: `upgradeWebSocket` answers a request of a server from
   `std/http`, `AsyncWebSocket.connect` is the client, and a `WebSocketSender` sends from
   any thread. Pages of other websites are refused unless you allow them.

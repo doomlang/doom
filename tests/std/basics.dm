@@ -1,3 +1,4 @@
+import { assertText } from "std/testing";
 import { PI, gcd, infinity, integerSqrt, lcm, notANumber, radians } from "std/math";
 import { DateTime, Duration, Instant, daysInMonth, sleep } from "std/time";
 import { Random, secureBytes } from "std/random";
@@ -147,4 +148,32 @@ test "changing text in the middle" {
     assert(text == "noué!");
     text.removeRange(1, 5);
     assert(text == "n!");
+}
+
+test "arithmetic with dates" {
+    const start = DateTime.parse("2024-01-31T23:59:59.750Z")!;
+    assertText(`${start.plus(Duration.fromMilliseconds(250))}`, "2024-02-01T00:00:00Z");
+    assertText(`${start.plus(Duration.fromMilliseconds(-750))}`, "2024-01-31T23:59:59Z");
+    assertText(`${start.plusMonths(1).startOfDay()}`, "2024-02-29T00:00:00Z");
+    assertText(`${start.plusMonths(-14).startOfDay()}`, "2022-11-30T00:00:00Z");
+    const later = start.plus(Duration.fromSeconds(86400 * 400));
+    assert(later.since(&start) == Duration.fromSeconds(86400 * 400) && start.since(&later) == Duration.fromSeconds(-86400 * 400));
+    assert(DateTime.fromDate(2023, 2, 29) == null && DateTime.fromDate(2024, 12, 31)!.dayOfYear() == 366);
+}
+
+test "dates in other forms" {
+    const time = DateTime.parse("2024-05-01T14:03:09.25Z")!;
+    assertText(time.toText("%A, %d %B %Y, %I:%M %p"), "Wednesday, 01 May 2024, 02:03 PM");
+    assertText(time.toText("%F %T.%f %y %a %b %j 100%% ü"), "2024-05-01 14:03:09.250000 24 Wed May 122 100% ü");
+    assertText(DateTime.fromUnix(0).toText("%I%p"), "12AM");
+    assertText(time.toText(""), "");
+    const read = (text: str, pattern: str): String => match (DateTime.parseText(text, pattern)) { Some(time) => `${time}`, None => "none".toString() };
+    assertText(read("01/may/2024:14:03:09", "%d/%b/%Y:%T"), "2024-05-01T14:03:09Z");
+    assertText(read("ü 3 September 99", "ü 3 %B %y"), "1999-09-01T00:00:00Z");
+    assertText(read("12:30 am", "%I:%M %p"), "1970-01-01T00:30:00Z");
+    assertText(read("12:30 PM", "%I:%M %p"), "1970-01-01T12:30:00Z");
+    assertText(read("14:03:09.250000", "%T.%f"), "1970-01-01T14:03:09.250Z");
+    for (const (text, pattern) of [("2023-02-29", "%F"), ("2024-05-1", "%F"), ("24:00:00", "%T"), ("2024-05-01 ", "%F"), ("x", "%b"), ("ö", "ü"), ("13:00 PM", "%I:%M %p"), ("", "%Y")]) {
+        assertText(read(*text, *pattern), "none");
+    }
 }

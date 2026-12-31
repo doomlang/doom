@@ -1,4 +1,5 @@
 // Durations, clocks, and calendar dates in UTC.
+import { utf8Width } from "./core/text.dm";
 
 extern "C" {
     function doom_rt_time(monotonic: bool): i64;
@@ -101,6 +102,11 @@ export function unixNanoseconds(): i64 {
     return unsafe { doom_rt_time(false) };
 }
 
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const MONTHS = [
+    "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December",
+];
+
 // A date and time in UTC in the Gregorian calendar.
 export struct DateTime implements Display, Equal, Ordered {
     year: i32;
@@ -138,6 +144,12 @@ export struct DateTime implements Display, Equal, Ordered {
         return DateTime.fromUnix(0).plusSeconds(seconds);
     }
 
+    // The start of a day, or null when there is no such day.
+    function fromDate(year: i32, month: u32, day: u32): DateTime | null {
+        if (month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month)) { return null; }
+        return DateTime { year, month, day, hour: 0, minute: 0, second: 0, nanosecond: 0 };
+    }
+
     // Seconds since the Unix epoch.
     function unixSeconds(self: &DateTime): i64 {
         const days = daysFromCivil(self.year, self.month, self.day);
@@ -147,6 +159,16 @@ export struct DateTime implements Display, Equal, Ordered {
     // Day of the week from 0 for Sunday to 6 for Saturday.
     function weekday(self: &DateTime): u32 {
         return floorMod(daysFromCivil(self.year, self.month, self.day) + 4, 7) as u32;
+    }
+
+    // Day of the year, from 1 for the first of January.
+    function dayOfYear(self: &DateTime): u32 {
+        return (daysFromCivil(self.year, self.month, self.day) - daysFromCivil(self.year, 1, 1)) as u32 + 1;
+    }
+
+    // Midnight at the start of the same day.
+    function startOfDay(self: &DateTime): DateTime {
+        return DateTime { year: self.year, month: self.month, day: self.day, hour: 0, minute: 0, second: 0, nanosecond: 0 };
     }
 
     // Parse "2024-05-01T12:30:00Z" with an optional fraction and offset.
@@ -210,6 +232,144 @@ export struct DateTime implements Display, Equal, Ordered {
         };
     }
 
+    // The time after a duration, or before it when that is negative.
+    function plus(self: &DateTime, duration: Duration): DateTime {
+        const second: i64 = 1000000000;
+        const fraction = floorMod(duration.nanoseconds, second);
+        const total = self.nanosecond as i64 + fraction;
+        let moved = self.plusSeconds((duration.nanoseconds - fraction) / second + total / second);
+        moved.nanosecond = (total % second) as u32;
+        return moved;
+    }
+
+    // The same day of a later month, or of an earlier one when the count is
+    // negative. The 31st becomes the last day of a shorter month.
+    function plusMonths(self: &DateTime, count: i32): DateTime {
+        const months = self.year as i64 * 12 + self.month as i64 - 1 + count as i64;
+        const month = floorMod(months, 12);
+        let moved = *self;
+        moved.year = ((months - month) / 12) as i32;
+        moved.month = month as u32 + 1;
+        moved.day = self.day.min(daysInMonth(moved.year, moved.month));
+        return moved;
+    }
+
+    // How long ago an earlier time was, negative for a later one. Beyond 292
+    // years, this is the longest duration.
+    function since(self: &DateTime, earlier: &DateTime): Duration {
+        const seconds = self.unixSeconds() - earlier.unixSeconds();
+        const fraction = self.nanosecond as i64 - earlier.nanosecond as i64;
+        return Duration.fromNanoseconds(seconds.saturatingMul(1000000000).saturatingAdd(fraction));
+    }
+
+    // Write the time in a form of its own, with the fields of `strftime`:
+    //
+    //     %Y 2024   %m 05   %d 01   %H 14   %M 30   %S 09   %f 250000 (microseconds)
+    //     %y 24     %b May  %B May  %a Wed  %A Wednesday
+    //     %I 02     %p PM   %j 122  %F is %Y-%m-%d   %T is %H:%M:%S   %% is a percent sign
+    //
+    // Names are English. Another letter after a percent sign is a mistake in
+    // the program, and panics.
+    @caller function toText(self: &DateTime, pattern: str): String {
+        let out = String.new();
+        let rest = pattern;
+        while (rest.splitOnce("%") is Some((before, after))) {
+            out.push(before);
+            if (after.isEmpty()) { panic("the pattern of a time ends with '%'"); }
+            match (after[0]) {
+                'Y' => writeYear(self.year, &mut out),
+                'y' => padded(floorMod(self.year as i64, 100) as u32, 2, &mut out),
+                'm' => padded(self.month, 2, &mut out),
+                'd' => padded(self.day, 2, &mut out),
+                'H' => padded(self.hour, 2, &mut out),
+                'I' => padded((self.hour + 11) % 12 + 1, 2, &mut out),
+                'M' => padded(self.minute, 2, &mut out),
+                'S' => padded(self.second, 2, &mut out),
+                'f' => padded(self.nanosecond / 1000, 6, &mut out),
+                'j' => padded(self.dayOfYear(), 3, &mut out),
+                'p' => out.push(self.hour < 12 ? "AM" : "PM"),
+                'b' => out.push(MONTHS[self.month as usize - 1][..3]),
+                'B' => out.push(MONTHS[self.month as usize - 1]),
+                'a' => out.push(DAYS[self.weekday() as usize][..3]),
+                'A' => out.push(DAYS[self.weekday() as usize]),
+                'F' => out.push(&self.toText("%Y-%m-%d")),
+                'T' => out.push(&self.toText("%H:%M:%S")),
+                '%' => out.push("%"),
+                _ => panic(&`the pattern '${pattern}' has a field that is unknown`),
+            }
+            rest = after[1..];
+        }
+        out.push(rest);
+        return out;
+    }
+
+    // Read a time in a form of its own, with the fields that `toText` writes
+    // except %j, %a, and %A. Upper and lower case of names are the same, and
+    // fields that are missing in the pattern are those of 1970-01-01.
+    //
+    //     DateTime.parseText("01/May/2024:14:30:09", "%d/%b/%Y:%H:%M:%S")
+    @caller function parseText(text: str, pattern: str): DateTime | null {
+        let time = DateTime { year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 };
+        let isAfternoon: bool | null = null;
+        const full = pattern.replace("%F", "%Y-%m-%d").replace("%T", "%H:%M:%S");
+        let form = full.asStr();
+        let rest = text;
+        while (!form.isEmpty()) {
+            if (form[0] != '%') {
+                if (rest.isEmpty() || rest[0] != form[0]) { return null; }
+                // Both are the same character, also if it has several bytes.
+                const width = utf8Width(form.bytes(), 0);
+                rest = rest.stripPrefix(form[..width]) ?? return null;
+                form = form[width..];
+                continue;
+            }
+            if (form.length < 2) { panic("the pattern of a time ends with '%'"); }
+            const field = form[1];
+            form = form[2..];
+            const width: usize = match (field) { 'Y' => 4, 'f' => 6, 'm' | 'd' | 'H' | 'I' | 'M' | 'S' | 'y' => 2, _ => 0 };
+            if (width > 0) {
+                if (rest.length < width) { return null; }
+                const value = digits(rest, 0, width) ?? return null;
+                rest = rest[width..];
+                match (field) {
+                    'Y' => { time.year = value as i32; },
+                    // As in C, 69 to 99 belong to the last century.
+                    'y' => { time.year = value as i32 + (value < 69 ? 2000 : 1900); },
+                    'm' => { time.month = value; },
+                    'd' => { time.day = value; },
+                    'H' => { time.hour = value; },
+                    'I' => {
+                        if (value < 1 || value > 12) { return null; }
+                        time.hour = value % 12;
+                    },
+                    'M' => { time.minute = value; },
+                    'S' => { time.second = value; },
+                    _ => { time.nanosecond = value * 1000; },
+                }
+                continue;
+            }
+            match (field) {
+                'b' | 'B' => {
+                    const found = MONTHS.iterate().findIndex((name) => startsWithName(rest, field == 'b' ? name[..3] : *name));
+                    const index = found ?? return null;
+                    time.month = index as u32 + 1;
+                    rest = rest[(field == 'b' ? 3 : MONTHS[index].length)..];
+                },
+                'p' => {
+                    if (rest.length < 2) { return null; }
+                    const half = rest.bytes()[..2];
+                    isAfternoon = match (half) { ['A' | 'a', 'M' | 'm'] => false, ['P' | 'p', 'M' | 'm'] => true, _ => return null };
+                    rest = rest[2..];
+                },
+                '%' => { rest = rest.stripPrefix("%") ?? return null; },
+                _ => { panic(&`the pattern '${pattern}' has a field that cannot be read`); },
+            }
+        }
+        if (isAfternoon == true && time.hour < 12) { time.hour += 12; }
+        const isDay = DateTime.fromDate(time.year, time.month, time.day).isSome();
+        return rest.isEmpty() && isDay && time.hour < 24 && time.minute < 60 && time.second < 60 ? Some(time) : null;
+    }
+
     function equals(self: &DateTime, other: &DateTime): bool {
         return self.compare(other) == 0;
     }
@@ -221,20 +381,7 @@ export struct DateTime implements Display, Equal, Ordered {
 
     // The form of dates in HTTP, such as "Sun, 06 Nov 1994 08:49:37 GMT".
     function toHttp(self: &DateTime): String {
-        const days = "SunMonTueWedThuFriSat";
-        const months = "JanFebMarAprMayJunJulAugSepOctNovDec";
-        const (day, month) = (self.weekday() as usize * 3, (self.month - 1) as usize * 3);
-        let out = String.from(days[day..day + 3]);
-        out.push(", ");
-        padded(self.day, 2, &mut out);
-        out.push(` ${months[month..month + 3]} `);
-        writeYear(self.year, &mut out);
-        for (const (before, value) of [(" ", self.hour), (":", self.minute), (":", self.second)]) {
-            out.push(*before);
-            padded(*value, 2, &mut out);
-        }
-        out.push(" GMT");
-        return out;
+        return self.toText("%a, %d %b %Y %T GMT");
     }
 
     // RFC 3339, with milliseconds when there is a fraction.
@@ -282,6 +429,11 @@ function digits(text: str, start: usize, count: usize): u32 | null {
         value = value * 10 + (text[i] - '0') as u32;
     }
     return value;
+}
+
+// Whether a text starts with a name, in small or capital letters.
+function startsWithName(text: str, name: str): bool {
+    return text.length >= name.length && (0..name.length).every((i) => (text[i] | 32) == (name[i] | 32));
 }
 
 function writeYear(year: i32, out: &mut String): void {
