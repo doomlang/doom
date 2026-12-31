@@ -15,6 +15,8 @@ listed as `std`.
   part with `next`, for files that do not fit into the memory
 - `Request.stream` sends a body part by part, with `Client` and `AsyncClient`, and
   `fileRequest` in `std/web` uploads a file this way
+- `std/watch`: a `Watcher` tells which files below a directory were added, changed, or
+  removed
 
 ### Changed
 

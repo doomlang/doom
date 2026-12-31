@@ -5239,6 +5239,60 @@ export struct VectorIterator<T> implements Iterator<T> {}
 
 - `function hash(self: &Vector<T>, seed: u64): u64`
 
+## std/watch
+
+Notice changes to files, for programs that build, reload, or synchronize.
+
+### ChangeKind
+
+```doom
+export enum ChangeKind implements Copy, Equal, Display {
+    Added,
+    Changed,
+    Removed,
+}
+```
+
+### Change
+
+```doom
+export struct Change implements Clone, Equal, Display {
+    kind: ChangeKind;
+    path: String;
+}
+```
+
+### Watcher
+
+```doom
+export struct Watcher {
+    ignored: Vector<String>;
+    pause: Duration;
+}
+```
+
+Compares a file, or everything below a directory, with how it was before.
+
+let watcher = Watcher.new("src");
+while (true) {
+for (const change of &watcher.wait(null)) { println(change); }
+}
+
+This looks at the size and the time of every file, which works on all systems
+and for network drives. A thousand files take some milliseconds, so leave out
+directories with very many of them.
+
+- `function new(path: str): Watcher`
+- `function changes(self: &mut Watcher): Vector<Change>`  
+  Everything that changed since the last call, sorted by path. The first
+  call remembers how things are and returns nothing. A directory is listed
+  when it appears or goes away, and so is everything inside of it.
+  
+  Async programs call this between two calls of `sleep` of `std/async`.
+- `function wait(self: &mut Watcher, limit: Duration | null): Vector<Change>`  
+  Wait until something changes. The result is empty if nothing did within
+  the limit. Null waits forever.
+
 ## std/web
 
 Parts of web applications: routes, forms, cookies, and files for browsers.
