@@ -114,6 +114,11 @@ export struct Fact {
     target: u32;
 }
 
+// The start of a type that would fill the screen.
+function shortened(type: String): String {
+    return type.length <= 100 ? type : `${type[0..80]}…`;
+}
+
 export struct Compiler {
     ast: Ast;
     sources: Sources;
@@ -141,6 +146,9 @@ export struct Compiler {
     uses: Map<u32, (u32, u32)>;
     // A type and the interface it lacked for the last extension.
     failedBound: (u32, u32) | null;
+    // Extensions that are being compared with a type, which ends the search
+    // when two of them ask for each other.
+    matching: Vector<(u32, u32)>;
     // The instance whose body is being lowered.
     current: u32;
     foreign: Map<u32, u32>;
@@ -204,6 +212,7 @@ export struct Compiler {
             instanceKeys: Map.new(),
             uses: Map.new(),
             failedBound: null,
+            matching: Vector.new(),
             current: 0xFFFFFFFF,
             foreign: Map.new(),
             constants: Map.new(),
@@ -254,14 +263,18 @@ export struct Compiler {
     // Tell how a program got to an error inside of a generic function.
     function explainUse(self: &mut Compiler, instance: u32): void {
         let id = instance;
+        let last: u32 = 0;
         for (const _ of 0..5) {
             const use = self.uses.get(id).map((use) => *use);
             if (use == null) { return; }
             const (node, origin) = use!;
+            // A function that calls itself is mentioned once.
+            if (node == last) { id = origin; continue; }
+            last = node;
             const item = &self.instances[id];
             let types = Vector<String>.new();
             for (const entry of &item.env.items) {
-                if (entry.name != SELF_TYPE) { types.push(`${self.text(entry.name)} = ${self.describe(entry.type)}`); }
+                if (entry.name != SELF_TYPE) { types.push(`${self.text(entry.name)} = ${shortened(self.describe(entry.type))}`); }
             }
             const message = `'${self.text(self.ast.get(item.node).a)}' is used here with ${types.isEmpty() ? item.name.clone() : types.join(", ")}`;
             const at = self.ast.get(node);

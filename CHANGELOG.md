@@ -9,6 +9,16 @@ listed as `std`.
 
 ## Unreleased
 
+### Added
+
+- Functions without a value fit where a result with a bound is expected, when `void`
+  implements the interface.
+
+### Fixed
+
+- The compiler no longer crashes on `extend<T extends A> T implements B` when a type is
+  tested for `A`, and it explains generic functions that would need endless copies.
+
 ## std 0.4.0 (2026-12-31)
 
 The library of version 0.4.0 as a package. It needs that compiler or a newer one.

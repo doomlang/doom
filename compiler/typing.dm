@@ -667,11 +667,16 @@ extend Compiler {
     // Bind the parameters of an extension to a type, or null when it does
     // not apply. Bounds are part of the match.
     function matchExtend(self: &mut Compiler, extension: u32, id: u32): Env | null {
+        for (const entry of self.matching) {
+            if (*entry == (extension, id)) { return null; }
+        }
+        self.matching.push((extension, id));
         const n = self.ast.get(extension);
         const target = self.ast.get(n.a);
         const saved = self.enter(self.owner(extension), Env.new());
         const env = self.matchTarget(target, n, id);
         self.leave(saved);
+        const _ = self.matching.pop();
         return env;
     }
 
@@ -869,7 +874,9 @@ extend Compiler {
         for (const i of 0..self.extensions.length) {
             const extension = self.extensions[i];
             const n = self.ast.get(extension);
-            if (n.d == 0) { continue; }
+            // The bounds of an extension can depend on the question asked
+            // here, so only extensions for this interface are compared.
+            if (n.d == 0 || !self.names(n.d, self.owner(extension), contract)) { continue; }
             const env = self.matchExtend(extension, id);
             if (env != null && self.lists(n.d, self.owner(extension), env!, contract, items)) { return true; }
         }
@@ -879,6 +886,19 @@ extend Compiler {
             return self.implementsInterface(shared, contract, items);
         }
         return false;
+    }
+
+    // Whether a list of interfaces contains one, with any arguments.
+    private function names(self: &mut Compiler, interfaces: u32, module: u32, contract: u32): bool {
+        const saved = self.enter(module, Env.new());
+        let found = false;
+        for (const i of 0..self.ast.count(interfaces)) {
+            const n = self.ast.get(self.ast.item(interfaces, i));
+            const entity = self.namedEntity(n);
+            found = found || entity != null && entity! == contract;
+        }
+        self.leave(saved);
+        return found;
     }
 
     private function lists(self: &mut Compiler, interfaces: u32, module: u32, env: Env, contract: u32, items: []u32): bool {

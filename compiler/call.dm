@@ -11,6 +11,9 @@ import { ANY, BOOL, ERROR, I64, NEVER, OWNED, SHAREABLE, STR, TypeKind, USIZE, V
 import { bitCast } from "std/core/intrinsics";
 import { replace } from "std/memory";
 
+// How deeply types can be nested in the types a generic function is used with.
+const MAX_NESTING: u32 = 100;
+
 extend Compiler {
     function call(self: &mut Compiler, node: u32, n: Node, want: u32): Value {
         const callee = self.ast.get(n.a);
@@ -777,8 +780,15 @@ extend Compiler {
     private function instanceFor(self: &mut Compiler, use: u32, node: u32, module: u32, env: Env): u32 {
         const isGeneric = !env.isEmpty();
         const count = self.instances.length;
+        const isEndless = env.items.iterate().some((item) => self.types.depth(item.type) > MAX_NESTING);
         const id = self.instance(node, module, env);
-        if (isGeneric && self.instances.length > count) { self.uses.set(id, (use, self.current)); }
+        if (isEndless && self.instances.length > count) {
+            const name = self.text(self.ast.get(node).a);
+            self.errorAt(use, `every call of '${name}' needs another copy of it, for a longer type each time`);
+            // Without a body, the copy asks for no further ones.
+            self.instances[id as usize].kind = InstanceKind.Foreign;
+        }
+        if (isGeneric && !isEndless && self.instances.length > count) { self.uses.set(id, (use, self.current)); }
         return id;
     }
 

@@ -58,10 +58,12 @@ export struct Type {
 export struct Types {
     list: Vector<Type>;
     arguments: Vector<u32>;
+    // How many types are nested in each other, for every type.
+    private depths: Vector<u32>;
     private index: Map<u64, u32>;
 
     function new(): Types {
-        let types = Types { list: Vector.new(), arguments: Vector.new(), index: Map.new() };
+        let types = Types { list: Vector.new(), arguments: Vector.new(), depths: Vector.new(), index: Map.new() };
         for (const item of PRIMITIVES) { types.add(item.1, 0, []); }
         return types;
     }
@@ -78,6 +80,9 @@ export struct Types {
         }
         const id = self.list.length as u32;
         const first = self.arguments.length as u32;
+        let depth: u32 = 0;
+        for (const item of items) { depth = depth.max(self.depths[*item as usize] + 1); }
+        self.depths.push(depth);
         self.arguments.append(items);
         self.list.push(Type { kind: kind, data: data, first: first, count: items.length as u32 });
         self.index.set(hash, id);
@@ -92,6 +97,8 @@ export struct Types {
         }
         return true;
     }
+
+    function depth(self: &Types, id: u32): u32 { return self.depths[id as usize]; }
 
     function get(self: &Types, id: u32): Type {
         return self.list[id as usize];

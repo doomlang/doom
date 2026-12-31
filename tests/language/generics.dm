@@ -127,3 +127,38 @@ test "numbers hide constants with the same name" {
     assertEqual(large.bytes.length, 4);
     assertEqual(twice<21>(), 42);
 }
+
+interface Score { function score(self: &Self): i32; }
+
+extend void implements Score { function score(self: &void): i32 { return 1; } }
+
+// Bounds for another interface, which says nothing about this one.
+extend<T extends Digits> T implements Score { function score(self: &T): i32 { return self.digits(); } }
+
+interface Digits { function digits(self: &Self): i32; }
+
+extend i32 implements Digits { function digits(self: &i32): i32 { return `${self}`.length as i32; } }
+
+extend<T extends Score, E extends Display> Result<T, E> implements Score {
+    function score(self: &Result<T, E>): i32 {
+        return match (self) { Ok(value) => value.score() + 10, Err(error) => -(`${error}`.length as i32) };
+    }
+}
+
+function scoreOf<R extends Score>(run: () => R): i32 {
+    const result = run();
+    return result.score();
+}
+
+test "extensions for all types with bounds" {
+    assertEqual(scoreOf(() => 1234), 4);
+    assertEqual(scoreOf((): Result<i32, str> => Ok(123)), 13);
+    assertEqual(scoreOf((): Result<i32, str> => Err("no")), -2);
+}
+
+test "functions without a value as an argument" {
+    let calls = 0;
+    assertEqual(scoreOf(() => { calls += 1; }), 1);
+    assertEqual(scoreOf((): Result<void, str> => Ok()), 11);
+    assertEqual(calls, 1);
+}
