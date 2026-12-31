@@ -5582,6 +5582,9 @@ A growable array that owns its elements.
 - `function of<const N: usize>(items: [T; N]): Vector<T>`  
   Move the elements of an array into a vector, as in `Vector.of([a, b])`.
   `from` copies them instead, and takes any slice.
+- `function filled(value: T, length: usize): Vector<T>`  
+  As many copies of a value as wanted, such as `Vector.filled(0.0, rows * columns)`.
+  `[0.0; 64]` is an array, whose length is known while compiling.
 - `function from(items: []T): Vector<T>`  
   Copy the elements of a slice. `of` moves those of an array.
 - `unsafe function fromRaw(data: *mut T, length: usize): Vector<T>`  

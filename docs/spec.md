@@ -254,6 +254,11 @@ The first use that needs a certain type decides, and other uses have to fit. A
 number without a suffix leaves the choice to later uses, and is an `i32` or `f64`
 if there are none. It is an error if no use decides.
 
+A variable that starts with a plain number is an `i32` or `f64` as well, if that fits all
+its uses in the function. If not, the first use that needs a certain type of number
+decides: after `let i = 0;`, the condition `i < text.length` makes `i` a `usize`. The same
+goes for `for (const i of 0..10)`.
+
 ### Numbers
 
 - `+`, `-`, `*`, `/`, `%`, unary `-`, and shifts are checked in every build. A
@@ -290,6 +295,11 @@ Only fields with a default value, declared as in `port: u16 = 80;`, can be left 
 Their value is computed each time, after the others. It sees the names of the module
 of the struct, but no other field and nothing around the literal.
 `{ name }` is short for `{ name: name }`.
+
+The type before `{` can be left out where a struct is expected: `const point: Point = { x: 1.0,
+y: 2.0 };`, `return { x, y };`, and arguments whose parameter names a struct. A `{` at
+the start of a statement, after `=>`, or after `??` always starts a block, so a
+struct needs parentheses there: `(x) => ({ x, y: 0.0 })`.
 
 `Point { ...point, x: 3.0 }` takes the fields that it does not name from another value
 of the same type, which comes first. It copies or moves only these fields, so the other

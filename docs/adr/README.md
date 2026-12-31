@@ -44,3 +44,5 @@ recent record and take the next number.
 - [0063 WebSockets on the async server](0063-websockets-and-upgrades.md)
 - [0064 Taking arrays apart](0064-array-patterns.md)
 - [0065 Holders lend their value](0065-holders.md)
+- [0066 Struct literals without a type](0066-open-struct-literals.md)
+- [0067 Uses decide the type of a number](0067-types-of-numbers.md)

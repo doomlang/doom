@@ -147,7 +147,8 @@ test "parse" {
 - Fields of structs end with `;`, cases of enums and `match` with `,`. The
   payload of an enum case has names: `Circle(radius: f64)`.
 - Numbers never convert on their own: write `count as i64`. Integer literals
-  are `i32` unless the context decides. Indexes and lengths are `usize`.
+  are `i32` unless the context decides, and so are variables that start with one:
+  `let i = 0; while (i < text.length)` makes `i` a `usize`. Indexes and lengths are `usize`.
   Overflow, wrong casts, and wrong indexes stop the program.
 - `'a'` is a `u8`. `"text"` is a `str`, a view. `String.from("text")` and
   `` `template` `` are a `String`, which owns its text. A `&String` can be
@@ -169,6 +170,9 @@ test "parse" {
   `map[key] = value` adds or replaces. Keys of a `Map<String, V>` are owned:
   `map["a".toString()] = 1`, but reading takes `map["a"]`.
 - Fields can have defaults, `port: u16 = 80;`, and literals can leave those out.
+- Where a struct is expected, its literal needs no type: `return { x, y };`,
+  `connect({ port: 80 })`, `options: Options = {}`. After `=>` it needs parentheses,
+  `=> ({ x, y })`.
 - `if (a) { x } else { y }` gives a value, and so does `a ? x : y`. To leave early:
   `const n = text.parseU64() ?? return Err("no number");`.
 - `T | null` must be checked: `?? other`, `!`, or `if (x != null)`, after which

@@ -17,6 +17,11 @@ listed as `std`.
   `list.push(1)`. The same goes for `Map`, your own generic types, variables that start
   with `null`, and parameters of closures, as in `const add = (a, b) => a + b;`.
 - `Point { ...point, x: 1.0 }` takes the other fields from `point`.
+- `let i = 0;` becomes a `usize` when you compare it with a length, a `u64` when you add it
+  to one, and an `f64` when you add a price. It stays an `i32` if that fits all uses.
+- A struct literal needs no type where a struct is expected: `return { x, y };`,
+  `connect({ port: 80 })`, and `options: Options = {}` for a parameter.
+- `Vector.filled(0.0, rows * columns)` makes a vector of equal values.
 - `const size = isKnown ? 5 : null;` needs no type. A branch that is `null` makes the value
   optional, also in `match` and to the right of `??`.
 - The value in a `Box`, `Rc`, `Arc`, `Owned`, or in the guard of a `Mutex` needs no `get()`
