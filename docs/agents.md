@@ -171,8 +171,8 @@ test "parse" {
   `map["a".toString()] = 1`, but reading takes `map["a"]`.
 - Fields can have defaults, `port: u16 = 80;`, and literals can leave those out.
 - Where a struct is expected, its literal needs no type: `return { x, y };`,
-  `connect({ port: 80 })`, `options: Options = {}`. After `=>` it needs parentheses,
-  `=> ({ x, y })`.
+  `connect({ port: 80 })`, `options: Options = {}`, `(x) => { x, y: 0 }`. Only `=> ({ x })` with a single short
+  field needs parentheses.
 - `if (a) { x } else { y }` gives a value, and so does `a ? x : y`. To leave early:
   `const n = text.parseU64() ?? return Err("no number");`.
 - `T | null` must be checked: `?? other`, `!`, or `if (x != null)`, after which

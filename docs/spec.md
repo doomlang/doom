@@ -298,8 +298,9 @@ of the struct, but no other field and nothing around the literal.
 
 The type before `{` can be left out where a struct is expected: `const point: Point = { x: 1.0,
 y: 2.0 };`, `return { x, y };`, and arguments whose parameter names a struct. A `{` at
-the start of a statement, after `=>`, or after `??` always starts a block, so a
-struct needs parentheses there: `(x) => ({ x, y: 0.0 })`.
+the start of a statement or after a condition always starts a block. After `=>` and `??`
+it starts a struct if `name:`, `name,`, or `...` follows. The struct in
+`(x) => ({ x })` needs its parentheses, because `{ x }` is a block that gives `x`.
 
 `Point { ...point, x: 3.0 }` takes the fields that it does not name from another value
 of the same type, which comes first. It copies or moves only these fields, so the other

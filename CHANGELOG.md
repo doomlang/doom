@@ -35,6 +35,8 @@ listed as `std`.
   `const task = await spawn(load());`.
 - `serve` also takes async functions, and options as its last argument.
 - `parseJson<T>(text)` reads a value from JSON in one step.
+- `iterateMut` finds and changes items: `users.iterateMut().find((user) => user.id == id)`.
+- `client.postJson(url, &value)` sends a value as JSON.
 - `groupBy` for iterators makes a map of lists.
 - Messages say to loop over `list.intoIterator()` when a loop moves the items out, how to
   call a function that belongs to a type and not to a value, and to `lock()` a mutex first.
@@ -42,6 +44,9 @@ listed as `std`.
 
 ### Fixed
 
+- A reference that a method with `unsafe` code makes from a pointer inside of `self` also
+  borrows from what `self` borrows. Before, a list could change while an iterator of your
+  own had given away one of its items.
 - A declared function can be passed where a generic function takes a `move` function.
 
 ## std 0.5.0 (2027-01-01)

@@ -1346,6 +1346,18 @@ References to the items of a slice.
 - `function reverse(self: SliceIterator<T>): BackwardIterator<T>`  
   The same items from the last to the first.
 
+### MutableIterator
+
+```doom
+export struct MutableIterator<T> implements Iterator<&mut T> {
+    items: []mut T;
+}
+```
+
+References to the items of a slice that can change them.
+
+- `function next(self: &mut MutableIterator<T>): (&mut T) | null`
+
 ### BackwardIterator
 
 ```doom
@@ -1807,6 +1819,9 @@ export const sliceMarker = 0
 
 ### `extend<T> []mut T`
 
+- `function iterateMut(self: []mut T): MutableIterator<T>`  
+  Iterate lazily over references that can change the items, for example
+  to find one: `users.iterateMut().find((user) => user.id == id)`.
 - `function swap(self: []mut T, left: usize, right: usize): void`
 - `function reverse(self: []mut T): void`
 - `function fill(self: []mut T, value: T): void`
@@ -2913,6 +2928,8 @@ Sends requests and keeps connections open for the next ones.
 - `function new(): Client`
 - `function get(self: &mut Client, url: str): Result<Response, IoError>`
 - `function post(self: &mut Client, url: str, contentType: str, body: []u8): Result<Response, IoError>`
+- `function postJson<T extends ToJson>(self: &mut Client, url: str, value: &T): Result<Response, IoError>`  
+  Send a value as JSON.
 - `function send(self: &mut Client, url: str, request: Request): Result<Response, IoError>`  
   Send a request and wait for the response. Bodies that the server
   compressed with gzip are restored.
@@ -2951,6 +2968,8 @@ Connections stay open for the next requests.
 - `function new(): AsyncClient`
 - `async function get(self: &AsyncClient, url: str): Result<Response, IoError>`
 - `async function post(self: &AsyncClient, url: str, contentType: str, body: []u8): Result<Response, IoError>`
+- `async function postJson<T extends ToJson>(self: &AsyncClient, url: str, value: &T): Result<Response, IoError>`  
+  Send a value as JSON.
 - `async function send(self: &AsyncClient, url: str, request: Request): Result<Response, IoError>`  
   Send a request and wait for the response. Bodies that the server
   compressed with gzip are restored.
