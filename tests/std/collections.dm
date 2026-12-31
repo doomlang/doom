@@ -21,6 +21,11 @@ test "vector operations" {
     assert(v[0] == 5 && v.contains(&2) && !v.contains(&7), "reverse");
 }
 
+test "filled vectors" {
+    const names = Vector.filled("a".toString(), 3);
+    assert(names.length == 3 && names[2] == "a" && Vector<i32>.filled(1, 0).isEmpty());
+}
+
 test "sorting is stable" {
     let items = Vector<(i32, i32)>.new();
     for (const i of 0..200) { items.push(((i * 7919) % 10, i)); }

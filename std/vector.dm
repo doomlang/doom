@@ -33,6 +33,14 @@ export struct Vector<T> implements Clone {
         return vector;
     }
 
+    // As many copies of a value as wanted, such as `Vector.filled(0.0, rows * columns)`.
+    // `[0.0; 64]` is an array, whose length is known while compiling.
+    function filled(value: T, length: usize): Vector<T> {
+        let vector = Vector<T>.new();
+        vector.resize(length, value);
+        return vector;
+    }
+
     // Copy the elements of a slice. `of` moves those of an array.
     function from(items: []T): Vector<T> {
         let vector = Vector<T>.withCapacity(items.length);
