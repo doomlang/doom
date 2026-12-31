@@ -153,7 +153,7 @@ Windows)
     if [ -n "${CI:-}" ]; then
         # With its windows, for the pictures
         mv log.txt before.txt
-        pwsh -File "$here/tests/setup.ps1" -Setup "$(ls "$work"/two/sample-0.2.0-*-setup.exe)" -Pictures "$here/pictures"
+        pwsh -File "$here/tests/setup.ps1" -Setup "$(ls "$work"/two/sample-0.2.0-*-setup.exe)" -Program "$(cygpath -w "$place/sample.exe")" -Pictures "$here/pictures"
         wait_for "page none"
         MSYS_NO_PATHCONV=1 "$place/uninstall.exe" /S
         cat before.txt log.txt > both.txt

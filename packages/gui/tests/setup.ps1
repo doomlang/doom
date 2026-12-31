@@ -1,13 +1,20 @@
-# Runs a setup with its windows and takes pictures of the screen.
-param([string]$Setup, [string]$Pictures)
+# Runs a setup while something still uses the program, takes pictures of what it
+# shows, and lets it finish.
+param([string]$Setup, [string]$Program, [string]$Pictures)
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 New-Item -ItemType Directory -Force $Pictures | Out-Null
-$screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-Start-Process $Setup
-for ($i = 1; $i -le 8; $i++) {
-    Start-Sleep -Milliseconds 120
-    $picture = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
-    $area = [System.Drawing.Graphics]::FromImage($picture)
-    $area.CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
-    $picture.Save("$Pictures/setup-$i.png")
+function Save-Screen($name) {
+    $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $picture = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+    [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+    $picture.Save("$Pictures/$name.png")
 }
+Start-Process $Setup -ArgumentList '/S' -Wait
+$used = [System.IO.File]::Open($Program, 'Open', 'Read', 'Read')
+Start-Process $Setup
+Start-Sleep -Milliseconds 1800
+Save-Screen 'setup'
+Start-Sleep -Seconds 3
+Save-Screen 'setup-again'
+$used.Close()
+[System.Windows.Forms.SendKeys]::SendWait('{ENTER}')

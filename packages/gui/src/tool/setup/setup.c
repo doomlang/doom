@@ -39,7 +39,7 @@ const uint8_t *setup_payload(uintptr_t *length) {
 }
 
 // The window has a thread of its own, so that it moves while files are written.
-static struct { wchar_t *title, *text; HANDLE thread, ready; HWND window; UINT dpi; } progress;
+static struct { wchar_t *title, *text; HANDLE thread, ready, done; HWND window; UINT dpi; } progress;
 
 static int scaled(int size) { return MulDiv(size, (int)progress.dpi, 96); }
 
@@ -56,6 +56,8 @@ static LRESULT CALLBACK on_message(HWND window, UINT message, WPARAM first, LPAR
 
 static DWORD WINAPI show_progress(void *unused) {
     (void)unused;
+    // Most programs are in place before anybody could read this.
+    if (WaitForSingleObject(progress.done, 400) == WAIT_OBJECT_0) return 0;
     INITCOMMONCONTROLSEX controls = {sizeof(controls), ICC_PROGRESS_CLASS};
     InitCommonControlsEx(&controls);
     HINSTANCE program = GetModuleHandleW(NULL);
@@ -104,15 +106,19 @@ void setup_open(const uint8_t *title, const uint8_t *text) {
     progress.title = wide(title);
     progress.text = wide(text);
     progress.ready = CreateEventW(NULL, TRUE, FALSE, NULL);
+    progress.done = CreateEventW(NULL, TRUE, FALSE, NULL);
     progress.thread = CreateThread(NULL, 0, show_progress, NULL, 0, NULL);
-    if (progress.thread) WaitForSingleObject(progress.ready, INFINITE);
 }
 
 void setup_close(void) {
-    if (!progress.window) return;
-    PostMessageW(progress.window, WM_CLOSE, 1, 0);
+    if (!progress.thread) return;
+    SetEvent(progress.done);
+    HANDLE either[] = {progress.thread, progress.ready};
+    WaitForMultipleObjects(2, either, FALSE, 5000);
+    if (progress.window) PostMessageW(progress.window, WM_CLOSE, 1, 0);
     WaitForSingleObject(progress.thread, 5000);
     progress.window = NULL;
+    progress.thread = NULL;
 }
 
 // Kinds: 0 tells something, 1 is a problem, 2 asks yes or no, 3 asks to try again.
