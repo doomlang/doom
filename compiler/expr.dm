@@ -1059,8 +1059,10 @@ extend Compiler {
                     const lent = self.lend(node, raw, exclusive);
                     if (lent != null) { return lent!.type == ERROR ? lent! : self.dereference(lent!, node); }
                     const isNumber = self.types.isInteger(raw.type) || self.types.isFloat(raw.type);
-                    const hint = isNumber && self.sources.textOf(n.start - 1, n.start) == "*" ? ", call 'pow' for a power" : "";
+                    const isPower = isNumber && self.sources.textOf(n.start - 1, n.start) == "*";
+                    const hint = isPower ? ", call 'pow' for a power" : ", it is a value already, remove the '*'";
                     self.errorAt(node, `cannot dereference ${self.describe(raw.type)}${hint}`);
+                    if (!isPower) { self.sources.suggest(n.start, n.start, n.start + 1, String.new()); }
                     return nothing(ERROR);
                 }
                 if (kind == TypeKind.Pointer) { self.requireUnsafe(node, "dereferencing a pointer"); }
