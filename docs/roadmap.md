@@ -8,15 +8,14 @@ The [status page](status.md) has what already works.
 
 ## Next
 
-- **Check types on several cores.** It is the only part of a build that still
-  uses one.
-- **Remember results between checks**, so that a small change in a large
-  project does not check everything again.
 - **The VS Code extension in the marketplace.** For now you package it
   yourself.
 
 ## Later
 
+- Checking types on several cores, and remembering results between checks. The
+  25,000 lines of the compiler take less than a tenth of a second today, so this
+  matters for much larger programs.
 - Data that stays on the graphics card between two kernels
 - The number type `f16`
 - Allocators that you pass to collections

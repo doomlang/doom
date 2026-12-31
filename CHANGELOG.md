@@ -18,11 +18,21 @@ listed as `std`.
   and so do calls inside of it, such as `embedText`.
 - Methods with functions of a `void` value work, such as `andThen` and `map` of a
   `Result<void, E>`: `save().andThen(() => close())`.
+- Editors rename a name in all files of a project, also exported ones, fields, methods,
+  and variants. When the meaning of a place is not certain, they change nothing and say
+  where. They also find references in all files, search for declarations by name, offer
+  the fixes of the compiler, and show the types that you leave out.
+- Messages suggest functions that need no import, such as `println` for `prinln`.
 
 ### Fixed
 
 - Constants must be `ThreadSafe`. Before, two threads could change an `Rc` or a `Cell` in
   a constant at the same time. Use `Arc`, `Mutex`, or an atomic number there.
+- Types that are copied anyway, such as a struct of numbers, count as `Clone`. So
+  `filter` works for a list of them.
+- Editors and `doom check FILE` no longer report missing methods in a file of a package
+  when another file of the same program adds them.
+- When two borrows are in conflict, the note points to the latest one.
 
 ## std 0.4.1 (2026-12-31)
 

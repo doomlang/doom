@@ -48,7 +48,8 @@ Inline functions, `long double`, and thread-local variables are left out.
 
 **Compile-time code** cannot use 128-bit integers.
 
-**Editors.** Rename works for names that stay inside one file.
+**Editors.** Rename refuses names that appear in a generic function that nothing
+calls yet, and methods that an interface asks for.
 
 The specification lists [parts of the design](spec.md#planned-features) that
 the compiler does not support yet.

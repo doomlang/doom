@@ -1,8 +1,9 @@
 # Editors and debuggers
 
 DOOM has a language server, so your editor can show errors while you type,
-complete names, jump to definitions, find references, and format files. It is
-part of `doom` and starts with `doom lsp`. Any editor that supports the Language
+complete names, jump to definitions, find references, and format files. It
+renames things in all files of a project, fixes common mistakes for you, and
+shows the types that you left out. It is part of `doom` and starts with `doom lsp`. Any editor that supports the Language
 Server Protocol can use it.
 
 ## Setting up your editor
