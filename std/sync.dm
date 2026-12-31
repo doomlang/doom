@@ -130,8 +130,10 @@ export struct Mutex<T> {
 
     // Run a function with access.
     function with<R>(self: &Mutex<T>, change: (&mut T) => R): R {
-        let guard = self.lock();
-        return change(guard.getMut());
+        const _guard = self.lock();
+        // Not by way of the guard, so that the compiler sees which value keeps
+        // the references that the function stores.
+        return unsafe { change(&mut (*self.place).value) };
     }
 
     function drop(self: &mut Mutex<T>): void {
