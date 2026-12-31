@@ -4,7 +4,7 @@ import { AsyncListener, AsyncStream, Signal, sleep, spawn, timeout } from "./asy
 import { Cell, Rc } from "./box.dm";
 import { gunzip } from "./compress.dm";
 import { FutureContext, Waker } from "./core/future.dm";
-import { Http2, Http2Event } from "./http2.dm";
+import { Http2 } from "./http2.dm";
 import { FromJson, Json, ToJson } from "./json.dm";
 import { TcpStream } from "./net.dm";
 import { IoError } from "./os.dm";
@@ -45,6 +45,17 @@ struct Source implements Clone {
     }
 }
 
+type Takeover = (move (Upgraded) => Future<void>) & ThreadSafe;
+
+// The same for a function that takes over the connection.
+struct Successor implements Clone {
+    run: Arc<Mutex<Takeover | null>>;
+
+    function clone(self: &Successor): Successor {
+        return Successor { run: self.run.share() };
+    }
+}
+
 // Where the name and the value of a header are in the text.
 struct HeaderPlace {
     name: u32;
@@ -60,9 +71,11 @@ export struct Headers implements Clone {
     // What `Response.stream` sends after the headers. It is here because
     // programs can build a `Response` from its fields.
     private source: Source | null;
+    // What `Response.upgrade` runs, for the same reason.
+    private successor: Successor | null;
 
     function new(): Headers {
-        return Headers { text: String.new(), items: Vector.new(), source: null };
+        return Headers { text: String.new(), items: Vector.new(), source: null, successor: null };
     }
 
     // The first value of a header. Upper and lower case are the same.
@@ -226,6 +239,18 @@ export struct Response implements Clone {
         return response;
     }
 
+    // Leave HTTP and give the connection to a function, as WebSockets do. The
+    // response has the status 101, and its headers "Upgrade" and "Connection"
+    // tell the client what comes next. Servers refuse this for HTTP/2.
+    //
+    // The function runs in place of the next request, and the connection
+    // closes when it ends, unless the function passes it on.
+    function upgrade(run: (move (Upgraded) => Future<void>) & ThreadSafe): Response {
+        let response = Response.new(101);
+        response.headers.successor = Some(Successor { run: Arc.new(Mutex.new(Some(run))) });
+        return response;
+    }
+
     // Whether the body comes from `stream`, so that `body` does not have it.
     function isStream(self: &Response): bool {
         return self.headers.source.isSome();
@@ -354,10 +379,12 @@ struct Reader {
     // body was too large.
     expects: bool;
     isTooLarge: bool;
+    // For clients: a response with the status 101 is the last one.
+    awaitsUpgrade: bool;
 
     function new(limit: usize): Reader {
         return Reader { buffer: Vector.new(), used: 0, seen: 0, message: null, framing: Framing.Chunked, limit: limit, passed: 0, left: 0, started: false, reusable: false,
-            expects: false, isTooLarge: false,
+            expects: false, isTooLarge: false, awaitsUpgrade: false,
         };
     }
 
@@ -412,7 +439,7 @@ struct Reader {
             items.push(HeaderPlace { name: name as u32, nameEnd: nameEnd as u32, value: value as u32, valueEnd: valueEnd as u32 });
             at += 2;
         }
-        const headers = Headers { text: text, items: items, source: null };
+        const headers = Headers { text: text, items: items, source: null, successor: null };
         const status = isResponse ? parseStatus(&headers.text[..startLength]) ?? 0 : 200;
         self.framing = framing(&headers, isResponse, noBody || status < 200 || status == 204 || status == 304)?;
         match (&self.framing) {
@@ -822,7 +849,7 @@ function redirected(address: str, next: &mut Request, hasLeft: &mut bool, respon
 function responseOf(message: Message, closed: bool, reader: &mut Reader): Result<Response | null, IoError> {
     const status = parseStatus(message.start());
     if (status == null) { return Err(IoError.InvalidData); }
-    if (status! < 200) { return Ok(null); }
+    if (status! < 200 && !(status! == 101 && reader.awaitsUpgrade)) { return Ok(null); }
     reader.reusable = !closed && message.start().startsWith("HTTP/1.1") && !closes(&message.headers);
     return Ok(Some(Response { status: status!, headers: message.headers, body: message.body }));
 }
@@ -1008,19 +1035,8 @@ export struct AsyncClient {
         if (self.http2) { own.isConnecting.replace(true); }
         // This counts the connection as closed again when something fails.
         let lease = Lease { host: host.share(), link: null, wasUsed: false, isReusable: false, isFirst: self.http2 };
-        const stream = (await AsyncStream.connectWithin(&place.host, place.port, self.timeout))?;
-        let isNew = self.http2;
-        if (place.isSecure) {
-            let options = TlsOptions.new();
-            options.certificate = self.certificate.clone();
-            if (self.http2) { options.protocols = Vector.from([String.from("h2"), String.from("http/1.1")]); }
-            const attempt = await timeout(AsyncTlsStream.over(stream, place.host.clone(), options), self.timeout);
-            const secure = (attempt.okOr(IoError.TimedOut)?)?;
-            isNew = self.http2 && secure.protocol() == "h2";
-            lease.link = Some(Link.Secure(secure));
-        } else {
-            lease.link = Some(Link.Plain(stream));
-        }
+        const (link, isNew) = (await self.open(place, self.http2))?;
+        lease.link = Some(link);
         if (!isNew) {
             lease.settle();
             return Ok(Route.Single(lease));
@@ -1030,6 +1046,34 @@ export struct AsyncClient {
         own.peer.replace(Some(peer.share()));
         await spawn(driving(driver));
         return Ok(Route.Shared(peer));
+    }
+
+    // Connect to a server, and tell whether it wants HTTP/2.
+    private async function open(self: &AsyncClient, place: &Origin, http2: bool): Result<(Link, bool), IoError> {
+        const stream = (await AsyncStream.connectWithin(&place.host, place.port, self.timeout))?;
+        if (!place.isSecure) { return Ok((Link.Plain(stream), http2)); }
+        let options = TlsOptions.new();
+        options.certificate = self.certificate.clone();
+        if (http2) { options.protocols = Vector.from([String.from("h2"), String.from("http/1.1")]); }
+        const attempt = await timeout(AsyncTlsStream.over(stream, place.host.clone(), options), self.timeout);
+        const secure = (attempt.okOr(IoError.TimedOut)?)?;
+        const isNew = http2 && secure.protocol() == "h2";
+        return Ok((Link.Secure(secure), isNew));
+    }
+
+    // Send a request that asks to leave HTTP, as WebSockets do, over a
+    // connection of its own. If the server agrees with the status 101, the
+    // connection comes with its response. Does not follow redirects.
+    async function upgrade(self: &AsyncClient, url: str, request: Request): Result<(Response, Upgraded | null), IoError> {
+        const place = origin(url).okOr(IoError.InvalidInput)?;
+        const (own, unpacks) = completed(&self.headers, &place, &request, false);
+        const (opened, _) = (await self.open(&place, false))?;
+        let link = opened;
+        let reader = Reader.new(self.bodyLimit);
+        reader.awaitsUpgrade = true;
+        const response = (await throughLink(&mut link, &mut reader, &own, self.timeout))?;
+        if (response.status == 101) { return Ok((response, Some(Upgraded { link: link, received: reader.buffer }))); }
+        return Ok((unpacks ? unpacked(response, self.bodyLimit)? : response, null));
     }
 
     function drop(self: &mut AsyncClient): void {
@@ -1515,6 +1559,44 @@ enum Link {
     }
 }
 
+// A connection that no longer speaks HTTP, from `Response.upgrade` or
+// `AsyncClient.upgrade`.
+export struct Upgraded {
+    private link: Link;
+    // Bytes that arrived together with the headers.
+    private received: Vector<u8>;
+
+    // Append up to `limit` bytes. Zero means that the peer finished sending.
+    async function read(self: &mut Upgraded, limit: usize, out: &mut Vector<u8>): Result<usize, IoError> {
+        if (!self.received.isEmpty()) { return Ok(self.takeReceived(limit, out)); }
+        return await self.link.read(limit, out);
+    }
+
+    // Write every byte. The limit is for each part of long data.
+    async function write(self: &mut Upgraded, bytes: []u8, limit: Duration): Result<void, IoError> {
+        return await self.link.write(bytes, limit);
+    }
+
+    // Like `read`, for futures that do several things at once. Null when
+    // nothing arrived yet, and then the context knows what to wait for.
+    function tryRead(self: &mut Upgraded, limit: usize, out: &mut Vector<u8>, context: &mut FutureContext): Result<usize, IoError> | null {
+        if (!self.received.isEmpty()) { return Some(Ok(self.takeReceived(limit, out))); }
+        return self.link.tryRead(limit, out, context);
+    }
+
+    // Write what fits, or give null and tell the context what to wait for.
+    function tryWrite(self: &mut Upgraded, bytes: []u8, context: &mut FutureContext): Result<usize, IoError> | null {
+        return self.link.tryWrite(bytes, context);
+    }
+
+    private function takeReceived(self: &mut Upgraded, limit: usize, out: &mut Vector<u8>): usize {
+        const count = limit.min(self.received.length);
+        out.append(self.received[..count]);
+        self.received.removeRange(0, count);
+        return count;
+    }
+}
+
 // Encrypt a connection when that is wanted, and find out which version it
 // speaks.
 async function greet(stream: AsyncStream, service: Rc<Service>): void {
@@ -1712,6 +1794,8 @@ struct Multiplexer {
         let own = response;
         self.unsent += 1;
         if (own.headers.get("Date") == null) { self.service.get().writeDate(&mut own.headers); }
+        // One stream cannot take over the whole connection.
+        if (own.headers.successor.isSome()) { own = Response.new(501); }
         const hasBody = own.status >= 200 && own.status != 204 && own.status != 304;
         const isStream = own.isStream();
         const next = takeSource(&mut own, isHead);
@@ -1806,6 +1890,17 @@ async function connection(link: Link, service: Rc<Service>): void {
                 Plain(run) => { response = run(request!); },
                 Waiting(run) => { response = await run(request!); },
             }
+            const successor = takeSuccessor(&mut response);
+            if (successor != null) {
+                if (response.headers.get("Date") == null) { shared.writeDate(&mut response.headers); }
+                const isFine = !isOld && response.status == 101 && response.write(&mut out).isOk();
+                if (!isFine) { const _ = refuse(&mut out, 500); }
+                const sent = await own.write(&out, shared.options.timeout);
+                // The server does not wait for these when it ends.
+                shared.busy.update((count) => { *count -= 1; });
+                if (!isFine || sent.isErr()) { return; }
+                return await successor!(Upgraded { link: own, received: reader.buffer });
+            }
             if (!keep) { response.headers.set("Connection", "close"); }
             if (response.headers.get("Date") == null) { shared.writeDate(&mut response.headers); }
             if (isHead) {
@@ -1837,6 +1932,12 @@ async function connection(link: Link, service: Rc<Service>): void {
             out.clear();
         }
     }
+}
+
+// Take the function that gets the connection after a response, if it has one.
+function takeSuccessor(response: &mut Response): Takeover | null {
+    const successor = &response.headers.successor;
+    return successor == null ? null : successor!.run.get().with((run) => run.take());
 }
 
 // Take the function that gives the body of a response, if it has one that the

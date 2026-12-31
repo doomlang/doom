@@ -2573,6 +2573,13 @@ export struct Response implements Clone {
   download or events that happen later. The function gives one part after
   the other, and null at the end. After an error, the client notices that
   the rest is missing. Set the header "Content-Length" if you know it.
+- `function upgrade(run: (move (Upgraded) => Future<void>) & ThreadSafe): Response`  
+  Leave HTTP and give the connection to a function, as WebSockets do. The
+  response has the status 101, and its headers "Upgrade" and "Connection"
+  tell the client what comes next. Servers refuse this for HTTP/2.
+  
+  The function runs in place of the next request, and the connection
+  closes when it ends, unless the function passes it on.
 - `function isStream(self: &Response): bool`  
   Whether the body comes from `stream`, so that `body` does not have it.
 - `function json<T extends ToJson>(status: u16, value: &T): Response`  
@@ -2648,6 +2655,10 @@ Connections stay open for the next requests.
 - `async function send(self: &AsyncClient, url: str, request: Request): Result<Response, IoError>`  
   Send a request and wait for the response. Bodies that the server
   compressed with gzip are restored.
+- `async function upgrade(self: &AsyncClient, url: str, request: Request): Result<(Response, Upgraded | null), IoError>`  
+  Send a request that asks to leave HTTP, as WebSockets do, over a
+  connection of its own. If the server agrees with the status 101, the
+  connection comes with its response. Does not follow redirects.
 - `function drop(self: &mut AsyncClient): void`
 
 ```doom
@@ -2691,6 +2702,25 @@ export function serveAsync(listener: AsyncListener, options: ServerOptions, hand
 Like `serve`, for functions that wait for something. Other requests are
 answered in the meantime. Several threads can serve one address, each with
 its own executor and a `share` of the listener.
+
+### Upgraded
+
+```doom
+export struct Upgraded {}
+```
+
+A connection that no longer speaks HTTP, from `Response.upgrade` or
+`AsyncClient.upgrade`.
+
+- `async function read(self: &mut Upgraded, limit: usize, out: &mut Vector<u8>): Result<usize, IoError>`  
+  Append up to `limit` bytes. Zero means that the peer finished sending.
+- `async function write(self: &mut Upgraded, bytes: []u8, limit: Duration): Result<void, IoError>`  
+  Write every byte. The limit is for each part of long data.
+- `function tryRead(self: &mut Upgraded, limit: usize, out: &mut Vector<u8>, context: &mut FutureContext): Result<usize, IoError> | null`  
+  Like `read`, for futures that do several things at once. Null when
+  nothing arrived yet, and then the context knows what to wait for.
+- `function tryWrite(self: &mut Upgraded, bytes: []u8, context: &mut FutureContext): Result<usize, IoError> | null`  
+  Write what fits, or give null and tell the context what to wait for.
 
 ## std/http2
 
@@ -5211,8 +5241,9 @@ let socket = WebSocket.connect("wss://example.com/chat")?;
 socket.send("hello")?;
 const answer = socket.receive()?;
 
-A server accepts connections with `std/net`, and gives each one to a thread
-that calls `WebSocket.accept`.
+A server of `std/http` answers a request with `upgradeWebSocket`, and any
+number of connections share a thread. Without `std/http`, accept connections
+with `std/net` and give each one to a thread that calls `WebSocket.accept`.
 
 ### WebSocketMessage
 
@@ -5246,6 +5277,89 @@ export struct WebSocket {
   connection. Answers questions whether this side is still there.
 - `function close(self: &mut WebSocket): Result<void, IoError>`  
   Tell the other side that no more messages follow.
+
+```doom
+export function isSameOrigin(headers: &Headers): bool
+```
+
+Whether a request comes from a page of this server, or from a program that
+is not a browser. Browsers let every website connect to any server with the
+cookies of the user, but they tell from where in the header "Origin".
+
+```doom
+export function upgradeWebSocket(request: &Request, handle: (move (AsyncWebSocket) => Future<void>) & ThreadSafe): Response
+```
+
+Answer a request with a WebSocket, and run a function with it.
+
+router.get("/echo", (request) => upgradeWebSocket(&request, echo));
+
+async function echo(given: AsyncWebSocket): void {
+let socket = given;
+while ((await socket.receive()) is Ok(Some(message))) {
+if (message is Text(text)) { const _ = await socket.send(&text); }
+}
+}
+
+Refuses pages of other websites. If those may connect, check the header
+"Origin" yourself and call `upgradeWebSocketFromAnywhere`.
+
+```doom
+export function upgradeWebSocketFromAnywhere(request: &Request, handle: (move (AsyncWebSocket) => Future<void>) & ThreadSafe): Response
+```
+
+The same without a look at the website that wants to connect.
+
+### WebSocketSender
+
+```doom
+export struct WebSocketSender {}
+```
+
+Sends messages to one side of a connection. Every thread can have one, so
+a server can send news to all clients:
+
+for (const member of &members) { const _ = member.send("hello"); }
+
+- `function share(self: &WebSocketSender): WebSocketSender`
+- `function send(self: &WebSocketSender, text: str): Result<void, IoError>`  
+  Send a text without waiting. Fails when the connection ended. If the
+  other side is so slow that more than 16 MiB wait for it, this ends the
+  connection.
+- `function sendBytes(self: &WebSocketSender, bytes: []u8): Result<void, IoError>`
+- `function close(self: &WebSocketSender): void`  
+  Tell the other side that no more messages follow.
+- `function isOpen(self: &WebSocketSender): bool`
+
+### AsyncWebSocket
+
+```doom
+export struct AsyncWebSocket {
+    limit: usize;
+    timeout: Duration;
+}
+```
+
+A WebSocket for async functions. It closes when the value goes away.
+
+- `async function connect(client: &AsyncClient, url: str): Result<AsyncWebSocket, IoError>`  
+  Connect to a `ws` or `wss` address. The client decides about headers,
+  certificates, and how long this may take.
+  
+  let socket = (await AsyncWebSocket.connect(&AsyncClient.new(), "wss://example.com/chat"))?;
+- `function sender(self: &AsyncWebSocket): WebSocketSender`  
+  Send from other tasks and threads while this one receives.
+- `async function send(self: &AsyncWebSocket, text: str): Result<void, IoError>`  
+  Send a text and wait until the system has taken it.
+- `async function sendBytes(self: &AsyncWebSocket, bytes: []u8): Result<void, IoError>`
+- `async function receive(self: &mut AsyncWebSocket): Result<WebSocketMessage | null, IoError>`  
+  Wait for the next message. Null when one of the sides closed the
+  connection. Nothing is lost if you stop waiting, for example with
+  `timeout`, and call this again.
+- `async function close(self: &mut AsyncWebSocket): void`  
+  Tell the other side that no more messages follow, and wait for its
+  answer, but not longer than for a sign of life.
+- `function drop(self: &mut AsyncWebSocket): void`
 
 ## std/xml
 
