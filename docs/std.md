@@ -2057,6 +2057,12 @@ export function readLink(path: str): Result<String, IoError>
 The target of a symbolic link, as it was written.
 
 ```doom
+export function isSameFile(path: str, other: str): Result<bool, IoError>
+```
+
+Whether two paths lead to the same file or directory, also through links.
+
+```doom
 export function copyFile(from: str, to: str): Result<u64, IoError>
 ```
 
