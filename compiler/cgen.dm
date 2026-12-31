@@ -698,6 +698,8 @@ struct Emitter {
                 const place = body.place(i.a);
                 const text = self.place(body, i.a);
                 const isDynamic = self.compiler.types.kind(place.type) == TypeKind.Dyn;
+                // Nothing is stored for void, but references are never null.
+                if (place.type == VOID) { self.line(`${store}(void*)"";`); return; }
                 self.line(isDynamic ? `${store}${text};` : `${store}(${self.typeName(type)})&${text};`);
             },
             Aggregate => { self.aggregate(body, i, &dest, type); },
