@@ -49,8 +49,12 @@
 #include <pthread.h>
 #include <signal.h>
 #include <spawn.h>
+#include <sys/ioctl.h>
+#include <sys/select.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/wait.h>
+#include <termios.h>
 #endif
 #endif
 
@@ -210,6 +214,8 @@ void doom_rt_start(int argc, char **argv) {
 #endif
 }
 
+int64_t doom_rt_terminal_mode(uint32_t mode);
+
 int32_t doom_rt_finish(int32_t status) {
     fflush(NULL);
     return status;
@@ -222,6 +228,7 @@ DOOM_COLD void doom_rt_panic(doom_str message, const char *place) {
 #if defined(_WIN32)
     restore_console();
 #endif
+    doom_rt_terminal_mode(0);
     if (getenv("DOOM_ABORT")) abort();
     _Exit(101);
 }
@@ -704,6 +711,116 @@ int64_t doom_rt_sync(int64_t file) {
 #endif
 }
 int64_t doom_rt_is_terminal(int64_t file) { return isatty((int)file) ? 1 : 0; }
+
+int64_t doom_rt_terminal_size(int64_t file, uint32_t *columns, uint32_t *rows) {
+#if defined(__wasi__)
+    (void)file, (void)columns, (void)rows;
+    return -RT_UNSUPPORTED;
+#elif defined(_WIN32)
+    CONSOLE_SCREEN_BUFFER_INFO info;
+    if (!GetConsoleScreenBufferInfo((HANDLE)_get_osfhandle((int)file), &info)) return -RT_UNSUPPORTED;
+    *columns = (uint32_t)(info.srWindow.Right - info.srWindow.Left + 1);
+    *rows = (uint32_t)(info.srWindow.Bottom - info.srWindow.Top + 1);
+    return 0;
+#else
+    struct winsize size;
+    if (ioctl((int)file, TIOCGWINSZ, &size) < 0) return -RT_UNSUPPORTED;
+    *columns = size.ws_col;
+    *rows = size.ws_row;
+    return 0;
+#endif
+}
+
+#if !defined(__wasi__)
+#if defined(_WIN32)
+static DWORD first_mode;
+static UINT first_input;
+#else
+static struct termios first_mode;
+#endif
+static bool changed_mode;
+static void restore_terminal(void) { doom_rt_terminal_mode(0); }
+#endif
+// Modes of the input: 0 as it was, 1 for single keys, 2 for lines that are not
+// shown. Only one thread may do this at a time.
+int64_t doom_rt_terminal_mode(uint32_t mode) {
+#if defined(__wasi__)
+    return mode ? -RT_UNSUPPORTED : 0;
+#else
+    static bool ready;
+    if (!mode && !changed_mode) return 0;
+#if defined(_WIN32)
+    HANDLE console = GetStdHandle(STD_INPUT_HANDLE);
+    if (!mode) {
+        changed_mode = false;
+        SetConsoleCP(first_input);
+        return SetConsoleMode(console, first_mode) ? 0 : windows_status(GetLastError());
+    }
+    if (!changed_mode) {
+        if (!GetConsoleMode(console, &first_mode)) return -RT_UNSUPPORTED;
+        first_input = GetConsoleCP();
+    }
+    // Without lines, echo, and handling of Control and "c", and with the codes
+    // that other systems send.
+    DWORD wanted = mode == 1 ? (first_mode & ~(DWORD)7) | 0x200 : first_mode & ~(DWORD)4;
+    if (!SetConsoleMode(console, wanted)) return windows_status(GetLastError());
+    SetConsoleCP(CP_UTF8);
+#else
+    if (!mode) {
+        changed_mode = false;
+        return tcsetattr(0, TCSADRAIN, &first_mode) < 0 ? status_of(errno) : 0;
+    }
+    if (!changed_mode && tcgetattr(0, &first_mode) < 0) return status_of(errno);
+    struct termios wanted = first_mode;
+    if (mode == 1) {
+        // Output stays the same, so that lines still begin on the left.
+        wanted.c_iflag &= ~(tcflag_t)(BRKINT | ICRNL | INLCR | IGNCR | ISTRIP | IXON);
+        wanted.c_lflag &= ~(tcflag_t)(ECHO | ECHONL | ICANON | IEXTEN | ISIG);
+        wanted.c_cc[VMIN] = 1;
+        wanted.c_cc[VTIME] = 0;
+    } else {
+        wanted.c_lflag &= ~(tcflag_t)ECHO;
+    }
+    if (tcsetattr(0, TCSADRAIN, &wanted) < 0) return status_of(errno);
+#endif
+    changed_mode = true;
+    if (!ready) atexit(restore_terminal);
+    ready = true;
+    return 0;
+#endif
+}
+
+// Whether the input has something to read within a time.
+int64_t doom_rt_terminal_wait(int64_t milliseconds) {
+#if defined(__wasi__)
+    (void)milliseconds;
+    return -RT_UNSUPPORTED;
+#elif defined(_WIN32)
+    HANDLE console = GetStdHandle(STD_INPUT_HANDLE);
+    ULONGLONG start = GetTickCount64();
+    for (;;) {
+        int64_t rest = milliseconds - (int64_t)(GetTickCount64() - start);
+        DWORD found = WaitForSingleObject(console, rest < 0 ? 0 : rest > INT_MAX ? INT_MAX : (DWORD)rest);
+        if (found == WAIT_TIMEOUT) return 0;
+        if (found != WAIT_OBJECT_0) return windows_status(GetLastError());
+        // Changes of the window and released keys give nothing to read.
+        INPUT_RECORD record;
+        DWORD count = 0;
+        if (!PeekConsoleInputW(console, &record, 1, &count)) return windows_status(GetLastError());
+        if (!count) continue;
+        if (record.EventType == KEY_EVENT && record.Event.KeyEvent.bKeyDown && record.Event.KeyEvent.uChar.UnicodeChar) return 1;
+        ReadConsoleInputW(console, &record, 1, &count);
+    }
+#else
+    if (milliseconds < 0) milliseconds = 0;
+    fd_set files;
+    FD_ZERO(&files);
+    FD_SET(0, &files);
+    struct timeval limit = {(time_t)(milliseconds / 1000), (suseconds_t)(milliseconds % 1000 * 1000)};
+    int ready = select(1, &files, NULL, NULL, &limit);
+    return ready < 0 ? (errno == EINTR ? 0 : status_of(errno)) : ready;
+#endif
+}
 
 // Fill kind, size, modification time in nanoseconds, and permission bits.
 // Kinds: 1 file, 2 directory, 3 symbolic link, 4 other.
@@ -2064,6 +2181,12 @@ int64_t doom_rt_socket_open(const uint8_t *path, uintptr_t length, uint16_t port
     (void)milliseconds;
     return -RT_UNSUPPORTED;
 }
+int64_t doom_rt_socket_local(const uint8_t *path, uintptr_t length, bool listens) {
+    (void)path;
+    (void)length;
+    (void)listens;
+    return -RT_UNSUPPORTED;
+}
 int64_t doom_rt_socket_accept(int64_t socket_id) {
     (void)socket_id;
     return -RT_UNSUPPORTED;
@@ -2191,15 +2314,23 @@ static bool connect_within(socket_type handle, const struct addrinfo *item, int6
     return *status < 0;
 }
 
-// Mode bit 1 listens and bit 2 selects datagrams.
-int64_t doom_rt_socket_open(const uint8_t *path, uintptr_t length, uint16_t port, uint32_t mode, int64_t milliseconds) {
 #if defined(_WIN32)
+static int64_t start_sockets(void) {
     static bool ready;
     if (!ready) {
         WSADATA data;
         if (WSAStartup(0x0202, &data)) return -RT_OTHER;
         ready = true;
     }
+    return 0;
+}
+#endif
+
+// Mode bit 1 listens and bit 2 selects datagrams.
+int64_t doom_rt_socket_open(const uint8_t *path, uintptr_t length, uint16_t port, uint32_t mode, int64_t milliseconds) {
+#if defined(_WIN32)
+    int64_t started = start_sockets();
+    if (started < 0) return started;
 #endif
     WITH_HOST(name);
     char service[8];
@@ -2239,6 +2370,44 @@ int64_t doom_rt_socket_open(const uint8_t *path, uintptr_t length, uint16_t port
     freeaddrinfo(found);
     return status;
 }
+// Sockets with a path instead of an address, for programs on one computer.
+int64_t doom_rt_socket_local(const uint8_t *path, uintptr_t length, bool listens) {
+#if defined(_WIN32)
+    int64_t started = start_sockets();
+    if (started < 0) return started;
+    // Not every set of headers has this type.
+    struct {
+        unsigned short sun_family;
+        char sun_path[108];
+    } address = {0};
+#else
+    struct sockaddr_un address = {0};
+#endif
+    address.sun_family = AF_UNIX;
+    char *name = address.sun_path;
+    struct sockaddr *place = (struct sockaddr *)&address;
+    if (length == 0 || length >= sizeof address.sun_path || memchr(path, 0, length)) return -RT_INVALID;
+    memcpy(name, path, length);
+    for (int attempt = 0;; attempt++) {
+        socket_type handle = socket(AF_UNIX, SOCK_STREAM, 0);
+        if (handle == BAD_SOCKET) return socket_status();
+#if !defined(_WIN32)
+        fcntl(handle, F_SETFD, FD_CLOEXEC);
+#endif
+        if (!(listens ? bind(handle, place, sizeof address) || listen(handle, 128) : connect(handle, place, sizeof address))) return (int64_t)handle;
+        int64_t status = socket_status();
+        close_socket(handle);
+        if (!listens || status != -RT_ADDRESS || attempt) return status;
+#if !defined(_WIN32)
+        // The file stays when a program ends early. Nobody listens then.
+        struct stat info;
+        if (lstat(name, &info) < 0 || !S_ISSOCK(info.st_mode)) return status;
+        int64_t other = doom_rt_socket_local(path, length, false);
+        if (other >= 0) close_socket((socket_type)other);
+        if (other != -RT_REFUSED || unlink(name) < 0) return status;
+#endif
+    }
+}
 int64_t doom_rt_socket_accept(int64_t socket_id) {
     for (;;) {
         socket_type handle = accept((socket_type)socket_id, NULL, NULL);
@@ -2258,6 +2427,7 @@ int64_t doom_rt_socket_port(int64_t socket_id) {
     struct sockaddr_storage address;
     socklen_t size = sizeof address;
     if (getsockname((socket_type)socket_id, (struct sockaddr *)&address, &size) < 0) return socket_status();
+    if (address.ss_family != AF_INET && address.ss_family != AF_INET6) return -RT_UNSUPPORTED;
     return ntohs(address.ss_family == AF_INET6 ? ((struct sockaddr_in6 *)&address)->sin6_port
                                                : ((struct sockaddr_in *)&address)->sin_port);
 }
