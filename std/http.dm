@@ -169,7 +169,7 @@ export struct Request implements Clone {
     }
 
     function encode(self: &Request): Result<Vector<u8>, IoError> {
-        const clean = isName(&self.method) && self.target.length > 0 && self.target.bytes().every((byte) => *byte > 32 && *byte != 127);
+        const clean = isName(&self.method) && isTarget(&self.target);
         if (!clean) { return Err(IoError.InvalidInput); }
         let out = Vector<u8>.withCapacity(256 + self.body.length);
         for (const part of [self.method.asStr(), " ", self.target.asStr(), " HTTP/1.1\r\n"]) { out.append(part.bytes()); }
@@ -466,9 +466,21 @@ function framing(headers: &Headers, isResponse: bool, noBody: bool): Result<Fram
 function parseRequest(message: Message): Request | null {
     let parts = message.start().split(" ");
     const (method, target, version) = (parts.next() ?? "", parts.next() ?? "", parts.next() ?? "");
-    if (parts.next() != null || !isName(method) || target.isEmpty() || !version.startsWith("HTTP/1.")) { return null; }
+    if (parts.next() != null || !isName(method) || !isTarget(target) || !version.startsWith("HTTP/1.")) { return null; }
+    // Two names of a host can lead a proxy and a server to different places.
+    if (message.headers.iterate().filter((header) => sameName(header.0, "Host")).count() > 1) { return null; }
     const (method, target) = (String.from(method), String.from(target));
     return Request { method: method, target: target, headers: message.headers, body: message.body };
+}
+
+// Whether a target has no characters that could end it early.
+function isTarget(text: str): bool {
+    return !text.isEmpty() && text.bytes().every((byte) => *byte > 32 && *byte != 127);
+}
+
+// Whether one side wants to close the connection. The header is a list.
+function closes(headers: &Headers): bool {
+    return headers.iterate().some((header) => sameName(header.0, "Connection") && header.1.split(",").some((item) => sameName(item.trim(), "close")));
 }
 
 function parseStatus(start: str): u16 | null {
@@ -642,7 +654,7 @@ export struct Client {
             // Interim responses come before the real one.
             if (status! < 200) { continue; }
             const whole = message!;
-            reader.reusable = !closed && whole.start().startsWith("HTTP/1.1") && !sameName(whole.headers.get("Connection") ?? "", "close");
+            reader.reusable = !closed && whole.start().startsWith("HTTP/1.1") && !closes(&whole.headers);
             return Ok(Response { status: status!, headers: whole.headers, body: whole.body });
         }
     }
@@ -667,7 +679,7 @@ function multiplex(connection: &mut Connection, engine: &mut Http2, reader: &mut
     if (!engine.hasRoom()) { return Err(IoError.ConnectionReset); }
     const scheme = match (connection) { Plain(_) => "http", Secure(_) => "https" };
     const host = request.headers.get("Host") ?? "";
-    const isClean = isName(&request.method) && request.target.bytes().every((byte) => *byte > 32 && *byte != 127);
+    const isClean = isName(&request.method) && isTarget(&request.target);
     const stream = isClean ? engine.request(&request.method, scheme, host, &request.target, &request.headers, request.body.clone()) : null;
     if (stream == null) { return Err(IoError.InvalidInput); }
     while (true) {
@@ -761,7 +773,8 @@ function target(url: str): String {
 export struct ServerOptions implements Clone {
     // Larger bodies are refused.
     bodyLimit: usize;
-    // Connections end when nothing arrives for this long.
+    // Connections end when nothing arrives for this long, when the headers of
+    // a request take longer, or when a client does not take an answer.
     timeout: Duration;
     // Stop when the process is asked to end, after answering the requests
     // that already arrived. Needs a call of `catchInterrupts`.
@@ -857,8 +870,16 @@ enum Link {
         return match (self) { Plain(stream) => await stream.read(limit, out), Secure(stream) => await stream.read(limit, out) };
     }
 
-    async function write(self: &mut Link, bytes: []u8): Result<void, IoError> {
-        return match (self) { Plain(stream) => await stream.write(bytes), Secure(stream) => await stream.write(bytes) };
+    // Write every byte. The limit is for each part of a long answer.
+    async function write(self: &mut Link, bytes: []u8, limit: Duration): Result<void, IoError> {
+        for (const part of bytes.chunks(65536)) {
+            const done = match (self) {
+                Plain(stream) => await timeout(stream.write(part), limit),
+                Secure(stream) => await timeout(stream.write(part), limit),
+            };
+            (done.okOr(IoError.TimedOut)?)?;
+        }
+        return Ok();
     }
 
     // These two return null when they have to wait, and then the context
@@ -1075,6 +1096,9 @@ async function connection(link: Link, service: Rc<Service>): void {
     let out = Vector<u8>.new();
     let closed = false;
     let isFirst = true;
+    // When the headers of a request must be complete, or -1 before the first
+    // of their bytes. Otherwise a client could send one byte now and then.
+    let deadline: i64 = -1;
     while (true) {
         if (isFirst && reader.buffer.asSlice().startsWith("PRI * HTTP/2.0\r\n\r\n".bytes())) {
             return await multiplexed(own, reader.buffer, service);
@@ -1090,18 +1114,27 @@ async function connection(link: Link, service: Rc<Service>): void {
                 out.append("HTTP/1.1 100 Continue\r\n\r\n".bytes());
             }
             if (!out.isEmpty()) {
-                const sent = await own.write(&out);
+                const sent = await own.write(&out, shared.options.timeout);
                 if (sent.isErr()) { return; }
                 out.clear();
             }
             if (failed || closed) { return; }
-            const count = await timeout(own.read(16384, &mut reader.buffer), shared.options.timeout);
+            let limit = shared.options.timeout;
+            if (reader.message.isSome() || reader.buffer.isEmpty()) {
+                deadline = -1;
+            } else {
+                const now = unsafe { doom_rt_time(true) };
+                if (deadline < 0) { deadline = now.saturatingAdd(limit.nanoseconds); }
+                limit = Duration.fromNanoseconds((deadline - now).max(0));
+            }
+            const count = await timeout(own.read(16384, &mut reader.buffer), limit);
             // Nobody waits for the answer of an idle connection.
             if (count == null) { return; }
             closed = (count.ok() ?? 0) == 0;
             continue;
         }
         isFirst = false;
+        deadline = -1;
         const isOld = message.start().endsWith("HTTP/1.0");
         const request = parseRequest(message!);
         let keep = request != null && !isOld;
@@ -1109,7 +1142,7 @@ async function connection(link: Link, service: Rc<Service>): void {
             const _ = refuse(&mut out, 400);
         } else {
             const isHead = request.method == "HEAD";
-            if (sameName(request.headers.get("Connection") ?? "", "close")) { keep = false; }
+            if (closes(&request.headers)) { keep = false; }
             shared.busy.update((count) => { *count += 1; });
             let response = Response.new(500);
             match (&shared.handler) {
@@ -1131,7 +1164,7 @@ async function connection(link: Link, service: Rc<Service>): void {
             shared.busy.update((count) => { *count -= 1; });
         }
         if (!keep || out.length > 65536) {
-            const sent = await own.write(&out);
+            const sent = await own.write(&out, shared.options.timeout);
             if (sent.isErr() || !keep) { return; }
             out.clear();
         }

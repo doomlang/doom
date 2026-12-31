@@ -115,8 +115,14 @@ test "messages on the wire" {
     assert(first.startsWith("HTTP/1.1 201 Created\r\n") && first.endsWith("\r\n\r\nwikipedia"));
     const two = "GET /hello?x=1 HTTP/1.1\r\n\r\nGET /hello?x=1 HTTP/1.1\r\nConnection: close\r\n\r\n";
     assert(raw(&address, two).split("GET hello").count() == 3);
+    // The header is a list, and other words can come first.
+    const listed = "GET /hello?x=1 HTTP/1.1\r\nConnection: x, Close\r\n\r\nGET /hello?x=1 HTTP/1.1\r\n\r\n";
+    assert(raw(&address, listed).split("GET hello").count() == 2);
     const invalid = [
         "GET /\r\n\r\n",
+        "GET /a\nb HTTP/1.1\r\n\r\n",
+        "GET /a\0 HTTP/1.1\r\n\r\n",
+        "GET / HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n",
         "GET / HTTP/1.1\r\nBad Name: 1\r\n\r\n",
         "POST / HTTP/1.1\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n",
         "POST / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n",
@@ -315,6 +321,49 @@ async function ignore(work: Future<Result<void, IoError>>): void { const _ = awa
 test "a server that waits" {
     if (system() == System.Wasi) { return; }
     run(waiting());
+}
+
+async function sized(request: Request): Response {
+    let response = Response.new(200);
+    response.body.resize(request.target == "/large" ? 50000000 : 2, 'x');
+    return response;
+}
+
+async function limited(): void {
+    const listener = AsyncListener.bind("127.0.0.1", 0)!;
+    const port = listener.port()!;
+    let options = ServerOptions.new();
+    options.timeout = Duration.fromMilliseconds(200);
+    await spawn(ignore(serveAsync(listener, options, move (request) => sized(request))));
+    // A client that sends one byte after the other is not idle, but slow.
+    let slow = AsyncStream.connect("127.0.0.1", port)!;
+    let isClosed = false;
+    for (const byte of "GET / HTTP/1.1\r\nX: aaaaaaaaaaaaaaaaaaaaaaaaa\r\n\r\n".bytes()) {
+        const start = Instant.now();
+        await sleep(Duration.fromMilliseconds(20));
+        assert(start.elapsed() < Duration.fromSeconds(5));
+        if ((await slow.write([*byte])).isErr()) { isClosed = true; break; }
+    }
+    let out = Vector<u8>.new();
+    const count = (await slow.read(1000, &mut out)).ok() ?? 0;
+    assert(isClosed || count == 0, "a slow client was served");
+    // A client that does not read the answer loses the connection.
+    let lazy = AsyncStream.connect("127.0.0.1", port)!;
+    (await lazy.write("GET /large HTTP/1.1\r\n\r\n".bytes()))!;
+    await sleep(Duration.fromMilliseconds(800));
+    let total: usize = 0;
+    while (true) {
+        let part = Vector<u8>.new();
+        const size = (await lazy.read(65536, &mut part)).ok() ?? 0;
+        if (size == 0) { break; }
+        total += size;
+    }
+    assert(total < 50000000, "a client that does not read was served");
+}
+
+test "a server gives up on slow clients" {
+    if (system() == System.Wasi) { return; }
+    run(limited());
 }
 
 test "dates in headers" {
