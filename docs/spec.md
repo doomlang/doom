@@ -353,7 +353,10 @@ goes away, the value is destroyed.
   of those are copied instead.
 - A type with a `drop` method runs it before its fields are destroyed.
 - Variables are destroyed in the reverse order of their declaration, and
-  temporary values at the end of their statement.
+  temporary values at the end of their statement. If a declaration makes a
+  variable that can hold references, the temporary values of its initializer live
+  as long as the variable: `const text = lock.lock().get().asStr();` keeps the
+  lock.
 
 `&x` borrows a value and `&mut x` borrows it exclusively. Two rules hold at any
 point in a program:

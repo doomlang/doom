@@ -48,6 +48,8 @@ struct Loan {
     exclusive: bool;
     // Whether the place can hold references itself.
     holds: bool;
+    // Whether guards can change what the place holds.
+    opens: bool;
     node: u32;
     // Previous loan of the same local, or NONE.
     next: u32;
@@ -91,7 +93,7 @@ struct Held {
 struct Summary {
     outer: Vector<u32>;
     inner: Vector<u32>;
-    // Symbols stored behind each parameter.
+    // Symbols stored behind each symbol.
     flows: Vector<Vector<u32>>;
     // Symbols stored where they live until the program ends.
     escapes: Vector<u32>;
@@ -225,7 +227,7 @@ function merge(into: &mut Vector<u32>, items: []u32): bool {
 
 function emptySummary(parameters: usize): Summary {
     let flows = Vector<Vector<u32>>.new();
-    for (const _ of 0..parameters) { flows.push(Vector.new()); }
+    for (const _ of 0..parameters * 2) { flows.push(Vector.new()); }
     return Summary { outer: Vector.new(), inner: Vector.new(), flows: flows, escapes: Vector.new() };
 }
 
@@ -530,7 +532,8 @@ extend Checker {
         const index = self.loans.length as u32;
         const next = isLocal ? replace(&mut self.borrowed[path.root], index) : NONE;
         const holds = self.compiler.shapes.holdsBorrow(type);
-        self.loans.push(Loan { path: path, exclusive: exclusive, holds: holds, node: node, next: next });
+        const opens = holds && self.compiler.shapes.opens(type);
+        self.loans.push(Loan { path: path, exclusive: exclusive, holds: holds, opens: opens, node: node, next: next });
         const id = self.firstLoan() + index;
         self.loanIds.set(key, id);
         return id;
@@ -674,16 +677,18 @@ extend Checker {
             if (*target < self.symbols()) {
                 // Nobody can store anything behind a `str`, for example.
                 const type = body.locals[(*target / 2) as usize + 1].type;
-                if (!isShared && !self.compiler.shapes.canChange(type)) { continue; }
+                if (!isShared && !self.compiler.shapes.canChange(type) && !self.compiler.shapes.opens(type)) { continue; }
                 self.outlive(loans);
                 let symbols = Vector<u32>.new();
                 for (const loan of loans) { if (*loan < self.symbols()) { symbols.push(*loan); } }
-                merge(&mut self.result.flows[(*target / 2) as usize], &symbols);
+                merge(&mut self.result.flows[*target as usize], &symbols);
             } else if (*target < first) {
                 self.storeUnknown(body, loans);
             } else {
                 const loan = self.loans[(*target - first) as usize];
-                if (loan.exclusive && !loan.path.isGlobal && loan.path.root < CAPTURED) { self.addInner(loan.path.root, body, loans); }
+                // A guard gives write access to what it only shares.
+                const isOpen = loan.exclusive || !isShared && loan.opens;
+                if (isOpen && !loan.path.isGlobal && loan.path.root < CAPTURED) { self.addInner(loan.path.root, body, loans); }
             }
         }
     }
@@ -795,7 +800,7 @@ extend Checker {
         for (const i of 0..(isMethod ? 1 as u32 : self.parameters)) {
             const type = body.locals[i as usize + 1].type;
             const changes = types.kind(type) == TypeKind.Reference && types.isMutable(type);
-            if (isMethod || changes) { merge(&mut self.result.flows[i], &symbols); }
+            if (isMethod || changes) { merge(&mut self.result.flows[i * 2], &symbols); }
             if (isMethod && changes) { return; }
         }
         if (self.compiler.shapes.holdsBorrow(body.result)) { merge(&mut self.result.inner, &symbols); }
@@ -1004,7 +1009,11 @@ extend Checker {
         const type = body.place(place).type;
         const inner = self.valueAt(path, type).all();
         if (path.isGlobal) { return Held { outer: Vector.new(), inner: inner }; }
-        if (path.isRaw) { return Held { outer: Vector.from([self.unknownReference()]), inner: inner }; }
+        if (path.isRaw) {
+            let outer = Vector.from([self.unknownReference()]);
+            if (exclusive) { merge(&mut outer, &self.sharedSource(path)); }
+            return Held { outer: outer, inner: inner };
+        }
         let outer = Vector<u32>.new();
         let index = path.count;
         let shared = false;
@@ -1027,6 +1036,23 @@ extend Checker {
             merge(&mut outer, [loan]);
         }
         return Held { outer: outer, inner: inner };
+    }
+
+    // Loans of the shared reference that leads to a raw pointer. Unsafe code
+    // that changes something this way, such as that of a lock, changes the
+    // place behind the reference.
+    private function sharedSource(self: &Checker, path: Path): Vector<u32> {
+        let found = Vector<u32>.new();
+        if (path.isGlobal || path.root == CAPTURED) { return found; }
+        for (const i of 0..path.count) {
+            const kind = self.element(path, i).kind;
+            if (kind == Part.Raw) { break; }
+            if (kind == Part.Exclusive) { found.clear(); }
+            if (kind != Part.Shared) { continue; }
+            const root = &self.held[path.root as usize];
+            found = i == 0 ? root.outer.clone() : root.inner.clone();
+        }
+        return found;
     }
 
     private function dropLocal(self: &mut Checker, body: &Body, path: Path, node: u32): void {
@@ -1084,14 +1110,16 @@ extend Checker {
         }
         const outer = translated(&self.summary(id).outer, values);
         const inner = translated(&self.summary(id).inner, values);
-        for (const i of 0..values.length) {
-            const flow = translated(&self.summary(id).flows[i], values);
+        for (const symbol of 0..values.length * 2) {
+            const flow = translated(&self.summary(id).flows[symbol], values);
             if (flow.length == 0) { continue; }
-            const targets = self.targetsOf(&values[i], self.compiler.instances[id as usize].parameters[i]);
-            const type = self.compiler.instances[id as usize].parameters[i];
+            const value = &values[symbol / 2];
+            const type = self.compiler.instances[id as usize].parameters[symbol / 2];
+            const isInner = symbol % 2 == 1;
+            const targets = isInner ? value.all() : self.targetsOf(value, type);
             const isShared = self.compiler.types.kind(type) == TypeKind.Reference && !self.compiler.types.isMutable(type);
             self.storeBehind(body, &targets, &flow, isShared);
-            if (isShared) { self.storeShared(body, &values[i].outer, &flow); }
+            if (isShared) { self.storeShared(body, isInner ? &value.inner : &value.outer, &flow); }
         }
         const escapes = translated(&self.summary(id).escapes, values);
         if (escapes.length > 0) {
@@ -1323,7 +1351,7 @@ extend Checker {
         // a reference.
         for (const i of 0..self.result.flows.length) {
             if (self.result.flows[i].isEmpty()) { continue; }
-            const type = self.compiler.instances[id].parameters[i];
+            const type = self.compiler.instances[id].parameters[i / 2];
             const kind = self.compiler.types.kind(type);
             if (kind != TypeKind.Reference || self.compiler.types.kind(self.compiler.types.argument(type, 0)) == TypeKind.Dyn) { continue; }
             if (!self.compiler.shapes.holdsBorrow(self.compiler.types.argument(type, 0))) { self.result.flows[i].clear(); }
@@ -1382,6 +1410,7 @@ function listOperands(body: &Body, i: Instruction, out: &mut Vector<u32>): void 
 export function checkOwnership(compiler: &mut Compiler): void {
     if (compiler.instances.isEmpty()) { return; }
     compiler.describeShapes();
+    findGuards(compiler);
     const before = compiler.sources.diagnostics.length;
     let summaries = Vector<Summary>.new();
     let finished = Vector<Atomic<bool>>.new();
@@ -1424,6 +1453,35 @@ export function checkOwnership(compiler: &mut Compiler): void {
     }
     checkVisitors(compiler, &summaries);
     compiler.sources.sortFrom(before);
+}
+
+// Remember the types whose contents unsafe code borrows mutably through a
+// shared reference, as the guard of a `Mutex` does.
+function findGuards(compiler: &mut Compiler): void {
+    let opened = Vector<u32>.new();
+    for (const instance of &compiler.instances) {
+        const body = &instance.body;
+        if (body == null) { continue; }
+        for (const i of &body!.code) {
+            if (i.op != Op.Borrow || i.kind != 1) { continue; }
+            const place = body!.place(i.a);
+            if (place.isGlobal || place.local as usize >= body!.locals.length) { continue; }
+            let type = body!.locals[place.local as usize].type;
+            let target = NONE;
+            for (const n of 0..place.count) {
+                const step = body!.step(place, n);
+                const kind = compiler.types.kind(type);
+                if (kind == TypeKind.Pointer) {
+                    if (target != NONE) { merge(&mut opened, [target]); }
+                    break;
+                }
+                const isReference = step.kind == Projection.Dereference && kind == TypeKind.Reference;
+                if (isReference) { target = compiler.types.isMutable(type) ? NONE : compiler.types.argument(type, 0); }
+                type = step.type;
+            }
+        }
+    }
+    compiler.openShapes(&opened);
 }
 
 // The parameters of each function that `requireApart` marks, also when they

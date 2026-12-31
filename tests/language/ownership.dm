@@ -264,3 +264,15 @@ test "functions that see the value of a lock" {
     const text = Cell<str>.new("text");
     assert(text.update((own) => *own) == "text");
 }
+
+test "locks keep references that live long enough" {
+    const text = String.from("a b");
+    const words = Mutex.new(Vector<str>.new());
+    for (const word of text.split(" ")) { words.lock().getMut().push(word); }
+    {
+        let guard = words.lock();
+        const first = guard.get()[0];
+        guard.getMut().push(first);
+    }
+    assert(*words.lock().get() == ["a", "b", "a"]);
+}

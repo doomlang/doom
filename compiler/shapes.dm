@@ -22,10 +22,12 @@ struct Traits implements Equal {
     dropUses: bool;
     // They contain mutable references.
     changes: bool;
+    // Guards can change their contents through a shared reference.
+    opens: bool;
 
     function equals(self: &Traits, other: &Traits): bool {
         return self.drops == other.drops && self.borrows == other.borrows && self.dropUses == other.dropUses
-            && self.changes == other.changes;
+            && self.changes == other.changes && self.opens == other.opens;
     }
 
     function add(self: &mut Traits, other: Traits): void {
@@ -33,6 +35,7 @@ struct Traits implements Equal {
         self.borrows = self.borrows || other.borrows;
         self.dropUses = self.dropUses || other.dropUses;
         self.changes = self.changes || other.changes;
+        self.opens = self.opens || other.opens;
     }
 }
 
@@ -72,6 +75,11 @@ export struct Shapes {
     // Whether a type contains mutable references.
     function canChange(self: &Shapes, type: u32): bool {
         return self.traits[type].changes;
+    }
+
+    // Whether guards can change what values hold through a shared reference.
+    function opens(self: &Shapes, type: u32): bool {
+        return self.traits[type].opens;
     }
 
     private function caseOf(self: &Shapes, type: u32, variant: u32): Case {
@@ -125,12 +133,24 @@ extend Compiler {
                 borrows: isReference || kind == TypeKind.Str || kind == TypeKind.Dyn || captures,
                 dropUses: isOwned || isForeign,
                 changes: isReference && self.types.isMutable(id) || kind == TypeKind.Dyn || kind == TypeKind.Function,
+                opens: false,
             });
             if (method != null) { self.shapes.dropMethods.set(id, method!); }
             self.shapes.starts.push(self.shapes.cases.length as u32);
         }
-        // Types can contain each other through pointers, so facts spread
-        // until nothing changes.
+        self.spreadTraits(first);
+    }
+
+    // Remember types that guards can change, and those that contain them.
+    function openShapes(self: &mut Compiler, types: []u32): void {
+        if (types.isEmpty()) { return; }
+        for (const type of types) { self.shapes.traits[*type].opens = true; }
+        self.spreadTraits(0);
+    }
+
+    // Types can contain each other through pointers, so facts spread until
+    // nothing changes.
+    private function spreadTraits(self: &mut Compiler, first: usize): void {
         let changed = true;
         while (changed) {
             changed = false;
@@ -163,6 +183,7 @@ extend Compiler {
         for (const i of 0..ty.count) {
             const inner = self.shapes.traits[self.types.argument(id, i)];
             all.changes = all.changes || inner.changes;
+            all.opens = all.opens || inner.opens;
             if (!isCompound) { continue; }
             all.borrows = all.borrows || inner.borrows;
             if (hasMethod) { all.dropUses = all.dropUses || self.shapes.dropUses(self.types.argument(id, i)); }
