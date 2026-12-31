@@ -18,6 +18,11 @@ extern "C" {
     function doom_rt_poll(items: *mut i64, count: usize, milliseconds: i64): i64;
 }
 
+// Rounded up, because zero has another meaning than a very short time.
+function wholeMilliseconds(limit: Duration): i64 {
+    return limit.milliseconds() + (limit.nanoseconds % 1000000 > 0 ? 1 : 0);
+}
+
 // A connection that closes on destruction.
 export struct TcpStream {
     readonly handle: i64;
@@ -68,7 +73,7 @@ export struct TcpStream {
 
     // Limit how long reads and writes wait. Zero waits forever.
     function setTimeout(self: &mut TcpStream, limit: Duration): Result<void, IoError> {
-        checkStatus(unsafe { doom_rt_socket_timeout(self.handle, limit.milliseconds()) })?;
+        checkStatus(unsafe { doom_rt_socket_timeout(self.handle, wholeMilliseconds(limit)) })?;
         return Ok();
     }
 
@@ -174,7 +179,7 @@ export struct UdpSocket {
 
     // Limit how long `receive` waits. Zero waits forever.
     function setTimeout(self: &UdpSocket, limit: Duration): Result<void, IoError> {
-        checkStatus(unsafe { doom_rt_socket_timeout(self.handle, limit.milliseconds()) })?;
+        checkStatus(unsafe { doom_rt_socket_timeout(self.handle, wholeMilliseconds(limit)) })?;
         return Ok();
     }
 
@@ -198,7 +203,7 @@ export function poll(items: []mut Interest, limit: Duration): Result<usize, IoEr
         raw.push((item.read ? 1 : 0) + (item.write ? 2 : 0));
     }
     const pointer = raw.asMutSlice().pointer;
-    const count = checkStatus(unsafe { doom_rt_poll(pointer, items.length, limit.milliseconds()) })?;
+    const count = checkStatus(unsafe { doom_rt_poll(pointer, items.length, wholeMilliseconds(limit)) })?;
     for (const i of 0..items.length) {
         const ready = raw[i * 2 + 1];
         items[i].read = (ready & 1) != 0;
