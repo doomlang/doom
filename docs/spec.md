@@ -432,7 +432,8 @@ A type parameter that stands for `void` passes nothing: `(T) => U` is then the t
 `() => U`.
 
 `main` takes no parameters. It returns `void`, an `i32` that becomes the exit
-status, or a `Result`. An error is printed and ends the program with status 1.
+status, or a `Result`. An error is printed and ends the program with status 1. It can
+be an `async` function, which `run` of `std/async` then runs.
 
 ## Ownership
 
@@ -553,12 +554,12 @@ operations are sequentially consistent.
 
 Calling an `async` function gives a `Future<T>` and runs nothing. `await` runs
 a future to its end and lets other tasks run while it waits. It is only
-allowed in `async` functions. Destroying an unfinished future cancels it and
+allowed in `async` functions and in tests. Destroying an unfinished future cancels it and
 destroys its variables. A finished one is destroyed before the value of `await` is used,
 so it borrows nothing any more.
 
 The language does not come with an executor. The one in `std/async` runs tasks
-on one thread.
+on one thread. An async `main` and tests that await use it.
 
 ## Compile time
 
@@ -624,7 +625,7 @@ and three allocation functions if it uses the heap. `std/core`, `String`,
 ## Tests
 
 `test "name" { }` declares a test. `doom test` runs it, and other commands
-leave it out. A test fails when it panics.
+leave it out. A test fails when it panics. It can use `await`.
 
 ## Planned features
 

@@ -807,10 +807,11 @@ calling an async function does not start it. It starts when you await it. To run
 two at once, await both of them with `both`.
 For a function that can fail, `await load()?` takes the value or returns the error.
 
-`std/async` has timers, sockets, and tasks, and runs everything on one thread.
+`std/async` has timers, sockets, and tasks, and runs everything on one thread. `main` and
+tests can await too. From other functions, start a future with `run`.
 
 ```typescript
-import { both, run, sleep } from "std/async";
+import { both, sleep } from "std/async";
 import { Duration } from "std/time";
 
 async function later(value: i32): i32 {
@@ -823,7 +824,7 @@ async function sum(): i32 {
     return left + right;
 }
 
-function main(): void { println(run(sum())); }
+async function main(): void { println(await sum()); }
 ```
 
 ## Web applications
