@@ -1,0 +1,45 @@
+name: packages
+
+# Tests the packages in packages/ with the compiler of the same commit.
+on:
+  push:
+    branches: [main]
+    paths: ["packages/**", "compiler/**", "std/**", "runtime/**", ".github/workflows/packages.yml"]
+  pull_request:
+    paths: ["packages/**", "compiler/**", "std/**", "runtime/**", ".github/workflows/packages.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Opens real windows.
+  gui:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04, macos-15, windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-0 xvfb
+      - run: sh tools/bootstrap.sh
+      - name: Check formatting
+        run: ../../build/doom fmt --check .
+        working-directory: packages/gui
+      - name: Check the examples
+        run: for file in examples/*.dm; do ../../build/doom check "$file"; done
+        working-directory: packages/gui
+      - name: Test
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} ../../build/doom test tests
+        working-directory: packages/gui
