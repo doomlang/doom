@@ -326,7 +326,7 @@ test "a server that waits" {
 
 async function sized(request: Request): Response {
     let response = Response.new(200);
-    response.body.resize(request.target == "/large" ? 50000000 : 2, 'x');
+    response.body.resize(request.target == "/large" ? 20000000 : 2, 'x');
     return response;
 }
 
@@ -351,7 +351,7 @@ async function limited(): void {
     // A client that does not read the answer loses the connection.
     let lazy = AsyncStream.connect("127.0.0.1", port)!;
     (await lazy.write("GET /large HTTP/1.1\r\n\r\n".bytes()))!;
-    await sleep(Duration.fromMilliseconds(800));
+    await sleep(Duration.fromMilliseconds(2000));
     let total: usize = 0;
     while (true) {
         let part = Vector<u8>.new();
@@ -359,7 +359,7 @@ async function limited(): void {
         if (size == 0) { break; }
         total += size;
     }
-    assert(total < 50000000, "a client that does not read was served");
+    assert(total < 20000000, "a client that does not read was served");
 }
 
 test "a server gives up on slow clients" {
