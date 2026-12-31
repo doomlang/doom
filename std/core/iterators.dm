@@ -204,6 +204,22 @@ export struct SliceIterator<T> implements Iterator<&T> {
         self.items = items[1..];
         return &items[0];
     }
+
+    // The same items from the last to the first.
+    function reverse(self: SliceIterator<T>): BackwardIterator<T> {
+        return BackwardIterator<T> { items: self.items };
+    }
+}
+
+export struct BackwardIterator<T> implements Iterator<&T> {
+    items: []T;
+
+    function next(self: &mut BackwardIterator<T>): (&T) | null {
+        const items = self.items;
+        if (items.length == 0) { return null; }
+        self.items = items[..items.length - 1];
+        return &items[items.length - 1];
+    }
 }
 
 export struct Chunks<T> implements Iterator<[]T> {

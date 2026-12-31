@@ -167,3 +167,10 @@ test "looking at the next item" {
     let none = (0..0).peekable();
     assert(none.peek() == null && none.next() == null && none.peek() == null);
 }
+
+test "items from the last to the first" {
+    const words = ["a", "b", "c"].toVector();
+    assert(words.iterate().reverse().map((word) => *word).collect().join("") == "cba");
+    assert(words[1..].iterate().reverse().count() == 2 && words[..0].iterate().reverse().next() == null);
+    assert(["bb", "a", "cc"].iterate().maxBy((a, b) => a.length.compare(&b.length)) == Some(&"bb"));
+}

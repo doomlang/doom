@@ -44,8 +44,24 @@ export struct SortedMap<K, V> {
     // Add or replace an entry, also written as `map[key] = value;`. Returns the
     // value it replaces.
     function set(self: &mut SortedMap<K, V>, key: K, value: V): V | null {
-        let (block, index) = self.locate(&key);
+        const (block, index) = self.locate(&key);
         if (self.holds((block, index), &key)) { return Some(replace(&mut self.blocks[block][index].1, value)); }
+        const _ = self.insert(block, index, key, value);
+        return null;
+    }
+
+    // The value of a key, after inserting the given one if there is none.
+    //
+    //     *counts.getOrSet(word, 0) += 1;
+    function getOrSet(self: &mut SortedMap<K, V>, key: K, value: V): &mut V {
+        let (block, index) = self.locate(&key);
+        if (!self.holds((block, index), &key)) { (block, index) = self.insert(block, index, key, value); }
+        return &mut self.blocks[block][index].1;
+    }
+
+    // Add an entry before another one, and return where it is.
+    private function insert(self: &mut SortedMap<K, V>, before: usize, index: usize, key: K, value: V): (usize, usize) {
+        let block = before;
         self.length += 1;
         if (block == self.blocks.length) {
             // Above all keys: use the last block.
@@ -55,16 +71,16 @@ export struct SortedMap<K, V> {
                 block -= 1;
             }
             self.blocks[block].push((key, value));
-            return null;
+            return (block, self.blocks[block].length - 1);
         }
         self.blocks[block].insert(index, (key, value));
-        if (self.blocks[block].length > BLOCK_LIMIT) {
-            let upper = Vector<(K, V)>.withCapacity(BLOCK_LIMIT);
-            while (self.blocks[block].length > BLOCK_LIMIT / 2) { upper.push(self.blocks[block].pop()!); }
-            upper.asMutSlice().reverse();
-            self.blocks.insert(block + 1, upper);
-        }
-        return null;
+        if (self.blocks[block].length <= BLOCK_LIMIT) { return (block, index); }
+        let upper = Vector<(K, V)>.withCapacity(BLOCK_LIMIT);
+        while (self.blocks[block].length > BLOCK_LIMIT / 2) { upper.push(self.blocks[block].pop()!); }
+        upper.asMutSlice().reverse();
+        self.blocks.insert(block + 1, upper);
+        const kept = self.blocks[block].length;
+        return index < kept ? (block, index) : (block + 1, index - kept);
     }
 
     function get(self: &SortedMap<K, V>, key: &K): (&V) | null {
@@ -140,6 +156,16 @@ export struct SortedMap<K, V> {
         return SortedEntries { map: self, block: 0, index: 0 };
     }
 
+    // The keys in their order.
+    function keys(self: &SortedMap<K, V>): SortedKeys<K, V> {
+        return SortedKeys { entries: self.iterate() };
+    }
+
+    // The values in the order of their keys.
+    function values(self: &SortedMap<K, V>): SortedValues<K, V> {
+        return SortedValues { entries: self.iterate() };
+    }
+
     // Consume the map and yield its keys and values in the order of the keys.
     function intoIterator(self: SortedMap<K, V>): SortedElements<K, V> {
         return SortedElements<K, V> { blocks: self.blocks.intoIterator(), block: Vector<(K, V)>.new().intoIterator() };
@@ -195,5 +221,50 @@ export struct SortedEntries<K, V> implements Iterator<(&K, &V)> {
             self.index = 0;
         }
         return Some((&entry.0, &entry.1));
+    }
+}
+
+extend<K, V> SortedEntries<K, V> {
+    // The same entries from the last to the first.
+    function reverse(self: SortedEntries<K, V>): SortedBackward<K, V> {
+        const end = self.map.blocks.length;
+        return SortedBackward { map: self.map, first: self.block, firstIndex: self.index, block: end, index: 0 };
+    }
+}
+
+export struct SortedBackward<K, V> implements Iterator<(&K, &V)> {
+    private map: &SortedMap<K, V>;
+    // The entry that comes last.
+    private first: usize;
+    private firstIndex: usize;
+    // The entry after the next one.
+    private block: usize;
+    private index: usize;
+
+    function next(self: &mut SortedBackward<K, V>): (&K, &V) | null {
+        if (self.block < self.first || self.block == self.first && self.index <= self.firstIndex) { return null; }
+        if (self.index == 0) {
+            self.block -= 1;
+            self.index = self.map.blocks[self.block].length;
+        }
+        self.index -= 1;
+        const entry = &self.map.blocks[self.block][self.index];
+        return Some((&entry.0, &entry.1));
+    }
+}
+
+export struct SortedKeys<K, V> implements Iterator<&K> {
+    private entries: SortedEntries<K, V>;
+
+    function next(self: &mut SortedKeys<K, V>): (&K) | null {
+        return self.entries.next().map((entry) => entry.0);
+    }
+}
+
+export struct SortedValues<K, V> implements Iterator<&V> {
+    private entries: SortedEntries<K, V>;
+
+    function next(self: &mut SortedValues<K, V>): (&V) | null {
+        return self.entries.next().map((entry) => entry.1);
     }
 }

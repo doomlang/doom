@@ -41,7 +41,9 @@ listed as `std`.
   `ExchangeKey` (X25519), and `hashPassword`, `checkPassword`, and `scrypt`.
 - `std/sync`: `ReadWriteLock`, `Once` for values that the first thread creates,
   `waitFor` on `Condition`, and `receiveWithin` on `Receiver`.
-- Iterators have `filterMap`, `skipWhile`, `peekable`, `partition`, `product`, and
+- `reverse` for the items of slices and vectors, and for the entries of a `SortedMap`, which
+  also has `getOrSet`, `keys`, and `values`.
+- Iterators have `maxBy`, `filterMap`, `skipWhile`, `peekable`, `partition`, `product`, and
   `minBy`.
 - `std/zip` reads and writes ZIP archives, and `extractZip` unpacks them safely.
 - `std/ascii` tells letters, digits, and spaces apart, byte by byte.

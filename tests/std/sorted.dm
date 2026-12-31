@@ -73,3 +73,16 @@ test "uuid" {
     assert(Uuid.parse("F81D4FAE-7DEC-11D0-A765-00A0C91E6BF6")!.toString() == "f81d4fae-7dec-11d0-a765-00a0c91e6bf6");
     assert(Uuid.parse("f81d4fae7dec-11d0-a765-00a0c91e6bf6-") == null && Uuid.parse("ä1d4fae-7dec-11d0-a765-00a0c91e6bf6") == null);
 }
+
+test "sorted maps count, and run backward" {
+    let counts = SortedMap<i32, i32>.new();
+    // Many keys in mixed order split blocks in the middle.
+    for (const i of 0..2000) { *counts.getOrSet(i * 7 % 1000, 0) += i; }
+    assert(counts.length == 1000 && counts.values().every((n) => *n >= 1000));
+    for (const (i, key) of counts.keys().enumerate()) { assert(*key == i as i32 && counts[key] == *counts.get(key)!); }
+    const back = counts.iterate().reverse().map((entry) => *entry.0).collect();
+    assert(back == (0..1000).reverse().collect());
+    const some = counts.from(&990).reverse().map((entry) => *entry.0).collect();
+    assert(some == (990..1000).reverse().collect());
+    assert(counts.from(&5000).reverse().next().isNone() && SortedMap<i32, i32>.new().iterate().reverse().next().isNone());
+}

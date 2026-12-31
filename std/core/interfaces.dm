@@ -240,6 +240,11 @@ export interface Iterator<T> {
         return best;
     }
 
+    // The item that comes last in the order of a comparison.
+    function maxBy(self: Self, compare: (&T, &T) => i32): T | null {
+        return self.minBy((left, right) => compare(right, left));
+    }
+
     // Add numbers. The sum of nothing is zero.
     function sum(self: Self): T {
         return self.reduce(0 as T, (total, item) => total + item);
