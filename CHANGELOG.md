@@ -28,6 +28,8 @@ listed as `std`.
 - Iterators have `filterMap`, `skipWhile`, `peekable`, `partition`, `product`, and
   `minBy`.
 - `std/zip` reads and writes ZIP archives, and `extractZip` unpacks them safely.
+- `std/xml` reads and writes XML, such as feeds, SVG images, and the files in office
+  documents.
 - `std/fs`: `walkDirectory` and `createTemporaryDirectory`.
 - `std/http`: `Response.stream` sends a body part by part, and `receive` on `Client` hands
   out a download while it arrives. Both work for bodies that do not fit into the memory.

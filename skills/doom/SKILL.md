@@ -204,7 +204,7 @@ test "parse" {
 | standard input and output, buffers | `std/io` |
 | colors, single keys, passwords, size of the window | `std/terminal` |
 | programs, arguments, environment | `std/process`, `std/args` |
-| JSON, TOML, CSV | `std/json`, `std/toml`, `std/csv`. `implements FromJson, ToJson` gives a type `Json.parse(text)?.decode<T>()?` and `toJson()` |
+| JSON, TOML, CSV, XML | `std/json`, `std/toml`, `std/csv`, `std/xml`. `implements FromJson, ToJson` gives a type `Json.parse(text)?.decode<T>()?` and `toJson()` |
 | HTTP/1.1 and HTTP/2, WebSockets, encrypted connections, sockets | `std/http` (`Client`, `AsyncClient` for many requests at once), `std/websocket`, `std/tls`, `std/net` |
 | routes, forms, uploads, cookies, static files | `std/web` |
 | archives, compression | `std/zip`, `std/tar`, `std/compress` |

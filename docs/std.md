@@ -5175,6 +5175,90 @@ export struct WebSocket {
 - `function close(self: &mut WebSocket): Result<void, IoError>`  
   Tell the other side that no more messages follow.
 
+## std/xml
+
+Reads and writes XML, such as feeds, SVG images, and the files inside of
+office documents.
+
+const feed = parseXml(text)?;
+for (const item of feed.find("channel")!.all("item")) { println(item.textOf("title") ?? "no title"); }
+
+Entities that a document defines itself are errors, because they can make
+small documents huge or lead to other files.
+Deeper documents are errors.
+
+### XmlError
+
+```doom
+export struct XmlError implements Clone, Display {
+    message: String;
+    line: usize;
+    column: usize;
+}
+```
+
+What went wrong, and where.
+
+- `function format(self: &XmlError, out: &mut String): void`
+
+### XmlNode
+
+```doom
+export enum XmlNode implements Clone, Equal {
+    Element(element: XmlElement),
+    Text(text: String),
+}
+```
+
+### XmlElement
+
+```doom
+export struct XmlElement implements Clone, Display, Equal {
+    name: String;
+    attributes: Vector<(String, String)>;
+    children: Vector<XmlNode>;
+}
+```
+
+- `function new(name: str): XmlElement`
+- `function withText(name: str, text: str): XmlElement`  
+  An element with nothing but text in it.
+- `function attribute(self: &XmlElement, name: str): str | null`
+- `function setAttribute(self: &mut XmlElement, name: str, value: str): void`  
+  Add an attribute, or change the one with this name.
+- `function add(self: &mut XmlElement, child: XmlElement): void`
+- `function addText(self: &mut XmlElement, text: str): void`
+- `function elements(self: &XmlElement): Vector<&XmlElement>`  
+  The elements directly inside of this one.
+- `function find(self: &XmlElement, name: str): &XmlElement | null`  
+  The first element with a name directly inside of this one.
+- `function all(self: &XmlElement, name: str): Vector<&XmlElement>`  
+  All elements with a name directly inside of this one.
+- `function text(self: &XmlElement): String`  
+  All text inside of this element and those in it.
+- `function textOf(self: &XmlElement, name: str): String | null`  
+  The text of the first element with a name.
+- `function format(self: &XmlElement, out: &mut String): void`  
+  The element as XML, without any added space.
+- `function toPrettyString(self: &XmlElement): String`  
+  The element with a line for each one that has no text next to it.
+- `function toDocument(self: &XmlElement): String`  
+  A whole document, which begins with the version of XML.
+
+```doom
+export function escapeXml(text: str): String
+```
+
+Text with marks in place of the characters that mean something in XML.
+
+```doom
+export function parseXml(text: str): Result<XmlElement, XmlError>
+```
+
+Read a document and return its outermost element. Comments and processing
+instructions are left out, and so is the space that puts elements on their own
+lines.
+
 ## std/zip
 
 ZIP archives with the entries of `std/tar`. Archives and files stay below
