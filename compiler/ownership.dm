@@ -665,12 +665,16 @@ extend Checker {
         if (wasEmpty) { self.active.push(local); }
     }
 
-    // Record that loans are stored behind other loans.
-    private function storeBehind(self: &mut Checker, body: &Body, targets: []u32, loans: []u32): void {
+    // Record that loans are stored behind other loans, by a function that gets
+    // a shared reference, or by anything else.
+    private function storeBehind(self: &mut Checker, body: &Body, targets: []u32, loans: []u32, isShared: bool): void {
         if (loans.length == 0) { return; }
         const first = self.firstLoan();
         for (const target of targets) {
             if (*target < self.symbols()) {
+                // Nobody can store anything behind a `str`, for example.
+                const type = body.locals[(*target / 2) as usize + 1].type;
+                if (!isShared && !self.compiler.shapes.canChange(type)) { continue; }
                 self.outlive(loans);
                 let symbols = Vector<u32>.new();
                 for (const loan of loans) { if (*loan < self.symbols()) { symbols.push(*loan); } }
@@ -754,7 +758,7 @@ extend Checker {
             if (self.element(path, index).kind != Part.Exclusive) { continue; }
             const root = &self.held[path.root as usize];
             const targets = index == 0 ? root.outer.clone() : root.inner.clone();
-            self.storeBehind(body, &targets, &loans);
+            self.storeBehind(body, &targets, &loans, false);
             return;
         }
     }
@@ -952,7 +956,7 @@ extend Checker {
                     let given = Vector<u32>.new();
                     for (const m of 0..values.length) { if (m != n) { merge(&mut given, &values[m].all()); } }
                     const targets = self.targetsOf(&values[n], type);
-                    self.storeBehind(body, &targets, &given);
+                    self.storeBehind(body, &targets, &given, false);
                 }
                 held = Held { outer: all.clone(), inner: all };
             },
@@ -1084,9 +1088,9 @@ extend Checker {
             const flow = translated(&self.summary(id).flows[i], values);
             if (flow.length == 0) { continue; }
             const targets = self.targetsOf(&values[i], self.compiler.instances[id as usize].parameters[i]);
-            self.storeBehind(body, &targets, &flow);
             const type = self.compiler.instances[id as usize].parameters[i];
             const isShared = self.compiler.types.kind(type) == TypeKind.Reference && !self.compiler.types.isMutable(type);
+            self.storeBehind(body, &targets, &flow, isShared);
             if (isShared) { self.storeShared(body, &values[i].outer, &flow); }
         }
         const escapes = translated(&self.summary(id).escapes, values);

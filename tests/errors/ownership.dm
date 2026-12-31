@@ -312,3 +312,16 @@ function copiedByArena(): void {
     }
     println(out);
 }
+
+function keep(cell: &Cell<&String>, value: &String): void { const _ = cell.replace(value); }
+function keptThroughFunction(): void {
+    const held = String.from("held");
+    let out = &held;
+    {
+        const text = String.from("gone");
+        const cell = Cell<&String>.new(&held);
+        keep(&cell, &text); //! does not live long enough
+        out = cell.replace(&held);
+    }
+    println(out);
+}
