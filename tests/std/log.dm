@@ -7,6 +7,8 @@ test "log lines" {
     assert(!log.enabled(Level.Debug) && log.enabled(Level.Warn) && !Logger.new(Level.Off).enabled(Level.Error));
     const line = log.line(Level.Info, "ready\nnow", &time);
     assert(line.contains("INFO") && line.contains("ready\\nnow") && line.contains(" port=8080 name=\"a b\" empty=\"\""));
+    const forged = Logger.new(Level.Info).line(Level.Info, "a\r\x1b[2Jb\tc", &time);
+    assert(forged.contains("a\\r\\x1b[2Jb\tc") && !forged.contains("\r"), &forged);
     log = Logger.new(Level.Debug);
     log.json = true;
     assert(log.with("path", "a\"b").line(Level.Error, "bad", &time) == `{"time":"${time}","level":"ERROR","message":"bad","path":"a\\"b"}\n`);

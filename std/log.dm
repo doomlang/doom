@@ -80,8 +80,9 @@ export struct Logger implements Clone {
             const plain = name.trim();
             return `{"time":"${time}","level":"${plain}","message":${quote(message)}${self.fields}}\n`;
         }
-        // One message stays one line.
-        const text = message.contains("\n") ? message.replace("\n", "\\n") : message.toString();
+        // One message stays one line, and cannot send codes to a terminal.
+        const isPlain = message.bytes().every((byte) => *byte >= ' ' && *byte != 127 || *byte == '\t');
+        const text = isPlain ? message.toString() : escaped(message);
         if (!self.colors) { return `${time} ${name} ${text}${self.fields}\n`; }
         const color = match (level) {
             Debug => "90",
@@ -96,6 +97,21 @@ export struct Logger implements Clone {
     private function write(self: &Logger, level: Level, message: str): void {
         writeAll(self.file, self.line(level, message, &DateTime.now()).bytes()).ok();
     }
+}
+
+// Write control characters like in a program.
+function escaped(text: str): String {
+    let out = String.new();
+    for (const char of text.chars()) {
+        match (char) {
+            '\n' => { out.push("\\n"); },
+            '\r' => { out.push("\\r"); },
+            '\t' => { out.push("\t"); },
+            0..=31 | 127 => { out.push(char < 16 ? `\\x0${char.toBase(16)}` : `\\x${char.toBase(16)}`); },
+            _ => { out.pushChar(char); },
+        }
+    }
+    return out;
 }
 
 function quote(text: str): String {
