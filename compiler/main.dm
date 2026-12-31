@@ -16,6 +16,7 @@ import * as server from "./server.dm";
 import { collectSources, Session } from "./session.dm";
 import { Sources } from "./source.dm";
 import { clear, counted, enableProgress, isInteractive, printProblem, printSuccess, show, styleOf, Style } from "./terminal.dm";
+import { targetSystem } from "./toolchain.dm";
 import { commandUsage, unknownCommand, usage } from "./usage.dm";
 import { isTerminal, printError, readInput, readLine } from "std/io";
 import { Requirement } from "std/semver";
@@ -292,10 +293,14 @@ function openPackage(options: &mut Options, home: &mut String): Result<void, Str
     options.graph = packages.resolve(&root!, false, options.locked)?;
     const own = options.graph.home()?;
     if (own != null) { *home = own!; }
+    const target = targetSystem(options);
+    // Output of `doom run` would be lost without one.
+    options.console = options.graph.packages[0].console || options.command != "build";
     for (const package of &options.graph.packages) {
-        for (const flag of &package.flags) { options.flags.push(flag.clone()); }
-        for (const item of &package.native) { options.native.push(`${package.root}/${item}`); }
-        for (const item of &package.links) {
+        const inputs = package.inputsFor(target);
+        options.flags.append(&inputs.flags);
+        for (const item of &inputs.native) { options.native.push(`${package.root}/${item}`); }
+        for (const item of &inputs.links) {
             options.links.push(item.startsWith("-") ? item.clone() : `${package.root}/${item}`);
         }
     }

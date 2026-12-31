@@ -28,10 +28,18 @@ tool = "^1.2"
 native = ["c/fast.c"]      # C files to compile
 link = ["-lsqlite3"]       # linker arguments
 cflags = ["-DFAST"]        # C compiler arguments
+
+[build.windows]            # more of them for one system
+link = ["-luser32"]
 ```
 
 Only `name` is required. `doom = "^0.4"` under `[package]` names the compilers
 that the package works with, and others refuse to build it.
+
+The other systems are `[build.macos]`, `[build.linux]`, and `[build.wasi]`. If
+your program has windows, set `console = false` under `[build]`. Windows then
+opens no console for what `doom build` makes. The setting only counts in the
+package of the program itself.
 
 Inside a package, `doom check`, `build`, `run`, and `test` need no file name.
 Finished programs are in `target/debug` and `target/release`.

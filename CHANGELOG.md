@@ -11,6 +11,9 @@ listed as `std`.
 
 ### Added
 
+- `[build.windows]`, `[build.macos]`, `[build.linux]`, and `[build.wasi]` in `doom.toml`
+  hold C files and flags for one system.
+- `console = false` under `[build]` makes programs that open no console on Windows.
 - `Cell.set` stores a value without returning the old one.
 - `std/embed` puts files into the program while it is compiled: `embedText`,
   `embedBytes`, and `embedDirectory`.

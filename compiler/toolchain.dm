@@ -349,6 +349,10 @@ export function compileC(options: &Options, home: str, units: []String, director
     for (const flag of flags) { link.arg(*flag); }
     if (!options.freestanding && targetSystem(options) == System.Windows) {
         link.arg(forMicrosoft ? "-Wl,/STACK:8388608" : "-Wl,--stack,8388608");
+        if (!options.console && options.emit == "exe") {
+            // That linker would look for WinMain.
+            link.arg(forMicrosoft ? "-Wl,/SUBSYSTEM:WINDOWS,/ENTRY:mainCRTStartup" : "-mwindows");
+        }
     }
     if (forMicrosoft) {
         // Numbers with 128 bits need functions that only Clang has.

@@ -12,6 +12,7 @@ import * as packages from "./package.dm";
 import { Sources } from "./source.dm";
 import { Symbols } from "./symbols.dm";
 import { readSome, writeAll } from "std/io";
+import { system } from "std/os";
 import { Json } from "std/json";
 import { decodeComponent, encodeComponent } from "std/uri";
 
@@ -153,7 +154,7 @@ struct Server {
         if (replaced != null) { compiler.overlays.set(String.from(path), replaced!); }
         if (graph != null) {
             for (const package of &graph!.packages) {
-                for (const flag of &package.flags) { compiler.headers.command.push(flag.clone()); }
+                compiler.headers.command.append(&package.inputsFor(system()).flags);
             }
             compiler.packages = graph!;
         }

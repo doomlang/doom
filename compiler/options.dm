@@ -30,6 +30,8 @@ export struct Options implements Clone {
     jobs: usize;
     // Build without an operating system.
     freestanding: bool;
+    // Whether a program opens a console on Windows.
+    console: bool;
     library: bool;
     // Report how long each step takes.
     timings: bool;
@@ -77,6 +79,7 @@ export function parseOptions(all: []String): Result<Options, String> {
         locked: false,
         jobs: 0,
         freestanding: false,
+        console: true,
         library: false,
         timings: false,
         json: false,

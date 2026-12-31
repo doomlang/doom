@@ -3,6 +3,7 @@ import { VERSION } from "./options.dm";
 import { placeFrom } from "./paths.dm";
 import { show } from "./terminal.dm";
 import * as registry from "./registry.dm";
+import { System } from "std/os";
 import { encode } from "std/hex";
 import { Sha256 } from "std/hash";
 import { Json, writeJsonText } from "std/json";
@@ -41,10 +42,41 @@ export struct Package implements Clone {
     library: String;
     source: Source;
     aliases: Vector<Alias>;
-    // Inputs for the C compiler.
-    native: Vector<String>;
-    links: Vector<String>;
-    flags: Vector<String>;
+    // For every system, and for single ones by their names.
+    inputs: Vector<(String, Inputs)>;
+    // Whether the finished program opens a console on Windows.
+    console: bool;
+
+    // What the C compiler gets for a system.
+    function inputsFor(self: &Package, target: System): Inputs {
+        const name = systemKey(target);
+        let all = Inputs {};
+        for (const (system, inputs) of &self.inputs) {
+            if (!system.isEmpty() && system != name) { continue; }
+            all.native.append(&inputs.native);
+            all.links.append(&inputs.links);
+            all.flags.append(&inputs.flags);
+        }
+        return all;
+    }
+}
+
+// Inputs for the C compiler.
+export struct Inputs implements Clone {
+    native: Vector<String> = Vector.new();
+    links: Vector<String> = Vector.new();
+    flags: Vector<String> = Vector.new();
+}
+
+// The name of a system in a manifest.
+function systemKey(target: System): str {
+    return match (target) {
+        Windows => "windows",
+        MacOs => "macos",
+        Linux => "linux",
+        Wasi => "wasi",
+        _ => "other",
+    };
 }
 
 export struct Graph implements Clone {
@@ -138,6 +170,25 @@ function list(table: &Json, key: str, where: str): Step<Vector<String>> {
     return Ok(out);
 }
 
+// The table `[build]` and those of single systems, such as `[build.windows]`.
+function readInputs(settings: &Json, where: str): Step<Vector<(String, Inputs)>> {
+    let out = Vector<(String, Inputs)>.new();
+    const read = (table: &Json): Step<Inputs> => Ok(Inputs {
+        native: list(table, "native", where)?, links: list(table, "link", where)?, flags: list(table, "cflags", where)?,
+    });
+    out.push((String.new(), read(settings)?));
+    if (settings is Object(fields)) {
+        for (const (key, value) of fields) {
+            if (!(value is Object(_))) { continue; }
+            if (!["windows", "macos", "linux", "wasi"].contains(&key.asStr())) {
+                return Err(`${where}: there is no system '${key}', use [build.windows], [build.macos], [build.linux], or [build.wasi]`);
+            }
+            out.push((key.clone(), read(value)?));
+        }
+    }
+    return Ok(out);
+}
+
 // Paths in a manifest stay inside the package.
 function inside(name: str, where: str): Step<void> {
     const clean = path.normalize(name);
@@ -185,13 +236,12 @@ function readManifest(root: str, source: Source): Step<Manifest> {
         library: field(about, "library", &file)? ?? String.from("src/lib.dm"),
         source: source,
         aliases: Vector.new(),
-        native: list(settings, "native", &file)?,
-        links: list(settings, "link", &file)?,
-        flags: list(settings, "cflags", &file)?,
+        inputs: readInputs(settings, &file)?,
+        console: settings.get("console").map((value) => value.asBool() ?? true) ?? true,
     };
     inside(&package.main, &file)?;
     inside(&package.library, &file)?;
-    for (const item of &package.native) { inside(item, &file)?; }
+    for (const (_, inputs) of &package.inputs) { for (const item of &inputs.native) { inside(item, &file)?; } }
     let dependencies = Vector<(String, Json)>.new();
     const wanted = document.get("dependencies");
     if (wanted != null) {

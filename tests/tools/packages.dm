@@ -51,6 +51,36 @@ function main(): void { println(add(circle(), args().length as i32)); }
     assert(space.doom("units", ["add", "shapes", "--path", "../shapes"]) == null, "circle");
 }
 
+test "settings for one system" {
+    if (!supported()) { return; }
+    const space = Workspace.new("systems");
+    const manifest = (extra: str): void => space.write("app/doom.toml", `[package]
+name = "app"
+[build]
+console = false
+cflags = ["-DALL=1"]
+[build.windows]
+cflags = ["-DSYSTEM=3"]
+[build.macos]
+cflags = ["-DSYSTEM=2"]
+[build.linux]
+cflags = ["-DSYSTEM=1"]
+native = ["c/only.c"]
+${extra}`);
+    manifest("");
+    // Only builds for Linux need this file.
+    space.write("app/c/only.c", "int only_linux(void) { return 1; }\n");
+    space.write("app/c/values.h", "enum { NUMBER = ALL * 10 + SYSTEM };\n");
+    space.write("app/src/main.dm", `import c "../c/values.h";
+function main(): void { println(c.NUMBER); }
+`);
+    const expected = match (system()) { Linux => "11\n", MacOs => "12\n", _ => "13\n" };
+    assert(space.doom("app", ["run"]) == Some(expected.toString()), "run");
+    assert(space.doom("app", ["build"]) != null, "build");
+    manifest("[build.win]\nlink = []\n");
+    assert(space.doom("app", ["check"]) == null, "unknown system");
+}
+
 test "registry dependencies" {
     if (!supported()) { return; }
     const space = Workspace.new("registry");

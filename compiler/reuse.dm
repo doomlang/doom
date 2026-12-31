@@ -35,7 +35,7 @@ export struct Reuse {
         for (const text of [
             directory!.asStr(), home, output, text, options.input.asStr(), options.emit.asStr(), options.target.asStr(), options.cc.asStr(),
         ]) { key.update(text.bytes()); }
-        key.update(&[entry as u8, options.release as u8, options.freestanding as u8]);
+        key.update(&[entry as u8, options.release as u8, options.freestanding as u8, options.console as u8]);
         for (const list of [&options.flags, &options.links]) {
             for (const text of *list) { key.update(text.bytes()); }
             key.update(&[]);
