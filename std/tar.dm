@@ -259,7 +259,8 @@ function isAllowed(entry: &Entry): bool {
             // Steps up are only allowed at the start. Behind the name of
             // another link they could lead anywhere.
             const steps = target.split("/").filter((part) => !part.isEmpty() && *part != ".").collect();
-            const ups = steps.iterate().takeWhile((part) => **part == "..").count();
+            let ups: usize = 0;
+            while (ups < steps.length && steps[ups] == "..") { ups += 1; }
             const depth = entry.name.split("/").filter((part) => !part.isEmpty() && *part != ".").count();
             return ups < depth && !steps[ups..].contains(&"..");
         },

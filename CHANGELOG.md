@@ -11,6 +11,11 @@ listed as `std`.
 
 Nothing yet.
 
+## std 0.3.1 (2026-12-31)
+
+The library of version 0.3.2 as a package, for every compiler since 0.3.0. If your
+`doom.toml` names `std`, run `doom update` to get its security fixes.
+
 ## [0.3.2] (2026-12-31)
 
 This version closes security holes in the standard library. Please update, and build your
