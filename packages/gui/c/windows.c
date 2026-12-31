@@ -822,10 +822,10 @@ static void tray_event(UINT event) {
 }
 
 void doom_gui_icon(const uint8_t *bytes, uintptr_t length) {
-    HICON big = icon_of(bytes, length, GetSystemMetrics(SM_CXICON)), small = icon_of(bytes, length, GetSystemMetrics(SM_CXSMICON));
-    if (!big || !small) return;
+    HICON big = icon_of(bytes, length, GetSystemMetrics(SM_CXICON)), little = icon_of(bytes, length, GetSystemMetrics(SM_CXSMICON));
+    if (!big || !little) return;
     app_icon = big;
-    small_icon = small;
+    small_icon = little;
     for (gui_window *own = windows; own; own = own->next) {
         SendMessageW(own->window, WM_SETICON, ICON_BIG, (LPARAM)app_icon);
         SendMessageW(own->window, WM_SETICON, ICON_SMALL, (LPARAM)small_icon);
