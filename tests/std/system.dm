@@ -110,6 +110,9 @@ test "replacing a file from many threads" {
         assert(fs.metadata(&`${root}/key`)!.mode == 0o600 && fs.File.createPrivate(&`${root}/key`).isErr(), "a private file");
     }
     assert(fs.copyFile(&path, &`${root}/./file`).err() == IoError.InvalidInput && fs.metadata(&path)!.size > 0, "a copy of itself");
+    fs.hardLink(&path, &`${root}/name`).expect("link");
+    assert(fs.isSameFile(&path, &`${root}/name`)! && !fs.isSameFile(&path, &root)!, "another name");
+    assert(fs.copyFile(&path, &`${root}/name`).err() == IoError.InvalidInput, "a copy to another name");
     fs.removeTree(&root).expect("remove");
 }
 

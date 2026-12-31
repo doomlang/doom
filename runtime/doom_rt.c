@@ -900,6 +900,33 @@ int64_t doom_rt_canonical(const uint8_t *path, uintptr_t length, uint8_t *to, ui
     return count;
 #endif
 }
+// Whether two paths lead to the same file, also by different names.
+int64_t doom_rt_same_file(const uint8_t *path, uintptr_t length, const uint8_t *other, uintptr_t other_length) {
+    WITH_PATH(name);
+#if defined(_WIN32)
+    wchar_t second[PATH_LIMIT];
+    if (!c_path(second, other, other_length)) return -RT_INVALID;
+    const wchar_t *names[] = {name, second};
+    BY_HANDLE_FILE_INFORMATION known[2];
+    for (int index = 0; index < 2; index++) {
+        DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+        HANDLE handle = CreateFileW(names[index], 0, share, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+        if (handle == INVALID_HANDLE_VALUE) return windows_status(GetLastError());
+        BOOL found = GetFileInformationByHandle(handle, &known[index]);
+        DWORD failure = GetLastError();
+        CloseHandle(handle);
+        if (!found) return windows_status(failure);
+    }
+    return known[0].dwVolumeSerialNumber == known[1].dwVolumeSerialNumber && known[0].nFileIndexHigh == known[1].nFileIndexHigh &&
+           known[0].nFileIndexLow == known[1].nFileIndexLow;
+#else
+    char second[PATH_LIMIT];
+    if (!c_path(second, other, other_length)) return -RT_INVALID;
+    struct stat first, last;
+    if (stat(name, &first) < 0 || stat(second, &last) < 0) return status_of(errno);
+    return first.st_dev == last.st_dev && first.st_ino == last.st_ino;
+#endif
+}
 int64_t doom_rt_current_directory(uint8_t *to, uintptr_t limit) {
 #if defined(_WIN32)
     wchar_t name[PATH_LIMIT];
