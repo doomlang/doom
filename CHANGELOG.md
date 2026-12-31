@@ -22,7 +22,10 @@ listed as `std`.
   and variants. When the meaning of a place is not certain, they change nothing and say
   where. They also find references in all files, search for declarations by name, offer
   the fixes of the compiler, and show the types that you leave out.
-- Messages suggest functions that need no import, such as `println` for `prinln`.
+- Messages suggest functions that need no import, such as `println` for `prinln`, and
+  functions of the library for methods that do not exist, such as `isDigit(byte)`.
+- `doom fix` adds the braces that are missing after `if`, `else`, `while`, and `for`.
+- `sorted` puts what an iterator gives into a sorted vector.
 
 ### Fixed
 
