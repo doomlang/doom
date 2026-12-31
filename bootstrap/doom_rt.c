@@ -830,7 +830,21 @@ int64_t doom_rt_stat(const uint8_t *path, uintptr_t length, bool follow, int64_t
     DWORD flags = FILE_FLAG_BACKUP_SEMANTICS | (follow ? 0 : FILE_FLAG_OPEN_REPARSE_POINT);
     DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
     HANDLE handle = CreateFileW(name, FILE_READ_ATTRIBUTES, share, NULL, OPEN_EXISTING, flags, NULL);
-    if (handle == INVALID_HANDLE_VALUE) return windows_status(GetLastError());
+    DWORD opened = GetLastError();
+    // A socket looks like a link that leads nowhere.
+    bool is_socket = false;
+    if (handle == INVALID_HANDLE_VALUE || !follow) {
+        HANDLE own = handle;
+        if (own == INVALID_HANDLE_VALUE) own = CreateFileW(name, FILE_READ_ATTRIBUTES, share, NULL, OPEN_EXISTING, flags | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+        if (own == INVALID_HANDLE_VALUE) return windows_status(opened);
+        FILE_ATTRIBUTE_TAG_INFO tag;
+        is_socket = GetFileInformationByHandleEx(own, FileAttributeTagInfo, &tag, sizeof tag) && tag.ReparseTag == 0x80000023;
+        if (handle == INVALID_HANDLE_VALUE && !is_socket) {
+            CloseHandle(own);
+            return windows_status(opened);
+        }
+        handle = own;
+    }
     BY_HANDLE_FILE_INFORMATION info;
     BOOL known = GetFileInformationByHandle(handle, &info);
     DWORD failure = GetLastError();
@@ -840,7 +854,7 @@ int64_t doom_rt_stat(const uint8_t *path, uintptr_t length, bool follow, int64_t
     bool link = !follow && (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT);
     bool folder = info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY;
     uint64_t ticks = ((uint64_t)info.ftLastWriteTime.dwHighDateTime << 32) | info.ftLastWriteTime.dwLowDateTime;
-    out[0] = link ? 3 : folder ? 2 : type == FILE_TYPE_DISK ? 1 : 4;
+    out[0] = is_socket ? 4 : link ? 3 : folder ? 2 : type == FILE_TYPE_DISK ? 1 : 4;
     out[1] = (int64_t)(((uint64_t)info.nFileSizeHigh << 32) | info.nFileSizeLow);
     out[2] = ((int64_t)ticks - 116444736000000000) * 100;
     out[3] = folder ? 0777 : (info.dwFileAttributes & FILE_ATTRIBUTE_READONLY) ? 0444 : 0666;
@@ -2249,6 +2263,7 @@ typedef SOCKET socket_type;
 #define BAD_SOCKET INVALID_SOCKET
 #define close_socket closesocket
 #define poll WSAPoll
+typedef ULONG nfds_type;
 static int64_t socket_status(void) {
     switch (WSAGetLastError()) {
     case WSAECONNREFUSED: return -RT_REFUSED;
@@ -2261,6 +2276,7 @@ static int64_t socket_status(void) {
 }
 #else
 typedef int socket_type;
+typedef nfds_t nfds_type;
 #define BAD_SOCKET (-1)
 #define close_socket close
 static int64_t socket_status(void) { return status_of(errno); }
@@ -2268,50 +2284,96 @@ static int64_t socket_status(void) { return status_of(errno); }
 
 int64_t doom_rt_socket_blocking(int64_t socket_id, bool blocking);
 
-// Connect within a time, or without a limit for zero. Returns whether it failed.
-static bool connect_within(socket_type handle, const struct addrinfo *item, int64_t milliseconds, int64_t *status) {
-    if (milliseconds <= 0) {
-        if (!connect(handle, item->ai_addr, (int)item->ai_addrlen)) return false;
-        *status = socket_status();
-        return true;
-    }
-    *status = doom_rt_socket_blocking((int64_t)handle, false);
-    if (*status < 0) return true;
-    if (connect(handle, item->ai_addr, (int)item->ai_addrlen)) {
-#if defined(_WIN32)
-        bool started = WSAGetLastError() == WSAEWOULDBLOCK;
-#else
-        bool started = errno == EINPROGRESS || errno == EINTR;
-#endif
-        *status = socket_status();
-        if (!started) return true;
-        struct pollfd wait = {handle, POLLOUT, 0};
-        int ready;
-        do ready = poll(&wait, 1, milliseconds > INT_MAX ? INT_MAX : (int)milliseconds);
-#if defined(_WIN32)
-        while (false);
-#else
-        while (ready < 0 && errno == EINTR);
-#endif
-        if (ready <= 0) {
-            *status = ready ? socket_status() : -RT_TIMED_OUT;
-            return true;
+// Connect to the first address that answers within a time, or without a limit
+// for zero. The next address gets its chance as soon as one fails, or after a
+// moment, because some systems need seconds to notice that nobody listens.
+#define CONNECT_ATTEMPTS 16
+#define CONNECT_PAUSE 250
+static int64_t connect_any(const struct addrinfo *next, int64_t milliseconds) {
+    struct pollfd waiting[CONNECT_ATTEMPTS];
+    nfds_type count = 0;
+    socket_type found = BAD_SOCKET;
+    int64_t status = -RT_ADDRESS;
+    int64_t start = doom_rt_time(true) / 1000000, latest = start;
+    while (found == BAD_SOCKET && (next || count)) {
+        int64_t now = doom_rt_time(true) / 1000000;
+        if (milliseconds > 0 && now - start >= milliseconds) {
+            status = -RT_TIMED_OUT;
+            break;
         }
-        int error = 0;
-        socklen_t size = sizeof error;
-        getsockopt(handle, SOL_SOCKET, SO_ERROR, (char *)&error, &size);
-        if (error) {
+        if (next && count < CONNECT_ATTEMPTS && (!count || now - latest >= CONNECT_PAUSE)) {
+            const struct addrinfo *item = next;
+            next = next->ai_next;
+            latest = now;
+            socket_type handle = socket(item->ai_family, item->ai_socktype, item->ai_protocol);
+            if (handle == BAD_SOCKET) {
+                status = socket_status();
+                continue;
+            }
+            int64_t changed = doom_rt_socket_blocking((int64_t)handle, false);
+            if (changed < 0) {
+                status = changed;
+                close_socket(handle);
+                continue;
+            }
+            if (!connect(handle, item->ai_addr, (int)item->ai_addrlen)) {
+                found = handle;
+                break;
+            }
 #if defined(_WIN32)
-            WSASetLastError(error);
+            bool started = WSAGetLastError() == WSAEWOULDBLOCK;
 #else
-            errno = error;
+            bool started = errno == EINPROGRESS || errno == EINTR;
 #endif
-            *status = socket_status();
-            return true;
+            if (!started) {
+                status = socket_status();
+                close_socket(handle);
+                continue;
+            }
+            waiting[count++] = (struct pollfd){handle, POLLOUT, 0};
+        }
+        // Old versions of Windows do not report failures here, so look again
+        // after each pause.
+        int64_t pause = CONNECT_PAUSE;
+        if (milliseconds > 0 && milliseconds - (now - start) < pause) pause = milliseconds - (now - start);
+        for (nfds_type i = 0; i < count; i++) waiting[i].revents = 0;
+        int ready = poll(waiting, count, (int)pause);
+#if !defined(_WIN32)
+        if (ready < 0 && errno == EINTR) continue;
+#endif
+        if (ready < 0) {
+            status = socket_status();
+            break;
+        }
+        for (nfds_type i = 0; i < count && found == BAD_SOCKET;) {
+            int error = 0;
+            socklen_t size = sizeof error;
+            getsockopt(waiting[i].fd, SOL_SOCKET, SO_ERROR, (char *)&error, &size);
+            if (!error && !waiting[i].revents) {
+                i++;
+                continue;
+            }
+            if (!error) {
+                found = waiting[i].fd;
+            } else {
+#if defined(_WIN32)
+                WSASetLastError(error);
+#else
+                errno = error;
+#endif
+                status = socket_status();
+                close_socket(waiting[i].fd);
+                latest = now - CONNECT_PAUSE;
+            }
+            waiting[i] = waiting[--count];
         }
     }
-    *status = doom_rt_socket_blocking((int64_t)handle, true);
-    return *status < 0;
+    for (nfds_type i = 0; i < count; i++) close_socket(waiting[i].fd);
+    if (found == BAD_SOCKET) return status;
+    status = doom_rt_socket_blocking((int64_t)found, true);
+    if (status >= 0) return (int64_t)found;
+    close_socket(found);
+    return status;
 }
 
 #if defined(_WIN32)
@@ -2341,6 +2403,17 @@ int64_t doom_rt_socket_open(const uint8_t *path, uintptr_t length, uint16_t port
     if (mode & 1) hints.ai_flags = AI_PASSIVE;
     if (getaddrinfo(name, service, &hints, &found) != 0) return -RT_NOT_FOUND;
     int64_t status = -RT_ADDRESS;
+    if (!mode) {
+        status = connect_any(found, milliseconds);
+        freeaddrinfo(found);
+        if (status < 0) return status;
+        int on = 1;
+        setsockopt((socket_type)status, IPPROTO_TCP, TCP_NODELAY, (const char *)&on, sizeof on);
+#if !defined(_WIN32)
+        fcntl((int)status, F_SETFD, FD_CLOEXEC);
+#endif
+        return status;
+    }
     for (struct addrinfo *item = found; item; item = item->ai_next) {
         socket_type handle = socket(item->ai_family, item->ai_socktype, item->ai_protocol);
         if (handle == BAD_SOCKET) {
@@ -2355,8 +2428,8 @@ int64_t doom_rt_socket_open(const uint8_t *path, uintptr_t length, uint16_t port
             if (!failed && !(mode & 2)) failed = listen(handle, 128);
             if (failed) status = socket_status();
         } else {
-            failed = connect_within(handle, item, milliseconds, &status);
-            if (!failed && !(mode & 2)) setsockopt(handle, IPPROTO_TCP, TCP_NODELAY, (const char *)&on, sizeof on);
+            failed = connect(handle, item->ai_addr, (int)item->ai_addrlen);
+            if (failed) status = socket_status();
         }
         if (!failed) {
 #if !defined(_WIN32)
