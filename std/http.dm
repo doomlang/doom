@@ -23,6 +23,9 @@ extern "C" {
 const HEAD_LIMIT: usize = 65536;
 export const BODY_LIMIT: usize = 67108864;
 
+// Headers for one server, which others do not get after a redirect.
+const PRIVATE: [str; 4] = ["Authorization", "Cookie", "Proxy-Authorization", "Host"];
+
 // Where the name and the value of a header are in the text.
 struct HeaderPlace {
     name: u32;
@@ -542,8 +545,11 @@ export struct Client {
     function send(self: &mut Client, url: str, request: Request): Result<Response, IoError> {
         let next = request;
         let address = url.toString();
+        // Whether a redirect led to another server. It stays true after a way
+        // back, because that server chose where to go.
+        let hasLeft = false;
         for (const count of 0..self.redirects + 1) {
-            const response = self.exchange(&address, &next)?;
+            const response = self.exchange(&address, &next, hasLeft)?;
             const place = response.headers.get("Location");
             const isRedirect = response.status >= 301 && response.status <= 303 || response.status == 307 || response.status == 308;
             if (!isRedirect || place == null || count == self.redirects) { return Ok(response); }
@@ -556,8 +562,8 @@ export struct Client {
                 for (const name of ["Content-Type", "Content-Length", "Transfer-Encoding"]) { next.headers.remove(*name); }
             }
             if (origin(&address) != origin(&following!)) {
-                // These belong to the first server only.
-                for (const name of ["Authorization", "Cookie", "Host"]) { next.headers.remove(*name); }
+                hasLeft = true;
+                for (const name of PRIVATE) { next.headers.remove(*name); }
             }
             next.target = target(&following!);
             address = following!;
@@ -565,13 +571,16 @@ export struct Client {
         return Err(IoError.InvalidData);
     }
 
-    private function exchange(self: &mut Client, url: str, request: &Request): Result<Response, IoError> {
+    private function exchange(self: &mut Client, url: str, request: &Request, hasLeft: bool): Result<Response, IoError> {
         const place = origin(url);
         if (place == null) { return Err(IoError.InvalidInput); }
         const place = place!;
         let own = request.clone();
         if (request.headers.get("Host") == null) { own.headers.set("Host", &hostHeader(&place)); }
-        for (const (name, value) of self.headers.iterate()) { if (own.headers.get(name) == null) { own.headers.add(name, value); } }
+        for (const (name, value) of self.headers.iterate()) {
+            const isPrivate = hasLeft && PRIVATE.iterate().some((other) => sameName(name, *other));
+            if (!isPrivate && own.headers.get(name) == null) { own.headers.add(name, value); }
+        }
         const unpacks = own.headers.get("Accept-Encoding") == null;
         if (unpacks) { own.headers.set("Accept-Encoding", "gzip"); }
         const isHead = own.method == "HEAD";

@@ -37,10 +37,17 @@ function handle(request: Request): Response {
             Err(error) => Response.text(400, &error),
         };
     }
-    if (request.target == "/secret") { return Response.text(200, request.headers.get("Authorization") ?? "none"); }
-    if (request.target == "/away") {
+    if (request.target == "/secret") { return Response.text(200, request.headers.get("Authorization") ?? request.headers.get("Cookie") ?? "none"); }
+    const elsewhere = match (request.target.asStr()) {
+        "/away" => Some(("localhost", "secret")),
+        "/away/back" => Some(("localhost", "home")),
+        "/home" => Some(("127.0.0.1", "secret")),
+        _ => null,
+    };
+    if (elsewhere != null) {
         let response = Response.new(302);
-        response.headers.set("Location", `http://localhost:${(request.headers.get("Host") ?? "").splitOnce(":")!.1}/secret`);
+        const port = (request.headers.get("Host") ?? "").splitOnce(":")!.1;
+        response.headers.set("Location", `http://${elsewhere.0}:${port}/${elsewhere.1}`);
         return response;
     }
     return Response.text(404, "nothing here");
@@ -145,6 +152,24 @@ test "a client follows redirects and unpacks bodies" {
         let request = Request.new("GET", `/${path}`);
         request.headers.set("Authorization", "key");
         assert(client.send(`http://${address}/${path}`, request)!.asText() == wanted);
+    }
+}
+
+test "a redirect keeps the headers of a client away from other servers" {
+    if (system() == System.Wasi) { return; }
+    const address = start();
+    for (const http2 of [false, true]) {
+        let client = Client.new();
+        client.http2 = *http2;
+        client.headers.set("Authorization", "key");
+        client.headers.set("cookie", "id=1");
+        client.headers.set("X-Type", "mine");
+        assert(client.get(`http://${address}/secret`)!.asText() == "key");
+        assert(client.get(`http://${address}/away`)!.asText() == "none");
+        // The way back was the choice of the other server.
+        assert(client.get(`http://${address}/away/back`)!.asText() == "none");
+        // The next request starts at the first server again.
+        assert(client.get(`http://${address}/secret`)!.asText() == "key");
     }
 }
 
