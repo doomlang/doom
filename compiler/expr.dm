@@ -1,6 +1,6 @@
 // Lowering of expressions.
 import { COMPTIME, EXTERN_C, Kind, MUTABLE, Node, PRIVATE, UNION } from "./ast.dm";
-import { Binding, Compiler, Constant, EntityKind, Env, Finding, Frame, Method } from "./compiler.dm";
+import { Binding, Compiler, Constant, EntityKind, Env, Finding, Frame, Method, plural } from "./compiler.dm";
 import { Tok } from "./lexer.dm";
 import { Value, nothing } from "./lower.dm";
 import { Op, OperandKind, Place, Projection } from "./mir.dm";
@@ -235,9 +235,11 @@ extend Compiler {
             return self.integer(USIZE, self.types.get(number!).data as u64);
         }
         const entity = self.lookup(n.a);
-        if (entity == null) {
+        if (entity == null || entity!.kind == EntityKind.Type) {
             const variant = self.bareVariant(node, n.a, 0, want);
             if (variant != null) { return variant!; }
+        }
+        if (entity == null) {
             self.unknownName(node, n.a);
             return nothing(ERROR);
         }
@@ -280,8 +282,12 @@ extend Compiler {
         return 0;
     }
 
-    // `Some`, `Ok`, and `Err` work without naming their enum.
+    // Variants of the wanted enum work without its name.
     function bareVariant(self: &mut Compiler, node: u32, name: u32, arguments: u32, want: u32): Value | null {
+        const type = self.isOption(want) && name != SOME && name != NONE ? self.types.argument(want, 0) : want;
+        if (self.types.kind(type) == TypeKind.Enum && self.findVariant(type, name) != null) {
+            return self.construct(node, type, name, arguments);
+        }
         const isOption = name == SOME || name == NONE;
         if (!isOption && name != OK && name != ERR) { return null; }
         const declaration = self.preludeType(isOption ? OPTION : RESULT);
@@ -321,7 +327,7 @@ extend Compiler {
         }
         if (payload.length != self.ast.count(arguments) as usize) {
             const count = self.ast.count(arguments);
-            self.errorAt(node, `'${self.text(name)}' expects ${payload.length} values, found ${count}`);
+            self.errorAt(node, `'${self.text(name)}' expects ${plural(payload.length as u32, "value")}, found ${count}`);
             return nothing(ERROR);
         }
         let operands = Vector<u32>.new();

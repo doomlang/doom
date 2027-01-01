@@ -311,6 +311,9 @@ function main(): void {
 }
 ```
 
+`&Message.Quit` can also be `&Quit`, because `show` expects a `Message`. You need the name
+of the enum only where nothing says which one you mean.
+
 `Point` has no method for printing or comparing, but the last line prints it. The
 compiler writes such methods when you list `Clone`, `Display`, `Equal`, `Ordered`,
 or `Hashable` after `implements`. `ToJson` and `FromJson` from `std/json` work the

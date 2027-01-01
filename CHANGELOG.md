@@ -37,6 +37,11 @@ listed as `std`.
 - `spawn` takes futures with a value. Its handle has `join` for the result and `cancel`:
   `const task = await spawn(load());`.
 - `serve` also takes async functions, and options as its last argument.
+- Variants need no name of their enum where it is known: `return Err(Missing(name));`,
+  `tokens.push(Number(1))`, and `color == Red`. Patterns could already do that.
+- `getMut`, `firstMut`, and `lastMut` of lists give a reference that can change an item.
+- Messages name the method that allows a change, such as `lastMut` for `last`, and the
+  declaration that is missing when a type cannot be printed or compared. `doom fix` adds it.
 - `?` puts an error into your own enum of errors. In a function that returns
   `Result<T, LoadError>` with `enum LoadError { Io(error: IoError) }`, `readText(path)?`
   needs no `mapErr` any more.

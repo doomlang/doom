@@ -181,6 +181,8 @@ test "parse" {
   `?` turns errors into text when the function returns `Result<T, String>`, and
   puts them into an enum such as `enum LoadError { Io(error: IoError) }` when one
   variant holds exactly that type.
+- Where the enum is known, its variants need no name of it: `return Err(Missing(name));`,
+  `paint(Red)`, `color == Red`. Otherwise write `Color.Red`.
 - `const { x, y: height } = point;` takes a struct apart, also in `for` and
   `match`. Patterns never repeat the type: `{ x: 0, y } => y`, not `Point { x: 0, y }`.
 - `map[key]` panics without such a key, `map.get(key)` gives `&V | null`.

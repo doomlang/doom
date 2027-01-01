@@ -321,6 +321,10 @@ A value of an enum is one of its variants, and variants can carry values:
 `Circle(radius: f64)`. `Shape.Circle(1.0)` creates one. Variants without values
 can have a number, as in `Red = 3`, and convert to integers with `as`.
 
+Where an enum is expected, or an optional value of it, its variants need no name of
+the enum: `const shape: Shape = Circle(1.0);`. Variables, functions, and constants
+with the same name come first.
+
 ### Missing values
 
 `T | null` is `Option<T>` with the variants `Some` and `None`. A `T` converts to
@@ -424,7 +428,8 @@ the error from the function, whose error type must be the same. If it is
 `String`, any error that implements `Display` is converted to text. If it is an
 enum and exactly one variant has the type of the error as its only payload, the
 error becomes that variant. This needs a struct or an enum other than `String` as
-the error, and more than one such variant is an error. `x?` also works on `T | null` in a function that returns an `Option`.
+the error, and more than one such variant is an error. `x?` also works on
+`T | null` in a function that returns an `Option`.
 
 A function with the result `Result<void, E>` returns `Ok()` when it reaches its
 end, and `return;` does the same.

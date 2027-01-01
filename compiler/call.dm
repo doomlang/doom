@@ -24,7 +24,7 @@ extend Compiler {
             if (entity != null && entity!.kind == EntityKind.Function) {
                 return self.invoke(node, self.freeFunction(entity!.id), null, &items, &types, want);
             }
-            if (entity == null) {
+            if (entity == null || entity!.kind == EntityKind.Type) {
                 const variant = self.bareVariant(node, callee.a, n.b, want);
                 if (variant != null) { return variant!; }
             }
