@@ -41,6 +41,8 @@ struct Created {
 
 // Bytes of a local that are copied whenever an async function waits.
 const MOST_COPIED: usize = 16;
+// Texts of the program up to this length are compared without a call.
+const LONGEST_TEXT: usize = 32;
 
 const MINIMUM: u64 = 0x8000000000000000;
 const ALL: u64 = 0xFFFFFFFFFFFFFFFF;
@@ -1176,13 +1178,15 @@ export struct Translator {
     private function slice(self: &mut Translator, body: &Body, i: Instruction, type: u32): void {
         const base = self.operandSpot(body, i.a);
         if (type == STR) {
-            // The runtime looks at the characters.
-            const holder = self.room(16, 8);
-            self.copy(holder, base, 16);
+            const (data, length) = (self.loadLong(base), self.loadLong(base.plus(8)));
             const (from, to) = (self.wideInteger(body, i.b), self.wideInteger(body, i.c));
-            const place = self.location();
-            self.callHelper(Helper.TextRange, [holder.base, from, to, place]);
-            self.keepFrom(body, i.dest, holder);
+            self.trapIfCompared(Condition.Above, 8, from, to, "string range out of bounds");
+            self.trapIfCompared(Condition.Above, 8, to, length, "string range out of bounds");
+            self.trapInsideCharacter(data, from, length);
+            self.trapInsideCharacter(data, to, length);
+            const rest = self.compute(Do.Subtract, Type.Long, to, from);
+            const start = self.compute(Do.Add, Type.Long, data, from);
+            self.keepPair(body, i.dest, start, rest);
             return;
         }
         const (data, length) = (self.loadLong(base), self.loadLong(base.plus(8)));
@@ -1192,6 +1196,22 @@ export struct Translator {
         const rest = self.compute(Do.Subtract, Type.Long, to, from);
         const start = self.scaled(data, from, self.layouts.size(self.compiler.types.argument(type, 0)));
         self.keepPair(body, i.dest, start, rest);
+    }
+
+    // A range of text may not begin or end inside of a character. The start of
+    // the text never does.
+    private function trapInsideCharacter(self: &mut Translator, data: u32, at: u32, length: u32): void {
+        const value = self.graph.values[at];
+        if (value.op == Do.Constant && value.number == 0) { return; }
+        const isInside = self.compare(Condition.Below, 8, at, length);
+        const next = self.branch(isInside);
+        const address = self.compute(Do.Add, Type.Long, data, at);
+        const byte = self.loadAs(Spot { base: address, offset: 0 }, Type.Short, 1, false);
+        const mask = self.constant(Type.Short, 0xC0);
+        const upper = self.compute(Do.And, Type.Short, byte, mask);
+        const middle = self.constant(Type.Short, 0x80);
+        self.trapIfCompared(Condition.Equal, 4, upper, middle, "string range splits a UTF-8 character");
+        self.continueAt(next);
     }
 
     private function aggregate(self: &mut Translator, body: &Body, i: Instruction, type: u32): void {
@@ -1461,18 +1481,23 @@ export struct Translator {
     private function comparison(self: &mut Translator, body: &Body, i: Instruction, operator: Tok, inner: u32): void {
         const shape = self.shape(inner);
         const isEquality = operator == Tok.EqualEqual || operator == Tok.BangEqual;
+        if (inner == STR && isEquality) {
+            const isSame = self.sameText(body, i);
+            const zero = self.constant(Type.Short, 0);
+            const done = operator == Tok.EqualEqual ? isSame : self.compare(Condition.Equal, 4, isSame, zero);
+            self.keep(body, i.dest, done);
+            return;
+        }
         if (inner == STR) {
             let arguments = Vector<u32>.new();
             for (const id of [i.a, i.b]) {
                 const from = self.operandSpot(body, *id);
                 for (const k of 0..2 as usize) { const word = self.loadLong(from.plus(k * 8)); arguments.push(word); }
             }
-            const call = self.callHelper(isEquality ? Helper.TextEqual : Helper.TextCompare, &arguments);
-            const given = self.shortResult(call);
-            const answer = isEquality ? self.extend(Type.Short, given, 1, false) : given;
+            const call = self.callHelper(Helper.TextCompare, &arguments);
+            const order = self.shortResult(call);
             const zero = self.constant(Type.Short, 0);
-            const condition = isEquality ? (operator == Tok.EqualEqual ? Condition.NotEqual : Condition.Equal) : conditionOf(operator, true);
-            const done = self.compare(condition, 4, answer, zero);
+            const done = self.compare(conditionOf(operator, true), 4, order, zero);
             self.keep(body, i.dest, done);
             return;
         }
@@ -1499,6 +1524,64 @@ export struct Translator {
         const done = shape.form == Form.Float ? self.compareFloats(conditionOf(operator, true), shape.size, left, right)
             : self.compare(conditionOf(operator, shape.isSigned), shape.size, left, right);
         self.keep(body, i.dest, done);
+    }
+
+    // Whether two texts are equal, as 0 or 1. Most of them differ in length.
+    private function sameText(self: &mut Translator, body: &Body, i: Instruction): u32 {
+        const isLeftWritten = body.operand(i.a).kind == OperandKind.Text;
+        const (first, second) = isLeftWritten ? (i.b, i.a) : (i.a, i.b);
+        const from = self.operandSpot(body, first);
+        const (data, length) = (self.loadLong(from), self.loadLong(from.plus(8)));
+        const written = body.operand(second);
+        const answer = self.room(4, 4);
+        if (written.kind == OperandKind.Text) {
+            const text = self.compiler.text(written.value as u32).bytes();
+            if (text.length <= LONGEST_TEXT) {
+                const count = self.long(text.length as u64);
+                const isLong = self.compare(Condition.Equal, 8, length, count);
+                if (text.length == 0) { return isLong; }
+                self.storeAs(answer, isLong, 4);
+                const next = self.branch(isLong);
+                const difference = self.differenceFrom(data, text);
+                const nothing = self.long(0);
+                const isSame = self.compare(Condition.Equal, 8, difference, nothing);
+                self.storeAs(answer, isSame, 4);
+                self.continueAt(next);
+                return self.loadAs(answer, Type.Short, 4, false);
+            }
+        }
+        const other = self.operandSpot(body, second);
+        const (otherData, otherLength) = (self.loadLong(other), self.loadLong(other.plus(8)));
+        const isLong = self.compare(Condition.Equal, 8, length, otherLength);
+        self.storeAs(answer, isLong, 4);
+        const next = self.branch(isLong);
+        const call = self.callHelper(Helper.TextEqual, [data, length, otherData, otherLength]);
+        const given = self.shortResult(call);
+        const isSame = self.extend(Type.Short, given, 1, false);
+        self.storeAs(answer, isSame, 4);
+        self.continueAt(next);
+        return self.loadAs(answer, Type.Short, 4, false);
+    }
+
+    // Zero if some bytes are the same as those of a text in the program.
+    private function differenceFrom(self: &mut Translator, data: u32, text: []u8): u32 {
+        let (out, at) = (0 as u32, 0 as usize);
+        while (at < text.length) {
+            const rest = text.length - at;
+            // Looking at some bytes twice is faster than another step.
+            let size: usize = 1;
+            while (size < rest && size < 8) { size *= 2; }
+            if (size > text.length) { size /= 2; }
+            const start = size > rest ? text.length - size : at;
+            const word = self.loadAs(Spot { base: data, offset: start }, Type.Long, size, false);
+            let number: u64 = 0;
+            for (const n of 0..size) { number = number | text[start + n] as u64 << (n as u64 * 8); }
+            const wanted = self.long(number);
+            const part = self.compute(Do.Xor, Type.Long, word, wanted);
+            out = out == 0 ? part : self.compute(Do.Or, Type.Long, out, part);
+            at = start + size;
+        }
+        return out;
     }
 
     private function compareFloats(self: &mut Translator, condition: Condition, size: usize, left: u32, right: u32): u32 {
