@@ -279,7 +279,9 @@ extend Compiler {
         const waiting = self.frame.waiting;
         self.frame.waiting = n.b == 0 && !self.frame.decided;
         const number = n.b == 0 && pattern.kind == Kind.BindPattern ? self.startType(n.c) : ANY;
+        const isUnknown = replace(&mut self.frame.isUnknown, n.b != 0 && want == ERROR);
         let value = self.types.kind(number) == TypeKind.Open ? self.placeValue(self.local(EMPTY, number, true, node)) : self.expr(n.c, number == ANY ? want : number);
+        self.frame.isUnknown = isUnknown;
         if (value.type == NULL && pattern.kind == Kind.BindPattern) {
             const later = self.laterType(n.c, 0);
             if (later != null) { value = self.coerce(n.c, value, self.isOption(later!) ? later! : self.optionOf(later!)); }
@@ -421,7 +423,7 @@ extend Compiler {
             if (ty.kind != TypeKind.Array && self.elementType(type) != null) {
                 self.errorAt(pattern, `${self.describe(type)} can have any length, compare it with 'is' or 'match'`);
             } else {
-                self.errorAt(pattern, `this pattern does not match ${self.describe(type)}`);
+                self.listMismatch(pattern, p, type);
             }
             self.declareNames(pattern, ERROR);
             return;

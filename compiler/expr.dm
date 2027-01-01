@@ -37,6 +37,7 @@ extend Compiler {
         const lasting = self.frame.lasting;
         if (!lasting && !self.frame.building) {
             const value = self.lowerRaw(node, want);
+            if (value.type == ERROR) { self.explainError(node); }
             if (self.frame.trial && self.types.isOpen(value.type)) { return self.refined(value, node); }
             self.observe(node, 0, value.type, 0);
             return value;
@@ -47,6 +48,7 @@ extend Compiler {
         self.frame.lasting = lasting && isPartOfValue(kind);
         self.frame.building = lasting && kind == Kind.Call;
         const value = self.lowerRaw(node, want);
+        if (value.type == ERROR) { self.explainError(node); }
         self.frame.lasting = lasting;
         self.frame.building = building;
         self.observe(node, 0, value.type, 0);
@@ -182,6 +184,18 @@ extend Compiler {
         if (type == VOID) { self.errorAt(node, "this expression has no value"); }
         if (type == NULL) { self.errorAt(node, "the type of 'null' cannot be inferred here"); }
         return type != VOID && type != NULL && type != ERROR;
+    }
+
+    // Whether nothing is expected because the type that stands there has a
+    // mistake, which was reported. `ERROR` alone does not tell, it is `ANY`.
+    private function isUnknown(self: &Compiler, want: u32): bool {
+        return want == ERROR && (self.frame.isUnknown || !self.frame.inferResult && self.returnType() == ERROR);
+    }
+
+    // A mistake without a message would leave code out in silence.
+    function explainError(self: &mut Compiler, node: u32): void {
+        if (self.sources.errors > 0 || self.probe.name != EMPTY || self.frame.trial || !self.standIns.isEmpty()) { return; }
+        self.errorAt(node, "the compiler does not understand this expression, please report it");
     }
 
     // An operand that keeps its value while later operands are lowered.
@@ -343,7 +357,7 @@ extend Compiler {
             const type = self.optionOf(value.type);
             return self.compute(Op.Aggregate, 2, type, self.frame.body.addList([operand]), 0, 0, node);
         }
-        if (want != ERROR) { self.errorAt(node, `the type of '${self.text(name)}' cannot be inferred here`); }
+        if (!self.isUnknown(want)) { self.errorAt(node, `the type of '${self.text(name)}' cannot be inferred here`); }
         return nothing(ERROR);
     }
 
@@ -388,7 +402,7 @@ extend Compiler {
         if (want != ANY && self.types.kind(want) == TypeKind.Enum && self.types.get(want).data == declaration) {
             return want;
         }
-        if (want != ERROR) { self.errorAt(node, `the type arguments of '${self.text(self.ast.get(declaration).a)}' cannot be inferred here`); }
+        if (!self.isUnknown(want)) { self.errorAt(node, `the type arguments of '${self.text(self.ast.get(declaration).a)}' cannot be inferred here`); }
         return ERROR;
     }
 
@@ -1760,7 +1774,10 @@ extend Compiler {
             operands.push(self.hold(value, i + 1 < count, item));
         }
         if (element == ANY) {
-            if (want != ERROR) { self.errorAt(node, "the element type of an empty array cannot be inferred here"); }
+            if (!self.isUnknown(want)) {
+                self.errorAt(node, `the element type of an empty array cannot be inferred here${count == 0 ? ", a list that grows starts with 'Vector.new()'" : ""}`);
+                if (count == 0) { self.sources.suggest(n.start, n.start, n.end, `Vector.new()`); }
+            }
             return nothing(ERROR);
         }
         const type = self.types.add(TypeKind.Array, count, [element]);

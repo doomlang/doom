@@ -1014,6 +1014,8 @@ export struct Frame {
     // Whether the value of a variable without a type is being lowered, whose
     // type later code may decide.
     waiting: bool;
+    // Whether the type that a value should have is a mistake.
+    isUnknown: bool;
     // Nothing more can be learned about the current variable.
     decided: bool;
     // The code is only lowered to learn types, see `infer.dm`.
@@ -1051,6 +1053,7 @@ export struct Frame {
             lasting: false,
             building: false,
             waiting: false,
+            isUnknown: false,
             readers: Map.new(),
             lenders: Map.new(),
             hasPaths: false,
