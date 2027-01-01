@@ -54,6 +54,13 @@ extend Compiler {
         return later ?? ANY;
     }
 
+    // Lower a part of a value of which nothing is known. The uses of a variable
+    // decide the numbers in there, as in `let (sum, count) = (0, 0);`.
+    function startValue(self: &mut Compiler, node: u32): Value {
+        const type = self.frame.waiting || self.frame.decided ? self.startType(node) : ANY;
+        return self.types.kind(type) == TypeKind.Open ? self.placeValue(self.local(EMPTY, type, true, node)) : self.expr(node, type);
+    }
+
     // Whether a loop counts with plain numbers.
     function countsNumbers(self: &Compiler, n: Node): bool {
         if (n.kind == Kind.Labeled) { return self.countsNumbers(self.ast.get(n.b)); }

@@ -53,3 +53,30 @@ test "without another use, a number stays i32" {
     const exact: i32 = number;
     assertEqual(exact, 5);
 }
+
+function small(value: u16, text: str): usize { return value as usize + text.length; }
+
+test "numbers in tuples, lists, and branches" {
+    let (longest, count) = (0, 0);
+    for (const word of ["a", "bcd", "ef"]) {
+        longest = longest.max(word.length);
+        count += 1;
+    }
+    assertEqual(longest, 3 as usize);
+    assertEqual(count, 3);
+
+    const isMissing = count == 3;
+    const (code, text) = isMissing ? (404, "missing") : (200, "ok");
+    assertEqual(small(code, text), 411);
+    const (other, _) = match (count) { 1 => (1, "a"), 2 => (2, "b"), _ => (3, "c") };
+    assertEqual(small(other, ""), 3);
+    const size = match (count) { 1 => 10, _ => 20 };
+    assertEqual(small(size, ""), 20);
+
+    let totals = [0; 3];
+    for (const word of ["a", "bcd"]) { totals[0] += word.length; }
+    assertEqual(totals[0], 4 as usize);
+    let prices = [0, 0];
+    prices[1] += 2.5;
+    assertEqual(prices[1], 2.5);
+}
