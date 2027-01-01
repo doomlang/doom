@@ -248,3 +248,20 @@ test "questions about an order" {
     assert(unsignedOrders(7, 7) == [false, true, true, false, true, false]);
     assert(unsignedOrders(0xFFFFFFFFFFFFFFFF, 1) == [false, false, false, true, true, true]);
 }
+
+// Every index here is always inside of its list.
+function countDown(given: u64): str {
+    const names: [str; 5] = ["a", "b", "c", "d", "e"];
+    let at = names.length;
+    let rest = given;
+    while (rest >= 5) {
+        at -= 1;
+        rest /= 5;
+        if (names[at] == names[(rest % 5) as usize]) { return names[at]; }
+    }
+    return names[(rest % 5) as usize];
+}
+
+test "indexes that are always inside" {
+    assert(countDown(4) == "e" && countDown(6) == "b" && countDown(24) == "e" && countDown(95) == "e" && countDown(777) == "b" && countDown(1000) == "b");
+}
