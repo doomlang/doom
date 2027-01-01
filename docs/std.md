@@ -2456,7 +2456,7 @@ export enum SeekFrom {
 ### File
 
 ```doom
-export struct File {
+export struct File implements Reader, Writer {
     readonly handle: i64;
 }
 ```
@@ -2475,9 +2475,7 @@ An open file that closes on destruction.
 - `function openReadWrite(path: str): Result<File, IoError>`
 - `function read(self: &mut File, limit: usize, out: &mut Vector<u8>): Result<usize, IoError>`  
   Append up to `limit` bytes. Zero means end of file.
-- `function readToEnd(self: &mut File, out: &mut Vector<u8>): Result<void, IoError>`
 - `function write(self: &mut File, bytes: []u8): Result<void, IoError>`
-- `function writeText(self: &mut File, text: str): Result<void, IoError>`
 - `function seek(self: &mut File, offset: i64, from: SeekFrom): Result<i64, IoError>`  
   Move the position and return its offset from the start.
 - `function sync(self: &mut File): Result<void, IoError>`  
@@ -3232,13 +3230,65 @@ export function isTerminal(file: i64): bool
 
 Whether an open file descriptor is a terminal.
 
+### Reader
+
+Something that bytes come from, such as a file, a connection, or the output of
+a program.
+
+- `function read(self: &mut Self, limit: usize, out: &mut Vector<u8>): Result<usize, IoError>`  
+  Append up to `limit` bytes and return the count. Zero means the end.
+- `function readToEnd(self: &mut Self, out: &mut Vector<u8>): Result<void, IoError>`  
+  Append everything until the end.
+
+### Writer
+
+Something that takes bytes, such as a file, a connection, or the input of a
+program.
+
+- `function write(self: &mut Self, bytes: []u8): Result<void, IoError>`  
+  Write every byte.
+- `function writeText(self: &mut Self, text: str): Result<void, IoError>`
+
+### BufferedReader
+
+```doom
+export struct BufferedReader<R extends Reader> {}
+```
+
+Reads from a source in large pieces and gives lines or exact counts of bytes.
+Files of any size fit, because it only keeps the current piece:
+`for (const line of BufferedReader.new(File.open(path)?)) { ... }`. Each line is
+a `Result`.
+
+- `function new(source: R): BufferedReader<R>`
+- `function withLimit(source: R, limit: usize): BufferedReader<R>`  
+  A longer line is an `InvalidData` error. Use this for senders that you do not
+  trust, who could fill the memory with a line that never ends.
+- `function inner(self: &mut BufferedReader<R>): &mut R`  
+  What it reads from, for example to answer on the same connection. Bytes that
+  are in the buffer are no longer there.
+- `function readLine(self: &mut BufferedReader<R>): Result<String | null, IoError>`  
+  The next line without its ending, or null at the end.
+- `function readExactly(self: &mut BufferedReader<R>, count: usize): Result<Vector<u8> | null, IoError>`  
+  Exactly `count` bytes, or null at the end. An end in the middle of them is an
+  `InvalidData` error.
+
+### `extend<R extends Reader> BufferedReader<R> implements Reader`
+
+- `function read(self: &mut BufferedReader<R>, limit: usize, out: &mut Vector<u8>): Result<usize, IoError>`
+
+### `extend<R extends Reader> BufferedReader<R> implements Iterator<Result<String, IoError>>`
+
+- `function next(self: &mut BufferedReader<R>): Result<String, IoError> | null`
+
 ### LineReader
 
 ```doom
 export struct LineReader {}
 ```
 
-Reads lines in large pieces. Use only one reader for a file.
+Reads lines from an open file descriptor in large pieces. Use only one reader for
+a file.
 
 - `function new(file: i64): LineReader`
 - `function stdin(): LineReader`
@@ -3730,7 +3780,7 @@ Names resolve to IPv4 and IPv6 addresses.
 ### TcpStream
 
 ```doom
-export struct TcpStream {
+export struct TcpStream implements Reader, Writer {
     readonly handle: i64;
 }
 ```
@@ -3746,10 +3796,8 @@ A connection that closes on destruction.
   Unix calls a domain socket.
 - `function read(self: &mut TcpStream, limit: usize, out: &mut Vector<u8>): Result<usize, IoError>`  
   Append up to `limit` bytes. Zero means that the peer finished sending.
-- `function readToEnd(self: &mut TcpStream, out: &mut Vector<u8>): Result<void, IoError>`
 - `function write(self: &mut TcpStream, bytes: []u8): Result<void, IoError>`  
   Write every byte.
-- `function writeText(self: &mut TcpStream, text: str): Result<void, IoError>`
 - `function finish(self: &mut TcpStream): Result<void, IoError>`  
   Tell the peer that no more data follows.
 - `function setTimeout(self: &mut TcpStream, limit: Duration): Result<void, IoError>`  
@@ -4129,7 +4177,7 @@ contains a line break.
 ### Child
 
 ```doom
-export struct Child {
+export struct Child implements Reader, Writer {
     readonly process: i64;
 }
 ```
@@ -5358,7 +5406,7 @@ The certificate and the key of a server.
 ### TlsStream
 
 ```doom
-export struct TlsStream {}
+export struct TlsStream implements Reader, Writer {}
 ```
 
 A connection that closes on destruction.

@@ -285,6 +285,8 @@ goes for `for (const i of 0..10)`.
   rounds toward zero, and panics for NaN and values out of range. `truncate`
   keeps the lower bits.
 - Floating point follows IEEE 754. Overflow gives infinity.
+- `i32.MAX` and `i32.MIN` are the largest and the smallest number of a type. All types
+  of numbers have them, also type parameters. For `f32` and `f64`, they are finite.
 
 ### Text
 

@@ -76,6 +76,12 @@ listed as `std`.
 - `async function main()` works, and tests and `doom eval` can use `await`.
 - A variant with values works as a function: `read(path).mapErr(Broken)` and
   `sizes.map(Shape.Circle)`.
+- `i32.MAX` and `i32.MIN` are the limits of a type of numbers.
+- `BufferedReader` of `std/io` reads lines and exact counts of bytes from files,
+  connections, and programs, also from files that do not fit into the memory:
+  `for (const line of BufferedReader.new(File.open(path)?)) { ... }`. It takes everything
+  that implements the new interface `Reader`, and `Writer` is its counterpart.
+- A message about the number of arguments shows what the function takes.
 - Names from other languages, such as `readFile`, `getenv`, and `map.entry(...)`, lead to
   what does the same in DOOM.
 - `doom fix` also copies what cannot be moved, calls functions of a type with its name,

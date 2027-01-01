@@ -116,7 +116,8 @@ program if the value does not fit. `truncate` cuts off the upper bits instead.
 
 Arithmetic is checked too: if a sum is too large for its type, the program stops
 instead of going on with a wrong number. This is also true in release builds.
-When you want numbers to wrap around, use methods such as `wrappingAdd`.
+When you want numbers to wrap around, use methods such as `wrappingAdd`. `i32.MAX` and
+`i32.MIN` are the limits of a type.
 
 ```typescript
 function main(): void {
@@ -498,6 +499,31 @@ function main(): void {
     }
 }
 ```
+
+`readText` loads a whole file. Read a large one line by line, which only keeps a small
+piece in the memory. Reading can fail at any line, so each one is a `Result`:
+
+```typescript
+import { File } from "std/fs";
+import { BufferedReader } from "std/io";
+
+function countErrors(path: str): Result<i32, String> {
+    let count = 0;
+    for (const line of BufferedReader.new(File.open(path)?)) {
+        if (line?.contains("ERROR")) { count += 1; }
+    }
+    return Ok(count);
+}
+
+function main(): void {
+    match (countErrors("server.log")) {
+        Ok(count) => println(`${count} errors`),
+        Err(problem) => println(problem),
+    }
+}
+```
+
+The same works for a `TcpStream`, a `TlsStream`, and the output of a `Child`.
 
 ## Ownership
 

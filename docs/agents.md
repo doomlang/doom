@@ -151,7 +151,7 @@ test "no first number" panics "index" { const _ = [1, 2][2..][0]; }
 - Numbers never convert on their own: write `count as i64`. Integer literals
   are `i32` unless the context decides, and so are variables that start with one:
   `let i = 0; while (i < text.length)` makes `i` a `usize`. Indexes and lengths are `usize`.
-  Overflow, wrong casts, and wrong indexes stop the program.
+  Overflow, wrong casts, and wrong indexes stop the program. `i32.MAX` and `i32.MIN` are limits.
 - `'a'` is a `u8`. `"text"` is a `str`, a view. `String.from("text")` and
   `` `template` `` are a `String`, which owns its text. A `&String` can be
   passed as `str`.
@@ -219,7 +219,7 @@ test "no first number" panics "index" { const _ = [1, 2][2..][0]; }
 | Need | Module |
 |---|---|
 | files and directories, changes to them | `std/fs`, `std/path`, `std/watch` |
-| standard input and output, buffers | `std/io` |
+| standard input and output, lines of a file or connection | `std/io`: `for (const line of BufferedReader.new(File.open(path)?)) { ... }` with `line?` inside, `reader.readLine()?`, and the interfaces `Reader` and `Writer` |
 | colors, single keys, passwords, size of the window | `std/terminal` |
 | programs, arguments, environment | `std/process`, `std/args` |
 | letters and digits of bytes | `std/ascii` |
