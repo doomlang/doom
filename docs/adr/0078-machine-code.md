@@ -61,7 +61,7 @@ both as well.
 
 1. Describe lines and variables to debuggers, and use the machine code for `doom build`.
 2. Linux on ARM and x86-64, then Windows.
-3. Link without the linker of the system, with a runtime that comes ready with DOOM. Then
-   debug builds need no C compiler at all.
+3. Link without the linker of the system, which [0079](0079-link-and-start.md) does, with a
+   runtime that comes ready with DOOM. Then debug builds need no C compiler at all.
 4. Optimize, which is the long part. C remains for release builds until measurements say
    otherwise.

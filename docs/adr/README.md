@@ -57,3 +57,4 @@ recent record and take the next number.
 - [0076 Loops that wait](0076-await-loops.md)
 - [0077 Iterators are not copied in silence](0077-iterators-move.md)
 - [0078 Write machine code for debug builds](0078-machine-code.md)
+- [0079 Link and start debug builds ourselves](0079-link-and-start.md)

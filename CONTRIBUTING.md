@@ -91,7 +91,8 @@ A source file passes through these steps, which are also the names of files in
 5. `comptime` runs what has to run while compiling.
 6. `cgen` writes C, and `toolchain` starts the C compiler. For debug builds on a Mac,
    `native` writes machine code with the instructions in `arm64`, `assemble` puts the
-   program together, and `macho` writes the object file.
+   program together, `linker` adds the runtime, and `start` runs the result. `macho` writes
+   an object file when a program needs the linker of the system.
 
 ### Changing the language
 

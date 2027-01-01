@@ -146,7 +146,11 @@ cards also takes that way without being asked.
 Both ways have to give the same results. If a program behaves differently with
 `--backend c`, please [report it](https://github.com/doomlang/doom/issues). With
 `--backend native`, `doom build` skips the C compiler too. The C compiler is still
-needed to link programs, and once for the runtime.
+needed once for the runtime, and for programs with C code or `--link`.
+
+`doom run` and `doom test` load such a program into a process of `doom` instead of
+starting its file, because macOS takes a moment to check every new file. In a list of
+processes it is called `doom @start`. The program does not notice.
 
 ## Environment
 
