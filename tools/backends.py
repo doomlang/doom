@@ -5,7 +5,8 @@
 Writes random programs that always compile: arithmetic on every type, structs
 of many shapes that functions take and return, loops, closures, and enums.
 Both versions must print the same and stop with the same message. Programs
-that differ remain in target/backends.
+that differ remain in target/backends. DOOM_TEST_FLAGS adds flags like
+--target, and DOOM_TEST_RUNNER names a program that runs the results.
 """
 import os
 import random
@@ -19,6 +20,8 @@ SEED = int(sys.argv[1]) if len(sys.argv) > 1 else int(time.time())
 END = time.time() + (float(sys.argv[2]) if len(sys.argv) > 2 else 50)
 WORKERS = max(1, (os.cpu_count() or 2) // 2)
 DOOM = os.environ.get("DOOM_TEST_BINARY", "build/doom")
+FLAGS = os.environ.get("DOOM_TEST_FLAGS", "").split()
+RUNNER = os.environ.get("DOOM_TEST_RUNNER", "").split()
 OUT = "target/backends"
 os.makedirs(OUT, exist_ok=True)
 
@@ -189,10 +192,10 @@ ENUMS = {}
 def run(path, backend):
     program = f"{path}.{backend}"
     environment = {**os.environ, "DOOM_BACKEND": backend, "DOOM_CACHE": f"{OUT}/cache"}
-    built = subprocess.run([DOOM, "build", "--timings", path, "-o", program], capture_output=True, text=True, env=environment, timeout=60)
+    built = subprocess.run([DOOM, "build", "--timings", *FLAGS, path, "-o", program], capture_output=True, text=True, env=environment, timeout=60)
     if built.returncode != 0:
         return ("rejected", built.stdout + built.stderr)
-    done = subprocess.run([program], capture_output=True, timeout=20)
+    done = subprocess.run([*RUNNER, program], capture_output=True, timeout=20)
     os.remove(program)
     note = "fallback\n" if backend == "native" and "using C because" in built.stderr else ""
     return (done.returncode, done.stdout + done.stderr, note)
