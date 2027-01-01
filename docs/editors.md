@@ -1,10 +1,15 @@
 # Editors and debuggers
 
-DOOM has a language server, so your editor can show errors while you type,
-complete names, jump to definitions, find references, and format files. It
-renames things in all files of a project, fixes common mistakes for you, and
-shows the types that you left out. It is part of `doom` and starts with `doom lsp`. Any editor that supports the Language
-Server Protocol can use it.
+DOOM has a language server, so your editor can show errors while you type, jump to
+definitions, find references, and format files. It renames things in all files of a
+project, fixes common mistakes for you, and shows the types that you left out. It is part
+of `doom` and starts with `doom lsp`. Any editor that supports the Language Server
+Protocol can use it.
+
+Completion knows what belongs at the cursor. After `draw(` it starts with the variants of
+the enum that `draw` takes, in a `match` with the cases, and in `Point { }` with the fields
+that are still missing. When you pick a name of another module, such as `readText`, the
+import is added for you.
 
 ## Setting up your editor
 

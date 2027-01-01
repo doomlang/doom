@@ -55,6 +55,10 @@ listed as `std`.
 - Closures that order values by subtracting or with `<` get told to use `compare`, and
   `doom fix` writes it. Messages also say how to get a number out of a `Cell`, and where
   `async` is missing.
+- Editors complete what fits: the variants, fields, and variables of the expected type come
+  first, each with its type and its comment, and names of other modules bring their import
+  along. It also works in the middle of unfinished code, and large programs answer about
+  eight times faster.
 - Messages name the method that allows a change, such as `lastMut` for `last`, and the
   declaration that is missing when a type cannot be printed or compared. `doom fix` adds it.
 - `?` puts an error into your own enum of errors. In a function that returns
