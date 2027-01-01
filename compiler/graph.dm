@@ -248,18 +248,22 @@ export struct Graph implements Clone {
         return out;
     }
 
-    // How many instructions the function has, more or less.
+    // How many instructions the function has, more or less. What happens before
+    // the program stops counts less.
     function weight(self: &Graph): usize {
         let out: usize = 0;
         for (const block of &self.blocks) {
+            let own: usize = block.end == End.Branch ? 1 : 0;
             for (const id of &block.code) {
-                out += match (self.values[*id].op) {
+                const value = self.values[*id];
+                own += match (value.op) {
                     Constant | Float | Parameter | Slot | Result | Narrow | Phi | Nothing | Text | Written | Address => 0,
-                    Call | CallPointer => 4,
+                    Call | CallPointer => 2 + self.lists[value.list].length / 2,
+                    TrapIndex | TrapIf | AddChecked | SubtractChecked | MultiplyChecked => 2,
                     _ => 1,
                 };
             }
-            if (block.end == End.Branch) { out += 1; }
+            out += block.end == End.Stop ? own / 4 : own;
         }
         return out;
     }

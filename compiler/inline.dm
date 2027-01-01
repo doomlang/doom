@@ -7,12 +7,12 @@ import { Do, End, Graph, hasFirst, Loops, NOTHING, Paths, stackOffset, ON_STACK,
 import { Symbol } from "./units.dm";
 
 // Functions up to this weight are smaller than what a call costs, more or less.
-const SMALL: usize = 24;
-const MEDIUM: usize = 60;
+const SMALL: usize = 12;
+const MEDIUM: usize = 30;
 // Inside of loops, and when an argument is a function that is known.
-const LARGE: usize = 160;
+const LARGE: usize = 80;
 // When nobody else calls it.
-const ONCE: usize = 500;
+const ONCE: usize = 300;
 // A function stops to grow at this weight.
 const LIMIT: usize = 4000;
 // Variables on the stack with more bytes stay in their own function, which
@@ -32,17 +32,61 @@ export struct Library {
     function new(graphs: Vector<Graph>, places: Map<u64, u32>): Library {
         let out = Library { graphs: graphs, places: places, weights: Vector.new(), uses: Vector.new(), isSeparate: Vector.new() };
         out.uses.resize(out.graphs.length, 0);
-        for (const graph of &out.graphs) {
-            out.weights.push(graph.weight());
-            let room: usize = 0;
-            for (const slot of &graph.slots) { room += slot.size; }
-            out.isSeparate.push(room > MOST_ROOM);
+        out.weights.resize(out.graphs.length, 0);
+        out.isSeparate.resize(out.graphs.length, false);
+        for (const n of 0..out.graphs.length as u32) {
+            out.measure(n);
+            for (const place of out.callees(n).intoIterator()) { out.uses[place] += 1; }
         }
-        for (const n of 0..out.graphs.length) {
-            for (const key of referencesOf(&out.graphs[n]).intoIterator()) {
-                const place = match (out.places.get(&key)) { Some(found) => *found as usize, None => { continue; } };
-                if (place == n) { out.isSeparate[n] = true; }
-                out.uses[place] += 1;
+        return out;
+    }
+
+    private function measure(self: &mut Library, place: u32): void {
+        const graph = &self.graphs[place];
+        let room: usize = 0;
+        for (const slot of &graph.slots) { room += slot.size; }
+        const isSeparate = room > MOST_ROOM || self.callees(place).contains(&place);
+        self.weights[place] = graph.weight();
+        self.isSeparate[place] = isSeparate;
+    }
+
+    private function callees(self: &Library, place: u32): Vector<u32> {
+        let out = Vector<u32>.new();
+        for (const key of referencesOf(&self.graphs[place]).intoIterator()) { if (self.find(key) is Some(other)) { out.push(other); } }
+        return out;
+    }
+
+    // Use a better version of a function from now on.
+    function replace(self: &mut Library, place: u32, graph: Graph): void {
+        self.graphs[place] = graph;
+        self.measure(place);
+    }
+
+    // Groups of functions that only call those of earlier groups, except for
+    // circles.
+    function layers(self: &Library): Vector<Vector<u32>> {
+        const count = self.graphs.length;
+        let out = Vector<Vector<u32>>.new();
+        // 0 is for functions that nobody looked at, and 1 for open ones.
+        let depths = Vector.filled(0 as u32, count);
+        let lists = Vector<Vector<u32>>.new();
+        for (const n of 0..count as u32) { lists.push(self.callees(n)); }
+        for (const root of 0..count as u32) {
+            if (depths[root] != 0) { continue; }
+            let stack = Vector<(u32, usize)>.from([(root, 0)]);
+            depths[root] = 1;
+            while (stack.pop() is Some((id, step))) {
+                if (step < lists[id].length) {
+                    stack.push((id, step + 1));
+                    const next = lists[id][step];
+                    if (depths[next] == 0) { depths[next] = 1; stack.push((next, 0)); }
+                    continue;
+                }
+                let depth: u32 = 2;
+                for (const other of &lists[id]) { if (*other != id && depths[*other] > 1) { depth = depth.max(depths[*other] + 1); } }
+                depths[id] = depth;
+                while (out.length < depth as usize - 1) { out.push(Vector.new()); }
+                out[depth as usize - 2].push(id);
             }
         }
         return out;

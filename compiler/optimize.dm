@@ -18,7 +18,7 @@ import { Symbol, symbolKey } from "./units.dm";
 import { parallelMap } from "std/thread";
 
 // Functions that one task works on.
-const TASK: usize = 40;
+const TASK: usize = 10;
 const ROUNDS: usize = 4;
 
 // Functions that became graphs, by their symbols.
@@ -73,19 +73,28 @@ export function optimize(compiler: &Compiler, layouts: &Layouts, platform: Platf
     }
     let owners = Vector.filled(0 as u64, library.graphs.length);
     for (const (key, place) of &library.places) { owners[*place] = *key; }
-    const shared = Lent.new(&library);
-    const done = parallelMap(&tasksOf(owners.length), (task) => {
-        let out = Vector<Graph>.new();
-        for (const n of task.0..task.1) {
-            let graph = shared.get().graphs[n].clone();
-            improve(&mut graph, owners[n], shared.get(), lent.get());
-            out.push(graph);
+    // Functions get better before those that call them use their code.
+    for (const layer of library.layers().intoIterator()) {
+        const shared = Lent.new(&library);
+        const done = parallelMap(&tasksOf(layer.length), (task) => {
+            let out = Vector<Graph>.new();
+            for (const n of task.0..task.1) {
+                const place = layer[n];
+                let graph = shared.get().graphs[place].clone();
+                improve(&mut graph, owners[place], shared.get(), lent.get());
+                out.push(graph);
+            }
+            return out;
+        });
+        let next: usize = 0;
+        for (const list of done.intoIterator()) {
+            for (const graph of list.intoIterator()) {
+                library.replace(layer[next], graph);
+                next += 1;
+            }
         }
-        return out;
-    });
-    let out = Optimized { graphs: Vector.new(), places: places };
-    for (const list of done.intoIterator()) { for (const graph of list.intoIterator()) { out.graphs.push(graph); } }
-    return out;
+    }
+    return Optimized { graphs: library.graphs, places: places };
 }
 
 function tasksOf(count: usize): Vector<(usize, usize)> {
