@@ -183,3 +183,6 @@ export function complete(graph: &mut Graph, compiler: &Compiler, asm: &dyn Machi
         compact(graph);
     }
 }
+    clean(graph);
+        // No branch may depend on a constant when the instructions are chosen.
+        clean(graph);
