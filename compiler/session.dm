@@ -25,6 +25,8 @@ import { processorCount } from "std/thread";
 import { Duration, Instant } from "std/time";
 
 // Longer than any test runs.
+// The status of tests that stop with the panic they expect, see doom_rt.c.
+const EXPECTED_PANIC = 102;
 const UNLIMITED = Duration.fromSeconds(864000);
 
 export struct Session {
@@ -327,9 +329,7 @@ export struct Session {
         let results = Vector<(String, Finished)>.new();
         for (const id of compiler.tests().intoIterator()) {
             const name = compiler.text(compiler.ast.get(compiler.instances[id].node).a).toString();
-            const finished = compiler.simulate(id);
-            if (finished == null) { return null; }
-            results.push((name, finished!));
+            results.push((name, compiler.simulateTest(id) ?? return null));
         }
         let tested = Tested { passed: 0, failed: 0, tests: Json.array() };
         for (const (name, finished) of &results) {
@@ -454,6 +454,11 @@ export struct Session {
                 const count = (noted ?? Vector<u8>.new()).length;
                 tested.passed += count as u32;
                 if (status == 0) { break; }
+                // A panic that the test expected ends the program as well.
+                if (status == EXPECTED_PANIC) {
+                    start += count;
+                    continue;
+                }
                 if (!self.quiet) { println("FAILED"); }
                 tested.failed += 1;
                 start += count + 1;

@@ -92,7 +92,7 @@ import       = "import" ( "{" [ names ] "}" | "*" "as" name ) "from" string ";"
              | "import" "c" string ";" ;
 reexport     = "export" ( "{" [ names ] "}" | "*" "as" name ) "from" string ";" ;
 names        = name [ "as" name ] { "," name [ "as" name ] } ;
-test         = "test" string block ;
+test         = "test" string [ "panics" [ string ] ] block ;
 
 declaration  = { attribute } [ "export" ]
                ( function | struct | enum | interface | extend | alias | global | externBlock ) ;
@@ -688,6 +688,10 @@ and three allocation functions if it uses the heap. `std/core`, `String`,
 
 `test "name" { }` declares a test. `doom test` runs it, and other commands
 leave it out. A test fails when it panics. It can use `await`.
+
+`test "name" panics "text" { }` passes only when it panics with a message that
+contains the text. Without a text, every panic counts. The program ends there, so
+nothing after the panic runs and no value is destroyed.
 
 ## Planned features
 

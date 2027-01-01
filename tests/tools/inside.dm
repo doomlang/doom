@@ -17,7 +17,7 @@ function agree(path: str): (usize, usize) {
     let (done, all) = (0 as usize, 0 as usize);
     for (const id of compiler.tests().intoIterator()) {
         const name = compiler.text(compiler.ast.get(compiler.instances[id].node).a).toString();
-        const finished = compiler.simulate(id);
+        const finished = compiler.simulateTest(id);
         all += 1;
         if (finished == null) {
             if (environment("DOOM_VERBOSE") != null) { println(`\n${path}: ${name}: ${compiler.problem()}`); }

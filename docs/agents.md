@@ -133,6 +133,8 @@ test "parse" {
     assert(parse(" 4 ").ok() == 8);
     assert(parse("x").isErr(), "letters are not numbers");
 }
+
+test "no first number" panics "index" { const _ = [1, 2][2..][0]; }
 ```
 
 ## Common mistakes

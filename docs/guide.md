@@ -1097,6 +1097,14 @@ test "doubling" {
 }
 ```
 
+A test can also expect that something panics. The text is a part of the message:
+
+```typescript
+function percent(part: u32, whole: u32): u32 { return part * 100 / whole; }
+
+test "nothing is no whole" panics "division by zero" { percent(1, 0); }
+```
+
 `assertEqual` from `std/testing` shows both values when they differ, and `assertText`
 shows the first line of two texts that differs.
 

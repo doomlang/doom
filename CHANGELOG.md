@@ -37,6 +37,7 @@ listed as `std`.
 - `spawn` takes futures with a value. Its handle has `join` for the result and `cancel`:
   `const task = await spawn(load());`.
 - `serve` also takes async functions, and options as its last argument.
+- `test "empty list" panics "index" { ... }` passes when the code panics with that message.
 - Templates can format values: `` `${name:12} ${price:>8.2} ${id:05}` `` sets the side, the
   width, and the decimal places.
 - `let (sum, count) = (0, 0);`, `let totals = [0; 4];`, and `const size = isBig ? 10 : 20;`

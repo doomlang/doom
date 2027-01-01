@@ -1347,6 +1347,25 @@ extend Compiler {
         return Finished { status: 101, output: world.output, errors: errors, steps: self.machine.steps };
     }
 
+    // Run a test, which can expect a panic.
+    function simulateTest(self: &mut Compiler, test: u32): Finished | null {
+        const finished = self.simulate(test) ?? return null;
+        const panics = self.ast.get(self.instances[test].node).d;
+        return panics == 0 ? finished : self.expectPanic(finished, test, panics - 1);
+    }
+
+    private function expectPanic(self: &Compiler, finished: Finished, test: u32, message: u32): Finished {
+        if (finished.status != 0) {
+            if (self.machine.problem.contains(self.text(message))) { return { ...finished, status: 0, errors: Vector.new() }; }
+            let wrong = finished;
+            wrong.errors.append(`  the test expects a panic with "${self.text(message)}"\n`.bytes());
+            return wrong;
+        }
+        const place = self.sources.place(self.ast.get(self.instances[test].node).start);
+        const errors = Vector.from(`panic: the test did not panic\n  at ${place}\n`.bytes());
+        return { ...finished, status: 101, errors };
+    }
+
     // Why the last program could not run here.
     function problem(self: &Compiler): str {
         return self.machine.problem.asStr();

@@ -222,9 +222,37 @@ int32_t doom_rt_finish(int32_t status) {
     return status;
 }
 
+int64_t doom_rt_open(const uint8_t *path, uintptr_t length, uint32_t mode);
+int64_t doom_rt_write(int64_t file, const uint8_t *from, uintptr_t count);
+int64_t doom_rt_close(int64_t file);
+
+// The panic that the running test expects, and the file that notes passed tests.
+static const char *expected_panic;
+static int64_t test_progress = -1;
+
+static void pass_test(void) {
+    puts("ok");
+    fflush(stdout);
+    if (test_progress >= 0) doom_rt_write(test_progress, (const uint8_t *)".", 1);
+}
+
+static bool is_expected(doom_str message) {
+    uintptr_t length = expected_panic ? strlen(expected_panic) : 0;
+    if (!expected_panic || message.len < length) return false;
+    for (uintptr_t i = 0; i + length <= message.len; i++)
+        if (memcmp(message.ptr + i, expected_panic, length) == 0) return true;
+    return false;
+}
+
 DOOM_COLD void doom_rt_panic(doom_str message, const char *place) {
+    if (is_expected(message)) {
+        // Nothing can go on after a panic, so the caller starts the next test.
+        pass_test();
+        _Exit(102);
+    }
     fflush(stdout);
     fprintf(stderr, "panic: %.*s\n  at %s\n", (int)message.len, (const char *)message.ptr, place);
+    if (expected_panic) fprintf(stderr, "  the test expects a panic with \"%s\"\n", expected_panic);
     fflush(stderr);
 #if defined(_WIN32)
     restore_console();
@@ -305,25 +333,27 @@ int64_t doom_rt_executable(uint8_t *to, uintptr_t limit) {
 #endif
 }
 
-int64_t doom_rt_open(const uint8_t *path, uintptr_t length, uint32_t mode);
-int64_t doom_rt_write(int64_t file, const uint8_t *from, uintptr_t count);
-int64_t doom_rt_close(int64_t file);
-
 // Run compiled tests in order, starting at the index in the first argument.
 // The file in the second argument receives one byte per passed test, so the
-// caller can skip a test that stopped the program and continue after it.
+// caller can skip a test that stopped the program and continue after it. The
+// status is 102 after a panic that a test expected.
 int32_t doom_rt_run_tests(const doom_test *tests, uintptr_t count) {
     uintptr_t start = argument_count > 1 ? strtoul(arguments[1], NULL, 10) : 0;
     const uint8_t *path = argument_count > 2 ? (const uint8_t *)arguments[2] : NULL;
-    int64_t progress = path ? doom_rt_open(path, strlen((const char *)path), 2 | 4 | 32) : -1;
+    test_progress = path ? doom_rt_open(path, strlen((const char *)path), 2 | 4 | 32) : -1;
     for (uintptr_t i = start; i < count; i++) {
         printf("test %s ... ", tests[i].name);
         fflush(stdout);
+        expected_panic = tests[i].panics;
         tests[i].run();
-        puts("ok");
-        if (progress >= 0) doom_rt_write(progress, (const uint8_t *)".", 1);
+        expected_panic = NULL;
+        if (tests[i].panics) {
+            const char *problem = "the test did not panic";
+            doom_rt_panic((doom_str){(const uint8_t *)problem, strlen(problem)}, tests[i].place);
+        }
+        pass_test();
     }
-    if (progress >= 0) doom_rt_close(progress);
+    if (test_progress >= 0) doom_rt_close(test_progress);
     return doom_rt_finish(0);
 }
 

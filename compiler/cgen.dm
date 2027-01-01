@@ -1550,11 +1550,13 @@ struct Emitter {
         let count: usize = 0;
         for (const id of 0..self.compiler.instances.length) {
             if (self.compiler.instances[id].kind != InstanceKind.Test) { continue; }
-            const name = self.compiler.text(self.compiler.ast.get(self.compiler.instances[id].node).a);
-            self.line(`{${quoted(name)}, ${self.functionName(id as u32)}},`);
+            const node = self.compiler.ast.get(self.compiler.instances[id].node);
+            const panics = node.d == 0 ? `0` : quoted(self.compiler.text(node.d - 1));
+            const place = quoted(&self.compiler.sources.place(node.start));
+            self.line(`{${quoted(self.compiler.text(node.a))}, ${self.functionName(id as u32)}, ${panics}, ${place}},`);
             count += 1;
         }
-        self.out.push("    {0, 0},\n};\n\nint main(int argc, char **argv) {\n");
+        self.out.push("    {0, 0, 0, 0},\n};\n\nint main(int argc, char **argv) {\n");
         self.line("doom_rt_start(argc, argv);");
         self.line("doom_globals();");
         self.line(`return doom_rt_run_tests(tests, ${count});`);

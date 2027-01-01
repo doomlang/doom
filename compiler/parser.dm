@@ -1,7 +1,7 @@
 import { replace } from "std/memory";
 import { Failure, Tok, Token, isContextual, lex } from "./lexer.dm";
 import { Sources } from "./source.dm";
-import { FUTURE, IS, MOVE, SELF, Symbols, THREAD_SAFE, UNDERSCORE, VOID_NAME } from "./symbols.dm";
+import { EMPTY, FUTURE, IS, MOVE, SELF, Symbols, THREAD_SAFE, UNDERSCORE, VOID_NAME } from "./symbols.dm";
 import { OWNED, SHAREABLE } from "./types.dm";
 import {
     ASYNC, Ast, CALLER, COMPTIME, EXPORTED, EXTERN_C, INTRINSIC, KERNEL, Kind, MUTABLE, Node, PRIVATE, READONLY, UNION,
@@ -255,6 +255,11 @@ struct Parser {
         if (token.kind == Tok.Ident && self.ahead(1) == Tok.Str && self.symbols.text(token.symbol) == "test") {
             self.at += 1;
             const name = self.bump().symbol;
+            let panics: u32 = 0;
+            if (self.kind() == Tok.Ident && self.symbols.text(self.tokens[self.at].symbol) == "panics") {
+                self.at += 1;
+                panics = (self.kind() == Tok.Str ? self.bump().symbol : EMPTY) + 1;
+            }
             const awaits = self.awaits;
             const body = self.block()?;
             let call: u32 = 0;
@@ -263,7 +268,7 @@ struct Parser {
                 const record = self.ast.addRecord(result, body, ASYNC);
                 call = self.add(Kind.Function, start, name, 0, 0, record);
             }
-            items.push(self.add(Kind.Test, start, name, body, call, 0));
+            items.push(self.add(Kind.Test, start, name, body, call, panics));
             return Ok();
         }
         if (self.take(Tok.Comptime)) { flags |= COMPTIME; }
