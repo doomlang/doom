@@ -103,6 +103,8 @@ cd ..
 "$gui" updates two/update-*.json --output two/latest.json --notes "Better"
 ls -l one two
 "$python" -m http.server "$port" --bind 127.0.0.1 --directory two > server.txt 2>&1 &
+# A slow machine needs a while until the server answers.
+for _ in $(seq 30); do (echo > "/dev/tcp/127.0.0.1/$port") 2>/dev/null && break; sleep 1; done
 
 [ -z "${CI:-}" ] || set -x
 export SAMPLE_LOG=$work/log.txt
