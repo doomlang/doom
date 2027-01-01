@@ -234,7 +234,7 @@ test "no first number" panics "index" { const _ = [1, 2][2..][0]; }
 | upper and lower case, letters, and graphemes of all languages | `std/unicode` |
 | shared libraries opened at run time | `std/library` |
 | files that become part of the program | `embedText("help.txt")`, `embedBytes`, and `embedDirectory` in `std/embed`, with paths next to the source file |
-| JSON, TOML, CSV, XML | `std/json`, `std/toml`, `std/csv`, `std/xml`. `implements FromJson, ToJson` gives a type `parseJson<T>(text)?` and `toJson()` |
+| JSON, TOML, CSV, XML | `std/json`, `std/toml`, `std/csv`, `std/xml`. `implements FromJson, ToJson` gives a type `const shop: Shop = parseJson(text)?` and `toJson()` |
 | HTTP/1.1 and HTTP/2, WebSockets, encrypted connections, sockets | `std/http` (`Client`, `AsyncClient` for many requests at once, `download` and `Request.stream` for large bodies), `std/websocket`, `std/tls`, `std/net` |
 | WebSockets on a server | `upgradeWebSocket(&request, (socket) => ...)` in `std/websocket` answers a request of `std/http`, `socket.sender()` sends from anywhere |
 | routes, forms, uploads, cookies, static files | `std/web` |

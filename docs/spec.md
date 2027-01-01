@@ -251,7 +251,10 @@ one, and hides it from there on. Declarations of a module have different names.
 
 Types of parameters, results, and fields are always written. Types of
 variables, closures, and most type arguments are inferred inside one function.
-Inference never crosses the border of a function.
+Inference never crosses the border of a function. An operator that takes a value
+out of a result says which one it is: in `const shop: Shop = parseJson(text)?`, `T`
+is `Shop`. The same holds for `!`, `??`, `await`, and the methods `expect`, `ok`,
+`okOr`, and `mapErr`.
 
 A variable without a written type can leave type arguments open, start with
 `null`, or hold a closure whose parameters have no types. Statements after it in the same block then decide:

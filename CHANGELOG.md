@@ -42,6 +42,8 @@ listed as `std`.
 - `let list = Vector.new();` needs no type when a later line decides it, such as
   `list.push(1)`. The same goes for `Map`, your own generic types, variables that start
   with `null`, and parameters of closures, as in `const add = (a, b) => a + b;`.
+- `const shop: Shop = parseJson(text)?` needs no `<Shop>`, and neither do calls before `!`,
+  `??`, `await`, and `expect`, as in `const port: u16 = text.parseInteger() ?? 8080`.
 - `Point { ...point, x: 1.0 }` takes the other fields from `point`.
 - `let i = 0;` becomes a `usize` when you compare it with a length, a `u64` when you add it
   to one, and an `f64` when you add a price. It stays an `i32` if that fits all uses.
