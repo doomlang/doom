@@ -600,8 +600,10 @@ leaves its holder this way, because `get` returns a reference.
 ### Unsafe code
 
 These need an `unsafe` block or function: reading and writing through raw
-pointers, calling C, calling `unsafe` functions, and using C variables. An
-`unsafe` block turns off no other check. The author is responsible for:
+pointers, calling C, calling `unsafe` functions, and using C variables.
+`pointer[n]` is the value `n` places behind `*pointer`. Nothing checks that there
+is one, and `n` cannot be negative. `&mut pointer[n] as *mut T` is a pointer to it.
+An `unsafe` block turns off no other check. The author is responsible for:
 
 - pointers that are valid, aligned, and point to a value of their type
 - the two rules of borrowing, also for memory reached through pointers
