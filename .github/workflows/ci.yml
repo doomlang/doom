@@ -51,6 +51,7 @@ jobs:
           DOOM_TEST_FLAGS=--release python3 tools/backends.py 2 60
           DOOM_TEST_FLAGS=--release python3 tools/calls.py 2 60
           DOOM_TEST_FLAGS=--release python3 tools/loops.py 2 60
+          python3 tools/scans.py 2 30
           DOOM_TEST_FLAGS=--release python3 tools/waits.py 2 60
           DOOM_TEST_FLAGS=--release python3 tools/vectors.py 2 40
       - name: Build the compiler with its own optimizer
@@ -175,6 +176,7 @@ jobs:
           DOOM_TEST_FLAGS=--release python tools/backends.py 2 60
           DOOM_TEST_FLAGS=--release python tools/calls.py 2 60
           DOOM_TEST_FLAGS=--release python tools/loops.py 2 60
+          python tools/scans.py 2 30
           DOOM_TEST_FLAGS=--release python tools/waits.py 2 60
           DOOM_TEST_FLAGS=--release python tools/vectors.py 2 40
       - run: build/doom test tests/tools
@@ -202,6 +204,7 @@ jobs:
           DOOM_TEST_FLAGS=--release python tools/backends.py 2 60
           DOOM_TEST_FLAGS=--release python tools/calls.py 2 60
           DOOM_TEST_FLAGS=--release python tools/loops.py 2 60
+          python tools/scans.py 2 30
           DOOM_TEST_FLAGS=--release python tools/waits.py 2 60
           DOOM_TEST_FLAGS=--release python tools/vectors.py 2 40
 
