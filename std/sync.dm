@@ -159,7 +159,7 @@ export struct Mutex<T> {
 
     // Run a function with access.
     @caller
-    function with<R>(self: &Mutex<T>, change: (&mut T) => R): R {
+    function with<R>(self: &Mutex<T>, change: once (&mut T) => R): R {
         requireApart(change);
         const _guard = self.lock();
         // Not by way of the guard, so that the compiler sees which value keeps
@@ -259,7 +259,7 @@ export struct ReadWriteLock<T> {
     }
 
     // Run a function that reads the value.
-    function read<R>(self: &ReadWriteLock<T>, use: (&T) => R): R {
+    function read<R>(self: &ReadWriteLock<T>, use: once (&T) => R): R {
         requireApart(use);
         const access = unsafe { &*self.place };
         let turn = access.turn.lock();
@@ -276,7 +276,7 @@ export struct ReadWriteLock<T> {
     }
 
     // Run a function that can change the value.
-    function write<R>(self: &ReadWriteLock<T>, change: (&mut T) => R): R {
+    function write<R>(self: &ReadWriteLock<T>, change: once (&mut T) => R): R {
         requireApart(change);
         const access = unsafe { &*self.place };
         let turn = access.turn.lock();
@@ -321,7 +321,7 @@ export struct Once<T> {
 
     // The value, created by the function if nobody did before. Other threads
     // wait meanwhile. The function must not ask for the same value.
-    function get(self: &Once<T>, create: () => T): &T {
+    function get(self: &Once<T>, create: once () => T): &T {
         unsafe {
             if (atomicLoad(&mut (*self.place).isReady) == 0) {
                 const _guard = (*self.place).turn.lock();

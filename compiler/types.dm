@@ -34,7 +34,7 @@ export const OWNED = 1 as u32;
 // Other threads can call the function.
 export const SHAREABLE = 2 as u32;
 
-// The function can be called only once. It is also OWNED.
+// The function can be called only once. Without OWNED it may borrow.
 export const ONCE = 4 as u32;
 
 // Requests no particular type from an expression.

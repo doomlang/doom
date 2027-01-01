@@ -13,9 +13,13 @@ and had to hide it in a `Mutex<TcpStream | null>` to take it out again.
   rules about moved values make a second call an error.
 - A closure that is passed where a `once` function is expected can move what it owns. It
   still says `move` itself, since that decides what happens to the variables around it.
-- `move` functions and functions without captures convert to `once` functions. The exception
-  is a `move` function whose result could refer to what it owns, such as a `str`, because
-  that ends with the call.
+- Every function converts to a `once` function, also one that borrows, so `option.map` and
+  `cell.update` can take it. Their closures look the same as before, and only one that gives
+  something away needs `move`.
+- `move once (A) => B` owns what it uses, as `move (A) => B` does. Fields, results, and other
+  threads need that. Only functions that own their captures, or have none, convert to it. The
+  exception is a `move` function whose result could refer to what it owns, such as a `str`,
+  because that ends with the call.
 
 The compiler lowers the closure once to see whether it gives anything away. Only then does
 the body start by moving all captures into local variables, and the closure forgets them.
@@ -29,6 +33,6 @@ keeps the message at the closure: it says that the function can run more than on
 ## Consequences
 
 - `Thread.start`, `inThread`, `Workers.run`, `Response.upgrade`, and `upgradeWebSocket` take
-  `once` functions. Programs that pass closures to them stay as they are.
+  `move once` functions. `Option`, `Result`, `Cell`, and the locks take `once` functions. Programs that pass closures to them stay as they are.
 - A variable with a `once` function in a struct field has to be taken out first, as with
   `job.work.take()`.

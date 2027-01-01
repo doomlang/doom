@@ -23,3 +23,14 @@ function results(): void {
     const shown = b.asStr();
     view(move () => shown);
 }
+
+function again(task: move once () => usize): usize { return run(task) + run(task); } //! 'task' was moved and can no longer be used
+function pass(task: once () => usize): usize { return run(task) + run(task); } //! 'task' was moved and can no longer be used
+
+function refer(): void {
+    const a = "a".toString();
+    const kept = own(move () => a.asStr()); //! 'a' does not live long enough for this borrow
+    println(kept);
+}
+
+function own<R>(task: once () => R): R { return task(); }

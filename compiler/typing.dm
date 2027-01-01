@@ -370,7 +370,8 @@ extend Compiler {
                 if (ty.kind == TypeKind.ForeignFunction) { out.push("extern \"C\" "); }
                 const shareable = !isTuple && (ty.data & SHAREABLE) != 0;
                 if (shareable) { out.push("("); }
-                if (!isTuple && (ty.data & OWNED) != 0) { out.push((ty.data & ONCE) != 0 ? "once " : "move "); }
+                if (!isTuple && (ty.data & OWNED) != 0) { out.push("move "); }
+                if (!isTuple && (ty.data & ONCE) != 0) { out.push("once "); }
                 out.push("(");
                 for (const i of 0..(isTuple ? ty.count : ty.count - 1)) {
                     if (i > 0) { out.push(", "); }
@@ -521,7 +522,7 @@ extend Compiler {
         const ty = self.types.get(id);
         const answer = match (ty.kind) {
             Reference | Slice => ty.data == 0,
-            Function => (ty.data & OWNED) == 0,
+            Function => (ty.data & (OWNED | ONCE)) == 0,
             Array | Tuple | Struct | Enum => {
                 self.dropMethod(id) == null && self.eachPart(id, 0)
             },

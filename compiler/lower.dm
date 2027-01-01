@@ -186,6 +186,10 @@ extend Compiler {
                 continue;
             }
             if (step.kind == Projection.Capture) {
+                if (self.frame.couldOwn) {
+                    self.errorAt(node, `this function can only give away ${type} if it owns it, write 'move' before its parameters`);
+                    return;
+                }
                 self.errorAt(node, `cannot move captured ${type} out of its scope, a closure can run more than once${clones ? ", copy it with 'clone()'" : ""}`);
                 if (clones) { self.suggestClone(node); }
                 return;
@@ -434,11 +438,19 @@ extend Compiler {
             const fits = (extra & ~ONCE) == 0 && (given.data & ~target.data & ONCE) == 0;
             // Its result could refer to what the function owns, which then ends.
             const ends = (target.data & ~given.data & ONCE) != 0 && (given.data & OWNED) != 0;
-            const isSafe = !ends || !self.holdsBorrow(self.types.argument(want, self.types.get(want).count - 1));
+            const isSafe = !ends || (target.data & OWNED) == 0 || !self.holdsBorrow(self.types.argument(want, self.types.get(want).count - 1));
             const same = fits && isSafe && self.types.argumentList(whole) == self.types.argumentList(want);
             const gives = (given.data & OWNED) != 0 && (target.data & OWNED) == 0;
             if (same && gives && (target.data & SHAREABLE) == 0) {
-                return self.borrowFunction(self.follow(value, node), node);
+                let lent = self.follow(value, node);
+                if ((given.data & ONCE) != 0) {
+                    // The call uses it up, so nobody else can have it.
+                    const own = self.local(EMPTY, whole, false, node);
+                    self.initialize(own, self.use(lent, node), node);
+                    self.schedule(own);
+                    lent = self.placeValue(own);
+                }
+                return self.retype(self.borrowFunction(lent, node), want, node);
             }
             if (same && !gives && kind == TypeKind.Function) { return self.retype(value, want, node); }
         }

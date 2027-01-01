@@ -5,13 +5,13 @@ struct Noisy {
 
     function drop(self: &mut Noisy): void { unsafe { (*self.log).push(self.name.clone()); } }
 }
-struct Job { work: (once () => void) | null; }
+struct Job { work: (move once () => void) | null; }
 
 function run<R>(task: once () => R): R { return task(); }
 function skip(task: once () => void): void {}
 function maybe(task: once (i32) => String, go: bool): String { return go ? task(3) : "no".toString(); }
 function reusable(task: move () => i32): i32 { return task() + run(task); }
-function make(text: String): once () => String { return move () => text; }
+function make(text: String): move once () => String { return move () => text; }
 function eat(value: Noisy): usize { return value.name.length; }
 
 test "a closure gives away what it owns" {
@@ -95,4 +95,35 @@ test "async blocks and closures give away what they own" {
     assert(await async move { const own = text; return own; } == "x");
     const grow = async (word: String) => { const own = word; return own.length; };
     assert(await grow("four".toString()) == 4);
+}
+
+function visit<R>(value: i32, use: once (&i32) => R): R { return use(&value); }
+function pass(use: once (&i32) => i32): i32 { return visit(4, use); }
+function plain(use: (&i32) => i32): i32 { return pass(use); }
+function owned(use: move once (&i32) => i32): i32 { return pass(use); }
+
+test "functions that run once can also borrow" {
+    let sum = 0;
+    visit(2, (value) => { sum += *value; });
+    assert(plain((value) => { sum += *value; return sum; }) == 6 && sum == 6);
+    assert(owned(move (value) => *value * 2) == 8);
+    const text = "a".toString();
+    assert(visit(1, (_) => text.length) == 1);
+    const own = visit(1, move (_) => text);
+    assert(own == "a");
+    const shown = own.asStr();
+    assert(run(() => shown) == "a");
+}
+
+test "values that a borrowed function owns end once" {
+    let log = Vector<String>.new();
+    const at = &mut log as *mut Vector<String>;
+    const a = Noisy { name: "a".toString(), log: at };
+    assert(visit(1, move (_) => eat(a)) == 1);
+    const b = Noisy { name: "b".toString(), log: at };
+    const unused = (use: once (&i32) => usize): i32 => 3;
+    assert(unused(move (_) => eat(b)) == 3);
+    const c = Noisy { name: "c".toString(), log: at };
+    assert(owned(move (_) => eat(c) as i32) == 1);
+    assert(log.join(" ") == "a b c");
 }

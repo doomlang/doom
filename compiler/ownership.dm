@@ -1745,7 +1745,7 @@ function parameterOf(body: &Body, id: u32): u32 | null {
     for (const _ of 0..8) {
         if (local == null) { return null; }
         if (local! >= 1 && local! <= body.parameters) { return local! - 1; }
-        const source = body.code.iterate().find((i) => i.op == Op.Assign && isWhole(body, i.dest, local!));
+        const source = body.code.iterate().find((i) => (i.op == Op.Assign || i.op == Op.Cast) && isWhole(body, i.dest, local!));
         if (source == null) { return null; }
         local = localOf(body, source!.a);
     }

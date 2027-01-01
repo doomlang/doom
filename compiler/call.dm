@@ -436,7 +436,8 @@ extend Compiler {
         }
         // Calling an owned function borrows it, unless it only runs once.
         let called = value;
-        if (self.types.isOnce(value.type)) {
+        const ends = self.types.isOnce(value.type) && self.types.isOwnedFunction(value.type);
+        if (ends) {
             called = self.placeValue(self.local(EMPTY, value.type, false, node));
             self.initialize(called.place, self.use(value, node), node);
             self.schedule(called.place);
@@ -444,7 +445,7 @@ extend Compiler {
         const target = self.types.isOwnedFunction(value.type) ? self.borrowFunction(called, node) : value;
         const operand = self.hold(target, items.length > 0, node);
         const list = self.arguments(items, &params);
-        return self.finishCall(Op.CallValue, node, operand, list, self.types.isOnce(value.type) ? 1 : 0, result);
+        return self.finishCall(Op.CallValue, node, operand, list, ends ? 1 : 0, result);
     }
 
     // Evaluate the arguments that have no value, and return the others.
@@ -1359,9 +1360,9 @@ extend Compiler {
         const env = self.frame.env.clone();
         const (diagnostics, errors) = (self.sources.diagnostics.length, self.sources.errors);
         const trial = self.frame.trial;
-        const isOnce = (flags & ONCE) != 0 || self.isLenient;
+        const isOnce = ((flags & ONCE) != 0 || self.isLenient) && n.d == 1;
         const (facts, before) = (self.facts.length, self.instances.length);
-        let frame = self.closureBody(node, n, &params, result, isOnce, []);
+        let frame = self.closureBody(node, n, &params, result, isOnce, (flags & (ONCE | OWNED)) == ONCE && n.d == 0, []);
         // The closure ends with its only call, so a result must not refer to it. This
         // is checked like for any other local variable.
         const mustTake = frame.takes || isOnce && !frame.captures.isEmpty() && frame.body.result != ANY && self.holdsBorrow(frame.body.result);
@@ -1370,7 +1371,7 @@ extend Compiler {
             self.facts.truncate(facts);
             self.dropClosures(before, self.instances.length);
             const taken = frame.captures.clone();
-            frame = self.closureBody(node, n, &params, result, false, &taken);
+            frame = self.closureBody(node, n, &params, result, false, false, &taken);
         }
         if (frame.laterResult != ANY) {
             self.sources.diagnostics.truncate(diagnostics);
@@ -1448,11 +1449,12 @@ extend Compiler {
 
     // Lower the body of a closure. It starts by moving the variables in `taken` out
     // of the closure.
-    private function closureBody(self: &mut Compiler, node: u32, n: Node, params: []u32, result: u32, isOnce: bool, taken: []Capture): Frame {
+    private function closureBody(self: &mut Compiler, node: u32, n: Node, params: []u32, result: u32, isOnce: bool, couldOwn: bool, taken: []Capture): Frame {
         const trial = self.frame.trial;
         self.begin(Frame.new(self.frame.module, self.frame.env.clone(), result));
         self.frame.isClosure = true;
         self.frame.isOnce = isOnce;
+        self.frame.couldOwn = couldOwn;
         self.frame.trial = trial;
         self.frame.inferResult = result == ANY;
         for (const i of 0..params.length) { self.parameter(self.ast.item(n.a, i as u32), params[i]); }
@@ -1703,6 +1705,11 @@ extend Compiler {
             self.frame.live = false;
             self.place(good, node);
             return nothing(VOID);
+        }
+        if (text == "requireApart") {
+            // Nothing happens to the function here, so it can still be called.
+            const visitor = self.frame.body.operands[operands[0]];
+            if (visitor.kind == OperandKind.Move) { self.frame.body.operands[operands[0]] = { ...visitor, kind: OperandKind.Copy }; }
         }
         if (text == "typeName") {
             const symbol = self.symbols.add(&self.describe(types[0]));

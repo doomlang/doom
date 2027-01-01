@@ -818,10 +818,12 @@ struct Parser {
             return Ok(self.add(Kind.TypeDyn, start, inner, 0, 0, 0));
         }
         let foreign: u32 = 0;
-        // `once` is only special before parentheses that start a function.
-        const isOnce = self.kind() == Tok.Ident && self.tokens[self.at].symbol == ONCE_NAME && self.ahead(1) == Tok.LeftParen;
-        const owned = isOnce || self.atMove();
+        // `move` and `once` are only special before parentheses that start a function.
+        const isMoveOnce = self.isMark(0, MOVE) && self.isMark(1, ONCE_NAME) && self.ahead(2) == Tok.LeftParen;
+        const owned = isMoveOnce || self.atMove();
         if (owned) { self.at += 1; }
+        const isOnce = self.isMark(0, ONCE_NAME) && self.ahead(1) == Tok.LeftParen;
+        if (isOnce) { self.at += 1; }
         if (self.take(Tok.Extern)) {
             const abi = self.expect(Tok.Str)?;
             if (self.symbols.text(abi.symbol) != "C") {
@@ -1200,6 +1202,11 @@ struct Parser {
             }
         }
         return ahead;
+    }
+
+    // Whether a token is a word that has a meaning only in some places.
+    private function isMark(self: &Parser, offset: usize, symbol: u32): bool {
+        return self.ahead(offset) == Tok.Ident && self.tokens[self.at + offset].symbol == symbol;
     }
 
     // `move` is only special before parentheses that start a function.

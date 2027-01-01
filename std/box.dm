@@ -201,7 +201,7 @@ export struct Cell<T> {
 
     // Visit the value with exclusive access.
     @caller
-    function update<R>(self: &Cell<T>, change: (&mut T) => R): R {
+    function update<R>(self: &Cell<T>, change: once (&mut T) => R): R {
         requireApart(change);
         unsafe {
             if ((*self.state).busy) { panic("the cell is in use"); }

@@ -30,7 +30,7 @@ export enum Option<T> implements Clone {
         };
     }
 
-    function map<U>(self: Option<T>, change: (T) => U): U | null {
+    function map<U>(self: Option<T>, change: once (T) => U): U | null {
         return match (self) {
             Some(value) => Some(change(value)),
             None => null,
@@ -38,7 +38,7 @@ export enum Option<T> implements Clone {
     }
 
     // Continue with another operation that can have no result.
-    function andThen<U>(self: Option<T>, change: (T) => U | null): U | null {
+    function andThen<U>(self: Option<T>, change: once (T) => U | null): U | null {
         return match (self) {
             Some(value) => change(value),
             None => null,
@@ -46,7 +46,7 @@ export enum Option<T> implements Clone {
     }
 
     // The value when it passes a test.
-    function filter(self: Option<T>, test: (&T) => bool): T | null {
+    function filter(self: Option<T>, test: once (&T) => bool): T | null {
         const keeps = match (&self) { Some(value) => test(value), None => false };
         return keeps ? self : null;
     }
@@ -121,7 +121,7 @@ export enum Result<T, E> implements Clone, Equal {
     }
 
     // Continue with another operation that can fail.
-    function andThen<U>(self: Result<T, E>, change: (T) => Result<U, E>): Result<U, E> {
+    function andThen<U>(self: Result<T, E>, change: once (T) => Result<U, E>): Result<U, E> {
         return match (self) {
             Ok(value) => change(value),
             Err(error) => Err(error),
@@ -136,14 +136,14 @@ export enum Result<T, E> implements Clone, Equal {
         };
     }
 
-    function map<U>(self: Result<T, E>, change: (T) => U): Result<U, E> {
+    function map<U>(self: Result<T, E>, change: once (T) => U): Result<U, E> {
         return match (self) {
             Ok(value) => Ok(change(value)),
             Err(error) => Err(error),
         };
     }
 
-    function mapErr<F>(self: Result<T, E>, change: (E) => F): Result<T, F> {
+    function mapErr<F>(self: Result<T, E>, change: once (E) => F): Result<T, F> {
         return match (self) {
             Ok(value) => Ok(value),
             Err(error) => Err(change(error)),

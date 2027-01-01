@@ -993,6 +993,8 @@ export struct Frame {
     // The closure runs once, so it can give away what it captured, and whether
     // it does.
     isOnce: bool;
+    // The closure would be allowed to give away what it owned.
+    couldOwn: bool;
     takes: bool;
     // Place of the context that async functions pass to the futures they await.
     context: u32;
@@ -1037,6 +1039,7 @@ export struct Frame {
             unsafeDepth: 0,
             isClosure: false,
             isOnce: false,
+            couldOwn: false,
             takes: false,
             context: 0,
             inferResult: false,
