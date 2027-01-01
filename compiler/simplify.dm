@@ -163,6 +163,7 @@ extend Simplifier {
         const map = replace(&mut self.map, Vector.new());
         self.graph.rename(&map);
         const code = replace(&mut self.graph.blocks[0].code, Vector.new());
+        self.decideWays();
         self.constants.append(&code);
         self.graph.blocks[0].code = self.constants.clone();
     }
@@ -170,6 +171,33 @@ extend Simplifier {
     private function writesOf(self: &Simplifier, blocks: &Vector<u32>): Writes {
         let out = Writes { isAnything: false, isPointer: false, slots: Vector.new() };
         for (const block of blocks) {
+    // A branch says what its test was on both ways. `a && b` is `a` itself
+    // where `a` was false.
+    private function decideWays(self: &mut Simplifier): void {
+        for (const place of 0..self.paths.order.length) {
+            const block = self.paths.order[place];
+            for (const k of 0..self.graph.blocks[block].code.length) {
+                const value = self.graph.values[self.graph.blocks[block].code[k]];
+                if (value.op != Do.Phi) { continue; }
+                for (const n of 0..self.graph.blocks[block].from.length) {
+                    const from = self.graph.blocks[block].from[n];
+                    const item = renamed(&self.map, self.graph.lists[value.list][n]);
+                    if (!self.paths.isReached(from) || self.graph.values[item].op == Do.Constant || value.type != Type.Short && value.type != Type.Long) { continue; }
+                    const before = &self.graph.blocks[from];
+                    let truth: bool | null = null;
+                    if (before.end == End.Branch && before.yes != before.no && before.test == item) { truth = before.yes == block; } else {
+                        self.block = from;
+                        truth = self.answer((ALWAYS, item as u64));
+                    }
+                    if (truth == null || truth! && !self.isTruth(item, 4)) { continue; }
+                    const known = self.constant(value.type, truth! ? 1 : 0);
+                    self.graph.lists[value.list][n] = known;
+                    self.isChanged = true;
+                }
+            }
+        }
+    }
+
             for (const id of &self.graph.blocks[*block].code) {
                 const value = self.graph.values[*id];
                 match (value.op) {
