@@ -311,7 +311,7 @@ extend Compiler {
                 ? self.bodyAt(depth).step(place, index - 1).type
                 : place.isGlobal ? ERROR : self.bodyAt(depth).locals[place.local as usize].type;
             if (step.kind == Projection.Field && !self.checkWritable(holder, step.index, node)) { return false; }
-            const isView = self.types.kind(holder) == TypeKind.Slice && step.kind == Projection.Index;
+            const isView = (self.types.kind(holder) == TypeKind.Slice || self.types.kind(holder) == TypeKind.Pointer) && step.kind == Projection.Index;
             if (step.kind != Projection.Dereference && !isView) { continue; }
             if (holder == ERROR || self.types.isMutable(holder)) { return true; }
             const reader = depth != self.outer.length ? null : self.frame.readers.get(place.local);
