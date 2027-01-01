@@ -78,12 +78,12 @@ On an Apple M5. The programs are in `bench/`, and the times are those of the pro
 | mandelbrot | 88 ms | 93 ms |
 | matrix | 57 ms | 65 ms |
 | nbody | 54 ms | 84 ms |
-| sieve | 83 ms | 98 ms |
+| sieve | 83 ms | 96 ms |
 | sorting | 55 ms | 69 ms |
 | trees | 41 ms | 50 ms |
 | vectors | 22 ms | 23 ms |
-| words | 61 ms | 80 ms |
-| the compiler checks itself | 0.44 to 0.5 s | 0.52 s |
+| words | 61 ms | 70 ms |
+| the compiler checks itself | 0.44 s | 0.50 s |
 | code for the compiler | 5.5 to 7 s | 0.7 s |
 | size of that code | 2.9 MB | 4.5 MB |
 
