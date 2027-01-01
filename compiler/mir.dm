@@ -144,6 +144,17 @@ export struct Body implements Clone {
         return self.steps[(place.first + index) as usize];
     }
 
+    // Whether two places mean the same variable, and the same part of it.
+    function isSamePlace(self: &Body, left: u32, right: u32): bool {
+        if (left == right) { return true; }
+        const (a, b) = (self.place(left), self.place(right));
+        if (a.local != b.local || a.isGlobal != b.isGlobal || a.count != b.count) { return false; }
+        return (0..a.count).every((i) => {
+            const (first, second) = (self.step(a, i), self.step(b, i));
+            return first.kind == second.kind && first.index == second.index && first.variant == second.variant;
+        });
+    }
+
     function count(self: &Body, list: u32): u32 {
         return self.lists[list as usize];
     }

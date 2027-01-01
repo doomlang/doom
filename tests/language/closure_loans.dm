@@ -17,3 +17,20 @@ test "a chain with a closure gives back what it borrowed" {
     assert(names.describe(0, 1) == 1 && names.describe(1, 0) == 2);
     assert(names.log[0] == "'a' and 'b'" && names.log[1] == "'b' and 'a'");
 }
+
+test "a closure in a closure changes and reads the same variable" {
+    let number = 1;
+    let seen = Vector.new();
+    const outer = (): void => {
+        const inner = (): void => {
+            number += 1;
+            seen.push(number);
+            const innermost = (): void => { number *= 2; seen.push(number); };
+            innermost();
+        };
+        inner();
+        inner();
+    };
+    outer();
+    assert(number == 10 && seen == [2, 4, 5, 10]);
+}

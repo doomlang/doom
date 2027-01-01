@@ -266,9 +266,14 @@ extend Compiler {
         if (!frame.isClosure || depth == 0) { return null; }
         const place = self.bindingAt(depth - 1, name);
         if (place == null) { return null; }
-        const type = self.outer[depth - 1].body.place(place!).type;
-        if (depth == self.outer.length) { return self.frame.capture(place!, type, name); }
-        return self.outer[depth].capture(place!, type, name);
+        // A closure around this one gives a new place for its capture each time.
+        const around = &self.outer[depth - 1].body;
+        const own = depth == self.outer.length ? &self.frame : &self.outer[depth];
+        const before = own.captures.iterate().find((item) => around.isSamePlace(item.place, place!));
+        const source = before == null ? place! : before!.place;
+        const type = around.place(source).type;
+        if (depth == self.outer.length) { return self.frame.capture(source, type, name); }
+        return self.outer[depth].capture(source, type, name);
     }
 
     // The pattern or parameter that a local name comes from, or zero.
