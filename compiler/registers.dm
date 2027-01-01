@@ -20,6 +20,10 @@ const SPAN: u32 = 4;
 const NONE: u32 = 0xFFFFFFFF;
 // Nobody can take the register from these.
 const ALWAYS: f32 = 1.0e30;
+// The last level of an interval.
+const SINGLE: u32 = 3;
+// Instructions between two uses that still share a register.
+const NEAR: u32 = 16;
 
 // Where a range starts, and the first moment after it.
 struct Range {
@@ -44,7 +48,8 @@ struct Interval {
     weight: f32;
     cost: f32;
     register: u32;
-    // 0 is for a whole group, 1 for a piece of it, and 2 for one instruction.
+    // 0 is for a whole group, 1 for its part of a block, 2 for uses next to
+    // each other, and 3 for one instruction.
     level: u32;
     isLoaded: bool;
 }
@@ -471,7 +476,7 @@ extend Assigner {
     private function add(self: &mut Assigner, group: u32, ranges: Vector<Range>, cost: f32, level: u32, isLoaded: bool): void {
         let length: u32 = 0;
         for (const range of &ranges) { length += range.end - range.start; }
-        const weight = level == 2 ? ALWAYS : cost / (length as f32 / SPAN as f32 + 10.0);
+        const weight = level == SINGLE ? ALWAYS : cost / (length as f32 / SPAN as f32 + 10.0);
         const id = self.homes.intervals.length as u32;
         self.homes.intervals.push(Interval { group: group, ranges: ranges, weight: weight, cost: cost, register: NONE, level: level, isLoaded: isLoaded });
         self.homes.pieces[group].push(id);
@@ -601,7 +606,7 @@ extend Assigner {
     // Keep a group in memory, and load it for each piece of code that uses it.
     private function spill(self: &mut Assigner, id: u32): void {
         const (group, level) = (self.homes.intervals[id].group, self.homes.intervals[id].level);
-        if (level == 2) { self.homes.hasFailed = true; return; }
+        if (level == SINGLE) { self.homes.hasFailed = true; return; }
         let touches = Vector<Touch>.new();
         if (level == 0) {
             self.homes.pieces[group].clear();
@@ -625,7 +630,8 @@ extend Assigner {
             let cost = touches[first].cost;
             while (last + 1 < touches.length) {
                 const (own, next) = (touches[last], touches[last + 1]);
-                if (next.at != own.at && (level == 1 || next.block != own.block || self.hasCall(own.at, next.at))) { break; }
+                const isApart = match (level) { 0 => next.block != own.block || self.hasCall(own.at, next.at), 1 => next.at - own.at > NEAR, _ => true };
+                if (next.at != own.at && isApart) { break; }
                 cost += next.cost;
                 last += 1;
             }
@@ -633,7 +639,7 @@ extend Assigner {
             const start = isLoaded ? touches[first].at * SPAN - 1 : touches[first].at * SPAN + WRITE;
             const end = touches[last].at * SPAN + (touches[last].isWrite ? WRITE + 1 : DURING);
             const isShort = touches[first].at == touches[last].at;
-            self.add(group, [Range { start: start, end: end }].toVector(), cost, level == 1 || isShort ? 2 : 1, isLoaded);
+            self.add(group, [Range { start: start, end: end }].toVector(), cost, isShort ? SINGLE : level + 1, isLoaded);
             first = last + 1;
         }
     }
