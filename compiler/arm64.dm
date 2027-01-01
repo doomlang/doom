@@ -975,11 +975,20 @@ export struct Arm64 implements Machine {
 
     function canSumPairs(self: &Arm64, _: usize, _: bool): bool { return true; }
 
-    function sumLanes(self: &mut Arm64, to: u32, from: u32, size: usize): void {
+    function sumLanes(self: &mut Arm64, to: u32, from: u32, size: usize, work: LaneWork): void {
+        if (work != LaneWork.Add) {
+            const code: u32 = match (work) { Minimum => 0x4E31A800, Maximum => 0x4E30A800, MinimumUnsigned => 0x6E31A800, _ => 0x6E30A800 };
+            self.emit(code | size.trailingZeros() as u32 << 22 | from << 5 | 16);
+            self.floatToBits(to, 16, true);
+            if (size < 4 && (work == LaneWork.Minimum || work == LaneWork.Maximum)) { self.extend(to, to, size, true); }
+            return;
+        }
         // The first one adds four numbers, and the other one two.
         self.emit((size == 4 ? 0x4EB1B800 as u32 : 0x5EF1B800) | from << 5 | 16);
         self.floatToBits(to, 16, size == 4);
     }
+
+    function needsHalves(self: &Arm64): bool { return false; }
 
     function alignStack(self: &mut Arm64): void {}
 }

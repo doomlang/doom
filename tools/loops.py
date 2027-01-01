@@ -140,15 +140,33 @@ class Loops:
         wide = f"total += {value(1)} as {'f64' if kind[0] == 'f' else 'i64' if kind[0] == 'i' else 'u64'};" if kind not in ("f64", "u64") else add
         condition = f"{value(1)} {pick.choice(['<', '>=', '=='])} {value(0)}"
         counts = pick.choice([f"if ({condition}) {{ count += {pick.choice([1, 1, 3])}; }}", f"if ({condition}) {{}} else {{ count += 1; }}"])
-        add = pick.choice([add, wide, counts, counts])
+        item, order = value(1), pick.choice("<>")
+        extreme = pick.choice([f"sum = ({item}) {order} sum ? {item} : sum;", f"if (sum {order} ({item})) {{ sum = {item}; }}"])
+        add = pick.choice([add, wide, counts, counts, extreme])
         body = [pick.choice([f"a[{pick.choice(places)}] = {value(pick.randint(0, 2))};", f"a[{pick.choice(places)}] = {value(2)};", add]) for _ in range(pick.randint(1, 3))]
         return "\n".join([f"    for (const i of {pick.choice(['0', '0', '1', 'k'])} as usize..n) {{", *("        " + line for line in body), "    }"])
+
+    def chain(self):
+        """Iterators, which count what is left of a list."""
+        pick, kind = self.pick, self.kind
+        source = pick.choice(["a.iterate()", "a.iterate()", "(&a[k.min(a.length)..]).iterate()", "a.iterate().skip(k)", "a.iterate().take(n)", "a.iterate().reverse()"])
+        test = f"(v) => **v {pick.choice(['<', '>=', '==', '>', '!='])} x"
+        wide = "f64" if kind[0] == "f" else "i64" if kind[0] == "i" else "u64"
+        lines = [
+            f"count += {source}.filter({test}).count();", f"total += {source}.map((v) => *v as {wide}).sum();", f"for (const v of {source}) {{ if (*v > x) {{ total += *v as {wide}; }} }}",
+            f"count += {source}.zip(b.iterate()).filter((p) => *p.0 > x).count();", f"for (const (at, v) of {source}.enumerate()) {{ if (*v == x) {{ count += at; }} }}",
+            f"count += {source}.map((v) => *v).findIndex((v) => v > x) ?? 7;",
+        ]
+        if kind[0] != "f":
+            lines += [f"sum = *({source}.{pick.choice(['max', 'min'])}() ?? &x);", f"for (const v of a.iterateMut()) {{ *v = (*v).{pick.choice(['wrappingAdd', 'max', 'min'])}(x); }}",
+                      f"if ({source}.some((v) => *v > x && *v <= sum)) {{ count += 1; }}"]
+        return "    " + pick.choice(lines)
 
     def text(self):
         kind, other, n = self.kind, self.other, self.number
         wide = "f64" if kind[0] == "f" else "i64" if kind[0] == "i" else "u64"
         zero = "0.0" if kind[0] == "f" else "0"
-        loops = "\n".join(self.plain() if self.pick.random() < 0.5 else self.loop([], 1) for _ in range(self.pick.randint(1, 2)))
+        loops = "\n".join(self.pick.choice([self.plain, self.plain, self.chain, lambda: self.loop([], 1), lambda: self.loop([], 1)])() for _ in range(self.pick.randint(1, 2)))
         out = [f"function f{n}(a: []mut {kind}, b: []{other}, x: {kind}, n: usize, k: usize): ({kind}, usize, {wide}) {{",
                f"    let sum: {kind} = {zero};", "    let count: usize = 0;", f"    let total: {wide} = 0{'.0' if kind[0] == 'f' else ''};", loops,
                f"    return (sum, count, total);", "}", ""]

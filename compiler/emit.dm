@@ -647,7 +647,7 @@ extend Emitter {
             Spread => { const (to, from) = (self.target(id), self.register(value.a)); self.out.asm.spread(to, from, value.size as usize, isFloat(self.graph.values[value.a].type)); },
             AnyLane => { const (to, from) = (self.target(id), self.register(value.a)); self.out.asm.anyLane(to, from); },
             SumPairs => { const (to, from) = (self.target(id), self.register(value.a)); self.out.asm.sumPairs(to, from, value.size as usize, value.kind as usize, value.isSigned); },
-            SumLanes => { const (to, from) = (self.target(id), self.register(value.a)); self.out.asm.sumLanes(to, from, value.size as usize); },
+            SumLanes => { const (to, from) = (self.target(id), self.register(value.a)); self.out.asm.sumLanes(to, from, value.size as usize, laneWorkFrom(value.kind)); },
             FloatAdd | FloatSubtract | FloatMultiply | FloatDivide => {
                 const (to, left, right) = (self.target(id), self.register(value.a), self.register(value.b));
                 const operation = match (value.op) {

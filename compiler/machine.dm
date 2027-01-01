@@ -299,7 +299,10 @@ export interface Machine {
     // Add neighbors to numbers with twice the size, until they have enough bytes.
     function sumPairs(self: &mut Self, to: u32, from: u32, size: usize, wanted: usize, isSigned: bool): void;
     function canSumPairs(self: &Self, size: usize, isSigned: bool): bool;
-    function sumLanes(self: &mut Self, to: u32, from: u32, size: usize): void;
+    // Whether `sumLanes` only finds the smallest or largest number of two halves
+    // that have theirs at the start.
+    function needsHalves(self: &Self): bool;
+    function sumLanes(self: &mut Self, to: u32, from: u32, size: usize, work: LaneWork): void;
     // Make the stack ready for a call in a function without a frame.
     function alignStack(self: &mut Self): void;
 }

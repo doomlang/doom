@@ -1269,9 +1269,9 @@ export struct X64 implements Machine {
 
     function canShiftLanes(self: &X64, size: usize, isSigned: bool): bool { return size > 1 && (size < 8 || !isSigned); }
 
-    function sumPairs(self: &mut X64, to: u32, from: u32, size: usize, wanted: usize, isSigned: bool): void {
+    function sumPairs(self: &mut X64, to: u32, from: u32, size: usize, wanted: usize, _: bool): void {
         const (target, part) = (self.float(to), self.float(16));
-        if (size == 1 && wanted == 8 && !isSigned) {
+        if (size == 1 && wanted == 8) {
             // The differences to zero, already added up
             self.pair(0x660FEF, part, part, false);
             self.moveVector(target, self.float(from));
@@ -1283,25 +1283,27 @@ export struct X64 implements Machine {
         while (own < wanted) {
             // Each half of a number becomes one with its size.
             self.moveVector(part, target);
-            self.shiftLanesBy(part, own, false, isSigned);
-            self.shiftLanesBy(target, own, true, false);
-            self.shiftLanesBy(target, own, false, isSigned);
+            self.shiftLanesBy(part, own, false);
+            self.shiftLanesBy(target, own, true);
+            self.shiftLanesBy(target, own, false);
             self.pair(match (own) { 1 => 0x660FFD as u32, 2 => 0x660FFE, _ => 0x660FD4 }, target, part, false);
             own *= 2;
         }
     }
 
     // Shift numbers with two halves of some bytes by one of them.
-    private function shiftLanesBy(self: &mut X64, register: u32, half: usize, isLeft: bool, isSigned: bool): void {
+    private function shiftLanesBy(self: &mut X64, register: u32, half: usize, isLeft: bool): void {
         const code: u32 = match (half) { 1 => 0x660F71, 2 => 0x660F72, _ => 0x660F73 };
-        self.pair(code, isLeft ? 6 : isSigned ? 4 : 2, register, false);
+        self.pair(code, isLeft ? 6 : 2, register, false);
         self.byte(half as u32 * 8);
     }
 
-    function canSumPairs(self: &X64, size: usize, isSigned: bool): bool { return size < 4 || !isSigned; }
+    // The last step would need a shift that only recent processors have.
+    function canSumPairs(self: &X64, _: usize, isSigned: bool): bool { return !isSigned; }
 
-    function sumLanes(self: &mut X64, to: u32, from: u32, size: usize): void {
+    function sumLanes(self: &mut X64, to: u32, from: u32, size: usize, work: LaneWork): void {
         const (part, source) = (self.float(16), self.float(from));
+        if (work != LaneWork.Add) { return self.chooseFrom(to, from, size, work); }
         self.reorder(part, source, 0x4E);
         self.pair(size == 8 ? 0x660FD4 : 0x660FFE, part, source, false);
         if (size == 8) { self.floatToBits(to, 16, false); return; }
@@ -1312,6 +1314,18 @@ export struct X64 implements Machine {
         self.shiftReal(half, 32);
         self.pair(0x01, half, target, false);
     }
+
+    // The smallest or largest number, if both halves have theirs at the start.
+    private function chooseFrom(self: &mut X64, to: u32, from: u32, size: usize, work: LaneWork): void {
+        const (part, source) = (self.float(16), self.float(from));
+        const code: u32 = match (work) { Minimum => 0x660FEA, Maximum => 0x660FEE, MinimumUnsigned => 0x660FDA, _ => 0x660FDE };
+        self.reorder(part, source, 0x4E);
+        self.pair(code, part, source, false);
+        self.pair(0x660F7E, part, self.real(to), false);
+        self.extend(to, to, size, work == LaneWork.Minimum || work == LaneWork.Maximum);
+    }
+
+    function needsHalves(self: &X64): bool { return true; }
 
     function alignStack(self: &mut X64): void { self.withConstant(5, RSP as u32, self.abi == Abi.Windows ? 40 : 8, true); }
 }

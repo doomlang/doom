@@ -45,6 +45,8 @@ struct Total {
     // The sum has 8 bytes, and what it adds has fewer.
     isWide: bool;
     isSigned: bool;
+    // To add, or to take the smaller or larger number
+    work: LaneWork;
 }
 
 struct Vectorizer {
@@ -194,8 +196,12 @@ extend Vectorizer {
         const (given, value) = (self.graph.values[choice], self.graph.values[sum]);
         if (given.type != value.type || given.type != Type.Long && (given.type != Type.Short || self.size != 4)) { return null; }
         const isWide = given.type == Type.Long && self.size < 8;
-        let total = Total { choice, sum, addend: 0, condition: 0, isOpposite: false, step: 0, isWide, isSigned: false };
+        let total = Total { choice, sum, addend: 0, condition: 0, isOpposite: false, step: 0, isWide, isSigned: false, work: LaneWork.Add };
         if (value.op == Do.Choose) {
+            if (self.extremeOf(choice, sum) is Some((work, addend))) {
+                (total.work, total.addend) = (work, addend);
+                return Some(total);
+            }
             // `isTrue ? total + 1 : total`
             total.isOpposite = value.b == choice;
             const more = total.isOpposite ? value.b == value.c ? 0 as u32 : value.c : value.b;
@@ -225,6 +231,28 @@ extend Vectorizer {
         // See `fitsAll`.
         if (value.op == Do.AddChecked && total.isSigned && !value.isSigned) { return null; }
         return Some(total);
+    }
+
+    // The smallest or largest number so far, and what it is compared with.
+    private function extremeOf(self: &mut Vectorizer, choice: u32, sum: u32): (LaneWork, u32) | null {
+        const value = self.graph.values[sum];
+        const test = self.graph.values[value.a];
+        if (value.type != Type.Short || test.op != Do.Compare || self.usesInside(choice) != 2 || self.usesInside(sum) > 1) { return null; }
+        const other = value.b == choice ? value.c : value.b;
+        const isPair = (a: u32, b: u32): bool => a == choice && b == other || a == other && b == choice;
+        if (other == choice || !isPair(value.b, value.c) || !isPair(test.a, test.b) || !self.isData(other)) { return null; }
+        // Both are extended in the same way.
+        const filling = self.fillingOf(other, FAR);
+        const (condition, isSigned) = match (conditionFrom(test.kind)) {
+            Less | LessEqual => (Condition.Less, true), Greater | GreaterEqual => (Condition.Greater, true),
+            Below | BelowEqual => (Condition.Less, false), Above | AboveEqual => (Condition.Greater, false),
+            _ => { return null; },
+        };
+        if (self.size < 4 && filling != (isSigned ? Filling.Sign : Filling.Zeros)) { return null; }
+        // The smaller one is chosen if the first is less, and it is the first.
+        const isSmallest = (condition == Condition.Less) == (test.a == value.b);
+        const work = isSigned ? (isSmallest ? LaneWork.Minimum : LaneWork.Maximum) : isSmallest ? LaneWork.MinimumUnsigned : LaneWork.MaximumUnsigned;
+        return self.asm.hasLanes(work, self.size as usize) ? Some((work, other)) : null;
     }
 
     // Whether a checked sum of a few numbers with up to four bytes has to fit
@@ -270,7 +298,7 @@ extend Vectorizer {
     }
 
     private function addTotals(self: &mut Vectorizer, total: &Total, block: u32, a: u32, b: u32): u32 {
-        return self.graph.append(block, Value { ...NOTHING, op: Do.Lanes, type: Type.Vector, kind: LaneWork.Add as u8, size: total.isWide ? 8 : self.size, a: a, b: b });
+        return self.graph.append(block, Value { ...NOTHING, op: Do.Lanes, type: Type.Vector, kind: total.work as u8, size: total.isWide ? 8 : self.size, a: a, b: b });
     }
 
     private function usesInside(self: &Vectorizer, id: u32): usize {
@@ -485,7 +513,10 @@ extend Vectorizer {
         indices.set(self.counter, index);
         for (const total of self.sums.clone().iterate()) {
             const choice = total.choice;
-            const empty = self.spread(0);
+            // The first number does not change which one is the largest.
+            const given = self.graph.lists[self.graph.values[choice].list][entry];
+            const isSum = total.work == LaneWork.Add;
+            const empty = isSum ? self.spread(0) : self.graph.append(before, Value { ...NOTHING, op: Do.Spread, type: Type.Vector, size: self.size, a: given });
             for (const part of 0..parts) {
                 const list = self.graph.addList([empty, 0].toVector());
                 const total = self.graph.append(loop, Value { ...NOTHING, op: Do.Phi, type: Type.Vector, list: list });
@@ -551,8 +582,16 @@ extend Vectorizer {
                 const last = *self.made.get(&(isDone ? item.sum : choice, part))!;
                 total = total == 0 ? last : self.addTotals(item, from, total, last);
             }
+            let bits: u64 = item.work != LaneWork.Add && self.asm.needsHalves() ? 32 : 0;
+            while (bits >= self.size as u64 * 8) {
+                const count = self.graph.append(from, Value { ...NOTHING, op: Do.Constant, type: Type.Short, number: bits });
+                const shifted = self.graph.append(from, Value { ...NOTHING, op: Do.ShiftLanes, type: Type.Vector, kind: 1, size: 8, a: total, b: count });
+                total = self.addTotals(item, from, total, shifted);
+                bits /= 2;
+            }
             const type = self.graph.values[choice].type;
-            const added = self.graph.append(from, Value { ...NOTHING, op: Do.SumLanes, type: type, size: item.isWide ? 8 : self.size, a: total });
+            const added = self.graph.append(from, Value { ...NOTHING, op: Do.SumLanes, type: type, kind: item.work as u8, size: item.isWide ? 8 : self.size, a: total });
+            if (item.work != LaneWork.Add) { totals.push((choice, added)); continue; }
             const given = self.graph.lists[self.graph.values[choice].list][entry];
             totals.push((choice, self.graph.append(from, Value { ...NOTHING, op: Do.Add, type: type, a: added, b: given })));
         }

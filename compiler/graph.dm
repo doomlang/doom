@@ -46,7 +46,7 @@ export enum Do implements Equal {
     Lanes,         // a and b, kind is a LaneWork
     ShiftLanes,    // every number of a by b, to the left if kind is 0
     Spread,        // a in every place
-    SumLanes,      // all numbers of a
+    SumLanes,      // all numbers of a, or the smallest or largest of them, kind is a LaneWork
     SumPairs,      // numbers that are next to each other, until they have kind bytes
     AnyLane,       // whether any bit of a is set, for numbers with all bits or none
     // Calls. Lists alternate between locations and values
