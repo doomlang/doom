@@ -427,6 +427,7 @@ extend Compiler {
         const isNumber = (type: u32): bool => self.types.isInteger(type) || self.types.isFloat(type);
         if (isNumber(found) && isNumber(want)) { return (`, convert it with 'as ${self.describe(want)}'`, String.new()); }
         const inner = self.types.stripReferences(found);
+        if (inner != want && isNumber(inner) && isNumber(want)) { return (`, read and convert it with '*${self.sourceText(node)} as ${self.describe(want)}'`, String.new()); }
         if (want == BOOL) {
             if (self.isOption(inner)) { return (String.from(", compare it with 'null'"), String.new()); }
             if (self.isDeclared(inner, RESULT)) { return hint(String.from(", call 'isOk()'"), ".isOk()"); }

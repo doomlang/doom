@@ -481,6 +481,7 @@ struct Parser {
                 methods.push(self.function(start, flags, true)?);
                 continue;
             }
+            if (self.ahead(1) != Tok.Colon) { self.wrongMethod()?; }
             const position = self.start();
             const name = self.ident()?;
             self.expect(Tok.Colon)?;
@@ -585,12 +586,28 @@ struct Parser {
         return Ok(self.ast.addList(&items));
     }
 
+    // Explain methods as other languages write them.
+    private function wrongMethod(self: &mut Parser): Result<void, Failure> {
+        if (self.kind() != Tok.Ident) { return; }
+        self.habit()?;
+        const word = self.symbols.text(self.tokens[self.at].symbol).toString();
+        const next = self.ahead(1);
+        if ((word == "get" || word == "set") && next == Tok.Ident) {
+            const name = self.symbols.text(self.tokens[self.at + 1].symbol);
+            const head = word == "get" ? `function ${name}(self: &Self)` : `function set${name[..1].toUpperAscii()}${name[1..]}(self: &mut Self, value: ...)`;
+            return Err(self.fail(&`there are no '${word}' methods that look like fields, write '${head}'`));
+        }
+        if (word == "constructor") { return Err(self.fail("write 'function new(...)' without 'self', which returns the value")); }
+        if (next == Tok.LeftParen || next == Tok.Less) { return Err(self.fail("write 'function' before the name of a method")); }
+    }
+
     function methods(self: &mut Parser): Parsed {
         self.expect(Tok.LeftBrace)?;
         let items = Vector<u32>.new();
         while (!self.take(Tok.RightBrace)) {
             const start = self.start();
             const flags = self.modifiers()?;
+            self.wrongMethod()?;
             self.expect(Tok.Function)?;
             items.push(self.function(start, flags, true)?);
         }
@@ -620,6 +637,14 @@ struct Parser {
             if (self.take(Tok.Extends)) {
                 while (true) {
                     bounds.push(self.typePrimary()?);
+                    if (self.kind() == Tok.Plus) {
+                        // Go on after the message.
+                        const sign = self.tokens[self.at];
+                        self.fail("several interfaces are joined with '&'");
+                        self.sources.suggest(sign.start, sign.start, sign.end, "&".toString());
+                        self.at += 1;
+                        continue;
+                    }
                     if (!self.take(Tok.Amp)) { break; }
                 }
             }

@@ -743,7 +743,7 @@ extend Compiler {
                     return nothing(ERROR);
                 }
                 const isAdded = isText && self.ast.get(node).kind == Kind.Assign;
-                const advice = isAdded ? ", text that grows is a 'String'" : isText ? ", join text with a template: `${a}${b}`" : isReference ? ", read the number with '*'" : "";
+                const advice = isAdded ? ", text that grows is a 'String'" : isText ? ", join text with a template: `${a}${b}`" : isReference ? ", read the number with '*'" : self.otherOperand(node, target);
                 self.errorAt(node, `operator '${symbol}' does not accept ${self.describe(left.type)}${advice}`);
                 if (isAdded) { self.suggestGrowing(node, self.ast.get(node).start); }
                 return nothing(ERROR);
@@ -762,10 +762,22 @@ extend Compiler {
         return self.compute(Op.Binary, operator, left.type, first, second, 0, node);
     }
 
+    // What to write for a pointer or an enum next to an operator.
+    private function otherOperand(self: &Compiler, node: u32, type: u32): String {
+        const n = self.ast.get(node);
+        const ty = self.types.get(type);
+        if (ty.kind == TypeKind.Pointer && n.b != 0) {
+            return `, '${self.sourceText(n.a)}[n]' is the value 'n' places behind it, and 'pointerAdd' of std/memory moves it`;
+        }
+        if (ty.kind == TypeKind.Enum && !self.isOption(type)) { return ", flags are 'const' numbers such as '1 << 2'".toString(); }
+        return String.new();
+    }
+
     // Show how the number with the smaller range becomes the other type.
     private function numberHint(self: &Compiler, operation: u32, first: u32, second: u32): String {
         const n = self.ast.get(operation);
-        if (n.kind != Kind.Binary && n.kind != Kind.Assign) { return String.new(); }
+        // The types of a generic function come from its caller.
+        if (n.kind != Kind.Binary && n.kind != Kind.Assign || !self.frame.env.isEmpty()) { return String.new(); }
         const isFloat = (self.types.isFloat(first), self.types.isFloat(second));
         if (!isFloat.0 && !self.types.isInteger(first) || !isFloat.1 && !self.types.isInteger(second)) { return String.new(); }
         // The place on the left of `+=` keeps its type.
@@ -1972,7 +1984,7 @@ extend Compiler {
         const value = self.follow(raw, item);
         const optional = self.isOption(value.type);
         if (!optional && !self.isDeclared(value.type, RESULT)) {
-            const hint = self.isFuture(value.type) ? ", write 'await' before it" : "";
+            const hint = self.isFuture(value.type) ? ", write 'await' before it" : value.type == VOID ? "" : ", it cannot fail, remove the '?'";
             self.errorAt(node, `operator '?' needs an optional value or a Result, found ${self.describe(value.type)}${hint}`);
             return nothing(ERROR);
         }

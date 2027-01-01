@@ -56,8 +56,17 @@ const ELSEWHERE = [
     ("isAlphaNumeric", "isLetterOrDigit", "std/ascii"), ("isAlphanumeric", "isLetterOrDigit", "std/ascii"), ("isAlnum", "isLetterOrDigit", "std/ascii"),
     ("isWhitespace", "isSpace", "std/ascii"), ("isLowerCase", "isLower", "std/ascii"), ("isUpperCase", "isUpper", "std/ascii"), ("exec", "Command", "std/process"),
     ("Process", "Command", "std/process"), ("availableParallelism", "processorCount", "std/thread"), ("available_parallelism", "processorCount", "std/thread"), ("Rand", "Random", "std/random"), ("Date", "DateTime", "std/time"),
+    ("sha256", "Sha256.digest", "std/hash"), ("sha512", "Sha512.digest", "std/hash"), ("hex", "encode", "std/hex"), ("toHex", "encode", "std/hex"), ("createHash", "Sha256.new", "std/hash"),
+    ("malloc", "allocate", "std/memory"), ("free", "release", "std/memory"), ("dealloc", "release", "std/memory"), ("deallocate", "release", "std/memory"),
+    ("realloc", "reallocate", "std/memory"), ("memcpy", "moveElements", "std/memory"), ("memmove", "moveElements", "std/memory"),
     ("Regexp", "Regex", "std/regex"), ("eprintln", "printError", "std/io"), ("eprint", "printError", "std/io"), ("input", "readLine", "std/io"), ("readline", "readLine", "std/io"), ("prompt", "readLine", "std/io"),
 ];
+
+// Whether a name such as `to_le_bytes` is about the bytes of a number.
+function namesBytes(word: str): bool {
+    const lower = word.toLowerAscii();
+    return lower.endsWith("bytes") || lower.contains("endian");
+}
 
 // The most similar name that is close enough to be a typo.
 struct Nearest {
@@ -312,7 +321,7 @@ extend Compiler {
             if (*name != word) { continue; }
             const end = start + word.length as u32;
             self.sources.error(start, end, `${message}, use '${*known}' of ${*module}`);
-            self.sources.suggest(start, start, end, known.toString());
+            if (!known.contains(".")) { self.sources.suggest(start, start, end, known.toString()); }
             return true;
         }
         return false;
@@ -394,6 +403,9 @@ extend Compiler {
     function unknownFunction(self: &mut Compiler, node: u32, type: u32, declaration: u32, name: u32, what: str): void {
         if (self.isProbe(name)) { return self.notice(Function, type, declaration); }
         const word = self.text(name).toString();
+        if (self.types.isInteger(type) && namesBytes(&word)) {
+            return self.unknown(self.memberStart(node), `${self.describe(type)} has no ${what} '${word}', 'ByteReader' of std/binary reads numbers from bytes`, &word, "");
+        }
         const names = self.functionNames(type, declaration);
         let near = String.new();
         for (const (other, known) of &FAMILIAR) {
@@ -469,6 +481,9 @@ extend Compiler {
         if (self.types.kind(type) == TypeKind.Pointer && ["add", "sub", "offset", "plus", "read", "write"].iterate().some((name) => word == *name)) {
             const hint = word == "read" || word == "write" ? "its value is '*pointer'" : "the value 'n' places behind it is 'pointer[n]'";
             return self.unknown(start, `${message}, ${hint}`, &word, "");
+        }
+        if (self.types.isInteger(self.types.stripReferences(type)) && namesBytes(&word)) {
+            return self.unknown(start, `${message}, 'ByteWriter' of std/binary writes the bytes of numbers`, &word, "");
         }
         const near = self.familiar(type, &word);
         const grows = ["push", "pop", "append", "insert", "remove", "shift", "unshift", "splice", "add", "clear"];
@@ -626,7 +641,8 @@ extend Compiler {
         if (["unwrapOr", "unwrap_or", "getOrElse", "orElse", "valueOr"].iterate().some((name) => word == *name)) {
             return String.from(isResult ? "write 'result.ok() ?? other'" : "write 'value ?? other'");
         }
-        const inner = self.types.stripReferences(self.types.argument(type, 0));
+        let inner = self.types.stripReferences(self.types.argument(type, 0));
+        if (self.types.kind(inner) == TypeKind.Pointer) { inner = self.types.argument(inner, 0); }
         if (self.memberNamed(inner, word).isEmpty()) { return String.new(); }
         return String.from(isResult ? "pass the error on with '?' first, or stop with 'expect(\"...\")'"
             : "check it for null first, or use '!' to stop when it is null");

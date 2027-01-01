@@ -216,6 +216,12 @@ struct Lexer {
             self.push(item.1, 0, 0, start);
             return Ok();
         }
+        if (first == '#' && !self.templates.isEmpty() && self.tokens.last() is Some(before) && before.kind == Tok.Colon) {
+            // The parser explains the format in `${value:#x}`.
+            self.at += 1;
+            self.push(Tok.Notation, 0, 0, start);
+            return Ok();
+        }
         return self.fail(start, first == '#' ? wrongHash(self.text[start + 1..]) : "unexpected character");
     }
 
