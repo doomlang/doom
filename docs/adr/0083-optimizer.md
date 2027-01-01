@@ -43,7 +43,7 @@ Debug builds still go straight from MIR to instructions.
    Whether two lists overlap is tested when the program runs.
 7. `divide` turns divisions by constants into products. `gather` reads bytes that form one number
    at once, in either order. `bits` finds the shifts that turn a number around, which is most of
-   what hashes and ciphers do.
+   what hashes and ciphers do, and adds the answer of a comparison to a counter.
 8. `merge` writes small constants that are next to each other at once.
 9. `early` finds returns before the first call. They need no frame, which helps most functions
    that call themselves.
@@ -87,17 +87,17 @@ On an Apple M5. The programs are in `bench/`, and the times are those of the pro
 
 | | Clang, `-O2` | Ourselves |
 |---|---|---|
-| async | 116 ms | 48 ms |
-| calls | 89 ms | 90 ms |
-| fannkuch | 116 ms | 125 ms |
-| mandelbrot | 88 ms | 95 ms |
+| async | 116 ms | 46 ms |
+| calls | 89 ms | 88 ms |
+| fannkuch | 116 ms | 127 ms |
+| mandelbrot | 88 ms | 92 ms |
 | matrix | 56 ms | 57 ms |
-| nbody | 53 ms | 83 ms |
-| sieve | 84 ms | 63 ms |
-| sorting | 53 ms | 65 ms |
+| nbody | 53 ms | 82 ms |
+| sieve | 84 ms | 60 ms |
+| sorting | 53 ms | 61 ms |
 | trees | 41 ms | 47 ms |
-| vectors | 22 ms | 24 ms |
-| words | 56 ms | 68 ms |
+| vectors | 22 ms | 23 ms |
+| words | 56 ms | 65 ms |
 | the compiler checks itself | 0.31 s | 0.35 s |
 | code for the compiler | 5.5 to 7 s | 0.6 s |
 | size of that code | 2.8 MB | 3.2 MB |
