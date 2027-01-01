@@ -1,6 +1,7 @@
 // Writes object files for macOS.
 import { LinkKind } from "./native.dm";
 import { ObjectFile, Section } from "./assemble.dm";
+import { Processor } from "std/os";
 
 const HEADER: usize = 32;
 // Segment command with three sections, build version, and two symbol tables.
@@ -16,6 +17,9 @@ export const LOADED_PAGE_OFFSET: u32 = 6;
 export const VARIABLE_PAGE: u32 = 8;
 export const VARIABLE_PAGE_OFFSET: u32 = 9;
 export const ADDEND: u32 = 10;
+// The same for x86-64, where addresses take one instruction.
+const DISTANCE: u32 = 1;
+const LOADED_DISTANCE: u32 = 3;
 
 export function put16(out: &mut Vector<u8>, value: u32): void {
     out.push((value & 255) as u8);
@@ -45,7 +49,8 @@ function relocation(out: &mut Vector<u8>, at: u32, number: u32, kind: u32, isRel
     put32(out, number | (isRelative ? 1 << 24 : 0) | size << 25 | (isSymbol ? 1 << 27 : 0) | kind << 28);
 }
 
-export function writeMachO(file: &ObjectFile): Vector<u8> {
+export function writeMachO(file: &ObjectFile, processor: Processor): Vector<u8> {
+    const isX64 = processor == Processor.X86_64;
     // Linkers expect local symbols first, then exported ones, then those of
     // other files. The first two name the data that the code uses.
     let order = Vector<u32>.new();
@@ -63,9 +68,17 @@ export function writeMachO(file: &ObjectFile): Vector<u8> {
     numbers.resize(file.symbols.length, 0);
     for (const n of 0..order.length) { numbers[order[n]] = n as u32; }
 
+    let text = file.text.clone();
     let textRelocations = Vector<u8>.new();
     for (const link of &file.textLinks) {
         const number = numbers[link.symbol];
+        if (isX64) {
+            // The instruction itself has the distance from the symbol.
+            for (const n of 0..4) { text[link.at as usize + n] = (link.addend >> (n * 8) as u64 & 255) as u8; }
+            const kind = match (link.kind) { Call => BRANCH, Address => DISTANCE, Loaded => LOADED_DISTANCE };
+            relocation(&mut textRelocations, link.at, number, kind, true, 2, true);
+            continue;
+        }
         const addend = link.addend as u32 & 0xFFFFFF;
         if (link.kind == LinkKind.Call) {
             relocation(&mut textRelocations, link.at, number, BRANCH, true, 2, true);
@@ -108,9 +121,9 @@ export function writeMachO(file: &ObjectFile): Vector<u8> {
     fillTo(&mut names, 8);
 
     let out = Vector<u8>.withCapacity(namesAt + names.length);
-    // A file for 64-bit ARM with four commands. Nothing allows the linker to
-    // divide its sections, since functions refer to each other directly.
-    for (const value of [0xFEEDFACF, 0x0100000C, 0, 1, 4, COMMANDS as u32, 0, 0] as [u32; 8]) { put32(&mut out, *value); }
+    // A file with four commands. Nothing allows the linker to divide its
+    // sections, since functions refer to each other directly.
+    for (const value of [0xFEEDFACF, isX64 ? 0x01000007 : 0x0100000C, isX64 ? 3 : 0, 1, 4, COMMANDS as u32, 0, 0] as [u32; 8]) { put32(&mut out, *value); }
     put32(&mut out, 0x19);
     put32(&mut out, 72 + 3 * 80);
     putName(&mut out, "");
@@ -143,7 +156,7 @@ export function writeMachO(file: &ObjectFile): Vector<u8> {
     for (const _ of 0..12) { put32(&mut out, 0); }
 
     fillTo(&mut out, 16);
-    out.append(&file.text);
+    out.append(&text);
     fillTo(&mut out, 16);
     out.append(&file.data);
     fillTo(&mut out, 8);

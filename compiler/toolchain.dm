@@ -342,6 +342,11 @@ function canLink(options: &Options): bool {
     return options.target.isEmpty() && options.runner.isEmpty() && system() == System.MacOs && processor() == Processor.Arm64;
 }
 
+// An object file for the linker of a system.
+export function objectBytes(program: &ObjectFile, platform: Platform): Vector<u8> {
+    return platform.system == System.MacOs ? writeMachO(program, platform.processor) : writeElf(program, platform.processor);
+}
+
 // Turn a translated program into the requested artifact.
 export function compileProgram(options: &Options, home: str, program: &Translation, directory: str, output: str): Result<void, String> {
     let timings = Timings.new(options.timings);
@@ -392,9 +397,7 @@ export function compileProgram(options: &Options, home: str, program: &Translati
                 const reason = linked.err()!;
                 if (options.timings) { printProblem(`using the linker of the system because of ${reason}`); }
             }
-            const platform = targetPlatform(options);
-            const bytes = platform.system == System.MacOs ? writeMachO(object) : writeElf(object, platform.processor);
-            writeBytes(&objects.files[0], &bytes).mapErr((_) => `cannot write '${objects.files[0]}'`)?;
+            writeBytes(&objects.files[0], &objectBytes(object, targetPlatform(options))).mapErr((_) => `cannot write '${objects.files[0]}'`)?;
         },
         Units(_) => {},
     }

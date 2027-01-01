@@ -12,8 +12,7 @@ import { describe } from "./report.dm";
 import { describeFile } from "./results.dm";
 import { Severity } from "./source.dm";
 import { clear, counted, isInteractive, printAbove, printProblem, printSuccess, shortTime, show, showCount, Style, styleOf } from "./terminal.dm";
-import { compileProgram, hasShortPointers, headerReader, isNative, programCommand, stem, targetPlatform, targetSystem, temporaryDirectory, Translation } from "./toolchain.dm";
-import { writeMachO } from "./macho.dm";
+import { compileProgram, hasShortPointers, headerReader, isNative, objectBytes, programCommand, stem, targetPlatform, targetSystem, temporaryDirectory, Translation } from "./toolchain.dm";
 import { Timings } from "./timings.dm";
 import { Deque } from "std/deque";
 import { canonicalPath, createDirectories, currentDirectory, exists, isDirectory, metadata, readBytes, readDirectory, readText, removeTree, rename, writeBytes, writeText } from "std/fs";
@@ -288,7 +287,7 @@ export struct Session {
             return false;
         }
         if (self.options.emit == "c") {
-            const written = match (&program!) { Units(units) => writeText(output, &units[0]), Machine(object) => writeBytes(output, &writeMachO(object)) };
+            const written = match (&program!) { Units(units) => writeText(output, &units[0]), Machine(object) => writeBytes(output, &objectBytes(object, targetPlatform(&self.options))) };
             if (written.isErr()) { self.fail(`cannot write '${output}'`); }
             return written.isOk();
         }
