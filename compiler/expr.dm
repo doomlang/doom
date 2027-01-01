@@ -4,10 +4,7 @@ import { Binding, Compiler, Constant, EntityKind, Env, Finding, Frame, Method, p
 import { Tok } from "./lexer.dm";
 import { Value, nothing } from "./lower.dm";
 import { Op, OperandKind, Place, Projection } from "./mir.dm";
-import {
-    AS_STR, ADD, AS_MUT_SLICE, AT, AT_MUT, COMPARE, DISPLAY, EMPTY, EQUALS, ERR, FAIL, FORMAT, LENGTH, NEGATE, NEW, NONE, OK, OPERATOR_METHODS, OPTION, POINTER, RANGE, RESULT, SCALE, SOME,
-    STRING,
-} from "./symbols.dm";
+import { ADD, AS_MUT_SLICE, AS_STR, AT, AT_MUT, COMPARE, DISPLAY, EMPTY, EQUALS, ERR, FAIL, FORMAT, HASH, LENGTH, NEGATE, NEW, NONE, OK, OPERATOR_METHODS, OPTION, POINTER, RANGE, RESULT, SCALE, SOME, STRING } from "./symbols.dm";
 import { ANY, BOOL, ERROR, F64, I32, I64, NEVER, NULL, STR, TypeKind, U32, U8, USIZE, VOID } from "./types.dm";
 import { wrappingSub } from "std/core/intrinsics";
 import { replace } from "std/memory";
@@ -75,9 +72,22 @@ extend Compiler {
             Unary => { return self.unary(node, n, want); },
             Borrow => { return self.borrowing(node, n, want); },
             Deref | Member | Index | Unwrap => { return self.placeOf(node, false, want); },
-            Binary => { return self.binary(node, n, want); },
+            Binary => {
+                if (isComparison(n.c) && self.ast.get(n.a).kind == Kind.Deref && self.isVoidName(self.ast.get(n.a).a)) {
+                    // Nothing equals nothing, in code such as `*left == *right` with `T = void`.
+                    const isEqual = n.c == Tok.EqualEqual as u32 || n.c == Tok.LessEqual as u32 || n.c == Tok.GreaterEqual as u32;
+                    return self.integer(BOOL, isEqual ? 1 : 0);
+                }
+                return self.binary(node, n, want);
+            },
             Cast => { return self.cast(node, n); },
-            Call => { return self.call(node, n, want); },
+            Call => {
+                if (!self.frame.env.isEmpty()) {
+                    const value = self.voidCall(n);
+                    if (value != null) { return value!; }
+                }
+                return self.call(node, n, want);
+            },
             StructLiteral => { return self.structLiteral(node, n, want); },
             Array => { return self.array(node, n, want); },
             Repeat => {
@@ -259,6 +269,24 @@ extend Compiler {
             Module => { self.errorAt(node, `'${self.text(n.a)}' is a module, not a value`); },
         }
         return nothing(ERROR);
+    }
+
+    // Whether generic code names a value that turned out to be void.
+    private function isVoidName(self: &mut Compiler, node: u32): bool {
+        const n = self.ast.get(node);
+        return n.kind == Kind.Name && !self.frame.env.isEmpty() && self.findBinding(n.a) == 0;
+    }
+
+    // Derived methods copy, hash, and print every part of a value, also one that
+    // is void.
+    private function voidCall(self: &mut Compiler, n: Node): Value | null {
+        const callee = self.ast.get(n.a);
+        if (self.ast.count(n.b) != 1) { return null; }
+        const argument = self.ast.item(n.b, 0);
+        if (callee.kind == Kind.Member && (callee.b == HASH || callee.b == FORMAT) && self.isVoidName(callee.a)) {
+            return callee.b == HASH ? self.expr(argument, ANY) : nothing(VOID);
+        }
+        return callee.kind == Kind.Name && self.text(callee.a) == "copyOf" && self.isVoidName(argument) ? Some(nothing(VOID)) : null;
     }
 
     // Place of a local name, capturing it from enclosing functions if needed.

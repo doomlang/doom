@@ -78,3 +78,14 @@ test "deep copies" {
     assert(b.items[0] == "one" && b.names.get("n")!.length == 1 && b.pair.0 == "p" && b.maybe == "m", "copies");
     assert(copyOf(&b.pair).1 == 1 && a == b, "copyOf and own methods");
 }
+
+enum Outcome<T> implements Equal, Ordered, Hashable, Clone, Display { Done(value: T), Left(count: i32) }
+
+test "derived methods for values without a type" {
+    const done: Outcome<void> = Done();
+    assert(done == Done() && done != Left(1) && done < Left(1));
+    assert(done.hash(3) == done.clone().hash(3));
+    assert(`${done} ${Outcome<void>.Left(2)}` == "Done() Left(2)");
+    const saved: Result<void, String> = Ok();
+    assert(saved == Ok() && saved.clone() != Err(`full`));
+}
