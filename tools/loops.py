@@ -94,16 +94,33 @@ class Loops:
         body = [line for line in body if "continue" not in line]
         return "\n".join([f"{space}for (let {own}: usize = {start}; {own} {compare} {end}; {own} += {step}) {{", *body, f"{space}}}"])
 
+    def plain(self):
+        """A loop that can work on several numbers at once."""
+        pick, kind = self.pick, self.kind
+        places = ["i", "i", "i", "i + 1", "i + k", "i + 2", "i - k", "k * n + i"]
+
+        def value(depth):
+            if depth == 0 or pick.random() < 0.2:
+                return pick.choice([f"a[{pick.choice(places)}]", f"b[{pick.choice(places)}]" if self.other == kind else "x", "x", f"(3 as {kind})"])
+            left, right = value(depth - 1), value(depth - 1)
+            if kind[0] == "f":
+                return f"({left} {pick.choice('+-*/')} {right})"
+            return pick.choice([f"{left}.{pick.choice(['wrappingAdd', 'wrappingSub', 'wrappingMul'])}({right})", f"({left} {pick.choice('&|^')} {right})"])
+
+        add = f"sum += {value(1)};" if kind[0] == "f" else f"sum = sum.wrappingAdd({value(1)});"
+        body = [pick.choice([f"a[{pick.choice(places)}] = {value(pick.randint(0, 2))};", f"a[{pick.choice(places)}] = {value(2)};", add]) for _ in range(pick.randint(1, 3))]
+        return "\n".join([f"    for (const i of {pick.choice(['0', '0', '1', 'k'])} as usize..n) {{", *("        " + line for line in body), "    }"])
+
     def text(self):
         kind, other, n = self.kind, self.other, self.number
         zero = "0.0" if kind[0] == "f" else "0"
-        loops = "\n".join(self.loop([], 1) for _ in range(self.pick.randint(1, 2)))
+        loops = "\n".join(self.plain() if self.pick.random() < 0.5 else self.loop([], 1) for _ in range(self.pick.randint(1, 2)))
         out = [f"function f{n}(a: []mut {kind}, b: []{other}, x: {kind}, n: usize, k: usize): ({kind}, usize) {{",
                f"    let sum: {kind} = {zero};", "    let count: usize = 0;", loops, "    return (sum, count);", "}", ""]
         for case in range(4):
             pick = self.pick
-            size = pick.choice([0, 1, 2, 3, 5, 8, 16, 17, 33])
-            lengths = [max(0, pick.choice([size, size + 1, size * 2 + 3, size * size + 2, size - 1])) for _ in range(2)]
+            size = pick.choice([0, 1, 2, 3, 5, 8, 16, 17, 33, 33, 66, 100])
+            lengths = [max(0, pick.choice([size, size + 1, size * 2 + 3, size * (size if size < 20 else 4) + 2, size - 1])) for _ in range(2)]
             first, second = [", ".join(f"{pick.randint(0, 99)}{'.5' if of[0] == 'f' else ''}" for _ in range(length)) for of, length in ((kind, lengths[0]), (other, lengths[1]))]
             out += [f'test "{n} {case}" {{', f"    let a: Vector<{kind}> = Vector.from([{first}]);" if lengths[0] else f"    let a = Vector<{kind}>.new();",
                     f"    const b: Vector<{other}> = Vector.from([{second}]);" if lengths[1] else f"    const b = Vector<{other}>.new();",
