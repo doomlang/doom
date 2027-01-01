@@ -158,6 +158,9 @@ listed as `std`.
 
 ### Fixed
 
+- A struct or enum that contains itself is reported at the field that does it. `doom run`
+  crashed with a stack overflow instead, and a generic type that contains larger and larger
+  versions of itself kept the compiler busy forever.
 - `doom build` compares the contents of files with those of the last build. It compared
   sizes and times, so a file from `cp -p` or a backup could leave an old program in place
   ([#20](https://github.com/doomlang/doom/issues/20)).
@@ -198,6 +201,7 @@ listed as `std`.
 
 ### Changed
 
+- `doom check` is about a quarter faster. It no longer writes C that nobody needs.
 - An iterator that can change is used up by `lines.take(2)` or a loop, and is no longer
   copied in silence. Using `lines` again is an error. Write `(&mut lines).take(2)` to go on
   with the other items, or `lines.clone()` for a copy.
