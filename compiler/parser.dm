@@ -1455,9 +1455,11 @@ struct Parser {
                 Greater => { angles -= 1; },
                 GreaterGreater => { angles -= 2; },
                 LeftParen => {
-                    // That is a call, as in `a < b(c) > d`.
+                    // That is a call, as in `a < b(c) > d`, except after the words
+                    // that start the type of a function.
                     const before = ahead == 0 ? Tok.None : self.ahead(ahead - 1);
-                    if (before == Tok.Ident || before == Tok.Greater || before == Tok.GreaterGreater) { return 0; }
+                    const isFunction = before == Tok.Ident && (self.isMark(ahead - 1, MOVE) || self.isMark(ahead - 1, ONCE_NAME));
+                    if (!isFunction && (before == Tok.Ident || before == Tok.Greater || before == Tok.GreaterGreater)) { return 0; }
                     parens += 1;
                 },
                 RightParen => {

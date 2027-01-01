@@ -18,3 +18,14 @@ test "comparing the results of generic calls" {
     const limit: bool = point.f0 < (same<usize>(4) > (point.f0) ? 3 : 0 as usize);
     assert(limit && (point.f0 < (same<usize>(4))) == ((1 as usize) < (2)));
 }
+
+struct Holder<T> {
+    value: T;
+}
+
+test "functions as type arguments of calls" {
+    const first = Holder<(move () => i32) | null> { value: null };
+    const second = Vector.of<move () => i32>([() => 4]);
+    const third = Vector.of<move once () => i32>([() => 5]);
+    assert(first.value == null && second[0]() == 4 && third.length == 1);
+}
