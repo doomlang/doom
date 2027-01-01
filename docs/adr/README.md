@@ -58,3 +58,4 @@ recent record and take the next number.
 - [0077 Iterators are not copied in silence](0077-iterators-move.md)
 - [0078 Write machine code for debug builds](0078-machine-code.md)
 - [0079 Link and start debug builds ourselves](0079-link-and-start.md)
+- [0080 Machine code for every desktop system](0080-more-processors.md)

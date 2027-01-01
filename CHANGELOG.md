@@ -11,11 +11,15 @@ listed as `std`.
 
 ### Added
 
-- `doom run`, `doom test`, and `doom eval` write machine code without a C compiler on Macs
-  with an Apple processor. Translating the compiler itself this way takes 7 ms, and Clang
-  takes 1.8 seconds. `--backend native` and `--backend c` choose one for any command.
-- These programs are linked and started without other tools as well. After a change of a
-  small program, `doom run` needs 12 ms instead of 340 ms.
+- `doom run`, `doom test`, and `doom eval` write machine code without a C compiler on Linux,
+  macOS, and Windows, for x86-64 and ARM64. Translating the compiler itself this way takes
+  7 ms, and Clang takes 1.8 seconds. `--backend native` and `--backend c` choose one for any
+  command.
+- On Macs with an Apple processor, these programs are linked and started without other tools
+  as well. After a change of a small program, `doom run` needs 12 ms instead of 340 ms.
+- `doom build --backend native` also makes static libraries and, with `--freestanding`,
+  programs without an operating system for x86-64 and ARM64. Those can divide 128-bit
+  numbers without a library.
 - `doom upgrade` installs the newest version of DOOM, or the one that you name.
   `doom upgrade --check` only says whether there is one.
 - `let list = Vector.new();` needs no type when a later line decides it, such as

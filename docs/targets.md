@@ -23,7 +23,7 @@ doom test tests --target wasm32-wasip1 --cc "$WASI_SDK/bin/clang" --runner "wasm
 |---|---|---|
 | Linux, x86-64 and ARM64 | complete | glibc 2.35 or newer, or musl. With musl you can link everything into one file |
 | macOS, ARM64 and x86-64 | complete | |
-| Windows, x86-64 | complete | needs Clang or `zig cc`, see [Windows](#windows) |
+| Windows, x86-64 and ARM64 | complete | needs Clang or `zig cc`, see [Windows](#windows) |
 | WASI | no threads, processes, or sockets | functions that need them return `IoError.Unsupported` |
 | no operating system | `std/core`, text, collections, and other modules without I/O | see [bare metal](../examples/bare-metal/README.md) |
 
