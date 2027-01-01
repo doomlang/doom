@@ -11,6 +11,21 @@ function Save-Screen($name) {
     [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
     $picture.Save((Join-Path (Resolve-Path $Pictures) "$name.png"))
 }
+Add-Type -Namespace Desktop -Name Front -MemberDefinition @"
+[DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, System.Text.StringBuilder text, int size);
+public static string Title() {
+    var text = new System.Text.StringBuilder(256);
+    GetWindowText(GetForegroundWindow(), text, text.Capacity);
+    return text.ToString();
+}
+"@
+# Dialogs of the system take a while when nobody opened one before.
+function Wait-Window($title) {
+    for ($n = 0; $n -lt 60 -and [Desktop.Front]::Title() -notlike $title; $n++) { Start-Sleep -Milliseconds 500 }
+    if ([Desktop.Front]::Title() -notlike $title) { throw "no window called '$title'" }
+    Start-Sleep 2
+}
 function Send-Keys($keys) {
     [System.Windows.Forms.SendKeys]::SendWait($keys)
     Start-Sleep 2
@@ -24,12 +39,14 @@ Send-Keys "%{F4}"
 Save-Screen "question"
 Send-Keys "{ESC}"
 Send-Keys "^+s"
+Wait-Window "Save As"
 Save-Screen "dialog"
 Send-Keys $saved
 Send-Keys "{ENTER}"
+Wait-Window "*Editor"
 Save-Screen "saved"
 Send-Keys "%{F4}"
-if (-not $running.HasExited) { $running.Kill(); throw "the editor did not close" }
+if (-not $running.WaitForExit(10000)) { $running.Kill(); throw "the editor did not close" }
 if ((Get-Content $saved) -ne "hello world") { throw "the file is wrong" }
 
 $running = Start-Process $Progress -PassThru
