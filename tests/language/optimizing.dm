@@ -474,3 +474,21 @@ test "bits that turn around" {
     const wide: u64 = 0x0123456789ABCDEF;
     assert(wide.rotateLeft(20) == 0x56789ABCDEF01234 && wide.rotateRight(4) == 0xF0123456789ABCDE && (wide >> 40 & 0xFFF) == 0x345);
 }
+
+function below(items: []u32, limit: u32): (u64, usize) {
+    const found = items.iterate().filter((n) => *n < limit);
+    return (items.iterate().filter((n) => *n < limit).map((n) => *n as u64).sum(), found.count());
+}
+
+// The sum only fits without the numbers that the filter leaves out.
+function smallSum(items: []u8): u8 { return items.iterate().filter((n) => **n < 100).map((n) => *n).sum(); }
+
+test "a filter and a sum in one loop" {
+    const numbers = (0..100 as u32).collect();
+    assert(below(&numbers, 10) == (45, 10) && below(&numbers, 0) == (0, 0) && below(&numbers, 1000) == (4950, 100) && below(&numbers[..0], 5) == (0, 0));
+    assert(smallSum([200, 90, 255, 90, 101, 75]) == 255);
+    const evens = numbers.iterate().filter((n) => **n % 2 == 0).filter((n) => **n % 3 == 0).map((n) => *n + 1).collect();
+    assert(evens.length == 17 && evens[0] == 1 && evens[16] == 97);
+}
+
+test "a filter and a sum that does not fit" panics "integer overflow" { println(smallSum([200, 90, 255, 90, 101, 76])); }
