@@ -330,3 +330,31 @@ function countAbove(n: usize, k: usize): usize {
 test "a loop that goes further than the number in its condition" {
     assert(countAbove(3, 1) == 0 && countAbove(66, 3) == 2);
 }
+
+function addAll(out: []mut i32, a: []i32, b: []i32): void { for (const i of 0..out.length) { out[i] = a[i] + b[i]; } }
+
+function change(out: []mut u8, low: u8, high: u8): void {
+    for (const i of 0..out.length) { out[i] = out[i] < low || out[i] == 200 ? low : out[i] > high ? high - 1 : out[i] >> 1; }
+}
+
+test "conditions and checks for many numbers at once" {
+    const a = (0..100).collect();
+    const b = a.iterate().map((x) => 7 - *x * 2).collect();
+    let out = Vector.filled(0, 100);
+    addAll(&mut out, &a, &b);
+    assert(out.iterate().enumerate().every((item) => *item.1 == 7 - item.0 as i32));
+    let bytes = (0..100 as u8).collect();
+    bytes[40] = 200;
+    change(&mut bytes, 10, 90);
+    for (const i of 0..bytes.length) {
+        const old = i as u8;
+        assert(bytes[i] == (old < 10 || old == 40 ? 10 : old > 90 ? 89 : old >> 1));
+    }
+}
+
+test "the sum that does not fit" panics "integer overflow" {
+    let (a, b) = (Vector.filled(1, 50), Vector.filled(2, 50));
+    (a[37], b[37]) = (2147483647, 1);
+    let out = Vector.filled(0, 50);
+    addAll(&mut out, &a, &b);
+}

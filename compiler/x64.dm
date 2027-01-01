@@ -1247,6 +1247,13 @@ export struct X64 implements Machine {
         self.reorder(target, target, 0);
     }
 
+    function anyLane(self: &mut X64, to: u32, from: u32): void {
+        // The highest bit of every byte
+        self.pair(0x660FD7, self.real(to), self.float(from), false);
+    }
+
+    function canShiftLanes(self: &X64, size: usize, isSigned: bool): bool { return size > 1 && (size < 8 || !isSigned); }
+
     function sumLanes(self: &mut X64, to: u32, from: u32, size: usize): void {
         const (part, source) = (self.float(16), self.float(from));
         self.reorder(part, source, 0x4E);

@@ -27,7 +27,20 @@ RUNNER = os.environ.get("DOOM_TEST_RUNNER", "")
 OUT = f"target/loops/{SEED}"
 os.makedirs(OUT, exist_ok=True)
 
-KINDS = ["u8", "u16", "i32", "u32", "i64", "u64", "f32", "f64"]
+KINDS = ["i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f32", "f64"]
+
+
+def numbers(pick, kind, count):
+    """Numbers for a list. Most sums of small ones fit, and large ones show what signs do."""
+    if kind[0] == "f":
+        return [f"{pick.choice(['', '', '-'])}{pick.randint(0, 99)}.5" for _ in range(count)]
+    bits = int(kind[1:])
+    low, high = (-(1 << bits - 1) + 1, (1 << bits - 1) - 1) if kind[0] == "i" else (0, min((1 << bits) - 1, (1 << 63) - 1))
+    how = pick.choice(["small", "small", "low", "any"])
+    near = {"small": (0, 20), "low": (max(low, -9), 9), "any": (low, high)}[how]
+    # One of them may be much larger than the others.
+    rare = pick.randint(0, count * 2)
+    return [str(pick.choice([low, high]) if n == rare else pick.randint(*near)) for n in range(count)]
 
 
 class Loops:
@@ -61,7 +74,13 @@ class Loops:
         if kind[0] == "f":
             return f"({left} {pick.choice('+-*')} {right})"
         plain = f"{left}.{pick.choice(['wrappingAdd', 'wrappingSub', 'wrappingMul'])}({right})"
-        return pick.choice([plain, plain, f"({left} {pick.choice('&|^')} {right})", f"({left} + {right})", f"({left} < {right} ? {left} : {right})", f"({left} >> 1)"])
+        bits = int(kind[1:])
+        other = self.value(indices, depth + 1)
+        return pick.choice([
+            plain, plain, f"({left} {pick.choice('&|^')} {right})", f"({left} {pick.choice('+-')} {right})", f"(({left}) {pick.choice(['<', '<=', '==', '!='])} {right} ? {left} : {other})",
+            f"({left} >> {pick.choice([1, bits - 1])})", f"(({left} & 1) << {pick.choice([1, 3, bits - 2])})",
+            f"(({left}) > {right} {pick.choice(['&&', '||'])} ({other}) < (7 as {kind}) ? {right} : (1 as {kind}))", f"({left} == {right} ? (1 as {kind}) : (0 as {kind}))",
+        ])
 
     def cast(self, index):
         return f"(({index} % 100) as {self.kind})"
@@ -105,9 +124,16 @@ class Loops:
             if depth == 0 or pick.random() < 0.2:
                 return pick.choice([f"a[{pick.choice(places)}]", f"b[{pick.choice(places)}]" if self.other == kind else "x", "x", f"(3 as {kind})"])
             left, right = value(depth - 1), value(depth - 1)
+            other = value(depth - 1)
+            test = f"({left}) {pick.choice(['<', '<=', '>', '>=', '==', '!='])} {right}"
             if kind[0] == "f":
-                return f"({left} {pick.choice('+-*/')} {right})"
-            return pick.choice([f"{left}.{pick.choice(['wrappingAdd', 'wrappingSub', 'wrappingMul'])}({right})", f"({left} {pick.choice('&|^')} {right})"])
+                return pick.choice([f"({left} {pick.choice('+-*/')} {right})"] * 2 + [f"({test} ? {other} : {left})"])
+            bits = int(kind[1:])
+            return pick.choice([
+                f"{left}.{pick.choice(['wrappingAdd', 'wrappingSub', 'wrappingMul'])}({right})", f"({left} {pick.choice('&|^')} {right})", f"({left} {pick.choice('+-')} {right})",
+                f"({test} ? {other} : {left})", f"({test} {pick.choice(['&&', '||'])} ({other}) > x ? {left} : {right})", f"({test} ? (1 as {kind}) : (0 as {kind}))",
+                f"({left} >> {pick.choice([1, 3, bits - 1])})", f"(({left} & 1) << {pick.choice([1, 3, bits - 2])})",
+            ])
 
         add = f"sum += {value(1)};" if kind[0] == "f" else f"sum = sum.wrappingAdd({value(1)});"
         body = [pick.choice([f"a[{pick.choice(places)}] = {value(pick.randint(0, 2))};", f"a[{pick.choice(places)}] = {value(2)};", add]) for _ in range(pick.randint(1, 3))]
@@ -123,7 +149,7 @@ class Loops:
             pick = self.pick
             size = pick.choice([0, 1, 2, 3, 5, 8, 16, 17, 33, 33, 66, 100])
             lengths = [max(0, pick.choice([size, size + 1, size * 2 + 3, size * (size if size < 20 else 4) + 2, size - 1])) for _ in range(2)]
-            first, second = [", ".join(f"{pick.randint(0, 99)}{'.5' if of[0] == 'f' else ''}" for _ in range(length)) for of, length in ((kind, lengths[0]), (other, lengths[1]))]
+            first, second = [", ".join(numbers(pick, of, length)) for of, length in ((kind, lengths[0]), (other, lengths[1]))]
             out += [f'test "{n} {case}" {{', f"    let a: Vector<{kind}> = Vector.from([{first}]);" if lengths[0] else f"    let a = Vector<{kind}>.new();",
                     f"    const b: Vector<{other}> = Vector.from([{second}]);" if lengths[1] else f"    const b = Vector<{other}>.new();",
                     f"    println(f{n}(&mut a, &b, {pick.randint(0, 9)} as {kind}, {size}, {pick.choice([0, 1, 1, 2, 3])}));", "    println(a);", "}"]

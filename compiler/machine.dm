@@ -291,6 +291,9 @@ export interface Machine {
     // Put a number into every place of a vector.
     function spread(self: &mut Self, to: u32, from: u32, size: usize, isFloat: bool): void;
     // Add all numbers of a vector, if `hasLanes` says so for 4 or 8 bytes.
+    // Whether there are lanes with all bits, if the others have none.
+    function anyLane(self: &mut Self, to: u32, from: u32): void;
+    function canShiftLanes(self: &Self, size: usize, isSigned: bool): bool;
     function sumLanes(self: &mut Self, to: u32, from: u32, size: usize): void;
     // Make the stack ready for a call in a function without a frame.
     function alignStack(self: &mut Self): void;

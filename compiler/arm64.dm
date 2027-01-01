@@ -940,6 +940,14 @@ export struct Arm64 implements Machine {
         self.emit((isFloat ? 0x4E000400 as u32 : 0x4E000C00) | size as u32 << 16 | from << 5 | to);
     }
 
+    function anyLane(self: &mut Arm64, to: u32, from: u32): void {
+        // The largest of four numbers
+        self.emit(0x6EB0A800 | from << 5 | 16);
+        self.floatToBits(to, 16, true);
+    }
+
+    function canShiftLanes(self: &Arm64, _: usize, _: bool): bool { return true; }
+
     function sumLanes(self: &mut Arm64, to: u32, from: u32, size: usize): void {
         // The first one adds four numbers, and the other one two.
         self.emit((size == 4 ? 0x4EB1B800 as u32 : 0x5EF1B800) | from << 5 | 16);

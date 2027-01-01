@@ -640,6 +640,7 @@ extend Emitter {
                 self.out.asm.shiftLanes(to, from, count, value.size as usize, value.kind == 0, value.isSigned);
             },
             Spread => { const (to, from) = (self.target(id), self.register(value.a)); self.out.asm.spread(to, from, value.size as usize, isFloat(self.graph.values[value.a].type)); },
+            AnyLane => { const (to, from) = (self.target(id), self.register(value.a)); self.out.asm.anyLane(to, from); },
             SumLanes => { const (to, from) = (self.target(id), self.register(value.a)); self.out.asm.sumLanes(to, from, value.size as usize); },
             FloatAdd | FloatSubtract | FloatMultiply | FloatDivide => {
                 const (to, left, right) = (self.target(id), self.register(value.a), self.register(value.b));
