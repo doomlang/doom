@@ -576,7 +576,10 @@ export struct Writer {
         self.callKey(symbolKey(Symbol.Helper, helper as u32));
     }
 
-    private function addressOfKey(self: &mut Writer, to: u32, key: u64, isLoaded: bool): void {
+    private function addressOfKey(self: &mut Writer, to: u32, key: u64, isForeign: bool): void {
+        // Linkers for Windows put a function of this program in front of those
+        // from libraries.
+        const isLoaded = isForeign && self.convention != Convention.Windows && self.convention != Convention.ArmWindows;
         const at = self.asm.addressLater(to, isLoaded);
         self.links.push(Link { at: at as u32, kind: isLoaded ? LinkKind.Loaded : LinkKind.Address, key: key });
     }

@@ -3,6 +3,7 @@ import { clear, hasProgress, printProblem, show, showCount, styleOf } from "./te
 import { Timings } from "./timings.dm";
 import { ObjectFile } from "./assemble.dm";
 import { HeaderReader } from "./cimport.dm";
+import { writeCoff } from "./coff.dm";
 import { linkCacheFlag } from "./crossfile.dm";
 import { writeElf } from "./elf.dm";
 import { link as linkObjects } from "./linker.dm";
@@ -331,7 +332,7 @@ export function isNative(options: &Options, home: str): bool {
     const runsOnce = options.command == "run" || options.command == "test" || options.command == "eval";
     if (options.backend == "c" || options.backend.isEmpty() && !runsOnce) { return false; }
     const platform = targetPlatform(options);
-    const isKnown = (platform.processor == Processor.Arm64 || platform.processor == Processor.X86_64) && (platform.system == System.MacOs || platform.system == System.Linux);
+    const isKnown = (platform.processor == Processor.Arm64 || platform.processor == Processor.X86_64) && [System.MacOs, System.Linux, System.Windows].contains(&platform.system);
     // Flags for the C compiler can change what a program does.
     return isKnown && options.flags.isEmpty() && !options.release && options.emit == "exe" && !options.freestanding
         && exists(supportFile(home));
@@ -344,7 +345,11 @@ function canLink(options: &Options): bool {
 
 // An object file for the linker of a system.
 export function objectBytes(program: &ObjectFile, platform: Platform): Vector<u8> {
-    return platform.system == System.MacOs ? writeMachO(program, platform.processor) : writeElf(program, platform.processor);
+    return match (platform.system) {
+        MacOs => writeMachO(program, platform.processor),
+        Windows => writeCoff(program, platform.processor),
+        _ => writeElf(program, platform.processor),
+    };
 }
 
 // Turn a translated program into the requested artifact.
