@@ -20,6 +20,8 @@ SEED = int(sys.argv[1]) if len(sys.argv) > 1 else int(time.time())
 END = time.time() + (float(sys.argv[2]) if len(sys.argv) > 2 else 50)
 WORKERS = max(1, (os.cpu_count() or 2) // 2)
 DOOM = os.path.abspath(os.environ.get("DOOM_TEST_BINARY", "build/doom"))
+# Mistakes of the optimizer that the compiler finds itself stop it.
+os.environ["DOOM_STRICT"] = "1"
 FLAGS = os.environ.get("DOOM_TEST_FLAGS", "").split()
 RUNNER = os.environ.get("DOOM_TEST_RUNNER", "")
 OUT = f"target/vectors/{SEED}"

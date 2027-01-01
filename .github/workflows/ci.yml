@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# The compiler stops when it finds a mistake of its own optimizer, and does not
+# take the simpler translation then.
+env:
+  DOOM_STRICT: 1
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
