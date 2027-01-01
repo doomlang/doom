@@ -134,6 +134,8 @@ listed as `std`.
   turns `byte.isSpace()` into `isSpace(byte)`, and completes `value ?? Err(...)`.
 - `doom fix` rewrites `while (const x = next())`, `a < b ?? c`, `&self`, `T: Ordered`, and
   commas between fields. Where a list or a text should grow, it changes the declaration.
+- A function that calls itself without an end stops with `panic: stack overflow`. Before,
+  the system ended the program without a message.
 
 ### Fixed
 

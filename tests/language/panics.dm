@@ -13,6 +13,26 @@ test "a number that is too large" panics "overflow" {
     let value = 255 as u8;
     for (const _ of 0..2) { value += 1; }
 }
+// Every call changes the list of the one before, so none of them can be left out.
+function endless(before: []mut u64, depth: u64): u64 {
+    let own: [u64; 32] = [depth; 32];
+    before[(depth % 32) as usize] = endless(&mut own, depth + 1);
+    return before[0] + own[(depth % 31) as usize];
+}
+
+test "a function that never stops calling itself" panics "stack overflow" {
+    if (system() == System.Wasi) { panic("no stack overflow, WASI ends the program"); }
+    let first: [u64; 32] = [0; 32];
+    println(endless(&mut first, 0));
+}
+test "the same in another thread" panics "stack overflow" {
+    if (system() == System.Wasi) { panic("no stack overflow, WASI has no threads"); }
+    let thread = Thread.start(() => {
+        let first: [u64; 32] = [0; 32];
+        return endless(&mut first, 0);
+    })!;
+    println(thread.join());
+}
 test "a panic after waiting" panics "later" {
     await sleep(Duration.fromMilliseconds(1));
     panic("a bit later");

@@ -483,6 +483,9 @@ ends the program with status 101. It does not unwind: destructors and `defer`
 do not run, and no code can catch it. Failures in a function marked `@caller`
 report the place of the call.
 
+Calls that use up the stack are a panic with the message `stack overflow` on
+Linux, macOS, and Windows. It cannot name a place.
+
 ## Functions and closures
 
 Parameters cannot be assigned, and there are no overloads.
