@@ -17,7 +17,8 @@ import * as server from "./server.dm";
 import { collectSources, Session } from "./session.dm";
 import { Sources } from "./source.dm";
 import { clear, counted, enableProgress, isInteractive, printProblem, printSuccess, show, styleOf, Style } from "./terminal.dm";
-import { targetSystem } from "./toolchain.dm";
+import { makePrebuilt } from "./linking.dm";
+import { targetSystem, temporaryDirectory } from "./toolchain.dm";
 import { upgrade } from "./upgrade.dm";
 import { commandUsage, unknownCommand, usage } from "./usage.dm";
 import { isTerminal, printError, readInput, readLine } from "std/io";
@@ -26,7 +27,7 @@ import { args, executablePath } from "std/process";
 import { writeJsonText } from "std/json";
 import { IoError } from "std/os";
 import { fileName, relative } from "std/path";
-import { canonicalPath, changeDirectory, createDirectories, exists, isDirectory, readText, writeText } from "std/fs";
+import { canonicalPath, changeDirectory, createDirectories, exists, isDirectory, readText, removeTree, writeText } from "std/fs";
 
 // Directory that holds `std` and `runtime`.
 function findHome(): Result<String, String> {
@@ -379,8 +380,22 @@ function work(options: Options, home: str): i32 {
     return ok ? 0 : 1;
 }
 
+// Makes the runtime ready for computers without a C compiler. Releases do it.
+const PREPARE: str = "@prepare";
+
+function prepare(): i32 {
+    const directory = temporaryDirectory();
+    const result = createDirectories(&directory).mapErr((_) => `cannot create '${directory}'`)
+        .andThen(() => findHome())
+        .andThen((home) => parseOptions(&["run".toString(), "runtime.dm".toString()]).andThen((options) => makePrebuilt(&options, &home, &directory)));
+    const _ = removeTree(&directory);
+    if (result.isErr()) { printProblem(&result.err()!); return 1; }
+    return 0;
+}
+
 function main(): i32 {
     if (args().get(0).isSome() && args()[0] == START) { startProgram(&args()); }
+    if (args().get(0).isSome() && args()[0] == PREPARE) { return prepare(); }
     let options = match (parseOptions(&args())) {
         Ok(options) => options,
         Err(message) => {
