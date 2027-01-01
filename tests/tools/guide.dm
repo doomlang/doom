@@ -59,6 +59,16 @@ test "the library reference is current" {
     assert(space.read("std.md") == readText("docs/std.md").expect("docs/std.md"), "run `doom doc std -o docs/std.md`");
 }
 
+test "pages name the version they describe" {
+    const source = readText("compiler/options.dm").expect("options");
+    const start = source.indexOf("VERSION = \"").expect("version") + 11;
+    const version = source[start..start + source[start..].indexOf("\"").expect("end")];
+    const minor = &version[..version.lastIndexOf(".").expect("minor")];
+    for (const page of ["spec", "status"] as [str; 2]) {
+        assert(readText(`docs/${*page}.md`).expect("page").contains(`version ${minor}`), `docs/${*page}.md names another version than ${minor}`);
+    }
+}
+
 // The skill repeats the page for agents, so that an agent has to read one file.
 test "the skill for agents is current" {
     const skill = readText("skills/doom/SKILL.md").expect("skill");

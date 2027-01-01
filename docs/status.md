@@ -1,6 +1,6 @@
 # Status
 
-What you can rely on in version 0.4, and what you should know before you use
+What you can rely on in version 0.5, and what you should know before you use
 it. DOOM is young. It suits experiments, tools, and side projects. Do not trust
 it yet with something that has to be secure or must not break after an update.
 

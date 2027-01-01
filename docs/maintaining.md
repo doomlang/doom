@@ -34,6 +34,7 @@ The version number of the compiler is in three places, and `std` follows it.
 1. Make sure that CI passes on `main`.
 2. Set the new version in `compiler/options.dm` and
    `editors/vscode/package.json`. For a new minor version such as 0.4.0, also set
+   the version in the first lines of `docs/spec.md` and `docs/status.md`, and
    `version = "0.4.0"` and `doom = ">=0.4.0 <0.5"` in `packages/std/doom.toml`.
 3. In `CHANGELOG.md`, rename "Unreleased" to the version with the date, and start
    a new empty "Unreleased".
