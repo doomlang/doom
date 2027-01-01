@@ -829,6 +829,8 @@ view of text that somebody else owns, such as a literal or a part of a `String`.
 Both are UTF-8. A template like `` `${name}: ${count}` `` creates a `String`. For tables,
 give values a width and numbers their decimal places: `` `${name:12} ${price:8.2}` ``. With
 `<`, `>`, or `^` before the width, you choose the side, and `` `${id:05}` `` fills with zeros.
+A letter at the end shows an integer in another way: `` `${address:08x}` `` in hexadecimal,
+`` `${flags:b}` `` in binary, and `` `${byte:c}` `` as the character that it stands for.
 
 `Vector` is a list that grows. `Vector`, `Map`, and `String` need no import.
 

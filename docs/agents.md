@@ -169,7 +169,8 @@ test "no first number" panics "index" { const _ = [1, 2][2..][0]; }
   puts them into an enum such as `enum LoadError { Io(error: IoError) }` when one
   variant holds exactly that type.
 - `` `${name:12} ${price:>8.2} ${id:05}` `` sets side, width, and decimal places in a
-  template. Use it instead of `padStart` and `toFixed`.
+  template. Use it instead of `padStart` and `toFixed`. `` `${n:x} ${n:08b} ${byte:c}` ``
+  writes an integer in hexadecimal, in binary, and as a character.
 - Where the enum is known, its variants need no name of it: `return Err(Missing(name));`,
   `paint(Red)`, `color == Red`. Otherwise write `Color.Red`. A variant with values also
   works as a function: `.mapErr(Broken)`, `sizes.map(Shape.Circle)`.

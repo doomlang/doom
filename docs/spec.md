@@ -79,6 +79,11 @@ be left out. Numbers stand on the right without a side, other values on the left
 A width that starts with `0` fills with zeros after the sign. Only `f32` and `f64`
 have decimal places. Longer values are not cut.
 
+For an integer, a letter at the end chooses the notation, as in `` `${flags:08b}` ``:
+`x` and `X` write hexadecimal digits, `b` binary digits, and `o` octal digits.
+Negative numbers show their bits, so `-1 as i8` is `ff`. `c` writes the character with
+that number, on the left without a side, and U+FFFD when there is none.
+
 An integer literal that does not fit its type is an error.
 
 ## Grammar

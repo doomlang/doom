@@ -37,6 +37,8 @@ listed as `std`.
   numbers without a library.
 - `doom upgrade` installs the newest version of DOOM, or the one that you name.
   `doom upgrade --check` only says whether there is one.
+- `` `${address:08x}` `` writes an integer in hexadecimal. `X`, `b`, and `o` do the same with
+  capitals, in binary, and in octal, and `` `${byte:c}` `` writes the character.
 - `let list = Vector.new();` needs no type when a later line decides it, such as
   `list.push(1)`. The same goes for `Map`, your own generic types, variables that start
   with `null`, and parameters of closures, as in `const add = (a, b) => a + b;`.
