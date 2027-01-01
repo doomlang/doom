@@ -340,6 +340,25 @@ extend Compiler {
         if (!near.isEmpty()) { self.sources.suggest(start, start, end, String.from(near)); }
     }
 
+    // Suggest a value that can grow where the variable is declared that an
+    // expression such as `list.push(1)` or `text += "a"` changes.
+    function suggestGrowing(self: &mut Compiler, node: u32, error: u32): void {
+        const n = self.ast.get(node);
+        const callee = self.ast.get(n.a);
+        const target = self.ast.get(callee.kind == Kind.Member ? callee.a : n.a);
+        if (target.kind != Kind.Name) { return; }
+        const binding = self.frame.bindings.iterate().reverse().find((one) => one.name == target.a) ?? return;
+        const pattern = binding.node;
+        const declaration = self.ast.nodes.iterate().find((one) => one.kind == Kind.Let && one.a == pattern) ?? return;
+        if (declaration.b != 0 || declaration.c == 0) { return; }
+        const value = self.ast.get(declaration.c);
+        const text = self.sources.textOf(value.start, value.end);
+        const isText = value.kind == Kind.Str;
+        if (!isText && value.kind != Kind.Array) { return; }
+        const change = text == "\"\"" ? `String.new()` : isText ? `${text}.toString()` : `Vector.of(${text})`;
+        self.sources.suggest(error, value.start, value.end, change);
+    }
+
     // Where a member name starts in an expression such as `value.name(...)`.
     private function memberStart(self: &Compiler, node: u32): u32 {
         const n = self.ast.get(node);
@@ -424,7 +443,12 @@ extend Compiler {
         const near = self.familiar(type, &word);
         const grows = ["push", "pop", "append", "insert", "remove", "shift", "unshift", "splice", "add", "clear"];
         if (near.isEmpty() && self.types.kind(type) == TypeKind.Array && grows.iterate().some((name) => word == *name)) {
-            return self.unknown(start, `${message}, its length is fixed, use 'Vector.from([...])'`, &word, "");
+            self.unknown(start, `${message}, its length is fixed, use 'Vector.of([...])'`, &word, "");
+            return self.suggestGrowing(node, start);
+        }
+        if (near.isEmpty() && self.types.stripReferences(type) == STR && ["push", "pushChar", "pushAscii", "append", "add", "clear"].iterate().some((name) => word == *name)) {
+            self.unknown(start, `${message}, text that grows is a 'String'`, &word, "");
+            return self.suggestGrowing(node, start);
         }
         const isPart = ["slice", "substring", "substr", "subarray", "subslice"].iterate().some((name) => word == *name);
         const plain = self.types.stripReferences(type);

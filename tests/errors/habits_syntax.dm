@@ -2,15 +2,15 @@
 struct Point { x: i32, y: i32 } //! expected ';' after a field
 struct Counter {
     count: i32;
-    function read(&self): i32 { return self.count; } //! parameter 'self' needs a type, such as 'self: &Type'
+    function read(&self): i32 { return self.count; } //! parameter 'self' needs a type, such as 'self: &Self'
 }
 struct Other {
     count: i32;
-    function add(&mut self): void {} //! parameter 'self' needs a type, such as 'self: &mut Type'
+    function add(&mut self): void {} //! parameter 'self' needs a type, such as 'self: &mut Self'
 }
 struct Third {
     count: i32;
-    function read(self): i32 { return 1; } //! parameter 'self' needs a type, such as 'self: &Type'
+    function read(self): i32 { return 1; } //! parameter 'self' needs a type, such as 'self: &Self'
 }
 function result() -> i32 { return 1; } //! the type of the result stands after ':', such as 'f(): i32'
 function guard(n: i32): i32 {

@@ -1,7 +1,7 @@
 import { replace } from "std/memory";
 import { Failure, Tok, Token, isContextual, lex } from "./lexer.dm";
 import { Sources } from "./source.dm";
-import { EMPTY, FUTURE, IS, MOVE, ONCE_NAME, SELF, Symbols, THREAD_SAFE, UNDERSCORE, VOID_NAME } from "./symbols.dm";
+import { EMPTY, FUTURE, IS, MOVE, ONCE_NAME, SELF, SELF_TYPE, SOME, Symbols, THREAD_SAFE, UNDERSCORE, VOID_NAME } from "./symbols.dm";
 import { ONCE, OWNED, SHAREABLE } from "./types.dm";
 import {
     ASYNC, Ast, CALLER, COMPTIME, EXPORTED, EXTERN_C, INTRINSIC, KERNEL, Kind, MUTABLE, Node, PRIVATE, READONLY, UNION,
@@ -42,6 +42,7 @@ function compound(kind: Tok): Tok {
         CaretEqual => Tok.Caret,
         LessLessEqual => Tok.LessLess,
         GreaterGreaterEqual => Tok.GreaterGreater,
+        QuestionQuestionEqual => Tok.QuestionQuestion,
         _ => Tok.None,
     };
 }
@@ -477,6 +478,7 @@ struct Parser {
                 // Go on after the message, the fields themselves are clear.
                 const end = self.tokens[self.at - 1].end;
                 self.sources.error(end, end + 1, String.from("expected ';' after a field"));
+                self.sources.suggest(end, end, isLast ? end : self.tokens[self.at].end, `;`);
                 if (!isLast) { self.at += 1; }
             } else {
                 self.expect(Tok.Semicolon)?;
@@ -609,7 +611,19 @@ struct Parser {
                 }
             }
             if (self.kind() == Tok.Colon) {
-                return Err(self.fail("the interfaces a type needs stand after 'extends', such as 'T extends Ordered'"));
+                // Go on after the message with the interfaces that stand there.
+                const (error, before) = (self.start(), self.tokens[self.at - 1].end);
+                self.fail("the interfaces a type needs stand after 'extends', such as 'T extends Ordered'");
+                self.at += 1;
+                let text = " extends ".toString();
+                while (true) {
+                    const from = self.start();
+                    bounds.push(self.typePrimary()?);
+                    text.push(self.sources.textOf(from, self.tokens[self.at - 1].end));
+                    if (!self.take(Tok.Amp) && !self.take(Tok.Plus)) { break; }
+                    text.push(" & ");
+                }
+                self.sources.suggest(error, before, self.tokens[self.at - 1].end, text);
             }
             const list = self.ast.addList(&bounds);
             const fallback = self.take(Tok.Equal) ? self.type()? : 0;
@@ -683,10 +697,14 @@ struct Parser {
             items.push(self.parameter()?);
             const last = self.ast.get(items[items.length - 1]);
             if (typed && last.b == 0) {
-                self.at -= 1;
-                const name = self.symbols.text(last.a).toString();
-                const example = last.a == SELF ? "&Type" : "i32";
-                return Err(self.fail(&`parameter '${name}' needs a type, such as '${name}: ${example}'`));
+                if (last.a == SELF) {
+                    const type = self.missingSelf(last.start, last.end, false);
+                    self.ast.nodes[items[items.length - 1]].b = type;
+                } else {
+                    self.at -= 1;
+                    const name = self.symbols.text(last.a).toString();
+                    return Err(self.fail(&`parameter '${name}' needs a type, such as '${name}: i32'`));
+                }
             }
             if (self.kind() == Tok.Equal) {
                 if (!defaults || last.a == SELF) { return Err(self.fail("only parameters of functions with a body can have default values")); }
@@ -705,14 +723,25 @@ struct Parser {
         return Ok(self.ast.addList(&items));
     }
 
+    // Report a `self` without a type and return the type that it most likely has.
+    private function missingSelf(self: &mut Parser, start: u32, end: u32, isMut: bool): u32 {
+        const wanted = isMut ? "self: &mut Self" : "self: &Self";
+        self.sources.error(start, end, `parameter 'self' needs a type, such as '${wanted}'`);
+        self.sources.suggest(start, start, end, wanted.toString());
+        const inner = self.add(Kind.TypeName, start, 0, SELF_TYPE, 0, 0);
+        return self.add(Kind.TypeReference, start, inner, isMut ? 1 : 0, 0, 0);
+    }
+
     function parameter(self: &mut Parser): Parsed {
         const start = self.start();
         if (self.kind() == Tok.Amp) {
             const isMut = self.ahead(1) == Tok.Mut;
             const at = self.at + (isMut ? 2 : 1);
             if (self.tokens[at].kind == Tok.Ident && self.tokens[at].symbol == SELF) {
-                const example = isMut ? "self: &mut Type" : "self: &Type";
-                return Err(self.fail(&`parameter 'self' needs a type, such as '${example}'`));
+                const end = self.tokens[at].end;
+                self.at = at + 1;
+                const type = self.missingSelf(start, end, isMut);
+                return Ok(self.add(Kind.Param, start, SELF, type, 0, 0));
             }
         }
         const name = self.ident()?;
@@ -1087,9 +1116,28 @@ struct Parser {
             return Err(self.fail("expected '(', conditions and the value of a 'match' stand in parentheses"));
         }
         self.expect(Tok.LeftParen)?;
-        const node = self.expression()?;
+        const node = self.kind() == Tok.Const || self.kind() == Tok.Let ? self.conditionName()? : self.expression()?;
         self.expect(Tok.RightParen)?;
         return Ok(node);
+    }
+
+    // Other languages declare a name in a condition. After the message, it counts
+    // as `value is Some(name)`.
+    private function conditionName(self: &mut Parser): Parsed {
+        const (start, end) = (self.start(), self.bump().end);
+        const from = self.start();
+        const name = self.bindingPattern()?;
+        const names = self.sources.textOf(from, self.tokens[self.at - 1].end).toString();
+        self.expect(Tok.Equal)?;
+        const at = self.start();
+        const value = self.expression()?;
+        const text = self.sources.textOf(at, self.tokens[self.at - 1].end).toString();
+        const kind = self.ast.get(value).kind;
+        const fixed = kind == Kind.Binary || kind == Kind.Ternary ? `(${text}) is Some(${names})` : `${text} is Some(${names})`;
+        self.sources.error(start, end, `a condition names a value with 'is', write '${fixed}'`);
+        self.sources.suggest(start, start, self.tokens[self.at - 1].end, fixed);
+        const pattern = self.add(Kind.VariantPattern, from, 0, SOME, self.ast.addList([name]), 0);
+        return Ok(self.add(Kind.Is, start, value, pattern, 0, 0));
     }
 
     function conditional(self: &mut Parser, start: u32): Parsed {
@@ -1709,8 +1757,7 @@ struct Parser {
         const start = self.bump().end;
         while (self.kind() != Tok.TemplateHead && self.kind() != Tok.TemplateTail && self.kind() != Tok.Eof) { self.at += 1; }
         const end = self.start();
-        const file = &self.sources.files[self.sources.fileOf(start)];
-        const text = file.text[(start - file.base) as usize..(end - file.base) as usize].trim();
+        const text = self.sources.textOf(start, end).trim();
         const found = readFormat(text);
         if (found != null) { return Ok(found!); }
         self.at = first;

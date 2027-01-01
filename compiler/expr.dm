@@ -343,7 +343,7 @@ extend Compiler {
             const type = self.optionOf(value.type);
             return self.compute(Op.Aggregate, 2, type, self.frame.body.addList([operand]), 0, 0, node);
         }
-        self.errorAt(node, `the type of '${self.text(name)}' cannot be inferred here`);
+        if (want != ERROR) { self.errorAt(node, `the type of '${self.text(name)}' cannot be inferred here`); }
         return nothing(ERROR);
     }
 
@@ -723,9 +723,10 @@ extend Compiler {
                     self.errorAt(node, `operator '${symbol}' needs ${self.describe(target)} to implement ${self.text(contract!)}${self.insideHint(target)}`);
                     return nothing(ERROR);
                 }
-                const isAdded = self.ast.get(node).kind == Kind.Assign && left.type != STR;
-                const advice = isAdded && isText ? ", add to text with 'push(...)'" : isText ? ", join text with a template: `${a}${b}`" : isReference ? ", read the number with '*'" : "";
+                const isAdded = isText && self.ast.get(node).kind == Kind.Assign;
+                const advice = isAdded ? ", text that grows is a 'String'" : isText ? ", join text with a template: `${a}${b}`" : isReference ? ", read the number with '*'" : "";
                 self.errorAt(node, `operator '${symbol}' does not accept ${self.describe(left.type)}${advice}`);
+                if (isAdded) { self.suggestGrowing(node, self.ast.get(node).start); }
                 return nothing(ERROR);
             }
             if (left.type != right.type) {
@@ -818,8 +819,22 @@ extend Compiler {
         return self.placeValue(dest);
     }
 
+    // Report `a < b ?? c`, where the fallback is meant for the right side only.
+    private function comparesFirst(self: &mut Compiler, node: u32, left: Node): bool {
+        const operator = [Tok.EqualEqual, Tok.BangEqual, Tok.Less, Tok.LessEqual, Tok.Greater, Tok.GreaterEqual].iterate().find((one) => *one as u32 == left.c) ?? return false;
+        const (whole, right) = (self.ast.get(node), self.ast.get(left.b));
+        const isOpen = self.sources.textOf(right.end, whole.end).trimStart().startsWith("??");
+        if (!isOpen) { return false; }
+        const fixed = `(${self.sources.textOf(right.start, whole.end)})`;
+        self.errorAt(node, `'${operator.text()}' comes before '??', use parentheses: '${operator.text()} ${fixed}'`);
+        self.sources.suggest(whole.start, right.start, whole.end, fixed);
+        return true;
+    }
+
     // `left ?? right`
     private function fallback(self: &mut Compiler, node: u32, n: Node, want: u32): Value {
+        const before = self.ast.get(n.a);
+        if (before.kind == Kind.Binary && self.comparesFirst(node, before)) { return nothing(ERROR); }
         const left = self.raw(n.a, ANY);
         const value = self.follow(left, n.a);
         if (value.type == ERROR) { return value; }
@@ -946,7 +961,11 @@ extend Compiler {
         const raw = self.raw(n.a, ANY);
         const left = self.stabilize(self.follow(raw, n.a), n.b, n.a);
         const element = left.type == ERROR || left.type == NEVER ? ERROR : self.elementOf(left.type);
-        const items = self.expr(n.b, element == ERROR ? ANY : self.types.slice(element, false));
+        // Owned text compares with literals, which are not owned.
+        const given = self.ast.itemsOf(self.ast.get(n.b).a);
+        const isPlain = !given.isEmpty() && given.iterate().every((item) => self.ast.get(*item).kind == Kind.Str);
+        const wanted = isPlain && element != ERROR && self.isText(element) ? STR : element;
+        const items = self.expr(n.b, wanted == ERROR ? ANY : self.types.slice(wanted, false));
         const view = element == ERROR ? null : self.viewSlice(node, left, false);
         return (view ?? left, items);
     }
@@ -973,10 +992,11 @@ extend Compiler {
             if (self.isOption(left.type) && self.isOption(right.type)) { return self.equalOptions(node, left, right); }
             if (self.isOption(left.type) && !self.isOption(right.type)) { return self.equalPayload(node, left, right); }
             if (self.isOption(right.type) && !self.isOption(left.type)) { return self.equalPayload(node, right, left); }
-            const element = self.elementOf(left.type);
-            if (element != ERROR && element == self.elementOf(right.type)) {
+            const (element, other) = (self.elementOf(left.type), self.elementOf(right.type));
+            const areTexts = element != ERROR && other != ERROR && self.isText(element) && self.isText(other);
+            if (element != ERROR && element == other || areTexts) {
                 const (x, y) = (self.viewSlice(node, left, false), self.viewSlice(node, right, false));
-                if (x != null && y != null) { return self.equal(node, x!, y!); }
+                if (x != null && y != null) { return element == other ? self.equal(node, x!, y!) : self.equalTexts(node, x!, y!); }
             }
             self.errorAt(node, `cannot compare ${self.describe(left.type)} with ${self.describe(right.type)}`);
             return nothing(ERROR);
@@ -1021,6 +1041,39 @@ extend Compiler {
         const a = self.use(left, node);
         const b = self.use(right, node);
         return self.compute(Op.Binary, Tok.EqualEqual as u32, BOOL, a, b, 0, node);
+    }
+
+    private function isText(self: &mut Compiler, type: u32): bool {
+        const plain = self.types.stripReferences(type);
+        return plain == STR || self.viewMethod(plain, AS_STR) != null;
+    }
+
+    // Compare lists with different kinds of text, such as `String` and `str`.
+    private function equalTexts(self: &mut Compiler, node: u32, left: Value, right: Value): Value {
+        const (a, b) = (self.materialize(left, node), self.materialize(right, node));
+        const dest = self.local(EMPTY, BOOL, true, node);
+        const index = self.local(EMPTY, USIZE, true, node);
+        const first = self.use(self.placeValue(self.project(a, Projection.Field, 1, 0, USIZE)), node);
+        const second = self.use(self.placeValue(self.project(b, Projection.Field, 1, 0, USIZE)), node);
+        const (top, end) = (self.label(), self.label());
+        self.emit(Op.Binary, Tok.EqualEqual as u32, dest, first, second, 0, node);
+        self.branch(self.use(self.placeValue(dest), node), end, node);
+        self.emit(Op.Assign, 0, index, self.integer(USIZE, 0).operand, 0, 0, node);
+        self.jump(top, node);
+        self.place(top, node);
+        const at = self.use(self.placeValue(index), node);
+        const isInside = self.compute(Op.Binary, Tok.Less as u32, BOOL, at, first, 0, node);
+        self.branch(self.use(isInside, node), end, node);
+        const x = self.placeValue(self.project(a, Projection.Index, at, 0, self.elementOf(left.type)));
+        const y = self.placeValue(self.project(b, Projection.Index, at, 0, self.elementOf(right.type)));
+        const same = self.equal(node, self.follow(x, node), self.follow(y, node));
+        if (same.type == ERROR) { return same; }
+        self.emit(Op.Assign, 0, dest, self.use(same, node), 0, 0, node);
+        self.branch(self.use(self.placeValue(dest), node), end, node);
+        self.emit(Op.Binary, Tok.Plus as u32, index, at, self.integer(USIZE, 1).operand, 0, node);
+        self.jump(top, node);
+        self.place(end, node);
+        return self.placeValue(dest);
     }
 
     // Compare an optional value with a plain one. Null equals no plain value.
@@ -1889,7 +1942,7 @@ extend Compiler {
         const matches = optional ? self.isOption(result) : self.isDeclared(result, RESULT);
         if (!matches) {
             const kind = optional ? "an optional value" : "a Result";
-            self.errorAt(node, `operator '?' requires a function that returns ${kind}`);
+            if (result != ERROR) { self.errorAt(node, `operator '?' requires a function that returns ${kind}`); }
             return nothing(ERROR);
         }
         const place = self.materialize(value, item);
@@ -1963,7 +2016,7 @@ extend Compiler {
         self.callWith(node, method, self.borrow(out, true, node), arguments);
     }
 
-    private function stringType(self: &mut Compiler): u32 {
+    function stringType(self: &mut Compiler): u32 {
         return self.types.add(TypeKind.Struct, self.preludeType(STRING), []);
     }
 

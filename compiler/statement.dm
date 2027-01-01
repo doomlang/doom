@@ -5,8 +5,8 @@ import { Binding, Cleanup, CleanupKind, Compiler, Loop, Method } from "./compile
 import { Tok } from "./lexer.dm";
 import { Value, nothing } from "./lower.dm";
 import { Op, OperandKind, Projection } from "./mir.dm";
-import { AS_MUT_SLICE, AT, EMPTY, FUTURE, INTO_ITERATOR, ITERATE, NEXT, NEXT_ASYNC, RESULT, SELF, SET } from "./symbols.dm";
-import { ANY, BOOL, ERROR, NEVER, NULL, TypeKind, USIZE, VOID } from "./types.dm";
+import { AS_MUT_SLICE, AT, EMPTY, FUTURE, INTO_ITERATOR, ITERATE, NEXT, NEXT_ASYNC, PUSH, RESULT, SELF, SET } from "./symbols.dm";
+import { ANY, BOOL, ERROR, NEVER, NULL, STR, TypeKind, USIZE, VOID } from "./types.dm";
 import { replace } from "std/memory";
 
 extend Compiler {
@@ -491,6 +491,8 @@ extend Compiler {
             return;
         }
         if (n.c == 0 && self.setItem(node, n)) { return; }
+        if (n.c == Tok.QuestionQuestion as u32) { self.fill(node, n); return; }
+        if (n.c == Tok.Plus as u32 && self.append(node, n)) { return; }
         const simple = self.isSimple(n.a);
         let target = nothing(ERROR);
         let type = ERROR;
@@ -529,6 +531,39 @@ extend Compiler {
         if (value.type == NEVER) { return; }
         const operand = self.use(value, n.b);
         self.store(target.place, operand, node);
+    }
+
+    // `name ??= value;` only computes the value and assigns it if `name` is null.
+    private function fill(self: &mut Compiler, node: u32, n: Node): void {
+        const target = self.target(n.a);
+        if (target.type == ERROR || !self.requireMutable(target.place, n.a)) { return; }
+        if (!self.isOption(target.type)) {
+            self.errorAt(n.a, `operator '??=' needs an optional value, found ${self.describe(target.type)}`);
+            return;
+        }
+        const missing = self.label();
+        const end = self.label();
+        self.branch(self.isPresent(target.place, node), missing, node);
+        self.jump(end, node);
+        self.place(missing, node);
+        const mark = self.frame.cleanups.length;
+        const value = self.expr(n.b, target.type);
+        if (value.type != ERROR && value.type != NEVER) { self.store(target.place, self.use(value, n.b), node); }
+        self.closeScope(mark, node);
+        self.place(end, node);
+    }
+
+    // `text += more;` calls `text.push(more);`. Returns whether the target is a `String`.
+    private function append(self: &mut Compiler, node: u32, n: Node): bool {
+        if (self.types.stripReferences(self.typeOfTarget(n.a)) != self.stringType()) { return false; }
+        // As with numbers, the added value is computed first.
+        const value = self.expr(n.b, STR);
+        if (value.type == ERROR || value.type == NEVER) { return true; }
+        const more = self.compute(Op.Assign, 0, STR, self.use(value, n.b), 0, 0, n.b);
+        const target = self.follow(self.target(n.a), n.a);
+        if (target.type == ERROR) { return true; }
+        const _ = self.callWith(node, self.findMethod(target.type, PUSH)!, target, [more]);
+        return true;
     }
 
     // `map[key] = value;` calls `map.set(key, value);`. Returns whether the
@@ -809,7 +844,13 @@ extend Compiler {
         }
         if (found == null) {
             const isAsync = self.findMethod(self.types.stripReferences(raw.type), NEXT_ASYNC) != null;
-            self.errorAt(n.b, `${self.describe(raw.type)} cannot be iterated${isAsync ? " without waiting, write 'for await'" : ""}`);
+            const isText = self.types.stripReferences(raw.type) == STR || self.types.stripReferences(raw.type) == self.stringType();
+            const hint = isAsync ? " without waiting, write 'for await'" : isText ? ", call 'chars()' for its characters or 'bytes()' for its bytes" : "";
+            self.errorAt(n.b, `${self.describe(raw.type)} cannot be iterated${hint}`);
+            if (isText && !isAsync) {
+                const list = self.ast.get(n.b);
+                self.sources.suggest(list.start, list.end, list.end, `.chars()`);
+            }
             self.declareNames(n.a, ERROR);
             return;
         }

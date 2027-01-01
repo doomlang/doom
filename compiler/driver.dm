@@ -41,7 +41,7 @@ extend Compiler {
             const (node, given, count) = (instance.node, instance.result, instance.parameters.length);
             const result = self.isFuture(given) && self.executor != 0 ? self.types.argument(given, 0) : given;
             const reports = self.isDeclared(result, RESULT);
-            if (count != 0 || result != I32 && result != VOID && !reports) {
+            if (result != ERROR && (count != 0 || result != I32 && result != VOID && !reports)) {
                 const hint = self.isFuture(result) ? ", start a Future with 'run' of std/async"
                     : count != 0 ? ", read the arguments with 'args()' of std/process" : "";
                 self.errorAt(node, `'main' takes no parameters and returns i32, a Result, or nothing${hint}`);

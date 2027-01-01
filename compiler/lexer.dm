@@ -16,7 +16,7 @@ export enum Tok {
     Plus, Minus, Star, Slash, Percent, Amp, Pipe, Caret, Tilde, Bang, LessLess, GreaterGreater,
     AmpAmp, PipePipe, PlusPlus, MinusMinus,
     PlusEqual, MinusEqual, StarEqual, SlashEqual, PercentEqual, AmpEqual, PipeEqual, CaretEqual,
-    LessLessEqual, GreaterGreaterEqual,
+    LessLessEqual, GreaterGreaterEqual, QuestionQuestionEqual,
 
     // The spelling used in messages and C output.
     function text(self: Tok): str {
@@ -57,6 +57,7 @@ export function keywordOf(word: str): Tok {
 // Longer operators come before their prefixes.
 const OPERATORS = [
     ("<<=", Tok.LessLessEqual), (">>=", Tok.GreaterGreaterEqual), ("..=", Tok.DotDotEqual),
+    ("??=", Tok.QuestionQuestionEqual),
     ("=>", Tok.Arrow), ("==", Tok.EqualEqual), ("!=", Tok.BangEqual), ("<=", Tok.LessEqual),
     (">=", Tok.GreaterEqual), ("&&", Tok.AmpAmp), ("||", Tok.PipePipe), ("??", Tok.QuestionQuestion),
     ("++", Tok.PlusPlus), ("--", Tok.MinusMinus), ("+=", Tok.PlusEqual), ("-=", Tok.MinusEqual),

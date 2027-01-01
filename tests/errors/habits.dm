@@ -6,7 +6,7 @@ function names(): void {
     const c = undefined; //! unknown name 'undefined', use 'null'
     println("a" + "b"); //! operator '+' does not accept str, join text with a template: `${a}${b}`
     const list = [1, 2];
-    list.push(3); //! [i32; 2] has no method 'push', its length is fixed, use 'Vector.from([...])'
+    list.push(3); //! [i32; 2] has no method 'push', its length is fixed, use 'Vector.of([...])'
     list.sort(); //! cannot change 'list' because it is not declared with 'let'
     for (let item of list) { item += 1; } //! operator '+' does not accept &i32, read the number with '*'
 }

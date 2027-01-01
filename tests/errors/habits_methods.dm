@@ -26,7 +26,7 @@ function names(items: Vector<String>): Vector<String> {
     return out;
 }
 function grow(): void {
-    let line = String.new();
-    line += "a"; //! operator '+' does not accept String, add to text with 'push(...)'
+    let line = "";
+    line += "a"; //! operator '+' does not accept str, text that grows is a 'String'
     println(line);
 }

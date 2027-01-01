@@ -125,7 +125,7 @@ function isSpaced(tok: Tok): bool {
         Arrow | Equal | EqualEqual | BangEqual | LessEqual | GreaterEqual | AmpAmp | PipePipe => true,
         QuestionQuestion | Slash | Percent | Pipe | Caret | LessLess | LessLessEqual => true,
         PlusEqual | MinusEqual | StarEqual | SlashEqual | PercentEqual | AmpEqual | PipeEqual | CaretEqual => true,
-        GreaterGreaterEqual => true,
+        GreaterGreaterEqual | QuestionQuestionEqual => true,
         _ => false,
     };
 }
