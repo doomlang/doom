@@ -77,6 +77,8 @@ listed as `std`.
 
 ### Fixed
 
+- Mistakes in generic functions are reported even if nothing calls them, for example an
+  unknown name or a missing field.
 - Arms of `match` can give a view of something that they create, like the branches of `?:`.
 - A closure inside another closure can change and read the same variable.
 - A mistake in `list.push(...)` is reported itself, and not the missing type of `list`.

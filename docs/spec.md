@@ -563,7 +563,12 @@ type.
 `function largest<T extends Ordered>(items: []T)` accepts every type that
 implements `Ordered`. Several bounds are joined with `&`. Generic code is
 compiled for each type it is used with. Type arguments are inferred or
-written: `parse<i32>(text)`.
+written: `parseJson<Point>(text)`.
+
+Generic code of a program is also checked if nothing calls it. The compiler then
+reports what is wrong for every type, such as an unknown name or a missing field of a
+known type. What depends on a type parameter is checked when a call decides the type,
+and so are the rules of ownership.
 
 A type parameter can also stand for a number: `struct Grid<T, const N: usize>`.
 Inside, `N` is a constant of the type `usize`, for example for the length of an
