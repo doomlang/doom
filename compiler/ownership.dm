@@ -1007,6 +1007,25 @@ extend Checker {
         const kind = loan.exclusive ? "mutably borrowed" : "borrowed";
         self.fail(node, `${name} cannot be ${action} while it is ${kind}`);
         if (loan.latest != node) { self.note(loan.latest, "it is borrowed here"); }
+        self.noteHolder(body, path, loan.node);
+    }
+
+    // Name the variable that keeps a borrow for later, unless the borrow is
+    // part of its declaration.
+    private function noteHolder(self: &mut Checker, body: &Body, path: Path, node: u32): void {
+        const first = self.firstLoan();
+        const start = self.compiler.ast.get(node).start;
+        for (const index of &self.active) {
+            if (*index == path.root || *index as usize >= body.locals.length) { continue; }
+            const local = body.locals[*index];
+            if (local.name == EMPTY || local.node == 0 || *index <= body.parameters) { continue; }
+            const keeps = self.held[*index].all().iterate().some((id) => *id >= first && self.loans[(*id - first) as usize].node == node);
+            if (!keeps) { continue; }
+            const at = self.compiler.ast.get(local.node).start;
+            // A borrow in the same line explains itself.
+            if (at > start || !self.compiler.sources.textOf(at, start).contains("\n")) { continue; }
+            return self.note(local.node, `'${self.compiler.text(local.name)}' can still hold the borrow`);
+        }
     }
 
     private function tooShort(self: &mut Checker, body: &Body, path: Path, node: u32): void {
@@ -1019,6 +1038,7 @@ extend Checker {
         const n = self.compiler.ast.get(node);
         if (n.kind == Kind.Async && n.c == 0) { self.note(node, "'async move' makes a future that owns what it uses"); }
         if (n.kind == Kind.Closure && n.d == 0 && path.count == 0) { self.note(node, "'move' before the parameters makes a function that owns what it uses"); }
+        self.noteHolder(body, path, node);
     }
 
     // A local goes out of scope.
