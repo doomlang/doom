@@ -173,7 +173,8 @@ listed as `std`.
 - `both(graph, graph)` and `show(graph, size(graph))` work when `graph` is a `&mut Graph` and
   the functions only read it. The first argument counted as a mutable borrow before. The
   same goes for a `[]mut T` and functions that take a `[]T`.
-- `(a) < (b > (c) ? 1 : 2)` is a comparison, and no longer an error about type arguments.
+- `(a) < (b > (c) ? 1 : 2)` and `a < b && c > (d)` are comparisons, and no longer errors
+  about type arguments.
 - `doom test` could count tests as passed without running them, if an earlier run was killed
   and the system gave its process number to the new one.
 - Release builds with Clang 21, which comes with Xcode, could take a wrong turn: in a loop

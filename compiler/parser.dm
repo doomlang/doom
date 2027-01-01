@@ -1520,7 +1520,13 @@ struct Parser {
                     const before = ahead == 0 ? Tok.None : self.ahead(ahead - 1);
                     if (before == Tok.Ident || before == Tok.RightParen || before == Tok.RightBracket) { return 0; }
                 },
-                Ident | Int | RightBracket | Comma | Dot | Amp | AmpAmp | Star | Pipe | Arrow | Semicolon
+                // A reference starts with these. After a value, as in `a < b && c > (d)`,
+                // they compute something.
+                Amp | AmpAmp | Star => {
+                    const before = ahead == 0 ? Tok.None : self.ahead(ahead - 1);
+                    if ([Tok.Ident, Tok.Int, Tok.RightParen, Tok.RightBracket, Tok.Greater].contains(&before)) { return 0; }
+                },
+                Ident | Int | RightBracket | Comma | Dot | Pipe | Arrow | Semicolon
                     | Mut | Const | Null | Dyn | Colon | Extern => {},
                 // As in `extern "C" (i32) => i32`.
                 Str => { if (ahead == 0 || self.ahead(ahead - 1) != Tok.Extern) { return 0; } },
