@@ -45,7 +45,7 @@ struct Source implements Clone {
     }
 }
 
-type Takeover = (move (Upgraded) => Future<void>) & ThreadSafe;
+type Takeover = (once (Upgraded) => Future<void>) & ThreadSafe;
 
 // The same for a function that takes over the connection.
 struct Successor implements Clone {
@@ -277,7 +277,7 @@ export struct Response implements Clone {
     //
     // The function runs in place of the next request, and the connection
     // closes when it ends, unless the function passes it on.
-    function upgrade(run: (move (Upgraded) => Future<void>) & ThreadSafe): Response {
+    function upgrade(run: (once (Upgraded) => Future<void>) & ThreadSafe): Response {
         let response = Response.new(101);
         response.headers.successor = Some(Successor { run: Arc.new(Mutex.new(Some(run))) });
         return response;

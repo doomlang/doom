@@ -334,13 +334,13 @@ export function isSameOrigin(headers: &Headers): bool {
 //
 // Refuses pages of other websites. If those may connect, check the header
 // "Origin" yourself and call `upgradeWebSocketFromAnywhere`.
-export function upgradeWebSocket(request: &Request, handle: (move (AsyncWebSocket) => Future<void>) & ThreadSafe): Response {
+export function upgradeWebSocket(request: &Request, handle: (once (AsyncWebSocket) => Future<void>) & ThreadSafe): Response {
     if (!isSameOrigin(&request.headers)) { return Response.text(403, "this website cannot connect from another one\n"); }
     return upgradeWebSocketFromAnywhere(request, handle);
 }
 
 // The same without a look at the website that wants to connect.
-export function upgradeWebSocketFromAnywhere(request: &Request, handle: (move (AsyncWebSocket) => Future<void>) & ThreadSafe): Response {
+export function upgradeWebSocketFromAnywhere(request: &Request, handle: (once (AsyncWebSocket) => Future<void>) & ThreadSafe): Response {
     const headers = &request.headers;
     const key = headers.get("Sec-WebSocket-Key") ?? "";
     const isAsked = (headers.get("Upgrade") ?? "").equalsIgnoreCase("websocket");
@@ -350,15 +350,14 @@ export function upgradeWebSocketFromAnywhere(request: &Request, handle: (move (A
         refused.headers.set("Sec-WebSocket-Version", "13");
         return refused;
     }
-    let own = Some(handle);
-    let response = Response.upgrade(move (connection) => serveSocket(connection, own.take()!));
+    let response = Response.upgrade(move (connection) => serveSocket(connection, handle));
     response.headers.set("Upgrade", "websocket");
     response.headers.set("Connection", "Upgrade");
     response.headers.set("Sec-WebSocket-Accept", &acceptance(key));
     return response;
 }
 
-async function serveSocket(connection: Upgraded, handle: (move (AsyncWebSocket) => Future<void>) & ThreadSafe): void {
+async function serveSocket(connection: Upgraded, handle: (once (AsyncWebSocket) => Future<void>) & ThreadSafe): void {
     await handle(await AsyncWebSocket.over(connection, false));
 }
 

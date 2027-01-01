@@ -573,7 +573,7 @@ export struct Signal {
     }
 }
 
-type Job = (move () => void) & ThreadSafe;
+type Job = (once () => void) & ThreadSafe;
 
 struct Outcome<R> {
     result: R | null;
@@ -612,7 +612,7 @@ struct Handover<R> {
 // Do work that waits, such as reading a file, on a thread of its own while
 // other tasks run. It starts now, and still runs to its end when the future
 // is dropped. For a lot of short work, `Workers` start fewer threads.
-export function inThread<R>(work: (move () => R) & ThreadSafe): Future<Result<R, IoError>> {
+export function inThread<R>(work: (once () => R) & ThreadSafe): Future<Result<R, IoError>> {
     const handover = Handover<R>.new();
     const own = handover.share();
     let failure = Thread.start(move () => own.finish(work())).err();
@@ -654,7 +654,7 @@ export struct Workers {
 
     // Do work on one of the threads. It starts now, and still runs to its
     // end when the future is dropped.
-    function run<R>(self: &Workers, work: (move () => R) & ThreadSafe): Future<R> {
+    function run<R>(self: &Workers, work: (once () => R) & ThreadSafe): Future<R> {
         const handover = Handover<R>.new();
         const own = handover.share();
         const _ = self.jobs.send(move () => own.finish(work()));

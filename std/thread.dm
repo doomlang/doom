@@ -13,7 +13,7 @@ extern "C" {
     function doom_rt_yield(): void;
 }
 
-type Task = (move () => void) & ThreadSafe;
+type Task = (once () => void) & ThreadSafe;
 
 extern "C" function runTask(data: *mut void): void {
     const place = data as *mut Task;
@@ -29,7 +29,7 @@ export struct Thread<R> {
     private result: Arc<Mutex<R | null>>;
 
     // Fails when the system has no threads or cannot start another one.
-    function start(run: (move () => R) & ThreadSafe): Result<Thread<R>, IoError> {
+    function start(run: (once () => R) & ThreadSafe): Result<Thread<R>, IoError> {
         const result = Arc.new(Mutex.new<R | null>(null));
         const slot = result.share();
         const task: Task = move () => {

@@ -144,3 +144,12 @@ test "a value is created once" {
     assert(calls.load() == 1);
     const _unused = Once<String>.new();
 }
+
+function consume(text: String): usize { return text.length; }
+
+test "a thread gets what its closure owns" {
+    if (system() == System.Wasi) { return; }
+    const text = "hello".toString();
+    let thread = Thread.start(move () => consume(text)).expect("start");
+    assert(thread.join() == 5);
+}
