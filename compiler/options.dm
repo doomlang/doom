@@ -159,6 +159,7 @@ export function parseOptions(all: []String): Result<Options, String> {
             options.input = path.clone();
             options.paths.push(path);
             if (options.command == "run" || options.command == "eval") {
+                if (i < all.length && all[i] == "--") { i += 1; }
                 while (i < all.length) {
                     options.rest.push(all[i].clone());
                     i += 1;

@@ -160,3 +160,10 @@ test "programs without a C compiler" {
     const (forced, reason) = alone(&space, ["build", "--release", "--backend", "c", "main.dm"], "nowhere");
     assert(forced != 0 && reason.contains("cannot run the C compiler"), &reason);
 }
+
+test "arguments of a program can follow two dashes" {
+    const space = Workspace.new("dashes");
+    space.write("main.dm", "import { args } from \"std/process\";\nfunction main(): void { println(args()); }\n");
+    assert(space.doom(".", ["run", "main.dm", "--", "-v", "--"]) == "[-v, --]\n");
+    assert(space.doom(".", ["run", "main.dm", "-v", "--"]) == "[-v, --]\n");
+}
