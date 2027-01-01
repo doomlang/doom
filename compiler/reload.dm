@@ -36,11 +36,10 @@ export function keepLoads(graph: &mut Graph): bool {
 
 // Whether a block leaves memory as it is.
 function isQuiet(graph: &Graph, block: u32): bool {
-    return graph.blocks[block].code.iterate().every((id) => match (graph.values[*id].op) {
-        Store | Copy | Clear | Call | CallPointer | Atomic | Fence => false,
-        _ => true,
-    });
+    return graph.blocks[block].code.iterate().every((id) => !writes(graph.values[*id].op));
 }
+
+function writes(op: Do): bool { return match (op) { Store | Copy | Clear | Call | CallPointer | Atomic | Fence => true, _ => false }; }
 
 function rewrite(graph: &mut Graph, paths: &Paths, loops: &Loops, loop: u32): bool {
     const header = loops.list[loop].header;
@@ -94,7 +93,63 @@ extend Reader {
         map[id] = self.value;
         self.graph.blocks[header].code.retain((other) => *other != id);
         self.graph.rename(&map);
+        self.replaceLater(paths, isInside);
         return true;
+    }
+
+    // What the loop found is often read once more right after it. The loop does
+    // not need the pointer if that takes the kept value as well.
+    private function replaceLater(self: &mut Reader, paths: &Paths, isInside: (u32) => bool): void {
+        for (const block of 0..paths.index.length as u32) {
+            if (isInside(block) || !self.graph.blocks[block].from.iterate().some((from) => isInside(*from))) { continue; }
+            for (const id of self.graph.blocks[block].code.clone().intoIterator()) {
+                const value = self.graph.values[id];
+                if (writes(value.op) || mayStop(value.op)) { break; }
+                if (!self.isSameAccess(value)) { continue; }
+                const own = self.laterValue(value, block, paths, isInside);
+                if (own == 0) { continue; }
+                let map = Vector.filled(0 as u32, self.graph.values.length);
+                map[id] = own;
+                self.graph.blocks[block].code.retain((other) => *other != id);
+                self.graph.rename(&map);
+            }
+        }
+    }
+
+    private function laterValue(self: &mut Reader, load: Value, block: u32, paths: &Paths, isInside: (u32) => bool): u32 {
+        const from = self.graph.blocks[block].from.clone();
+        if (from.iterate().every((other) => isInside(*other))) {
+            const own = self.keptAt(load.a, from[0], paths);
+            if (own != 0 && from.iterate().every((other) => self.keptAt(load.a, *other, paths) == own)) { return own; }
+        }
+        const pointer = self.graph.values[load.a];
+        if (pointer.op != Do.Phi || pointer.block != block) { return 0; }
+        const pointers = self.graph.lists[pointer.list].clone();
+        let items = Vector<u32>.new();
+        for (const n of 0..from.length) { items.push(isInside(from[n]) ? self.keptAt(pointers[n], from[n], paths) : 0); }
+        if (items.iterate().filter((item) => **item == 0).count() > 1 || items.iterate().every((item) => *item == 0)) { return 0; }
+        for (const n of 0..from.length) {
+            if (items[n] != 0) { continue; }
+            // Read it on the way that does not come from the loop.
+            const edge = self.graph.addBlock();
+            self.graph.jump(edge, block);
+            self.graph.blocks[edge].from.push(from[n]);
+            const before = &mut self.graph.blocks[from[n]];
+            if (before.yes == block) { before.yes = edge; } else { before.no = edge; }
+            self.graph.blocks[block].from[n] = edge;
+            items[n] = self.graph.append(edge, Value { ...load, a: pointers[n] });
+        }
+        const list = self.graph.addList(items);
+        const own = self.graph.create(Value { ...NOTHING, op: Do.Phi, type: load.type, list: list, block: block });
+        self.graph.blocks[block].code.insert(0, own);
+        return own;
+    }
+
+    // The value behind a pointer at the end of a block, if the loop kept it.
+    private function keptAt(self: &Reader, pointer: u32, block: u32, paths: &Paths): u32 {
+        const own = *(self.known.get(&pointer) ?? return 0);
+        const at = self.graph.values[own].block;
+        return (at as usize) < paths.index.length && paths.dominates(at, block) ? own : 0;
     }
 
     private function isSameAccess(self: &Reader, value: Value): bool {
