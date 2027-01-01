@@ -7,13 +7,15 @@ const HEADER: usize = 32;
 const COMMANDS: usize = 72 + 3 * 80 + 24 + 24 + 80;
 
 // Kinds of relocations for ARM.
-const UNSIGNED: u32 = 0;
-const BRANCH: u32 = 2;
-const PAGE: u32 = 3;
-const PAGE_OFFSET: u32 = 4;
-const LOADED_PAGE: u32 = 5;
-const LOADED_PAGE_OFFSET: u32 = 6;
-const ADDEND: u32 = 10;
+export const UNSIGNED: u32 = 0;
+export const BRANCH: u32 = 2;
+export const PAGE: u32 = 3;
+export const PAGE_OFFSET: u32 = 4;
+export const LOADED_PAGE: u32 = 5;
+export const LOADED_PAGE_OFFSET: u32 = 6;
+export const VARIABLE_PAGE: u32 = 8;
+export const VARIABLE_PAGE_OFFSET: u32 = 9;
+export const ADDEND: u32 = 10;
 
 export function put32(out: &mut Vector<u8>, value: u32): void {
     for (const i of 0..4) { out.push((value >> (i * 8) as u32 & 255) as u8); }
@@ -24,7 +26,7 @@ export function put64(out: &mut Vector<u8>, value: u64): void {
     put32(out, (value >> 32) as u32);
 }
 
-function putName(out: &mut Vector<u8>, name: str): void {
+export function putName(out: &mut Vector<u8>, name: str): void {
     out.append(name.bytes());
     for (const _ of name.length..16) { out.push(0); }
 }

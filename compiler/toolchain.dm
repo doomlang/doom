@@ -1,13 +1,16 @@
 // Runs the C compiler, archiver, and linker.
 import { clear, hasProgress, printProblem, show, showCount, styleOf } from "./terminal.dm";
 import { Timings } from "./timings.dm";
+import { ObjectFile } from "./assemble.dm";
 import { HeaderReader } from "./cimport.dm";
 import { linkCacheFlag } from "./crossfile.dm";
+import { link as linkObjects } from "./linker.dm";
+import { writeMachO } from "./macho.dm";
 import { Options } from "./options.dm";
 import * as packages from "./package.dm";
 import { commandWords, findProgram, placeFrom, withSlashes } from "./paths.dm";
 import {
-    copyFile, createDirectories, exists, metadata, readBytes, readDirectory, readText, removeFile, rename, writeAtomic, writeBytes, writeText,
+    copyFile, createDirectories, exists, metadata, readBytes, readDirectory, readText, removeFile, rename, setMode, writeAtomic, writeBytes, writeText,
 } from "std/fs";
 import { Fingerprint } from "std/hash";
 import { writeAll } from "std/io";
@@ -289,10 +292,10 @@ export function prune(cache: str): void {
     }
 }
 
-// A translated program: C files, or an object file with machine code.
+// A translated program: C files, or machine code.
 export enum Translation {
     Units(files: Vector<String>),
-    Machine(object: Vector<u8>),
+    Machine(object: ObjectFile),
 }
 
 // What programs with machine code of this compiler call.
@@ -324,9 +327,8 @@ export function compileProgram(options: &Options, home: str, program: &Translati
             }
         },
         Machine(object) => {
-            const path = `${directory}/${name}.o`;
-            writeBytes(&path, object).mapErr((_) => `cannot write '${path}'`)?;
-            objects.files.push(path);
+            // The first file is only written for the linker of the system.
+            objects.files.push(`${directory}/${name}.o`);
             const support = supportFile(home);
             objects.addText("support", &readText(&support).mapErr((_) => `cannot read '${support}'`)?, true)?;
         },
@@ -351,6 +353,21 @@ export function compileProgram(options: &Options, home: str, program: &Translati
         archive.arg(output);
         for (const file of &objects.files) { archive.arg(file); }
         return runCommand(&mut archive, "ar") ? Ok() : Err(String.from("cannot create the library"));
+    }
+    match (program) {
+        Machine(object) => {
+            if (options.links.isEmpty() && options.emit == "exe") {
+                const linked = linkProgram(object, objects.files[1..], output);
+                if (linked.isOk()) {
+                    timings.mark("link");
+                    return Ok();
+                }
+                const reason = linked.err()!;
+                if (options.timings) { printProblem(`using the linker of the system because of ${reason}`); }
+            }
+            writeBytes(&objects.files[0], &writeMachO(object)).mapErr((_) => `cannot write '${objects.files[0]}'`)?;
+        },
+        Units(_) => {},
     }
     let link = compilerCommand(options);
     if (options.emit == "shared") { link.arg("-shared"); }
@@ -397,6 +414,17 @@ export function compileProgram(options: &Options, home: str, program: &Translati
     const linked = runCommand(&mut link, &options.cc);
     timings.mark("link");
     return linked ? Ok() : Err(String.from("cannot link the program"));
+}
+
+// Link a program without other tools, unless it needs them.
+function linkProgram(program: &ObjectFile, files: []String, output: str): Result<void, String> {
+    let objects = Vector<Vector<u8>>.new();
+    for (const file of files) { objects.push(readBytes(file).mapErr((_) => `the unreadable file '${file}'`)?); }
+    const bytes = linkObjects(program, &objects, path.fileName(output))?;
+    // The system remembers the signature of a file that it ran before.
+    const _ = removeFile(output);
+    writeBytes(output, &bytes).mapErr((_) => `the unwritable file '${output}'`)?;
+    return setMode(output, 0o755).mapErr((_) => `the permissions of '${output}'`);
 }
 
 export function temporaryDirectory(): String {

@@ -1,6 +1,6 @@
 // Compile a program from its root file to C.
 import { EXTERN_C, INTRINSIC, Kind, Node, UNION } from "./ast.dm";
-import { assemble } from "./assemble.dm";
+import { assemble, ObjectFile } from "./assemble.dm";
 import { emitC } from "./cgen.dm";
 import { requestConstants, writeKernels } from "./kernel.dm";
 import { Compiler, Env, Frame, Instance, InstanceKind, Method } from "./compiler.dm";
@@ -493,7 +493,7 @@ extend Compiler {
 
     // Produce an object file with machine code for a program without errors.
     // The error names what only a C compiler can translate.
-    function writeMachineCode(self: &mut Compiler, main: u32 | null, entry: Entry): Result<Vector<u8>, String> {
+    function writeMachineCode(self: &mut Compiler, main: u32 | null, entry: Entry): Result<ObjectFile, String> {
         const object = assemble(self, main, entry == Entry.Tests);
         self.timings.mark("generate code");
         return object;

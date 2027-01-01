@@ -71,4 +71,6 @@ test "programs do the same with and without a C compiler" {
         assert(space.doom(".", ["run", "--backend", *backend, "main.dm"]) == "21333602\n");
         assert(space.doom(".", ["run", "--backend", *backend, "broken.dm"]) == null);
     }
+    // A flag for the linker needs the one of the system.
+    assert(space.doom(".", ["run", "--backend", "native", "--link", "-lm", "main.dm"]) == "21333602\n");
 }

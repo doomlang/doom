@@ -2,7 +2,7 @@
 // places that refer to others.
 import { globalOrder } from "./cgen.dm";
 import { Compiler, InstanceKind, NO_METHOD } from "./compiler.dm";
-import { fillTo, writeMachO } from "./macho.dm";
+import { fillTo } from "./macho.dm";
 import { Body, Instruction, Local, Op, OperandKind, Place } from "./mir.dm";
 import { GLOBALS, HELPERS, Layouts, Link, LinkKind, MAIN, PROBE, Routine, RUN, Signature, Writer } from "./native.dm";
 import { Lent } from "./share.dm";
@@ -450,7 +450,7 @@ function asBytes(code: &Vector<u32>): []u8 {
 
 // Translate a program to an object file. The error names what only the C
 // compiler can translate.
-export function assemble(compiler: &mut Compiler, main: u32 | null, tests: bool): Result<Vector<u8>, String> {
+export function assemble(compiler: &mut Compiler, main: u32 | null, tests: bool): Result<ObjectFile, String> {
     compiler.describeShapes();
     const layouts = compiler.layouts();
     let program = Program {
@@ -471,5 +471,5 @@ export function assemble(compiler: &mut Compiler, main: u32 | null, tests: bool)
     program.join(&chunks);
     program.resolvePointers();
     if (!program.problem.isEmpty()) { return Err(program.problem.clone()); }
-    return Ok(writeMachO(&program.file));
+    return Ok(program.file);
 }
