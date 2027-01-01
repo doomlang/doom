@@ -41,3 +41,14 @@ test "a panic in another thread" panics "in a thread" {
     if (system() == System.Wasi) { panic("no panic in a thread, WASI has none"); }
     const _ = Thread.start(() => panic("in a thread")).expect("start").join();
 }
+
+// A part of text whose ends are not known when the program is built.
+function cut(text: str, from: usize, to: usize): str { return text[from..to]; }
+
+test "parts of text that exist" {
+    assert(cut("aüb", 0, 1) == "a" && cut("aüb", 1, 3) == "ü" && cut("aüb", 3, 4) == "b" && cut("aüb", 4, 4) == "" && cut("", 0, 0) == "");
+}
+test "text that begins inside of a character" panics "splits a UTF-8 character" { println(cut("aüb", 2, 4)); }
+test "text that ends inside of a character" panics "splits a UTF-8 character" { println(cut("aüb", 0, 2)); }
+test "text that ends behind the end" panics "string range out of bounds" { println(cut("aüb", 0, 5)); }
+test "text that ends before it begins" panics "string range out of bounds" { println(cut("aüb", 3, 1)); }

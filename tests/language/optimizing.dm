@@ -76,3 +76,82 @@ test "a volatile read sees the value of a variable" {
     const seen = (value: i64): i64 => unsafe { volatileRead(&value as *const i64) };
     assert(seen(7) == 7 && seen(-3) == -3);
 }
+
+// Texts of every length that is compared without a call, and some longer ones.
+function isWritten(text: str, length: usize): bool {
+    return match (length) {
+        0 => text == "",
+        1 => text == "a",
+        2 => text == "ab",
+        3 => text == "abc",
+        4 => text == "abcd",
+        5 => text == "abcde",
+        6 => text == "abcdef",
+        7 => text == "abcdefg",
+        8 => text == "abcdefgh",
+        9 => text == "abcdefghi",
+        10 => text == "abcdefghij",
+        11 => text == "abcdefghijk",
+        12 => text == "abcdefghijkl",
+        13 => text == "abcdefghijklm",
+        14 => text == "abcdefghijklmn",
+        15 => text == "abcdefghijklmno",
+        16 => text == "abcdefghijklmnop",
+        17 => text == "abcdefghijklmnopq",
+        18 => text == "abcdefghijklmnopqr",
+        19 => text == "abcdefghijklmnopqrs",
+        20 => text == "abcdefghijklmnopqrst",
+        21 => text == "abcdefghijklmnopqrstu",
+        22 => text == "abcdefghijklmnopqrstuv",
+        23 => text == "abcdefghijklmnopqrstuvw",
+        24 => text == "abcdefghijklmnopqrstuvwx",
+        25 => text == "abcdefghijklmnopqrstuvwxy",
+        26 => text == "abcdefghijklmnopqrstuvwxyz",
+        27 => text == "abcdefghijklmnopqrstuvwxyz0",
+        28 => text == "abcdefghijklmnopqrstuvwxyz01",
+        29 => text == "abcdefghijklmnopqrstuvwxyz012",
+        30 => text == "abcdefghijklmnopqrstuvwxyz0123",
+        31 => text == "abcdefghijklmnopqrstuvwxyz01234",
+        32 => text == "abcdefghijklmnopqrstuvwxyz012345",
+        33 => text == "abcdefghijklmnopqrstuvwxyz0123456",
+        34 => text == "abcdefghijklmnopqrstuvwxyz01234567",
+        _ => false,
+    };
+}
+
+test "texts of the program are compared completely" {
+    const letters = hide("abcdefghijklmnopqrstuvwxyz0123456789");
+    for (const length of 0..35 as usize) {
+        assert(isWritten(letters[..length], length));
+        assert(!isWritten(letters[..length + 1], length));
+        if (length > 0) { assert(!isWritten(letters[1..length + 1], length)); }
+        // One other letter anywhere makes a difference.
+        for (const at of 0..length) {
+            const changed = `${letters[..at]}#${letters[at + 1..length]}`;
+            assert(!isWritten(changed, length) && changed != letters[..length] && !(changed == letters[..length]));
+        }
+    }
+}
+
+test "comparing text twice" {
+    let text = hide("b").toString();
+    const before = text.compare(&"b".toString());
+    text.push("c");
+    assert(before == 0 && text.compare(&"b".toString()) == 1 && text.compare(&"c".toString()) == -1);
+    assert(text == "bc" && text != "b");
+    text.clear();
+    assert(text == "" && text != "bc");
+}
+
+// What the loop finds decides twice: once for the loop, and once behind it.
+function positionOf(list: []i32, wanted: i32, last: usize): usize {
+    let at: usize = 0;
+    while (at < list.length && at < last && list[at] != wanted) { at += 1; }
+    return at;
+}
+
+test "conditions that decide each other" {
+    assert(positionOf([4, 5, 6], 6, 9) == 2 && positionOf([4, 5, 6], 7, 9) == 3 && positionOf([4, 5, 6], 6, 1) == 1 && positionOf([], 1, 9) == 0);
+    const both = (a: bool, b: bool): i32 => (a && b ? 1 : 0) + (a || b ? 2 : 0) + (a && !b ? 4 : 0);
+    assert(both(hide(true), hide(true)) == 3 && both(hide(true), hide(false)) == 6 && both(hide(false), hide(true)) == 2 && both(hide(false), hide(false)) == 0);
+}
