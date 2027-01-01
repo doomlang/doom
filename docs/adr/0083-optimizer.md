@@ -21,7 +21,9 @@ Debug builds still go straight from MIR to instructions.
 **The steps**, each in a file of its own:
 
 1. `translate` turns MIR into graphs. `simplify` and `flow` remove what has no effect, compute
-   what is known, and drop checks that a condition before them covers.
+   what is known, and drop checks that a condition before them covers. `recursion` turns a call
+   of a function to itself at its end into a loop, and `split` takes optional numbers that travel
+   as one value apart where they meet.
 2. `specialize` copies functions for the functions they receive, so that sorting with a
    comparison does not call it through a pointer.
 3. `inline` puts small functions in the place of their calls, beginning with those that call
