@@ -11,6 +11,7 @@ test "integer arithmetic" {
     assert(1 + 2 * 3 - 4 == 3, "precedence");
     assert((0xF0 | 0x0F) == 0xFF && (0xFF & 0x18) == 0x18 && (5 ^ 1) == 4, "bitwise");
     assert(1 as u8 << 7 == 128 && 128 as u8 >> 7 == 1, "shifts");
+    assert(2 as u8 << 7 == 0 && (1 as i32) << 31 == minValue<i32>(), "shifts drop bits");
     assert(-8 >> 1 == -4 && ~0 == -1, "signed shift");
     assert(maxValue<i64>() == 9223372036854775807 && minValue<i64>() == -9223372036854775808, "limits");
     assert(wrappingAdd<u8>(250, 10) == 4 && wrappingMul<u8>(16, 17) == 16, "wrapping");

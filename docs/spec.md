@@ -1,6 +1,6 @@
 # The DOOM language specification
 
-This document defines the DOOM language, version 0.4. Use it to look up the
+This document defines the DOOM language, version 0.5. Use it to look up the
 exact rule behind something. To learn the language, start with the
 [guide](guide.md).
 
@@ -272,10 +272,12 @@ goes for `for (const i of 0..10)`.
 
 ### Numbers
 
-- `+`, `-`, `*`, `/`, `%`, unary `-`, and shifts are checked in every build. A
-  result that does not fit, a division by zero, and a shift by a negative
-  number or by the width of the type or more stop the program with a
+- `+`, `-`, `*`, `/`, `%`, and unary `-` are checked in every build. A result
+  that does not fit and a division by zero stop the program with a
   [panic](#panics).
+- Shifts move bits, and `<<` drops those that leave the type: `1 << 31` is the
+  lowest `i32`, and `2 << 7` as a `u8` is 0. Only the distance is checked. A
+  negative one, or one of the width of the type or more, is a panic.
 - Integer division rounds toward zero, and `%` has the sign of the left side.
   `>>` on signed integers keeps the sign.
 - `wrappingAdd`, `wrappingSub`, `wrappingMul`, `checkedAdd`, `saturatingAdd`,
