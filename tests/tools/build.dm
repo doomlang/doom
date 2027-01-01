@@ -154,6 +154,9 @@ test "programs without a C compiler" {
     const (built, complaint) = alone(&space, ["build", "main.dm", "-o", "main"], "nowhere");
     assert(built == 0, &complaint);
     assert(space.run(".", `${space.root}/${programName("main")}`, []) == "2 1.5 3.0\n");
-    const (fast, hint) = alone(&space, ["build", "--release", "main.dm"], "nowhere");
-    assert(fast != 0 && hint.contains("without '--release'"));
+    const (fast, hint) = alone(&space, ["build", "--release", "main.dm", "-o", "fast"], "nowhere");
+    assert(fast == 0, &hint);
+    assert(space.run(".", `${space.root}/${programName("fast")}`, []) == "2 1.5 3.0\n");
+    const (forced, reason) = alone(&space, ["build", "--release", "--backend", "c", "main.dm"], "nowhere");
+    assert(forced != 0 && reason.contains("cannot run the C compiler"), &reason);
 }

@@ -237,7 +237,7 @@ export function doctor(options: &Options, home: str): i32 {
     const hasCompiler = about != null && about!.status == 0;
     if (!hasCompiler) {
         ok = hasPrebuilt(home);
-        const need = ok ? "needed for --release, C code, and other systems" : "install clang or choose another with --cc or DOOM_CC";
+        const need = ok ? "needed for C code, other systems, and the fastest programs" : "install clang or choose another with --cc or DOOM_CC";
         line("C compiler", marked(ok, `'${options.cc}' does not work, ${need}`));
     } else {
         const text = String.fromUtf8Lossy(&about!.stdout);

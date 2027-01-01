@@ -257,12 +257,6 @@ export struct Objects {
         self.pending.push(Unit { source: String.from(path), object: object, target: String.new(), optimize: false });
     }
 
-    // Programs that use nothing special can do without a C compiler.
-    function missing(self: &Objects, error: &IoError): String {
-        const problem = `cannot run the C compiler '${self.options.cc}': ${error}`;
-        return self.options.release && hasPrebuilt(self.home) ? `${problem}. Only programs without '--release' can do without one` : problem;
-    }
-
     // Compile what is missing, several files at a time.
     function compile(self: &mut Objects): Result<void, String> {
         const limit = self.options.jobs == 0 ? processorCount() : self.options.jobs;
@@ -277,7 +271,7 @@ export struct Objects {
                 for (const flag of &self.flags) { command.arg(flag); }
                 if (unit.optimize) { command.arg("-O2"); }
                 for (const argument of ["-c", "-o", unit.object.asStr(), unit.source.asStr()]) { command.arg(*argument); }
-                running.push(spawnTool(&mut command).mapErr((error) => self.missing(&error))?);
+                running.push(spawnTool(&mut command).mapErr((error) => `cannot run the C compiler '${self.options.cc}': ${error}`)?);
                 next += 1;
                 continue;
             }
@@ -343,14 +337,16 @@ export function supportFile(home: str): String {
 // Whether the compiler can write the machine code of a program itself.
 export function isNative(options: &Options, home: str): bool {
     const platform = targetPlatform(options);
-    // Programs that someone keeps only come from here if debuggers understand
-    // them. On macOS, that takes the linker of this compiler, which leaves
-    // libraries and C files to the one of the system. On Windows, they only
-    // come from here if there is no C compiler, and debuggers know nothing.
     const runsOnce = options.command == "run" || options.command == "test" || options.command == "eval";
-    const isKept = options.command == "build" && options.emit == "exe" && !options.freestanding
-        && (platform.system == System.Linux || platform.system == System.Windows && hasPrebuilt(home) && findProgram(&commandWords(&options.cc)[0]) == null
-            || linksForMac(options) && options.links.isEmpty() && options.native.isEmpty());
+    // Without a C compiler, this is the only way.
+    const isAlone = hasPrebuilt(home) && findProgram(&commandWords(&options.cc)[0]) == null;
+    // Programs that someone keeps should work in debuggers, or be as fast as
+    // Clang can make them. Debuggers know nothing about ours on Windows, and on
+    // macOS, libraries and C files take the linker of the system.
+    const isBuilt = (options.command == "build" || options.command == "bench") && options.emit == "exe" && !options.freestanding;
+    const isReadable = !options.release && platform.system != System.Windows;
+    const isLinked = platform.system != System.MacOs || linksForMac(options) && options.links.isEmpty() && options.native.isEmpty();
+    const isKept = isBuilt && isLinked && (isReadable || isAlone);
     if (options.backend == "c" || options.backend.isEmpty() && !runsOnce && !isKept) { return false; }
     const isKnown = (platform.processor == Processor.Arm64 || platform.processor == Processor.X86_64)
         && (options.freestanding || [System.MacOs, System.Linux, System.Windows].contains(&platform.system));
@@ -358,14 +354,14 @@ export function isNative(options: &Options, home: str): bool {
     if (options.target.contains("android") || options.target.endsWith("x32")) { return false; }
     // Flags for the C compiler can change what a program does. Without a
     // system, they describe the processor.
-    return isKnown && (options.flags.isEmpty() || options.freestanding) && (!options.release || options.backend == "native") && (options.emit == "exe" || options.emit == "lib")
+    return isKnown && (options.flags.isEmpty() || options.freestanding) && (options.emit == "exe" || options.emit == "lib")
         && exists(supportFile(home));
 }
 
 // Whether someone can use a debugger on a program with machine code of this
 // compiler. Programs that run only once are ready sooner without it.
 export function isDescribed(options: &Options): bool {
-    return options.command == "build" && targetSystem(options) != System.Windows;
+    return options.command == "build" && !options.release && targetSystem(options) != System.Windows;
 }
 
 // Whether `doom` loads a program into a process of its own.
