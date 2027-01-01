@@ -1841,6 +1841,9 @@ struct Parser {
     function patterns(self: &mut Parser): Parsed {
         let items = Vector<u32>.new();
         while (self.kind() != Tok.RightParen) {
+            if (self.kind() == Tok.DotDot && (self.ahead(1) == Tok.RightParen || self.ahead(1) == Tok.Comma)) {
+                return Err(self.fail("write '_' for each value instead of '..'"));
+            }
             items.push(self.pattern()?);
             if (!self.take(Tok.Comma)) { break; }
         }
