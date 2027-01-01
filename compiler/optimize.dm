@@ -19,6 +19,7 @@ import { mergeStores } from "./merge.dm";
 import { loopBack } from "./recursion.dm";
 import { removeStores } from "./stores.dm";
 import { tidy } from "./simplify.dm";
+import { splitPairs } from "./split.dm";
 import { specialize } from "./specialize.dm";
 import { Translator } from "./translate.dm";
 import { Symbol, symbolKey } from "./units.dm";
@@ -29,6 +30,8 @@ import { parallelMap } from "std/thread";
 // Functions that one task works on.
 const TASK: usize = 10;
 const ROUNDS: usize = 4;
+// How often one decided branch may lead to another.
+const THREADS: usize = 4;
 
 // Functions that became graphs, by their symbols.
 export struct Optimized {
@@ -166,7 +169,12 @@ function improve(graph: &mut Graph, own: u64, library: &Library, compiler: &Comp
         if (!isLarger && round > 0) { break; }
         clean(graph);
         for (const _ of 0..3) { if (!tidy(graph, compiler)) { break; } }
-        if (thread(graph)) {
+        for (const _ of 0..THREADS) {
+            if (splitPairs(graph)) {
+                tidy(graph, compiler);
+                clean(graph);
+            }
+            if (!thread(graph)) { break; }
             clean(graph);
             tidy(graph, compiler);
         }

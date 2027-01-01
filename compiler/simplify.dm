@@ -636,6 +636,7 @@ extend Simplifier {
                 if (isSame) { return value.a; }
                 if (right == null) { return 0; }
                 if (right! == 0) { return value.b; }
+                if (self.partBelow(value.a, 64 - right!.leadingZeros() as u64) is Some(part)) { self.graph.values[id].a = part; return 0; }
                 // A mask that keeps every bit that can be set
                 if ((right! & right!.wrappingAdd(1)) == 0 && self.limit(value.a, 3) <= right!) { return value.a; }
                 if (first.op == Do.And && self.constantOf(first.b) is Some(inner)) {
@@ -661,6 +662,15 @@ extend Simplifier {
                 if (left == Some(0)) { return value.a; }
                 if (right == null) { return 0; }
                 if (right! == 0) { return value.a; }
+                if (value.op == Do.ShiftRightUnsigned) {
+                    if (self.partAbove(value.a, right!) is Some(part)) { self.graph.values[id].a = part; return 0; }
+                    const rest = bits - right!;
+                    if (first.op == Do.ShiftLeft && self.constantOf(first.b) == right && (rest == 8 || rest == 16 || rest == 32)) {
+                        // Both shifts together only remove the upper bits.
+                        self.graph.values[id] = Value { ...value, op: Do.Extend, a: first.a, b: 0, size: (rest / 8) as u8, isSigned: false, kind: 0 };
+                        return 0;
+                    }
+                }
                 if (first.op == value.op && self.constantOf(first.b) is Some(inner)) {
                     const sum = inner + right!;
                     if (sum < bits) {
@@ -761,12 +771,31 @@ extend Simplifier {
         }
     }
 
+    // The side of `high << 32 | low` that decides the lower bits.
+    private function partBelow(self: &Simplifier, id: u32, bits: u64): u32 | null {
+        const value = self.graph.values[id];
+        if (value.op != Do.Or) { return null; }
+        const isAbove = (other: u32): bool => {
+            const own = self.graph.values[other];
+            return own.op == Do.ShiftLeft && self.constantOf(own.b) is Some(count) && count >= bits && count < bytesOf(own.type) * 8;
+        };
+        return isAbove(value.a) ? Some(value.b) : isAbove(value.b) ? Some(value.a) : null;
+    }
+
+    // The side of `high << 32 | low` that is left after a shift to the right.
+    private function partAbove(self: &Simplifier, id: u32, bits: u64): u32 | null {
+        const value = self.graph.values[id];
+        if (value.op != Do.Or) { return null; }
+        return self.limit(value.b, 2) >> bits == 0 ? Some(value.a) : self.limit(value.a, 2) >> bits == 0 ? Some(value.b) : null;
+    }
+
     private function foldExtend(self: &mut Simplifier, id: u32, value: Value): u32 {
         const inner = self.graph.values[value.a];
         if (inner.op == Do.Constant) { return self.constant(value.type, extended(inner.number, value.size as u64, value.isSigned)); }
         if (value.size == 8) { return value.a; }
         if (inner.type == value.type && self.isExtended(value.a, value.size, value.isSigned, 2)) { return value.a; }
         if (inner.op == Do.Narrow && value.size <= 4) { self.graph.values[id].a = inner.a; return 0; }
+        if (self.partBelow(value.a, value.size as u64 * 8) is Some(part)) { self.graph.values[id].a = part; return 0; }
         if (inner.op != Do.Extend) {
             // The sign does not matter if it is never set.
             if (value.type == Type.Long && value.size == 4 && value.isSigned && inner.type == Type.Short && self.isNotNegative(value.a, 3)) {
@@ -787,6 +816,7 @@ extend Simplifier {
         const inner = self.graph.values[value.a];
         match (inner.op) {
             Constant => { return self.constant(Type.Short, inner.number); },
+            Or => { if (self.partBelow(value.a, 32) is Some(part)) { self.graph.values[id].a = part; } },
             Extend => {
                 const from = self.graph.values[inner.a];
                 if (inner.size == 4) {
