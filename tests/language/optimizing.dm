@@ -408,3 +408,36 @@ test "a wide sum close to the end" {
 test "a wide sum that does not fit" panics "integer overflow" {
     println(totalFrom(0xFFFFFFFFFFFFFFFF - 39, &Vector.filled(1 as u32, 40)));
 }
+
+// A scan stays inside of the text, and the last one does not.
+function word(text: str, start: usize): str {
+    let end = start;
+    while (end < text.length && text[end] != ' ') { end += 1; }
+    return text[start..end];
+}
+
+function upTo(items: []i32, end: usize): i32 {
+    let (i, sum) = (0 as usize, 0);
+    while (i < end) { i += 1; }
+    for (const item of &items[..i]) { sum += *item; }
+    return sum;
+}
+
+test "parts of a text after a scan" {
+    assert(word("one two", 0) == "one" && word("one two", 4) == "two" && word("one", 3) == "" && " a b ".trim() == "a b");
+    assert("a\tb \u{b}\n c\u{e}d".words().map((part) => part.length).sum() == 5);
+    assert(upTo([1, 2, 3], 2) == 3 && upTo([1, 2, 3], 3) == 6);
+}
+
+test "a scan from behind the text" panics "range out of bounds" { println(word("one", 5)); }
+
+test "a scan that leaves the list" panics "range out of bounds" { println(upTo([1, 2, 3], 4)); }
+
+test "what was the largest before something changed" {
+    let numbers = (0..40).collect();
+    let most = &numbers[0];
+    for (const number of &numbers) { if (*number > *most) { most = number; } }
+    const before = *most;
+    numbers[39] = 7;
+    assert(before == 39 && *numbers.iterate().max()! == 38 && *numbers[..1].iterate().max()! == 0 && numbers[..0].iterate().max() == null);
+}
