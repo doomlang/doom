@@ -3,7 +3,8 @@ import {
     atomicAdd, atomicAnd, atomicCompareSwap, atomicLoad, atomicOr, atomicStore, atomicSub, atomicSwap, dropInPlace, maxValue,
     pointerWrite, requireApart,
 } from "./core/intrinsics.dm";
-import { allocate, drop, release } from "./memory.dm";
+import { AsyncIterator, Future, FutureContext, Waker } from "./core/future.dm";
+import { allocate, drop, release, replace } from "./memory.dm";
 import { Deque } from "./deque.dm";
 import { IoError } from "./os.dm";
 import { Duration, Instant } from "./time.dm";
@@ -348,6 +349,15 @@ struct Queue<T> {
     items: Deque<T>;
     senders: usize;
     isOpen: bool;
+    // Tasks that wait for a value or for space.
+    receiving: Vector<Waker>;
+    sending: Vector<Waker>;
+}
+
+// Remember a task, but only once however often it is polled.
+function remember(tasks: &mut Vector<Waker>, context: &mut FutureContext): void {
+    const waker = context.waker();
+    if (!tasks.iterate().some((known) => known.isSame(&waker))) { tasks.push(waker); }
 }
 
 struct Pipe<T> {
@@ -357,7 +367,14 @@ struct Pipe<T> {
     drained: Condition;
 }
 
-// Create a queue that moves values between threads.
+// Wake tasks that waited, after the lock is free. All of them look again,
+// because one may have been canceled.
+function wakeAll(tasks: Vector<Waker>): void {
+    for (const waker of tasks) { waker.wake(); }
+}
+
+// Create a queue that moves values between threads, and between tasks with
+// `sendAsync`, `receiveAsync`, and `for await`.
 export function channel<T>(): (Sender<T>, Receiver<T>) {
     return boundedChannel(maxValue<usize>());
 }
@@ -367,7 +384,7 @@ export function channel<T>(): (Sender<T>, Receiver<T>) {
 export function boundedChannel<T>(limit: usize): (Sender<T>, Receiver<T>) {
     assert(limit > 0, "the limit must be positive");
     const pipe = Arc.new(Pipe<T> {
-        queue: Mutex.new(Queue<T> { items: Deque.new(), senders: 1, isOpen: true }),
+        queue: Mutex.new(Queue<T> { items: Deque.new(), senders: 1, isOpen: true, receiving: Vector.new(), sending: Vector.new() }),
         limit: limit,
         filled: Condition.new(),
         drained: Condition.new(),
@@ -385,8 +402,35 @@ export struct Sender<T> {
         while (queue.get().isOpen && queue.get().items.length >= pipe.limit) { pipe.drained.wait(&mut queue); }
         if (!queue.get().isOpen) { return Err(value); }
         queue.getMut().items.pushBack(value);
+        const waiting = replace(&mut queue.getMut().receiving, Vector.new());
+        drop(queue);
         pipe.filled.notifyOne();
+        wakeAll(waiting);
         return Ok();
+    }
+
+    // Like `send`, but other tasks run while the queue is full.
+    function sendAsync(self: &Sender<T>, value: T): Future<Result<void, T>> {
+        let pending = Some(value);
+        return unsafe {
+            Future.fromStep(move (context) => {
+                const pipe = self.pipe.get();
+                let waiting = Vector.new();
+                const result = pipe.queue.with((queue): Result<void, T> | null => {
+                    if (!queue.isOpen) { return Err(pending.take()!); }
+                    if (queue.items.length >= pipe.limit) {
+                        remember(&mut queue.sending, context);
+                        return null;
+                    }
+                    queue.items.pushBack(pending.take()!);
+                    waiting = replace(&mut queue.receiving, Vector.new());
+                    return Ok();
+                });
+                if (result.isSome()) { pipe.filled.notifyOne(); }
+                wakeAll(waiting);
+                return result;
+            })
+        };
     }
 
     // Create another sender for the same receiver.
@@ -397,12 +441,16 @@ export struct Sender<T> {
 
     function drop(self: &mut Sender<T>): void {
         const pipe = self.pipe.get();
-        pipe.queue.with((queue) => { queue.senders -= 1; });
+        const waiting = pipe.queue.with((queue) => {
+            queue.senders -= 1;
+            return replace(&mut queue.receiving, Vector.new());
+        });
         pipe.filled.notifyAll();
+        wakeAll(waiting);
     }
 }
 
-export struct Receiver<T> implements Iterator<T> {
+export struct Receiver<T> implements Iterator<T>, AsyncIterator<T> {
     private pipe: Arc<Pipe<T>>;
 
     // Wait for a value. Returns null after every sender is gone and the
@@ -412,7 +460,10 @@ export struct Receiver<T> implements Iterator<T> {
         let queue = pipe.queue.lock();
         while (queue.get().items.isEmpty() && queue.get().senders > 0) { pipe.filled.wait(&mut queue); }
         const value = queue.getMut().items.popFront();
+        const waiting = replace(&mut queue.getMut().sending, Vector.new());
+        drop(queue);
         pipe.drained.notifyOne();
+        wakeAll(waiting);
         return value;
     }
 
@@ -427,28 +478,60 @@ export struct Receiver<T> implements Iterator<T> {
             const _ = pipe.filled.waitFor(&mut queue, left);
         }
         const value = queue.getMut().items.popFront();
+        const waiting = replace(&mut queue.getMut().sending, Vector.new());
+        drop(queue);
         pipe.drained.notifyOne();
+        wakeAll(waiting);
         return Ok(value);
     }
 
     // Return null at once when no value is ready.
     function tryReceive(self: &Receiver<T>): T | null {
         const pipe = self.pipe.get();
-        const value = pipe.queue.with((queue) => queue.items.popFront());
+        const (value, waiting) = pipe.queue.with((queue) => {
+            return (queue.items.popFront(), replace(&mut queue.sending, Vector.new()));
+        });
         pipe.drained.notifyOne();
+        wakeAll(waiting);
         return value;
+    }
+
+    // Like `receive`, but other tasks run meanwhile.
+    function receiveAsync(self: &Receiver<T>): Future<T | null> {
+        return unsafe {
+            Future.fromStep(move (context) => {
+                const pipe = self.pipe.get();
+                let waiting = Vector.new();
+                const result = pipe.queue.with((queue): (T | null) | null => {
+                    const value = queue.items.popFront();
+                    waiting = replace(&mut queue.sending, Vector.new());
+                    if (value.isSome() || queue.senders == 0) { return Some(value); }
+                    remember(&mut queue.receiving, context);
+                    return null;
+                });
+                if (result.isSome()) { pipe.drained.notifyOne(); }
+                wakeAll(waiting);
+                return result;
+            })
+        };
     }
 
     function next(self: &mut Receiver<T>): T | null {
         return self.receive();
     }
 
+    function nextAsync(self: &mut Receiver<T>): Future<T | null> {
+        return self.receiveAsync();
+    }
+
     function drop(self: &mut Receiver<T>): void {
         const pipe = self.pipe.get();
-        pipe.queue.with((queue) => {
+        const waiting = pipe.queue.with((queue) => {
             queue.isOpen = false;
             queue.items.clear();
+            return replace(&mut queue.sending, Vector.new());
         });
         pipe.drained.notifyAll();
+        wakeAll(waiting);
     }
 }

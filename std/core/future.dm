@@ -54,12 +54,23 @@ export struct Waker {
         unsafe { doom_rt_events_wake(self.events, self.task); }
     }
 
+    // Whether both wake the same task.
+    function isSame(self: &Waker, other: &Waker): bool {
+        return self.events == other.events && self.task == other.task;
+    }
+
     function drop(self: &mut Waker): void {
         unsafe { doom_rt_events_free(self.events); }
     }
 }
 
 unsafe extend Waker implements ThreadSafe {}
+
+// Gives items that take a while to arrive. `for await` loops over them, and the
+// result is null after the last one.
+export interface AsyncIterator<T> {
+    function nextAsync(self: &mut Self): Future<T | null>;
+}
 
 // Collects what the polled futures wait for.
 export struct FutureContext {
