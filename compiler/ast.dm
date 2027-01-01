@@ -48,7 +48,7 @@ export enum Kind {
     // Expressions
     Int,        // low bits, high bits, 1 for a character
     Float,      // text symbol
-    Str,        // text symbol
+    Str,        // text symbol; in templates also the format of the expression before it
     CStr,       // text symbol
     Bool,       // value
     Null,
@@ -117,6 +117,13 @@ export const UNION = 1024 as u32;
 export const VARIADIC = 2048 as u32;
 // Failures are reported where the function was called.
 export const CALLER = 4096 as u32;
+
+// How a template shows a value: the side it stands on, whether zeros fill the
+// space, and whether there is a format at all.
+export const ALIGN_LEFT = 1 as u32;
+export const ALIGN_RIGHT = 2 as u32;
+export const ALIGN_CENTER = 3 as u32;
+export const FILL_ZERO = 4 as u32;
 
 // Fixed records stored in the list buffer.
 export struct FunctionInfo {

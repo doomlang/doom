@@ -1475,6 +1475,11 @@ export struct Peekable<I, T> {
 - `function groupBy<K extends Hashable>(self: I, key: (&T) => K): Map<K, Vector<T>>`  
   The items by the key that a function returns, each group in order.
 
+### `extend<I extends Iterator<T>, T extends Display> I`
+
+- `function join(self: I, separator: str): String`  
+  The text of all items with a separator between them.
+
 ### `extend<I extends Iterator<T>, T extends Integer> I`
 
 - `function sum(self: I): T`  
@@ -1586,6 +1591,10 @@ Append digits in a base from 2 to 36.
   Arithmetic that stops at the nearest limit of the type.
 - `function saturatingSub(self: T, other: T): T`
 - `function saturatingMul(self: T, other: T): T`
+
+```doom
+export function appendFixed(value: f64, places: u32, out: &mut String): void
+```
 
 ### `extend f64 implements Clone, Display, Ordered, Equal`
 
@@ -2874,6 +2883,8 @@ export struct Request implements Clone {
   Set the body to the JSON of a value.
 - `function decode<T extends FromJson>(self: &Request): Result<T, String>`  
   Read the body as JSON of a type.
+- `function asText(self: &Request): String | null`  
+  The body as text, or null when it is not valid UTF-8.
 - `function encode(self: &Request): Result<Vector<u8>, IoError>`
 
 ### Response
@@ -4598,6 +4609,12 @@ Owned, growable UTF-8 text. Every `str` method is available on a String.
   Append a Unicode scalar value.
 - `function pop(self: &mut String): u32 | null`  
   Remove the last character and return it, or null when there is none.
+- `function pushFixed(self: &mut String, value: f64, places: u32): void`  
+  Append a number with a fixed number of decimal places.
+- `function fillWidth(self: &mut String, start: usize, width: usize, style: u32): void`  
+  Fill the text since an offset up to a width in characters. Templates call
+  this for `${value:>8}`. The style is 1 for text on the left, 2 on the right,
+  or 3 in the center, and 4 more for zeros instead of spaces.
 - `function insert(self: &mut String, at: usize, text: str): void`  
   Insert text at a position, which must be a character boundary.
 - `function removeRange(self: &mut String, start: usize, end: usize): void`  

@@ -181,6 +181,8 @@ test "parse" {
   `?` turns errors into text when the function returns `Result<T, String>`, and
   puts them into an enum such as `enum LoadError { Io(error: IoError) }` when one
   variant holds exactly that type.
+- `` `${name:12} ${price:>8.2} ${id:05}` `` sets side, width, and decimal places in a
+  template. Use it instead of `padStart` and `toFixed`.
 - Where the enum is known, its variants need no name of it: `return Err(Missing(name));`,
   `paint(Red)`, `color == Red`. Otherwise write `Color.Red`.
 - `const { x, y: height } = point;` takes a struct apart, also in `for` and

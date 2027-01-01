@@ -765,7 +765,9 @@ Numbers have all these interfaces, so `sum` works for them as well.
 
 There are two types for text. A `String` owns its text and can grow. A `str` is a
 view of text that somebody else owns, such as a literal or a part of a `String`.
-Both are UTF-8. A template like `` `${name}: ${count}` `` creates a `String`.
+Both are UTF-8. A template like `` `${name}: ${count}` `` creates a `String`. For tables,
+give values a width and numbers their decimal places: `` `${name:12} ${price:8.2}` ``. With
+`<`, `>`, or `^` before the width, you choose the side, and `` `${id:05}` `` fills with zeros.
 
 `Vector` is a list that grows. `Vector`, `Map`, and `String` need no import.
 

@@ -1,5 +1,5 @@
 // Lowering of expressions.
-import { COMPTIME, EXTERN_C, Kind, MUTABLE, Node, PRIVATE, UNION } from "./ast.dm";
+import { ALIGN_LEFT, ALIGN_RIGHT, COMPTIME, EXTERN_C, FILL_ZERO, Kind, MUTABLE, Node, PRIVATE, UNION } from "./ast.dm";
 import { Binding, Compiler, Constant, EntityKind, Env, Finding, Frame, Method, plural } from "./compiler.dm";
 import { Tok } from "./lexer.dm";
 import { Value, nothing } from "./lower.dm";
@@ -8,7 +8,7 @@ import {
     ADD, AS_MUT_SLICE, AT, AT_MUT, COMPARE, DISPLAY, EMPTY, EQUALS, ERR, FAIL, FORMAT, LENGTH, NEGATE, NEW, NONE, OK, OPERATOR_METHODS, OPTION, POINTER, RANGE, RESULT, SCALE, SOME,
     STRING,
 } from "./symbols.dm";
-import { ANY, BOOL, ERROR, F64, I32, I64, NEVER, NULL, STR, TypeKind, U8, USIZE, VOID } from "./types.dm";
+import { ANY, BOOL, ERROR, F64, I32, I64, NEVER, NULL, STR, TypeKind, U32, U8, USIZE, VOID } from "./types.dm";
 import { wrappingSub } from "std/core/intrinsics";
 import { replace } from "std/memory";
 
@@ -82,7 +82,7 @@ extend Compiler {
                 const inner = self.hint(want);
                 const kind = self.types.kind(inner);
                 const isList = kind == TypeKind.Array || kind == TypeKind.Slice;
-                const value = self.expr(n.a, isList ? self.types.argument(inner, 0) : ANY);
+                const value = isList ? self.expr(n.a, self.types.argument(inner, 0)) : self.startValue(n.a);
                 const count = self.constantInteger(n.b);
                 if (count == null || count! > 0xFFFFFFFF) {
                     self.errorAt(n.b, "an array length must be a constant integer");
@@ -105,7 +105,8 @@ extend Compiler {
                 const isOpen = self.frame.trial && self.types.kind(want) == TypeKind.Open;
                 for (const i of 0..count) {
                     const item = self.ast.item(n.a, i);
-                    const value = self.expr(item, known ? self.types.argument(type, i) : isOpen ? self.laterType(item, PART) ?? ANY : ANY);
+                    const value = known ? self.expr(item, self.types.argument(type, i))
+                        : isOpen ? self.expr(item, self.laterType(item, PART) ?? ANY) : self.startValue(item);
                     if (!self.requireValue(item, value.type)) { return nothing(ERROR); }
                     types.push(value.type);
                     operands.push(self.hold(value, i + 1 < count, item));
@@ -116,7 +117,7 @@ extend Compiler {
             Ternary | If => { return self.ternary(node, n, want); },
             Match => { return self.matching(node, n, want, false); },
             Is => { return self.decided(node); },
-            Try => { return self.propagate(node, n.a, self.raw(n.a, ANY)); },
+            Try => { return self.propagate(node, n.a, self.raw(n.a, self.triedType(n.a))); },
             Template => {
                 // Without values, it is as good as a plain text.
                 if (want == STR && self.ast.count(n.a) == 1) { return self.raw(self.ast.item(n.a, 0), want); }
@@ -1565,7 +1566,7 @@ extend Compiler {
         let operands = Vector<u32>.new();
         for (const i of 0..count) {
             const item = self.ast.item(n.a, i);
-            const value = self.expr(item, element);
+            const value = element == ANY ? self.startValue(item) : self.expr(item, element);
             if (!self.requireValue(item, value.type)) { return nothing(ERROR); }
             if (element == ANY) { element = value.type; }
             operands.push(self.hold(value, i + 1 < count, item));
@@ -1618,7 +1619,7 @@ extend Compiler {
     // Lower one branch of a conditional value. Returns its type.
     function branchValue(self: &mut Compiler, node: u32, dest: u32, type: u32): u32 {
         const mark = self.frame.cleanups.length;
-        const value = self.expr(node, type);
+        const value = type == ANY ? self.startValue(node) : self.expr(node, type);
         let result = type;
         if (value.type != NEVER && value.type != ERROR) {
             if (type == ANY) {
@@ -1781,9 +1782,38 @@ extend Compiler {
             if (item.kind == Kind.Str && item.a == EMPTY) { continue; }
             const raw = self.raw(part, ANY);
             const value = self.follow(raw, part);
-            if (value.type != ERROR && value.type != NEVER) { self.appendText(part, out, value); }
+            if (value.type == ERROR || value.type == NEVER) { continue; }
+            const format = i + 1 < self.ast.count(n.a) ? self.ast.get(self.ast.item(n.a, i + 1)) : item;
+            // Every second part is text.
+            const isPlain = i % 2 == 0 || format.c == 0 && format.d == 0;
+            if (isPlain) { self.appendText(part, out, value); } else { self.appendAligned(part, out, value, format); }
         }
         return self.placeValue(out);
+    }
+
+    // Append `${value:>8.2}`.
+    private function appendAligned(self: &mut Compiler, node: u32, out: u32, value: Value, format: Node): void {
+        const length = self.use(self.placeValue(self.project(out, Projection.Field, 1, 0, USIZE)), node);
+        const start = self.compute(Op.Assign, 0, USIZE, length, 0, 0, node);
+        const isFloat = self.types.isFloat(value.type);
+        const isNumber = isFloat || self.types.isInteger(value.type);
+        if (format.d == 0) {
+            self.appendText(node, out, value);
+        } else if (isFloat) {
+            const wide = self.convert(node, value, F64);
+            self.callText(node, out, "pushFixed", [wide, self.integer(U32, (format.d - 1) as u64)]);
+        } else {
+            self.errorAt(node, `only 'f32' and 'f64' have decimal places, this is ${self.describe(value.type)}`);
+        }
+        if (format.c == 0) { return; }
+        const side = (format.b & 3) != 0 ? format.b & 3 : isNumber ? ALIGN_RIGHT : ALIGN_LEFT;
+        const style = self.integer(U32, (side | (format.b & FILL_ZERO)) as u64);
+        self.callText(node, out, "fillWidth", [start, self.integer(USIZE, format.c as u64), style]);
+    }
+
+    private function callText(self: &mut Compiler, node: u32, out: u32, name: str, arguments: []Value): void {
+        const method = self.findMethod(self.stringType(), self.symbols.add(name)).expect(name);
+        self.callWith(node, method, self.borrow(out, true, node), arguments);
     }
 
     private function stringType(self: &mut Compiler): u32 {
@@ -1805,6 +1835,16 @@ extend Compiler {
         if (self.formatDynamic(node, value, target)) { return; }
         const method = self.displayMethod(node, value.type);
         if (method != null) { self.callWith(node, method!, value, [target]); }
+    }
+
+    // What is known about the operand of `?`: the closure in
+    // `x.mapErr((error) => Syntax(error))?` makes the error of the function.
+    private function triedType(self: &mut Compiler, item: u32): u32 {
+        const result = self.returnType();
+        if (self.ast.get(item).kind != Kind.Call || !self.isDeclared(result, RESULT)) { return ANY; }
+        const error = self.types.argument(result, 1);
+        if (self.types.kind(error) != TypeKind.Enum) { return ANY; }
+        return self.types.add(TypeKind.Enum, self.types.get(result).data, [ANY, error]);
     }
 
     // The error that `?` returns. A `String` takes the text of other errors.

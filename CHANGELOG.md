@@ -37,6 +37,14 @@ listed as `std`.
 - `spawn` takes futures with a value. Its handle has `join` for the result and `cancel`:
   `const task = await spawn(load());`.
 - `serve` also takes async functions, and options as its last argument.
+- Templates can format values: `` `${name:12} ${price:>8.2} ${id:05}` `` sets the side, the
+  width, and the decimal places.
+- `let (sum, count) = (0, 0);`, `let totals = [0; 4];`, and `const size = isBig ? 10 : 20;`
+  also get the types of their numbers from later lines.
+- `names.iterate().join(", ")` joins the items of an iterator without a list.
+- `Request.asText` gives the body of a request as text.
+- `list[isLong ? 1 : 2..]` and `list[..isLong ? 4 : 5]` need no parentheses.
+- The closure in `.mapErr((error) => Syntax(error))?` knows the error of the function.
 - Variants need no name of their enum where it is known: `return Err(Missing(name));`,
   `tokens.push(Number(1))`, and `color == Red`. Patterns could already do that.
 - `getMut`, `firstMut`, and `lastMut` of lists give a reference that can change an item.

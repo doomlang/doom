@@ -72,6 +72,13 @@ Escapes are `\n`, `\t`, `\r`, `\0`, `\\`, `\"`, `\'`, `` \` ``, `\$`, `\x41`
 up to `\x7F`, and `\u{1F980}`. A template can contain line breaks, other text
 cannot. A C string must not contain a zero byte.
 
+A value in a template can have a format after a colon: `` `${name:12}` ``,
+`` `${price:>8.2}` ``. It is, in this order, a side (`<` left, `>` right, `^` center),
+a width in characters, and a dot with the number of decimal places. Each part can
+be left out. Numbers stand on the right without a side, other values on the left.
+A width that starts with `0` fills with zeros after the sign. Only `f32` and `f64`
+have decimal places. Longer values are not cut.
+
 An integer literal that does not fit its type is an error.
 
 ## Grammar
@@ -183,6 +190,9 @@ unless noted.
 | `??` | to the right |
 | `a..b` `a..=b` | do not associate |
 | `c ? a : b` | to the right |
+
+A range is no condition and no number, so `a..c ? x : y` chooses the end, and
+`list[c ? 1 : 2..]` the start of a range in an index.
 
 Assignments, `++`, and `--` are statements and have no value.
 

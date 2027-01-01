@@ -5,7 +5,7 @@ import { FUTURE, IS, MOVE, SELF, Symbols, THREAD_SAFE, UNDERSCORE, VOID_NAME } f
 import { OWNED, SHAREABLE } from "./types.dm";
 import {
     ASYNC, Ast, CALLER, COMPTIME, EXPORTED, EXTERN_C, INTRINSIC, KERNEL, Kind, MUTABLE, Node, PRIVATE, READONLY, UNION,
-    UNSAFE, VARIADIC,
+    UNSAFE, VARIADIC, ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, FILL_ZERO,
 } from "./ast.dm";
 
 type Parsed = Result<u32, Failure>;
@@ -1151,20 +1151,29 @@ struct Parser {
             return Ok(node);
         }
         let node = self.binary(1)?;
-        if (self.take(Tok.Question)) {
-            self.isChoice = true;
-            const yes = self.expression()?;
-            self.expect(Tok.Colon)?;
-            const no = self.expression()?;
-            node = self.add(Kind.Ternary, start, node, yes, no, 0);
+        if (self.kind() == Tok.Question) {
+            node = self.choice(start, node)?;
         } else if (self.kind() == Tok.DotDot || self.kind() == Tok.DotDotEqual) {
             const inclusive: u32 = self.bump().kind == Tok.DotDotEqual ? 1 : 0;
             const open = self.kind() == Tok.RightBracket || self.kind() == Tok.RightParen;
-            const end = open ? 0 : self.binary(1)?;
+            const last = self.start();
+            let end = open ? 0 : self.binary(1)?;
+            // A range is no condition, so `a..c ? x : y` chooses its end.
+            if (!open && self.kind() == Tok.Question) { end = self.choice(last, end)?; }
             node = self.add(Kind.Range, start, node, end, inclusive, 0);
         }
         self.depth -= 1;
         return Ok(node);
+    }
+
+    // The rest of `condition ? yes : no`.
+    private function choice(self: &mut Parser, start: u32, condition: u32): Parsed {
+        self.expect(Tok.Question)?;
+        self.isChoice = true;
+        const yes = self.expression()?;
+        self.expect(Tok.Colon)?;
+        const no = self.expression()?;
+        return Ok(self.add(Kind.Ternary, start, condition, yes, no, 0));
     }
 
     // Offset of the token after the parenthesis matching the current one.
@@ -1455,13 +1464,18 @@ struct Parser {
         const start = self.start();
         if (self.kind() != Tok.DotDot && self.kind() != Tok.DotDotEqual) {
             const operand = self.expression()?;
-            const range = self.ast.get(operand);
+            let range = self.ast.get(operand);
+            if (range.kind == Kind.Ternary && self.ast.get(range.c).kind == Kind.Range && self.ast.get(range.b).kind != Kind.Range) {
+                // `x[c ? a : b..]` starts at one of two places.
+                const inner = self.ast.get(range.c);
+                range = { ...inner, a: self.add(Kind.Ternary, start, range.a, range.b, inner.a, 0) };
+            }
             if (range.kind != Kind.Range) { return Ok(self.position(operand)); }
             const (first, last) = (self.position(range.a), self.position(range.b));
             return Ok(self.add(Kind.Range, start, first, last, range.c, 0));
         }
         const inclusive: u32 = self.bump().kind == Tok.DotDotEqual ? 1 : 0;
-        const end = self.kind() == Tok.RightBracket ? 0 : self.binary(1)?;
+        const end = self.kind() == Tok.RightBracket ? 0 : self.expression()?;
         const last = self.position(end);
         return Ok(self.add(Kind.Range, start, 0, last, inclusive, 0));
     }
@@ -1621,17 +1635,34 @@ struct Parser {
 
     function template(self: &mut Parser, start: u32): Parsed {
         let parts = Vector<u32>.new();
+        let (style, width, places) = (0 as u32, 0 as u32, 0 as u32);
         while (true) {
             const chunk = self.tokens[self.at];
             if (chunk.kind != Tok.TemplateHead && chunk.kind != Tok.TemplateTail) {
                 return Err(self.fail("expected '}' after a template expression"));
             }
             self.at += 1;
-            parts.push(self.add(Kind.Str, chunk.start, chunk.symbol, 0, 0, 0));
+            parts.push(self.add(Kind.Str, chunk.start, chunk.symbol, style, width, places));
             if (chunk.kind == Tok.TemplateTail) { break; }
             parts.push(self.expression()?);
+            (style, width, places) = self.kind() == Tok.Colon ? self.valueFormat()? : (0, 0, 0);
         }
         return Ok(self.add(Kind.Template, start, self.ast.addList(&parts), 0, 0, 0));
+    }
+
+    // The part of `${price:>8.2}` after the colon: a side, a width, and the
+    // number of decimal places plus one.
+    private function valueFormat(self: &mut Parser): Result<(u32, u32, u32), Failure> {
+        const first = self.at;
+        const start = self.bump().end;
+        while (self.kind() != Tok.TemplateHead && self.kind() != Tok.TemplateTail && self.kind() != Tok.Eof) { self.at += 1; }
+        const end = self.start();
+        const file = &self.sources.files[self.sources.fileOf(start)];
+        const text = file.text[(start - file.base) as usize..(end - file.base) as usize].trim();
+        const found = readFormat(text);
+        if (found != null) { return Ok(found!); }
+        self.at = first;
+        return Err(self.fail("the format of a value is a side '<', '>', or '^', a width, and decimal places, as in '>8.2'"));
     }
 
     function matchExpression(self: &mut Parser, start: u32): Parsed {
@@ -1796,4 +1827,17 @@ export function parseMethods(ast: &mut Ast, sources: &mut Sources, symbols: &mut
         methods.push(method!);
     }
     return methods;
+}
+
+// The side with the fill, the width, and the number of decimal places plus one.
+function readFormat(text: str): (u32, u32, u32) | null {
+    const side = match (text.bytes().first().cloned() ?? return null) { '<' => ALIGN_LEFT, '>' => ALIGN_RIGHT, '^' => ALIGN_CENTER, _ => 0 };
+    const rest = side == 0 ? text : text[1..];
+    const (before, after) = rest.splitOnce(".") ?? (rest, "");
+    const isZero = before.startsWith("0");
+    const width = before.isEmpty() ? 0 as u64 : before.parseU64() ?? return null;
+    const places = after.isEmpty() ? 0 as u64 : (after.parseU64() ?? return null) + 1;
+    const isEmpty = before.isEmpty() && (side != 0 || after.isEmpty()) || text.endsWith(".");
+    if (isEmpty || width > 1000 || places > 101) { return null; }
+    return (side | (isZero ? FILL_ZERO : 0), width as u32, places as u32);
 }

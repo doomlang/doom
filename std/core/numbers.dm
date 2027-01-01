@@ -292,7 +292,7 @@ function formatFloat(value: f64, single: bool, out: &mut String): void {
     out.push(unsafe { strFrom(&bytes[0], count as usize) });
 }
 
-function appendFixed(value: f64, places: u32, out: &mut String): void {
+export function appendFixed(value: f64, places: u32, out: &mut String): void {
     let bytes: [u8; 400] = [0; 400];
     const count = unsafe { doom_rt_format_fixed(value, places as i32, &mut bytes[0], 400) };
     assert(count >= 0, "too many decimal places");

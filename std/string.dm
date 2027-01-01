@@ -2,6 +2,7 @@
 import { panic, pointerAdd, pointerWrite, strFrom } from "./core/intrinsics.dm";
 import { moveElements, reallocate, release } from "./memory.dm";
 import { Display, Equal, Hashable, Ordered } from "./core/interfaces.dm";
+import { appendFixed } from "./core/numbers.dm";
 import { invalidUtf8Offset, isUtf8 } from "./core/text.dm";
 
 // Owned, growable UTF-8 text. Every `str` method is available on a String.
@@ -123,6 +124,33 @@ export struct String implements Clone {
         const last = self.asStr()[start..].chars().next();
         self.length = start;
         return last;
+    }
+
+    // Append a number with a fixed number of decimal places.
+    function pushFixed(self: &mut String, value: f64, places: u32): void {
+        appendFixed(value, places, self);
+    }
+
+    // Fill the text since an offset up to a width in characters. Templates call
+    // this for `${value:>8}`. The style is 1 for text on the left, 2 on the right,
+    // or 3 in the center, and 4 more for zeros instead of spaces.
+    function fillWidth(self: &mut String, start: usize, width: usize, style: u32): void {
+        const count = self.asStr()[start..].chars().count();
+        if (count >= width) { return; }
+        const missing = width - count;
+        const fill: u8 = style >= 4 ? '0' : ' ';
+        for (const _ of 0..missing) { self.pushAscii(fill); }
+        const before = match (style & 3) { 2 => missing, 3 => missing / 2, _ => 0 };
+        if (before == 0) { return; }
+        // Zeros stand between the sign and the digits.
+        const first = self.asStr().bytes()[start];
+        const isSigned = style >= 4 && (first == '-' || first == '+');
+        const from = isSigned ? start + 1 : start;
+        unsafe {
+            const place = pointerAdd(self.data, from);
+            moveElements(pointerAdd(place, before), place, self.length - missing - from);
+            for (const i of 0..before) { pointerWrite(pointerAdd(place, i), fill); }
+        }
     }
 
     // Insert text at a position, which must be a character boundary.

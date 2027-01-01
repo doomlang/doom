@@ -48,3 +48,4 @@ recent record and take the next number.
 - [0067 Uses decide the type of a number](0067-types-of-numbers.md)
 - [0068 Let `?` choose the variant of an error](0068-errors-in-enums.md)
 - [0069 Variants without the name of their enum](0069-bare-variants.md)
+- [0070 Formats of values in templates](0070-formats.md)
