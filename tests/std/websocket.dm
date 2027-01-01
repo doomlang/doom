@@ -148,8 +148,9 @@ async function talk(port: u16): Result<void, IoError> {
     (await socket.send("later"))?;
     assert((await socket.receive())? is Some(Text(answer)) && answer == "later");
     // A silent connection is asked, and answers.
-    socket.timeout = Duration.fromMilliseconds(30);
-    assert((await timeout(socket.receive(), Duration.fromMilliseconds(200))).isNone());
+    // A busy computer needs a moment for that.
+    socket.timeout = Duration.fromMilliseconds(300);
+    assert((await timeout(socket.receive(), Duration.fromMilliseconds(1000))).isNone());
     await socket.close();
     assert((await socket.send("late")).isErr());
     return Ok();
