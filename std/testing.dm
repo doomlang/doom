@@ -2,8 +2,9 @@
 import { inspect } from "./debug.dm";
 
 // Fail unless two values are equal. The first is the one the test looks at.
+// A `String` and a `str` can be compared too.
 @caller
-export function assertEqual<T extends Equal>(actual: &T, expected: &T): void {
+export function assertEqual<T extends Equal = U, U extends Equal = T>(actual: &T, expected: &U): void {
     if (actual == expected) { return; }
     panic(`the values differ\n  expected ${inspect(expected)}\n     found ${inspect(actual)}`);
 }
