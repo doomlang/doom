@@ -39,8 +39,8 @@ jobs:
       - name: Check formatting
         run: ../../build/doom fmt --check .
         working-directory: packages/gui
-      - name: Check the examples
-        run: for file in examples/*.dm; do ../../build/doom check "$file"; done
+      - name: Check the sources and examples
+        run: for file in src/*.dm src/tool/*.dm examples/*.dm; do ../../build/doom check "$file"; done
         working-directory: packages/gui
       - name: Test
         run: ${{ runner.os == 'Linux' && 'xvfb-run -a dbus-run-session' || '' }} ../../build/doom test
