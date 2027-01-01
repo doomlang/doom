@@ -191,6 +191,19 @@ function main(): void {
 }
 ```
 
+An iterator can give some of its items to one part of a program and the rest to another.
+Borrow it with `&mut` for that, or it is used up:
+
+```typescript
+function main(): void {
+    let lines = "name: tea\nprice: 3\n\nVery good.\nHot.".lines();
+    const head = (&mut lines).takeWhile((line) => *line != "").count();
+    let body = String.new();
+    for (const line of lines) { body += `${line} `; }
+    println(`${head} fields, then ${body}`);
+}
+```
+
 Like `match`, this moves a value if the pattern names a part of it. Write `&value is ...`
 to keep it.
 

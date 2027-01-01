@@ -1582,6 +1582,8 @@ export struct Peekable<I, T> {
 - `function next(self: &mut Peekable<I, T>): T | null`
 - `function peek(self: &mut Peekable<I, T>): (&T) | null`  
   The next item, which stays in the iterator.
+- `function nextIf(self: &mut Peekable<I, T>, test: (&T) => bool): T | null`  
+  The next item if it passes a test. Another item stays in the iterator.
 
 ### `extend<I extends Iterator<T>, T extends Ordered> I`
 
@@ -1641,6 +1643,10 @@ export struct Peekable<I, T> {
   Add numbers. The sum of nothing is zero.
 - `function product(self: I): T`  
   Multiply numbers. The product of nothing is one.
+
+### `extend<I extends Iterator<T>, T> &mut I implements Iterator<T>`
+
+- `function next(self: &mut &mut I): T | null`
 
 ## std/core/lines
 

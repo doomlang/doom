@@ -106,6 +106,15 @@ listed as `std`.
   returns, so the variant needs no name of its enum.
 - An optional reference compares with plain values: `tokens.peek() == Comma`,
   `list.first() == 5`, and `names.get(1) == Some(name)`.
+- `(&mut lines).take(2)` takes two lines out of an iterator and leaves the others. Every
+  function for iterators accepts `&mut lines`, and `&mut dyn Iterator<T>` has all methods
+  of iterators, such as `map` and `count`.
+- `nextIf` of a `Peekable` takes the next item if it passes a test.
+- `text += more;` appends to a `String`, and `name ??= value;` stores a value where there
+  is none.
+- `names.iterate().map(slug)` accepts a function that takes a `str`, although the items are
+  references. The same goes for other types that are copied, as in `.filter(isEven)`.
+- A `Vector<String>` compares with a list of literals: `names == ["a", "b"]`.
 - `cloned` also works for a `Result` with a reference, and messages suggest it.
 - `assertEqual(name, "a")` compares a `String` with a `str`.
 - `Rc` and `Arc` can be printed and compared, and with `Box` they can be keys of a map.
@@ -114,6 +123,8 @@ listed as `std`.
   `people.minByKey((person) => person.age)`. Slices also have `maxBy`.
 - `doom fix` also copies what cannot be moved, calls functions of a type with its name,
   turns `byte.isSpace()` into `isSpace(byte)`, and completes `value ?? Err(...)`.
+- `doom fix` rewrites `while (const x = next())`, `a < b ?? c`, `&self`, `T: Ordered`, and
+  commas between fields. Where a list or a text should grow, it changes the declaration.
 
 ### Fixed
 
@@ -126,6 +137,8 @@ listed as `std`.
   reference. Before, the value counted as borrowed from then on.
 - `Result<void, E>` can be compared, copied, and hashed, like every generic type with `void`.
 - A task or thread that borrows a variable is one error and not two.
+- An unknown type in the result of a function is one error, and no longer one for each `?`
+  and `Ok()` in it as well.
 - Arms of `match` can give a view of something that they create, like the branches of `?:`.
 - A closure inside another closure can change and read the same variable.
 - A mistake in `list.push(...)` is reported itself, and not the missing type of `list`.
@@ -138,6 +151,9 @@ listed as `std`.
 
 ### Changed
 
+- An iterator that can change is used up by `lines.take(2)` or a loop, and is no longer
+  copied in silence. Using `lines` again is an error. Write `(&mut lines).take(2)` to go on
+  with the other items, or `lines.clone()` for a copy.
 - A variable with a `move` function whose result can hold references, such as a future, no
   longer fits for `Response.upgrade` and `upgradeWebSocket`. Pass a closure or the name of
   a function, which work as before.

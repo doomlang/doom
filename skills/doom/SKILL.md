@@ -204,7 +204,10 @@ test "no first number" panics "index" { const _ = [1, 2][2..][0]; }
 - `T | null` must be checked: `?? other`, `!`, or `if (x != null)`, after which
   a `const` can be used directly, and so can a field like `node.next` unless it is behind
   `&mut`. There is no `?.`, use `x.asRef().map((value) => ...)`.
-- `value is pattern` is a condition: `if (map.get(key) is Some(x) && *x > 2) { }`,
+- `name ??= value;` fills in what is null. `text += more;` appends to a `String`.
+- An iterator in a `let` or behind `&mut` is used up by `take`, `map`, or a loop. Write
+  `(&mut lines).take(2)` or `for (const line of &mut lines)` to go on with the rest later.
+- `value is pattern` is a condition, also where other languages write `if (const x = y)`: `if (map.get(key) is Some(x) && *x > 2) { }`,
   `while (list.pop() is Some(item)) { }`, `if (!(shape is Circle(r))) { return; }` with
   `r` usable afterwards. `&value is ...` does not move the value.
 - `Point { ...point, x: 1.0 }` takes the other fields from a value, which comes first.

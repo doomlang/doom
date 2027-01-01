@@ -142,7 +142,7 @@ binding      = [ "comptime" ] ( "let" | "const" ) target [ ":" type ] "=" expres
 target       = name | "_" | "(" target { "," target } ")"
              | "{" [ name [ ":" target ] { "," name [ ":" target ] } [ "," ] ] "}"
              | "[" [ ( target | ".." ) { "," ( target | ".." ) } [ "," ] ] "]" ;
-assignment   = expression ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ) expression
+assignment   = expression ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" | "??=" ) expression
              | expression ( "++" | "--" ) ;
 condition    = "(" expression ")" ;
 is           = expression "is" pattern ;
@@ -356,6 +356,7 @@ it. The value inside is not accessible without a check:
   branch of `?:`, `if`, or `match` and a `T` in another. Text and lists also give a view if
   `x` owns them and `other` owns nothing, as in `user.name ?? "nobody"`, unless the context
   asks for a `String` or `Vector`.
+- `x ??= value;` stores a value if `x` is null, and only then computes it.
 - `x!` panics when `x` is null.
 - After a comparison with `null`, a `const` has the type `T` where it cannot be
   null. A `let` does not, since it could change. The same goes for a field such as
@@ -392,6 +393,12 @@ values, and raw pointers can also be constants.
 `for (const x of items)` accepts slices, iterators, and types with an
 `iterate` method. For a slice, `x` is a reference to the element. `a..b`
 counts from `a` up to but not including `b`.
+
+An iterator in a variable that can change, or behind a `&mut`, is not copied, also if it
+only consists of numbers and references: `lines.take(2)` and `for (const x of lines)` use
+it up. `&mut lines` is an iterator as well. It takes items out of `lines`, and the others
+stay there: `(&mut lines).take(2)`. `lines.clone()` makes a copy that goes on by itself.
+Ranges such as `0..3` are plain values and are copied.
 
 `for await (const x of source)` is for async code. It calls `nextAsync` of the source
 before each round, waits for the future, and ends when the result is null.
@@ -486,6 +493,10 @@ the call. The type of a function does not include default values, so a call of a
 variable that holds a function names every argument. Interfaces cannot declare
 them.
 
+The name of a function is a value too. If references are expected, it can also take what
+they refer to: `names.iterate().map(slug)` works for `function slug(name: str): String`,
+although the items are `&String` or `&str`.
+
 A closure `(x) => x + offset` borrows what it uses and allocates nothing. It
 cannot outlive what it borrows. `move (x) => x + offset` owns what it uses, in
 one heap allocation, and can be returned or stored. `(A) => B & ThreadSafe`
@@ -516,7 +527,7 @@ goes away, the value is destroyed.
 - Assigning or passing a value moves it. The old name cannot be used until it
   gets a new value.
 - Numbers, `bool`, `str`, shared references, raw pointers, and types made only
-  of those are copied instead.
+  of those are copied instead. Iterators that can change are not.
 - A type with a `drop` method runs it before its fields are destroyed.
 - Variables are destroyed in the reverse order of their declaration, and
   temporary values at the end of their statement. If a declaration makes a
@@ -630,7 +641,8 @@ Types get operators from interfaces of the core library:
 | `value * factor` and `factor * value` | `Scale<N>` | `scale` |
 
 The methods borrow both sides. `Scale` is for a factor of another type `N`, and
-literals adopt it. `a += b` means `a = a + b`. Numbers satisfy these interfaces,
+literals adopt it. `a += b` means `a = a + b`. For a `String`, `text += more` appends like
+`text.push(more)`. Numbers satisfy these interfaces,
 so `T extends Add` accepts them too. The other operators are for built-in types
 only.
 
