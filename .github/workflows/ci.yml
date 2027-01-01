@@ -82,6 +82,15 @@ jobs:
       - run: sh tools/bootstrap.sh
       - run: build/doom test tests/language/kernels.dm std/gpu.dm
 
+  bare-metal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y qemu-system-arm qemu-system-x86 lld
+      - run: sh tools/bootstrap.sh
+      - run: sh tools/bare-metal.sh native
+
   wasi:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -119,7 +128,11 @@ jobs:
 
   # Clang from llvm.org, which uses the libraries of Visual Studio.
   windows-llvm:
-    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-11-arm]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults:
       run:
@@ -130,6 +143,11 @@ jobs:
       - run: sh tools/bootstrap.sh
       - run: build/doom doctor
       - run: build/doom test tests/std tests/language
+      - name: Compare machine code with C
+        if: ${{ !cancelled() }}
+        run: |
+          python tools/backends.py 1 60
+          python tools/calls.py 1 60
       - run: build/doom test tests/tools
         if: ${{ !cancelled() }}
 
