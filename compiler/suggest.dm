@@ -55,7 +55,7 @@ const ELSEWHERE = [
     ("env", "environment", "std/process"), ("isAlpha", "isLetter", "std/ascii"), ("is_alphabetic", "isLetter", "std/ascii"),
     ("isAlphaNumeric", "isLetterOrDigit", "std/ascii"), ("isAlphanumeric", "isLetterOrDigit", "std/ascii"), ("isAlnum", "isLetterOrDigit", "std/ascii"),
     ("isWhitespace", "isSpace", "std/ascii"), ("isLowerCase", "isLower", "std/ascii"), ("isUpperCase", "isUpper", "std/ascii"), ("exec", "Command", "std/process"),
-    ("Process", "Command", "std/process"), ("Rand", "Random", "std/random"), ("Date", "DateTime", "std/time"),
+    ("Process", "Command", "std/process"), ("availableParallelism", "processorCount", "std/thread"), ("available_parallelism", "processorCount", "std/thread"), ("Rand", "Random", "std/random"), ("Date", "DateTime", "std/time"),
     ("Regexp", "Regex", "std/regex"), ("input", "readLine", "std/io"), ("readline", "readLine", "std/io"), ("prompt", "readLine", "std/io"),
 ];
 

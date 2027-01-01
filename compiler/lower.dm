@@ -421,6 +421,9 @@ extend Compiler {
         if (self.isDeclared(found, RESULT) && self.isDeclared(want, RESULT) && self.types.argument(found, 0) == self.types.argument(want, 0)) {
             return (`, change the error with 'mapErr(...)', or pass it on with '?'`, String.new());
         }
+        if (self.isDeclared(want, RESULT) && self.types.argument(want, 0) == found) {
+            return (`, write 'Ok(...)'`, isSimple ? `Ok(${self.sources.textOf(n.start, n.end)})` : String.new());
+        }
         const isNumber = (type: u32): bool => self.types.isInteger(type) || self.types.isFloat(type);
         if (isNumber(found) && isNumber(want)) { return (`, convert it with 'as ${self.describe(want)}'`, String.new()); }
         const inner = self.types.stripReferences(found);

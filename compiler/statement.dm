@@ -509,7 +509,7 @@ extend Compiler {
         const isScaled = n.c == Tok.Star as u32 && self.isLiteral(n.b) && self.types.kind(type) == TypeKind.Struct;
         let value = self.raw(n.b, shift && !self.isLiteral(n.b) || isScaled ? ANY : type);
         if (n.c != 0 && !shift && self.frame.trial && value.type != ERROR && (self.types.isOpen(type) || self.types.isOpen(value.type))) {
-            const _ = self.coerceOpen(n.b, value, type);
+            const _ = self.coerceOpen(n.b, n.c == 0 ? value : self.follow(value, n.b), type);
         }
         if (isScaled) { value = self.factor(type, n.b, value); }
         value = n.c == 0 ? self.coerce(n.b, value, type) : self.follow(value, n.b);
@@ -540,7 +540,9 @@ extend Compiler {
         const target = self.target(n.a);
         if (target.type == ERROR || !self.requireMutable(target.place, n.a)) { return; }
         if (!self.isOption(target.type)) {
-            self.errorAt(n.a, `operator '??=' needs an optional value, found ${self.describe(target.type)}`);
+            const item = self.ast.get(n.a);
+            const isEntry = item.kind == Kind.Index && self.findMethod(self.types.stripReferences(self.typeOfTarget(item.a)), self.symbols.add("getOrSet")) != null;
+            self.errorAt(n.a, `operator '??=' needs an optional value, found ${self.describe(target.type)}${isEntry ? ", call 'getOrSet(key, value)' to add what is missing" : ""}`);
             return;
         }
         const missing = self.label();

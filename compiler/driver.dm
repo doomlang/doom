@@ -399,7 +399,7 @@ extend Compiler {
                 }
                 if (found == 0) {
                     if (self.ast.functionInfo(method).body != 0) { continue; }
-                    self.errorAt(item, `missing method '${self.text(method.a)}' of ${self.text(declaration.a)}`);
+                    self.errorAt(item, `missing method '${self.text(method.a)}' of ${self.text(declaration.a)}, which is ${self.signature(method).replace(";", "")}`);
                     continue;
                 }
                 if (found == wanted) { continue; }
