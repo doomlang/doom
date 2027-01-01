@@ -193,3 +193,23 @@ test "two different numbers are fine where nothing compares them" {
     const narrow: i8 = -1;
     assert(pair(pair(small, narrow).0, price).1 == 1.5);
 }
+
+struct Shelf<K, V> { keys: Vector<K>; values: Vector<V>; limit: usize; }
+
+extend<K extends Equal, V> Shelf<K, V> {
+    function new(limit: usize): Shelf<K, V> { return { keys: Vector.new(), values: Vector.new(), limit }; }
+
+    function put(self: &mut Shelf<K, V>, key: K, value: V): void {
+        if (self.keys.length == self.limit) { return; }
+        self.keys.push(key);
+        self.values.push(value);
+    }
+}
+
+test "later uses decide the types of values from an extension" {
+    let shelf = Shelf.new(2);
+    shelf.put("a", 1.5);
+    shelf.put("b", 2.5);
+    shelf.put("c", 3.5);
+    assert(shelf.keys.length == 2 && shelf.values[1] == 2.5);
+}

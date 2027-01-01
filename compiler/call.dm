@@ -517,7 +517,9 @@ extend Compiler {
         self.useDefaults(params, method.module, &mut env);
         let arguments = Vector<u32>.new();
         for (const i of 0..self.ast.count(params)) {
-            const bound = env.get(self.ast.get(self.ast.item(params, i)).a) ?? self.laterType(broken == 0 ? node : 0, i);
+            const name = self.ast.get(self.ast.item(params, i)).a;
+            const known = env.get(name);
+            const bound = known ?? self.laterType(broken == 0 ? node : 0, i);
             if (bound == null) {
                 if (broken != 0) {
                     // The mistake inside of the argument is the reason.
@@ -528,12 +530,13 @@ extend Compiler {
                 }
                 // A wrong type is there, which was reported already.
                 if (want == ERROR && self.declaring == 0) { return nothing(ERROR); }
-                const name = self.text(self.ast.get(declaration).a);
-                self.errorAt(node, `the type arguments of '${name}' cannot be inferred here, write them as in '${name}<...>'`);
+                const owner = self.text(self.ast.get(declaration).a);
+                self.errorAt(node, `the type arguments of '${owner}' cannot be inferred here, write them as in '${owner}<...>'`);
                 if (self.declaring != 0) { self.unsolved.push(Unsolved { variable: self.declaring, start: self.ast.get(node).start, isExcused: false }); }
                 return nothing(ERROR);
             }
             arguments.push(bound!);
+            if (known == null) { env.add(name, bound!); }
         }
         let type = ERROR;
         if (extension == 0) {
