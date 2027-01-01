@@ -11,7 +11,7 @@ function dangling(): Future<void> {
 }
 
 async function background(): void {
-    const text = String.from("local"); //! 'text' cannot be changed
+    const text = String.from("local");
     await spawn(show(&text)); //! 'text' does not live long enough
 }
 

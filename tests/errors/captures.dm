@@ -24,7 +24,7 @@ extend Counter implements Reader {
 }
 
 function escapes(): void {
-    const local = 1; //! 'local' cannot be changed
+    const local = 1;
     let background = Background {};
     const runner: &mut dyn Runner = &mut background;
     runner.run(&local); //! 'local' does not live long enough
@@ -33,12 +33,12 @@ function escapes(): void {
 function start(text: str): void { const _ = Thread.start(move () => { println(text); }); }
 
 function pass(use: (str) => void): void {
-    const text = "a".toString(); //! 'text' cannot be changed
+    const text = "a".toString();
     use(&text); //! 'text' does not live long enough
 }
 
 function captured(): void {
-    const local = 1; //! 'local' cannot be changed
+    const local = 1;
     const shared = &local; //! 'local' does not live long enough
     const later = (): void => { const _ = Thread.start(move () => { println(shared); }); };
     later();

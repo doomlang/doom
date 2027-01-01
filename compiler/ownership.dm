@@ -891,7 +891,10 @@ extend Checker {
                     const loan = self.loans[(id - first) as usize];
                     if (!write && !loan.exclusive) { continue; }
                     if (self.conflicts(path, loan, shallow)) {
-                        self.reportConflict(body, path, loan, write, node);
+                        // A borrow that outlives the function is the mistake, and not
+                        // what happens to the variable afterwards.
+                        const isLost = isEscape && write && path.count == 0 && loan.path.count == 0;
+                        if (isLost) { self.tooShort(body, path, loan.node); } else { self.reportConflict(body, path, loan, write, node); }
                         return;
                     }
                 }
