@@ -29,10 +29,11 @@ Debug builds still go straight from MIR to instructions.
 3. `inline` puts small functions in the place of their calls, beginning with those that call
    nobody else.
 4. `joins` asks once where two comparisons lead to the same place, such as `c >= 'a' && c <= 'z'`.
-   `select` turns short branches into choices, `loops` moves work out of loops, `unroll`
-   replaces short loops by their rounds, and `stores` removes writes that nobody reads.
-   `counters` lets a loop count in the width of its index, `indices` gives one to loops over
-   iterators, and `reload` keeps what a loop read behind a reference in a register.
+   `select` turns short branches into choices, `loops` moves work out of loops, `unroll` replaces
+   short loops by their rounds, and `stores` removes writes that nobody reads. `orders` removes
+   checks that follow from how an index moves: a scan that stops at the end of a text cannot be
+   outside of it. `counters` lets a loop count in the width of its index, `indices` gives one to
+   loops over iterators, and `reload` keeps what a loop read behind a reference in a register.
 5. `ranges` compares once before a loop instead of in every round. If all checks will pass, a copy
    of the loop without them runs. If not, the original runs and stops at the same element with the
    same message as always.
@@ -103,14 +104,15 @@ On an Apple M5. The programs are in `bench/`, and the times are those of the pro
 
 `tools/backends.py`, `tools/calls.py`, and `tools/loops.py` write random programs and compare them
 with what comes out of C, including where they stop. `loops.py` is for steps 5 and 6: lists that
-overlap, sizes around those of vectors, and indexes that are wrong in the last round. `vectors.py` is for the types of
-`std/simd`. `waits.py` is for async functions, with values that tell when they are destroyed, and work that
-is canceled halfway. CI also
-builds the compiler with the optimizer and runs all tests of the language with the result.
+overlap, sizes around those of vectors, and indexes that are wrong in the last round. `scans.py` is
+for `orders`, and compares with debug builds. `vectors.py` is for the types of `std/simd`.
+`waits.py` is for async functions, with values that tell when they are destroyed, and work that is
+canceled halfway. CI also builds the compiler with the optimizer and runs all tests of the language
+with the result.
 
 ## What is missing
 
-Functions that call C functions with a variable number of arguments are not optimized. Inside of loops, values that do
-not fit into registers cost more than they should, and independent statements are never combined
-into vectors. Clang needs 70 ms instead of 53 for `nbody` without that. Loops that
-stop early, such as a search, and sums of `i32` in an `i32` do not use vectors yet.
+Functions that call C functions with a variable number of arguments are not optimized. Inside of
+loops, values that do not fit into registers cost more than they should, and independent statements
+are never combined into vectors. Clang needs 70 ms instead of 53 for `nbody` without that. Loops
+that stop early, such as a search, and sums of `i32` in an `i32` do not use vectors yet.
