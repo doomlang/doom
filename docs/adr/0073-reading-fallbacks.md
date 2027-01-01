@@ -15,6 +15,10 @@ If one side is a `&T` and the other one is no reference, the result is no refere
 - a `str`, if `T` is text such as `String`,
 - a slice, if `T` is a list.
 
+The same view comes out if one side owns its text or items and the other one owns nothing,
+as in `user.name ?? "nobody"` with a `String | null`. Where a `String` is expected, the
+literal stays an error, because making one costs an allocation.
+
 Two references still give a reference, so `points.get(3) ?? &origin` copies nothing. Other
 values stay an error, because reading them would mean an expensive copy. The message asks
 for a `&` or a `clone()`.

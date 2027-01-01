@@ -181,7 +181,7 @@ extend Compiler {
         for (const i of 0..place.count) {
             const step = self.frame.body.step(place, i);
             if (step.kind == Projection.Capture) {
-                self.errorAt(node, `cannot move captured ${type} out of its scope`);
+                self.errorAt(node, `cannot move captured ${type} out of its scope, a closure can run more than once${clones ? ", copy it with 'clone()'" : ""}`);
                 return;
             }
             if (step.kind == Projection.Dereference) {
@@ -336,7 +336,8 @@ extend Compiler {
 
     // How to convert a value, and text that does it before or after the value.
     private function conversionHint(self: &mut Compiler, node: u32, found: u32, want: u32): (String, String) {
-        const isSimple = match (self.ast.get(node).kind) { Name | Member | Call | Index | Str | Template => true, _ => false };
+        const n = self.ast.get(node);
+        const isSimple = match (n.kind == Kind.Position ? self.ast.get(n.a).kind : n.kind) { Name | Member | Call | Index | Str | Template => true, _ => false };
         const hint = (text: String, change: str) => (text, String.from(isSimple ? change : ""));
         if (self.types.kind(want) == TypeKind.Reference && self.types.argument(want, 0) == found) {
             const sign = self.types.isMutable(want) ? "&mut " : "&";

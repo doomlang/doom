@@ -787,7 +787,7 @@ extend Compiler {
         }
         const inner = self.types.argument(value.type, 0);
         // `a ?? b` stays optional when `b` is.
-        const result = self.staysOptional(n.b, value.type) ? value.type : self.readFallback(n.b, inner);
+        const result = self.staysOptional(n.b, value.type) ? value.type : self.readFallback(n.b, inner, want);
         const source = self.materialize(value, n.a);
         const dest = self.local(EMPTY, result, true, node);
         const missing = self.label();
@@ -810,15 +810,19 @@ extend Compiler {
     }
 
     // The type of a value that is `inner` or what another expression gives, as
-    // in `list.last() ?? 0`. If only `inner` is a reference, it is read: plain
-    // values are copied, and text and lists give a view.
-    function readFallback(self: &mut Compiler, node: u32, inner: u32): u32 {
-        if (self.types.kind(inner) != TypeKind.Reference || self.types.isOpen(inner)) { return inner; }
-        if (self.canBe(node, inner)) { return inner; }
+    // in `list.last() ?? 0`. If only `inner` is a reference, it is read, which
+    // copies plain values. Text and lists of any kind give a view next to text
+    // and lists that own nothing.
+    function readFallback(self: &mut Compiler, node: u32, inner: u32, want: u32): u32 {
         const plain = self.types.stripReferences(inner);
-        if (self.isCopyable(plain)) { return plain; }
-        const element = self.elementOf(plain);
-        const view = self.viewMethod(plain, AS_STR) != null ? STR : element == ERROR ? ERROR : self.types.slice(element, false);
+        if (self.types.isOpen(inner) || want == inner || want != ANY && self.isOption(want) && self.types.argument(want, 0) == inner) { return inner; }
+        const isPlain = self.isCopyable(plain);
+        if (isPlain && plain == inner) { return inner; }
+        const element = isPlain ? ERROR : self.elementOf(plain);
+        const isText = !isPlain && self.viewMethod(plain, AS_STR) != null;
+        if (plain == inner && !isText && element == ERROR || self.canBe(node, inner)) { return inner; }
+        if (isPlain) { return plain; }
+        const view = isText ? STR : element == ERROR ? ERROR : self.types.slice(element, false);
         return view != ERROR && self.canBe(node, view) ? view : inner;
     }
 
@@ -1759,8 +1763,8 @@ extend Compiler {
         self.jump(end, node);
         self.place(other, node);
         self.narrow(n.a, swap);
-        if (known == ANY && self.types.kind(type) == TypeKind.Reference) {
-            const plain = self.readFallback(second, type);
+        if (known == ANY && type != ANY && type != VOID && type != ERROR) {
+            const plain = self.readFallback(second, type, ANY);
             if (plain != type) {
                 // The first branch is a reference to what the second one is.
                 self.rollback(start);

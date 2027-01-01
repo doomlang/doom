@@ -61,7 +61,7 @@ listed as `std`.
   along. It also works in the middle of unfinished code, and large programs answer about
   eight times faster.
 - `counts.get(key) ?? 0`, `names.first() ?? "none"`, and `lists.get(key) ?? []` work although
-  these methods return references. So does `isLong ? list[0] : 0` with a reference on one side.
+  these methods return references, and `user.name ?? "nobody"` for a `String | null`. So does `isLong ? list[0] : 0` with a reference on one side.
 - Messages name the method that allows a change, such as `lastMut` for `last`, and the
   declaration that is missing when a type cannot be printed or compared. `doom fix` adds it.
 - `?` puts an error into your own enum of errors. In a function that returns
@@ -77,6 +77,7 @@ listed as `std`.
 
 ### Fixed
 
+- Arms of `match` can give a view of something that they create, like the branches of `?:`.
 - A closure inside another closure can change and read the same variable.
 - A mistake in `list.push(...)` is reported itself, and not the missing type of `list`.
 - A reference that a method with `unsafe` code makes from a pointer inside of `self` also

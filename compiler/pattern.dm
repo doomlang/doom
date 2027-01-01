@@ -1,6 +1,6 @@
 // Lowering of `match` expressions and patterns.
 import { Kind, MUTABLE, Node, PRIVATE } from "./ast.dm";
-import { Binding, Compiler, EntityKind, Matched, plural } from "./compiler.dm";
+import { Binding, Cleanup, Compiler, EntityKind, Matched, plural } from "./compiler.dm";
 import { Tok } from "./lexer.dm";
 import { Value, nothing } from "./lower.dm";
 import { Op, OperandKind, Projection } from "./mir.dm";
@@ -55,11 +55,12 @@ extend Compiler {
                 self.pass(arm.b, next, self.frame.cleanups.length);
                 self.narrow(arm.b, true);
             }
+            const inner = self.frame.cleanups.length;
             if (discard) {
                 self.discard(arm.c);
             } else if (!skipsNull || !self.isNull(arm.c)) {
-                if (want == ANY && self.types.kind(result) == TypeKind.Reference) {
-                    const plain = self.readFallback(arm.c, result);
+                if (want == ANY && result != ANY && result != VOID && result != ERROR) {
+                    const plain = self.readFallback(arm.c, result, ANY);
                     if (plain != result) {
                         // An arm before this one is a reference to what this one is.
                         self.rollback(state);
@@ -70,7 +71,11 @@ extend Compiler {
                 }
                 result = self.branchValue(arm.c, dest, result);
             }
+            // What the result borrows from lives on.
+            const kept = Vector<Cleanup>.from(self.frame.cleanups[inner..]);
+            self.frame.cleanups.truncate(inner);
             self.closeScope(mark, arm.c);
+            self.frame.cleanups.append(&kept);
             self.frame.bindings.truncate(names);
             self.jump(end, arm.c);
             self.place(next, node);

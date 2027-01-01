@@ -344,7 +344,9 @@ it. The value inside is not accessible without a check:
 - `x ?? other` gives `other` when `x` is null. If `x` holds a reference and `other` is none,
   the value is read: `list.last() ?? 0` copies the number, and `names.first() ?? "none"` and
   `lists.get(key) ?? []` give a view of the text or the items. The same goes for a `&T` in one
-  branch of `?:`, `if`, or `match` and a `T` in another.
+  branch of `?:`, `if`, or `match` and a `T` in another. Text and lists also give a view if
+  `x` owns them and `other` owns nothing, as in `user.name ?? "nobody"`, unless the context
+  asks for a `String` or `Vector`.
 - `x!` panics when `x` is null.
 - After a comparison with `null`, a `const` has the type `T` where it cannot be
   null. A `let` does not, since it could change. The same goes for a field such as

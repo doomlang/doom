@@ -91,6 +91,10 @@ test "fixes" {
     assert(fixed.contains("import { Deque } from \"std/deque\";") && fixed.contains("let items"), fixed.asStr());
     assert(fixed.contains("items.pushBack(1);") && fixed.contains("println(items.length);"), fixed.asStr());
     assert(space.doom(".", ["run", "a.dm"]) == "1\n");
+    // The key of an index, and the order of a list.
+    space.write("b.dm", "import { Map } from \"std/map\";\nfunction count(all: &mut Map<String, u32>, name: str): void { all[name] = 1; }\nfunction main(): void {\n    let all = Map<String, u32>.new();\n    count(&mut all, \"x\");\n    let sizes: Vector<u32> = Vector.of([1, 2]);\n    sizes.sortBy((a, b) => *b - *a);\n    println(all.length + sizes[0] as usize);\n}\n");
+    assert(space.doom(".", ["fix", "b.dm"]) != null);
+    assert(space.doom(".", ["run", "b.dm"]) == "3\n", space.read("b.dm").asStr());
 }
 
 test "documentation" {

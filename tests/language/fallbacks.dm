@@ -53,6 +53,35 @@ test "references stay references" {
     assert((none.first() ?? none.last() ?? 9) == 9 && (none.first() ?? list.last() ?? 9) == 3);
 }
 
+struct User { name: String | null; tags: Vector<i32> | null; }
+
+test "owned text and lists next to plain ones" {
+    const load = (isThere: bool): String | null => isThere ? `abc` : null;
+    const user = User { name: null, tags: null };
+    const other = User { name: `Ada`, tags: Vector.of([1, 2]) };
+    assert((user.name ?? "none") == "none" && (other.name ?? "none") == "Ada");
+    assert((user.name ?? other.name ?? "none") == "Ada");
+    assert((user.tags ?? []).length == 0 && (other.tags ?? []).length == 2);
+    const text = load(true) ?? "";
+    const missing = load(false) ?? "x";
+    assert(text.length == 3 && missing == "x");
+    // Where a String is needed, it stays one.
+    const owned: String = load(false) ?? String.new();
+    const again = load(false) ?? `y`;
+    let list = Vector<String>.new();
+    list.push(load(true) ?? `z`);
+    list.push(again);
+    assert(owned.isEmpty() && list.join(" ") == "abc y");
+    let sum = 0;
+    for (const i of 0..3) {
+        const label = i == 1 ? `${i} item` : "items";
+        sum += label.length;
+        const kind = match (i) { 0 => "none", 1 => `one ${label}`, _ => `many` };
+        sum += kind.length;
+    }
+    assert(sum == 5 + 4 + 6 + 10 + 5 + 4);
+}
+
 test "branches read references too" {
     const list = Vector.of([1, 2]);
     const names = Vector.of([`a`]);
