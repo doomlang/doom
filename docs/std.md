@@ -520,6 +520,14 @@ Owns one value on the heap. Useful for recursive types.
 
 - `function equals(self: &Box<T>, other: &Box<T>): bool`
 
+### `extend<T extends Ordered> Box<T> implements Ordered`
+
+- `function compare(self: &Box<T>, other: &Box<T>): i32`
+
+### `extend<T extends Hashable> Box<T> implements Hashable`
+
+- `function hash(self: &Box<T>, seed: u64): u64`
+
 ### Rc
 
 ```doom
@@ -539,6 +547,22 @@ destroys it. Cycles of owners are never destroyed, so break them with Weak.
 - `function isSame(self: &Rc<T>, other: &Rc<T>): bool`
 - `function weak(self: &Rc<T>): Weak<T>`
 - `function drop(self: &mut Rc<T>): void`
+
+### `extend<T extends Display> Rc<T> implements Display`
+
+- `function format(self: &Rc<T>, out: &mut String): void`
+
+### `extend<T extends Equal> Rc<T> implements Equal`
+
+- `function equals(self: &Rc<T>, other: &Rc<T>): bool`
+
+### `extend<T extends Ordered> Rc<T> implements Ordered`
+
+- `function compare(self: &Rc<T>, other: &Rc<T>): i32`
+
+### `extend<T extends Hashable> Rc<T> implements Hashable`
+
+- `function hash(self: &Rc<T>, seed: u64): u64`
 
 ### Weak
 
@@ -902,6 +926,10 @@ methods that return iterators do nothing until those are used.
   The item that comes first in the order of a comparison.
 - `function maxBy(self: Self, compare: (&T, &T) => i32): T | null`  
   The item that comes last in the order of a comparison.
+- `function minByKey<K>(self: Self, key: (&T) => K): T | null`  
+  The item for which a function returns the smallest or largest value, as
+  in `people.minByKey((person) => person.age)`. The first one wins a tie.
+- `function maxByKey<K>(self: Self, key: (&T) => K): T | null`
 - `function min(self: Self): T | null`  
   The smallest and largest item. The first one wins a tie.
 - `function max(self: Self): T | null`
@@ -1760,9 +1788,9 @@ export const sliceMarker = 0
 - `function get(self: []T, index: usize): (&T) | null`
 - `function first(self: []T): (&T) | null`
 - `function last(self: []T): (&T) | null`
-- `function indexOf(self: []T, value: &T): usize | null`  
+- `function indexOf<Q = T>(self: []T, value: &Q): usize | null`  
   Offset of the first element equal to a value.
-- `function contains(self: []T, value: &T): bool`
+- `function contains<Q = T>(self: []T, value: &Q): bool`
 - `function toVector(self: []T): Vector<T>`  
   Copy the elements into a new vector.
 - `function iterate(self: []T): SliceIterator<T>`  
@@ -1783,6 +1811,11 @@ export const sliceMarker = 0
 - `function max(self: []T): (&T) | null`
 - `function minBy(self: []T, compare: (&T, &T) => i32): (&T) | null`  
   The element that comes first in the order of a comparison.
+- `function maxBy(self: []T, compare: (&T, &T) => i32): (&T) | null`  
+  The element that comes last in the order of a comparison.
+- `function minByKey<K>(self: []T, key: (&T) => K): (&T) | null`  
+  The element for which a function returns the smallest or largest value.
+- `function maxByKey<K>(self: []T, key: (&T) => K): (&T) | null`
 - `function sum(self: []T): T`  
   Add numbers. The sum of nothing is zero.
 - `function chunks(self: []T, size: usize): Chunks<T>`  
@@ -4731,6 +4764,22 @@ Shares a value between owners on any thread. The last owner destroys it.
 - `function get(self: &Arc<T>): &T`
 - `function drop(self: &mut Arc<T>): void`
 
+### `extend<T extends Display> Arc<T> implements Display`
+
+- `function format(self: &Arc<T>, out: &mut String): void`
+
+### `extend<T extends Equal> Arc<T> implements Equal`
+
+- `function equals(self: &Arc<T>, other: &Arc<T>): bool`
+
+### `extend<T extends Ordered> Arc<T> implements Ordered`
+
+- `function compare(self: &Arc<T>, other: &Arc<T>): i32`
+
+### `extend<T extends Hashable> Arc<T> implements Hashable`
+
+- `function hash(self: &Arc<T>, seed: u64): u64`
+
 ### Mutex
 
 ```doom
@@ -5090,10 +5139,11 @@ export function moveTo(row: u32, column: u32): String
 Checks for tests that show both values when they fail.
 
 ```doom
-export function assertEqual<T extends Equal>(actual: &T, expected: &T): void
+export function assertEqual<T extends Equal = U, U extends Equal = T>(actual: &T, expected: &U): void
 ```
 
 Fail unless two values are equal. The first is the one the test looks at.
+A `String` and a `str` can be compared too.
 
 ```doom
 export function assertText(actual: str, expected: str): void

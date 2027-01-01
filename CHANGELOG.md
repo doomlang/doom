@@ -87,6 +87,15 @@ listed as `std`.
 - A message about the number of arguments shows what the function takes.
 - Names from other languages, such as `readFile`, `getenv`, and `map.entry(...)`, lead to
   what does the same in DOOM.
+- `names.contains("b")` and `names.indexOf("b")` work for a list of `String`s, without a
+  copy of the text. So does everything else that compares to the items.
+- `colors.contains(Red)`, `map.has(Red)`, and `sizes.contains(null)` know the type of what
+  they look for, and after `let id = 5;` a `map.get(id)` makes it a `u64` if the keys are.
+- `assertEqual(name, "a")` compares a `String` with a `str`.
+- `Rc` and `Arc` can be printed and compared, and with `Box` they can be keys of a map.
+  They act like the value that they hold.
+- `minByKey` and `maxByKey` find the item with the smallest or largest value:
+  `people.minByKey((person) => person.age)`. Slices also have `maxBy`.
 - `doom fix` also copies what cannot be moved, calls functions of a type with its name,
   turns `byte.isSpace()` into `isSpace(byte)`, and completes `value ?? Err(...)`.
 
