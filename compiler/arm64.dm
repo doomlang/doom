@@ -837,7 +837,7 @@ export struct Arm64 implements Machine {
         return true;
     }
 
-    function hasLanes(self: &Arm64, work: LaneWork, size: usize): bool { return work != LaneWork.Multiply || size < 8; }
+    function hasLanes(self: &Arm64, work: LaneWork, size: usize): bool { return work == LaneWork.Multiply ? size < 8 : work != LaneWork.MultiplyWide; }
 
     function calculateLanes(self: &mut Arm64, work: LaneWork, to: u32, left: u32, right: u32, size: usize): void {
         const unit = size.trailingZeros() as u32;
@@ -853,8 +853,29 @@ export struct Arm64 implements Machine {
             FloatSubtract => isDouble ? 0x4EE0D400 : 0x4EA0D400,
             FloatMultiply => isDouble ? 0x6E60DC00 : 0x6E20DC00,
             FloatDivide => isDouble ? 0x6E60FC00 : 0x6E20FC00,
+            // Only x86-64 has this one.
+            MultiplyWide => 0,
+            Equal => 0x6E208C00 | unit << 22,
+            Less => 0x4E203400 | unit << 22,
+            LessUnsigned => 0x6E203400 | unit << 22,
+            FloatEqual => isDouble ? 0x4E60E400 : 0x4E20E400,
+            FloatLess => isDouble ? 0x6EE0E400 : 0x6EA0E400,
+            FloatAtMost => isDouble ? 0x6E60E400 : 0x6E20E400,
         };
-        self.emit(word | right << 16 | left << 5 | to);
+        // These instructions only know "greater".
+        const isSwapped = [LaneWork.Less, LaneWork.LessUnsigned, LaneWork.FloatLess, LaneWork.FloatAtMost].contains(&work);
+        const (first, second) = isSwapped ? (right, left) : (left, right);
+        self.emit(word | second << 16 | first << 5 | to);
+    }
+
+    function shiftLanes(self: &mut Arm64, to: u32, from: u32, count: u32, size: usize, isLeft: bool, isSigned: bool): void {
+        let distance = count;
+        if (!isLeft) {
+            distance = 17;
+            self.emit(0x4B0003E0 | count << 16 | distance);
+        }
+        self.spread(16, distance, size, false);
+        self.emit((isSigned ? 0x4E204400 as u32 : 0x6E204400) | size.trailingZeros() as u32 << 22 | 16 << 16 | from << 5 | to);
     }
 
     function spread(self: &mut Arm64, to: u32, from: u32, size: usize, isFloat: bool): void {

@@ -46,7 +46,8 @@ struct Failure {
 function laneWorkFrom(kind: u8): LaneWork {
     return match (kind) {
         0 => LaneWork.Add, 1 => LaneWork.Subtract, 2 => LaneWork.Multiply, 3 => LaneWork.And, 4 => LaneWork.Or, 5 => LaneWork.Xor, 6 => LaneWork.FloatAdd,
-        7 => LaneWork.FloatSubtract, 8 => LaneWork.FloatMultiply, _ => LaneWork.FloatDivide,
+        7 => LaneWork.FloatSubtract, 8 => LaneWork.FloatMultiply, 9 => LaneWork.FloatDivide, 10 => LaneWork.MultiplyWide, 11 => LaneWork.Equal,
+        12 => LaneWork.Less, 13 => LaneWork.LessUnsigned, 14 => LaneWork.FloatEqual, 15 => LaneWork.FloatLess, _ => LaneWork.FloatAtMost,
     };
 }
 
@@ -323,6 +324,12 @@ extend Emitter {
             if (to.kind == PlaceKind.Register) { self.compute(to.register, move.value); return; }
             const value = self.graph.values[move.value];
             const isZero = (value.op == Do.Constant || value.op == Do.Float) && value.number == 0;
+            if (to.size == 16) {
+                // Only zero is a vector without a register.
+                self.out.asm.store(ZERO, to.address, 8);
+                self.out.asm.store(ZERO, Address { ...to.address, offset: to.address.offset + 8 }, 8);
+                return;
+            }
             if (!isZero) { self.compute(SCRATCH, move.value); }
             self.out.asm.store(isZero ? ZERO : SCRATCH, to.address, to.size);
             return;
@@ -567,6 +574,10 @@ extend Emitter {
             Lanes => {
                 const (to, left, right) = (self.target(id), self.register(value.a), self.register(value.b));
                 self.out.asm.calculateLanes(laneWorkFrom(value.kind), to, left, right, value.size as usize);
+            },
+            ShiftLanes => {
+                const (to, from, count) = (self.target(id), self.register(value.a), self.register(value.b));
+                self.out.asm.shiftLanes(to, from, count, value.size as usize, value.kind == 0, value.isSigned);
             },
             Spread => { const (to, from) = (self.target(id), self.register(value.a)); self.out.asm.spread(to, from, value.size as usize, isFloat(self.graph.values[value.a].type)); },
             SumLanes => { const (to, from) = (self.target(id), self.register(value.a)); self.out.asm.sumLanes(to, from, value.size as usize); },

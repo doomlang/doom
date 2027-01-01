@@ -3,7 +3,7 @@
 // A processor guesses where a branch leads, and a wrong guess costs as much as
 // a dozen instructions. Where both ways only compute something small, it is
 // better to compute both and to choose.
-import { Do, End, Graph, isFixed, NOTHING, Value } from "./graph.dm";
+import { Do, End, Graph, isFixed, NOTHING, Type, Value } from "./graph.dm";
 import { replace } from "std/memory";
 
 // What both ways together may cost, and how many values may depend on them.
@@ -67,7 +67,9 @@ function join(graph: &mut Graph, block: u32): bool {
     let choices: usize = 0;
     for (const id of &graph.blocks[end].code) {
         const value = graph.values[*id];
-        if (value.op == Do.Phi && graph.lists[value.list][one] != graph.lists[value.list][other]) { choices += 1; }
+        if (value.op != Do.Phi || graph.lists[value.list][one] == graph.lists[value.list][other]) { continue; }
+        if (value.type == Type.Vector) { return false; }
+        choices += 1;
     }
     if (choices > MOST_CHOICES) { return false; }
 

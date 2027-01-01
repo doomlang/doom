@@ -1176,9 +1176,14 @@ export struct X64 implements Machine {
 
     function movePair(self: &mut X64, first: u32, second: u32, place: Address, isLoad: bool): bool { return false; }
 
-    function hasLanes(self: &X64, work: LaneWork, size: usize): bool { return work != LaneWork.Multiply || size == 2; }
+    function hasLanes(self: &X64, work: LaneWork, size: usize): bool {
+        return match (work) { Multiply => size == 2, Equal | Less => size < 8, LessUnsigned => false, _ => true };
+    }
 
-    function calculateLanes(self: &mut X64, work: LaneWork, to: u32, left: u32, right: u32, size: usize): void {
+    function calculateLanes(self: &mut X64, given: LaneWork, to: u32, first: u32, second: u32, size: usize): void {
+        // There is only "greater" for integers.
+        const work = given;
+        const (left, right) = work == LaneWork.Less ? (second, first) : (first, second);
         const target = self.float(to);
         let other = self.float(right);
         if (to == right && to != left) {
@@ -1198,8 +1203,23 @@ export struct X64 implements Machine {
             FloatSubtract => prefix | 0x0F5C,
             FloatMultiply => prefix | 0x0F59,
             FloatDivide => prefix | 0x0F5E,
+            MultiplyWide => 0x660FF4,
+            Equal => match (size) { 1 => 0x660F74, 2 => 0x660F75, _ => 0x660F76 },
+            Less | LessUnsigned => match (size) { 1 => 0x660F64, 2 => 0x660F65, _ => 0x660F66 },
+            FloatEqual | FloatLess | FloatAtMost => prefix | 0x0FC2,
         };
         self.pair(code, target, other, false);
+        match (work) { FloatEqual => { self.byte(0); }, FloatLess => { self.byte(1); }, FloatAtMost => { self.byte(2); }, _ => {} }
+    }
+
+    // Counts of numbers with one byte, and of signed ones with eight, need
+    // instructions that not every processor has.
+    function shiftLanes(self: &mut X64, to: u32, from: u32, count: u32, size: usize, isLeft: bool, isSigned: bool): void {
+        const target = self.float(to);
+        self.floatFromBits(16, count, true);
+        self.moveVector(target, self.float(from));
+        const unit: u32 = match (size) { 2 => 1, 4 => 2, _ => 3 };
+        self.pair((isLeft ? 0x660FF0 as u32 : isSigned ? 0x660FE0 : 0x660FD0) | unit, target, self.float(16), false);
     }
 
     // Copy a vector with its numbers of four bytes in another order.

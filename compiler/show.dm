@@ -8,7 +8,7 @@ const NAMES: []str = [
     "AddChecked", "SubtractChecked", "MultiplyChecked", "Extend", "Narrow", "Compare", "Choose", "CountBits",
     "FloatAdd", "FloatSubtract", "FloatMultiply", "FloatDivide", "FloatNegate", "Root", "Absolute", "Floor",
     "Ceiling", "Truncate", "Round", "CompareFloats", "Convert", "FromInteger", "ToInteger", "FromBits",
-    "ToBits", "Lanes", "Spread", "SumLanes", "Call", "CallPointer", "Result", "TrapIf", "TrapIndex", "Trap", "Atomic",
+    "ToBits", "Lanes", "ShiftLanes", "Spread", "SumLanes", "Call", "CallPointer", "Result", "TrapIf", "TrapIndex", "Trap", "Atomic",
     "Fence", "Phi",
 ];
 

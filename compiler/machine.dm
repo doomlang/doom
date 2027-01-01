@@ -275,6 +275,8 @@ export interface Machine {
     // Vectors with 16 bytes that hold numbers of `size` bytes.
     function hasLanes(self: &Self, work: LaneWork, size: usize): bool;
     function calculateLanes(self: &mut Self, work: LaneWork, to: u32, left: u32, right: u32, size: usize): void;
+    // Shift every number by the same count from a general register.
+    function shiftLanes(self: &mut Self, to: u32, from: u32, count: u32, size: usize, isLeft: bool, isSigned: bool): void;
     // Put a number into every place of a vector.
     function spread(self: &mut Self, to: u32, from: u32, size: usize, isFloat: bool): void;
     // Add all numbers of a vector, if `hasLanes` says so for 4 or 8 bytes.
@@ -284,7 +286,11 @@ export interface Machine {
 }
 
 // What an instruction does with every number in two vector registers.
-export enum LaneWork implements Equal { Add, Subtract, Multiply, And, Or, Xor, FloatAdd, FloatSubtract, FloatMultiply, FloatDivide }
+export enum LaneWork implements Equal { Add, Subtract, Multiply, And, Or, Xor, FloatAdd, FloatSubtract, FloatMultiply, FloatDivide,
+    // The lower halves of numbers with 8 bytes, to a product with 8 bytes
+    MultiplyWide,
+    // All bits of a number are set if it is true.
+    Equal, Less, LessUnsigned, FloatEqual, FloatLess, FloatAtMost }
 
 // Work that needs certain registers.
 export enum Work { None, Shift, Divide, MultiplyUpper, MultiplyCheckedLong, CountOnes, LargeCopy, LargeClear, Atomic, UnsignedToFloat }

@@ -303,7 +303,7 @@ function insert(graph: &mut Graph, id: u32, body: &Graph, map: &mut Vector<u32>)
         }
         // Without a way back, nobody reaches what follows.
         const given = graph.addList(choice);
-        graph.values[*result] = Value { ...NOTHING, op: givers.isEmpty() ? (type == Type.Single || type == Type.Double ? Do.Float : Do.Constant) : Do.Phi, type: type, list: given, block: rest };
+        graph.values[*result] = Value { ...NOTHING, op: givers.isEmpty() ? (type == Type.Short || type == Type.Long ? Do.Constant : Do.Float) : Do.Phi, type: type, list: given, block: rest };
         graph.blocks[rest].code.push(*result);
     }
     graph.blocks[rest].code.append(&code);

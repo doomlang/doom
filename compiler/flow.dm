@@ -218,6 +218,7 @@ export function compact(graph: &mut Graph): void {
             if (!isKept[value.a]) {
                 isKept[value.a] = true;
                 slots[value.a] = out.addSlot(graph.slots[value.a].size, graph.slots[value.a].align);
+                out.slots[slots[value.a]].hasVectors = graph.slots[value.a].hasVectors;
             }
             value.a = slots[value.a];
         } else if (hasFirst(value.op)) {
@@ -352,7 +353,7 @@ function reload(graph: &mut Graph, slots: &mut Map<u32, u32>, id: u32, block: u3
     const known = match (slots.get(&id)) { Some(found) => *found, None => 0 };
     let address = known;
     if (known == 0) {
-        const slot = graph.addSlot(8, 8);
+        const slot = graph.addSlot(sizeOfType(type).max(8) as usize, sizeOfType(type).max(8) as usize);
         address = graph.create(Value { ...NOTHING, op: Do.Slot, type: Type.Long, a: slot });
         graph.blocks[0].code.insert(0, address);
         slots.set(id, address);

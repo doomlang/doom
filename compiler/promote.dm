@@ -29,6 +29,8 @@ struct Promoter {
     // For every byte of a slot, whether an atom starts there, and one more for
     // its end.
     cuts: Vector<Vector<bool>>;
+    // Bytes of slots where a whole vector starts.
+    isWide: Vector<Vector<bool>>;
     variables: Vector<Variable>;
     // The variable of each atom by the slot and the byte it starts at.
     at: Vector<Vector<u32>>;
@@ -40,7 +42,7 @@ struct Promoter {
     // New code of the current block.
     code: Vector<u32>;
     block: u32;
-    zeros: [u32; 5];
+    zeros: [u32; 6];
 }
 
 // Whether a value is the address of a slot, which the first operand names.
@@ -63,8 +65,8 @@ export function promote(graph: &mut Graph, paths: &Paths): bool {
     findAddresses(graph);
     const slots = graph.slots.length;
     let work = Promoter {
-        graph: graph, paths: paths, isMemory: Vector.filled(false, slots), cuts: Vector.new(), variables: Vector.new(), at: Vector.new(), map: Vector.new(),
-        first: 0, count: 0, current: Vector.new(), code: Vector.new(), block: 0, zeros: [0; 5],
+        graph: graph, paths: paths, isMemory: Vector.filled(false, slots), cuts: Vector.new(), isWide: Vector.new(), variables: Vector.new(), at: Vector.new(), map: Vector.new(),
+        first: 0, count: 0, current: Vector.new(), code: Vector.new(), block: 0, zeros: [0; 6],
     };
     work.survey();
     while (!work.divide()) {}
@@ -150,8 +152,10 @@ extend Promoter {
     // the others need another look.
     private function divide(self: &mut Promoter): bool {
         self.cuts.clear();
+        self.isWide.clear();
         for (const slot of 0..self.graph.slots.length) {
             self.cuts.push(self.isMemory[slot] ? Vector.new() : Vector.filled(false, self.graph.slots[slot].size + 1));
+            self.isWide.push(self.isMemory[slot] ? Vector.new() : Vector.filled(false, self.graph.slots[slot].size + 1));
         }
         let copies = Vector<u32>.new();
         for (const block of &self.paths.order) {
@@ -166,6 +170,7 @@ extend Promoter {
                 if (self.isVariable(value.a) && self.isVariable(value.b)) { copies.push(id); }
             }
         }
+        if (self.findWide(&copies)) { return false; }
         let isDone = false;
         while (!isDone) {
             while (self.share(&copies)) {}
@@ -173,11 +178,62 @@ extend Promoter {
         }
         let isFine = true;
         for (const slot of 0..self.cuts.length) {
+            if ((0..self.cuts[slot].length).some((n) => self.isWide[slot][n] && (n + 1..n + 16).some((at) => self.cuts[slot][at]))) {
+                self.isMemory[slot] = true;
+                isFine = false;
+                continue;
+            }
             if (self.cuts[slot].iterate().filter((isCut) => *isCut).count() <= MOST_ATOMS + 1) { continue; }
             self.isMemory[slot] = true;
             isFine = false;
         }
         return isFine;
+    }
+
+    // Find the vectors in slots. Returns whether a slot has to stay in memory,
+    // because somebody reads or writes a part of a vector.
+    private function findWide(self: &mut Promoter, copies: &Vector<u32>): bool {
+        let hasAny = false;
+        for (const slot of 0..self.isWide.length) {
+            if (!self.graph.slots[slot].hasVectors || self.isMemory[slot]) { continue; }
+            hasAny = true;
+            for (const at of (0..self.graph.slots[slot].size).stepBy(16)) { self.isWide[slot][at] = true; }
+        }
+        for (const isSmall of [false, true]) {
+            for (const block of &self.paths.order) {
+                for (const n of 0..self.graph.blocks[*block].code.length) {
+                    const value = self.graph.values[self.graph.blocks[*block].code[n]];
+                    if (value.op != Do.Load && value.op != Do.Store || (value.size < 16) != *isSmall || !self.isVariable(value.a)) { continue; }
+                    const address = self.graph.values[value.a];
+                    const at = (address.number + value.number) as usize;
+                    if (!*isSmall) { self.isWide[address.a][at] = true; hasAny = true; continue; }
+                    // Vectors that overlap it
+                    if ((at - at.min(15)..at + value.size as usize).some((start) => self.isWide[address.a][start])) { self.isMemory[address.a] = true; }
+                }
+            }
+            if (!hasAny) { return false; }
+            while (!*isSmall && self.shareWide(copies)) {}
+        }
+        // The cuts of these slots do not matter to others any more.
+        return (0..self.isWide.length).some((slot) => self.isMemory[slot] && !self.cuts[slot].isEmpty());
+    }
+
+    private function shareWide(self: &mut Promoter, copies: &Vector<u32>): bool {
+        let isChanged = false;
+        for (const id of copies) {
+            const copy = self.graph.values[*id];
+            const (to, from) = (self.graph.values[copy.a], self.graph.values[copy.b]);
+            let n: usize = 0;
+            while (n + 16 <= copy.number as usize) {
+                const (left, right) = (to.number as usize + n, from.number as usize + n);
+                n += 1;
+                if (self.isWide[to.a][left] == self.isWide[from.a][right]) { continue; }
+                self.isWide[to.a][left] = true;
+                self.isWide[from.a][right] = true;
+                isChanged = true;
+            }
+        }
+        return isChanged;
     }
 
     // Both sides of a copy need the same atoms.
@@ -200,7 +256,8 @@ extend Promoter {
     // Divide atoms that do not fit into a register.
     private function refine(self: &mut Promoter): bool {
         let isChanged = false;
-        for (const cuts of self.cuts.iterateMut()) {
+        for (const slot of 0..self.cuts.length) {
+            const cuts = &mut self.cuts[slot];
             let start: usize = 0;
             while (start < cuts.length && !cuts[start]) { start += 1; }
             while (start + 1 < cuts.length) {
@@ -208,7 +265,8 @@ extend Promoter {
                 while (end < cuts.length && !cuts[end]) { end += 1; }
                 if (end == cuts.length) { break; }
                 let size: usize = 8;
-                while (start % size != 0 || start + size > end) { size /= 2; }
+                if (self.isWide[slot][start] && start + 16 <= end) { size = 16; }
+                while (size < 16 && (start % size != 0 || start + size > end)) { size /= 2; }
                 if (start + size != end) { cuts[start + size] = true; isChanged = true; }
                 start += size;
             }
@@ -227,7 +285,7 @@ extend Promoter {
                 if (start != NOWHERE as usize) {
                     own[start] = self.variables.length as u32;
                     const size = n - start;
-                    self.variables.push(Variable { slot: slot as u32, offset: start as u32, size: size as u8, type: size == 8 ? Type.Long : Type.Short });
+                    self.variables.push(Variable { slot: slot as u32, offset: start as u32, size: size as u8, type: size == 16 ? Type.Vector : size == 8 ? Type.Long : Type.Short });
                 }
                 start = n;
             }
@@ -267,7 +325,7 @@ extend Promoter {
 
     private function zero(self: &mut Promoter, type: Type): u32 {
         if (self.zeros[type as usize] == 0) {
-            const op = type == Type.Single || type == Type.Double ? Do.Float : Do.Constant;
+            const op = type == Type.Short || type == Type.Long ? Do.Constant : Do.Float;
             self.zeros[type as usize] = self.graph.create(Value { ...NOTHING, op: op, type: type });
         }
         return self.zeros[type as usize];
@@ -333,7 +391,7 @@ extend Promoter {
                 result = self.put(Value { ...NOTHING, op: Do.Or, type: Type.Long, a: result, b: piece });
             }
         }
-        if (value.type == Type.Single || value.type == Type.Double || value.size == 8 || value.size == 4 && value.type == Type.Short) {
+        if (value.type == Type.Single || value.type == Type.Double || value.size >= 8 || value.size == 4 && value.type == Type.Short) {
             result = self.converted(result, value.type);
         } else {
             // Loading also extends.
@@ -500,6 +558,6 @@ extend Promoter {
             self.graph.values[*zero].block = 0;
             self.graph.blocks[0].code.insert(0, *zero);
         }
-        self.zeros = [0; 5];
+        self.zeros = [0; 6];
     }
 }

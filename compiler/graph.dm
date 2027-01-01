@@ -44,6 +44,7 @@ export enum Do implements Equal {
     FromBits, ToBits,
     // Vectors of 16 bytes with numbers of size bytes
     Lanes,         // a and b, kind is a LaneWork
+    ShiftLanes,    // every number of a by b, to the left if kind is 0
     Spread,        // a in every place
     SumLanes,      // all numbers of a
     // Calls. Lists alternate between locations and values
@@ -101,6 +102,8 @@ export struct Block implements Clone {
 export struct Room {
     size: usize;
     align: usize;
+    // It consists of vectors with 16 bytes.
+    hasVectors: bool;
 }
 
 // Where calls pass values. General registers have their numbers, and vector
@@ -141,7 +144,7 @@ export struct Graph implements Clone {
     }
 
     function addSlot(self: &mut Graph, size: usize, align: usize): u32 {
-        self.slots.push(Room { size: size, align: align });
+        self.slots.push(Room { size: size, align: align, hasVectors: false });
         return self.slots.length as u32 - 1;
     }
 
@@ -298,7 +301,7 @@ export function isPure(op: Do): bool {
         Add | Subtract | Multiply | MultiplyHigh | And | Or | Xor | ShiftLeft | ShiftRight | ShiftRightUnsigned | Divide | Remainder => true,
         Extend | Narrow | Compare | Choose | CountBits => true,
         FloatAdd | FloatSubtract | FloatMultiply | FloatDivide | FloatNegate | Root | Absolute | Floor | Ceiling | Truncate | Round => true,
-        CompareFloats | Convert | FromInteger | ToInteger | FromBits | ToBits | Lanes | Spread | SumLanes => true,
+        CompareFloats | Convert | FromInteger | ToInteger | FromBits | ToBits | Lanes | ShiftLanes | Spread | SumLanes => true,
         _ => false,
     };
 }

@@ -8,7 +8,7 @@ import { operatorOf } from "./cgen.dm";
 import { Compiler, InstanceKind } from "./compiler.dm";
 import { Do, End, FLOATS, Graph, NOTHING, onStack, Type, Value } from "./graph.dm";
 import { Tok } from "./lexer.dm";
-import { Atomic, BitCount, Condition, FloatOperation, Operation, Platform, Roles } from "./machine.dm";
+import { Atomic, BitCount, Condition, FloatOperation, LaneWork, Operation, Platform, Roles } from "./machine.dm";
 import { Body, Instruction, Op, OperandKind, Place, Projection } from "./mir.dm";
 import {
     Argument, Assignment, BlockLayout, blockLayout, conditionOf, Convention, conventionOf, floatOperation, Form, FrameLayout, frameLayout, Helper, Layouts,
@@ -144,7 +144,10 @@ export struct Translator {
 
     private function temporary(self: &mut Translator, type: u32): Spot {
         const shape = self.shape(type);
-        return self.room(shape.size, shape.align);
+        const spot = self.room(shape.size, shape.align);
+        const slot = self.graph.slots.length - 1;
+        if (self.compiler.types.kind(type) == TypeKind.Simd && shape.size % 16 == 0) { self.graph.slots[slot].hasVectors = true; }
+        return spot;
     }
 
     private function address(self: &mut Translator, spot: Spot): u32 {
@@ -524,15 +527,8 @@ export struct Translator {
     // the first argument.
     private function hiddenArguments(self: &Translator, result: Shape): u32 { return self.roles.isX64 && result.passing == Passing.Indirect ? 1 : 0; }
 
-    // Registers with 16 bytes are only known to the other translation.
-    private function check(self: &mut Translator, shape: Shape): void {
-        if (shape.passing == Passing.Floats && shape.unit > 8) { self.refuse("a vector in a register"); }
-    }
-
     private function receive(self: &mut Translator, body: &Body): void {
         const result = self.shape(body.result);
-        self.check(result);
-        for (const n of 1..body.parameters + 1) { self.check(self.shape(body.locals[n].type)); }
         const hidden = self.hiddenArguments(result);
         if (self.signature.isClosure) { self.environment = self.parameter(hidden, Type.Long); }
         if (body.resumable) {
@@ -547,7 +543,7 @@ export struct Translator {
             if (n == 0 && shape.passing == Passing.Indirect) { self.giving = self.parameter(self.roles.indirect, Type.Long); }
             if (self.isKept(n)) { self.homes.push(Spot { base: self.frame, offset: self.frameLayout.locals[n] }); continue; }
             if (self.giving != 0 && n == 0) { self.homes.push(Spot { base: self.giving, offset: 0 }); continue; }
-            const home = self.room(shape.size, shape.align);
+            const home = self.temporary(body.locals[n].type);
             self.homes.push(home);
         }
         let assignment = Assignment.new(self.convention, hidden + (self.signature.isClosure ? 1 : 0), false);
@@ -718,7 +714,7 @@ export struct Translator {
         let out = Vector<Part>.new();
         if (argument.passing == Passing.Floats && !argument.inStack) {
             for (const k of 0..shape.floats) {
-                const type = shape.unit == 4 ? Type.Single : Type.Double;
+                const type = match (shape.unit) { 4 => Type.Single, 8 => Type.Double, _ => Type.Vector };
                 out.push(Part { location: FLOATS + argument.register + k, offset: k as usize * shape.unit, size: shape.unit, type: type });
             }
             return out;
@@ -816,8 +812,6 @@ export struct Translator {
         }
         const isForeign = i.op == Op.CallValue && self.compiler.types.kind(body.operand(i.a).type) == TypeKind.ForeignFunction;
         const result = self.resultShape(body, i);
-        self.check(result);
-        for (const n of 0..count) { self.check(self.shape(body.operand(body.item(i.b, n)).type)); }
         const hidden = self.hiddenArguments(result);
         let assignment = Assignment.new(self.convention, hidden + (isFunction || isForeign ? 0 : 1), false);
         let list = Vector<u32>.new();
@@ -1942,11 +1936,118 @@ export struct Translator {
 
     // Vectors, one lane after another
 
+    // Whether the processor computes all numbers of a vector at once, with
+    // `lanes`.
+    private function knowsLanes(self: &Translator, work: LaneWork, size: usize): bool {
+        return match (work) {
+            Multiply => size < 8 && (size > 1 || !self.roles.isX64),
+            Equal | Less | LessUnsigned => size < 8 || !self.roles.isX64,
+            _ => true,
+        };
+    }
+
+    private function lanes(self: &mut Translator, work: LaneWork, size: usize, a: u32, b: u32): u32 {
+        if (self.roles.isX64 && work == LaneWork.LessUnsigned) {
+            // Signed numbers have the same order when their signs change.
+            const sign = self.spreadConstant(MINIMUM >> (64 - size as u64 * 8), size);
+            const (left, right) = (self.lanes(LaneWork.Xor, size, a, sign), self.lanes(LaneWork.Xor, size, b, sign));
+            return self.lanes(LaneWork.Less, size, left, right);
+        }
+        if (self.roles.isX64 && work == LaneWork.Multiply && size == 4) {
+            // One instruction multiplies two of the four numbers.
+            const half = self.constant(Type.Short, 32);
+            const (high, other) = (self.shiftLanes(a, half, 8, false, false), self.shiftLanes(b, half, 8, false, false));
+            const (even, odd) = (self.lanes(LaneWork.MultiplyWide, 8, a, b), self.lanes(LaneWork.MultiplyWide, 8, high, other));
+            const mask = self.spreadConstant(0xFFFFFFFF, 8);
+            const lower = self.lanes(LaneWork.And, 8, even, mask);
+            const upper = self.shiftLanes(odd, half, 8, true, false);
+            return self.lanes(LaneWork.Or, 8, lower, upper);
+        }
+        return self.put(Value { ...NOTHING, op: Do.Lanes, type: Type.Vector, kind: work as u8, size: size as u8, a: a, b: b });
+    }
+
+    private function shiftLanes(self: &mut Translator, value: u32, count: u32, size: usize, isLeft: bool, isSigned: bool): u32 {
+        return self.put(Value { ...NOTHING, op: Do.ShiftLanes, type: Type.Vector, kind: isLeft ? 0 : 1, size: size as u8, isSigned: isSigned, a: value, b: count });
+    }
+
+    private function spread(self: &mut Translator, value: u32, size: usize): u32 {
+        return self.put(Value { ...NOTHING, op: Do.Spread, type: Type.Vector, size: size as u8, a: value });
+    }
+
+    private function spreadConstant(self: &mut Translator, value: u64, size: usize): u32 {
+        const one = self.constant(size == 8 ? Type.Long : Type.Short, value);
+        return self.spread(one, size);
+    }
+
+    // Write vectors of 16 bytes with one of the intrinsics. Returns false if
+    // that needs a loop over the numbers.
+    private function wholeVector(self: &mut Translator, name: str, shape: Shape, size: usize, holder: Spot, from: [Spot; 3], distance: u32): bool {
+        if (size % 16 != 0) { return false; }
+        const isFloat = shape.form == Form.Float;
+        const isBelow = name == "simdLess" || name == "simdAtMost";
+        const less = isFloat ? (name == "simdLess" ? LaneWork.FloatLess : LaneWork.FloatAtMost) : shape.isSigned ? LaneWork.Less : LaneWork.LessUnsigned;
+        const equal = isFloat ? LaneWork.FloatEqual : LaneWork.Equal;
+        if (name == "simdEqual" && !self.knowsLanes(equal, isFloat ? 4 : shape.size) || isBelow && !isFloat && !self.knowsLanes(less, shape.size)) { return false; }
+        if (name.startsWith("simdShift") && self.roles.isX64 && (shape.size == 1 || shape.size == 8 && shape.isSigned && name == "simdShiftRight")) { return false; }
+        for (const at of (0..size).stepBy(16)) {
+            const a = self.loadAs(from[0].plus(at), Type.Vector, 16, false);
+            let done: u32 = 0;
+            match (name) {
+                "simdShiftLeft" => { done = self.shiftLanes(a, distance, shape.size, true, false); },
+                "simdShiftRight" => { done = self.shiftLanes(a, distance, shape.size, false, shape.isSigned); },
+                "simdNot" => {
+                    const all = self.spreadConstant(ALL, 8);
+                    done = self.lanes(LaneWork.Xor, 8, a, all);
+                },
+                _ => {
+                    const b = self.loadAs(from[1].plus(at), Type.Vector, 16, false);
+                    match (name) {
+                        "simdEqual" => { done = self.lanes(equal, shape.size, a, b); },
+                        "simdLess" => { done = self.lanes(less, shape.size, a, b); },
+                        "simdAtMost" if (isFloat) => { done = self.lanes(less, shape.size, a, b); },
+                        "simdAtMost" => {
+                            const above = self.lanes(less, shape.size, b, a);
+                            const all = self.spreadConstant(ALL, 8);
+                            done = self.lanes(LaneWork.Xor, 8, above, all);
+                        },
+                        "simdAnd" => { done = self.lanes(LaneWork.And, 8, a, b); },
+                        "simdOr" => { done = self.lanes(LaneWork.Or, 8, a, b); },
+                        "simdSelect" => {
+                            // Bits of the third one where the mask has none.
+                            const other = self.loadAs(from[2].plus(at), Type.Vector, 16, false);
+                            const change = self.lanes(LaneWork.Xor, 8, b, other);
+                            const kept = self.lanes(LaneWork.And, 8, change, a);
+                            done = self.lanes(LaneWork.Xor, 8, kept, other);
+                        },
+                        _ => { self.refuse(name); return true; },
+                    }
+                },
+            }
+            self.storeAs(holder.plus(at), done, 16);
+        }
+        return true;
+    }
+
     private function vectorNegate(self: &mut Translator, body: &Body, i: Instruction, type: u32): void {
         const lane = self.compiler.types.laneOf(type);
         const (shape, kind) = (self.shape(lane), self.classOf(lane));
         const from = self.operandSpot(body, i.a);
         const holder = self.temporary(type);
+        const size = self.layouts.size(type);
+        if (size % 16 == 0) {
+            const isInverted = i.kind == Tok.Tilde as u32;
+            // The sign of a float is its highest bit.
+            const pattern = shape.form == Form.Float ? MINIMUM >> (64 - shape.size as u64 * 8) : isInverted ? ALL : 0;
+            const other = self.spreadConstant(pattern, shape.size);
+            const work = shape.form == Form.Float || isInverted ? LaneWork.Xor : LaneWork.Subtract;
+            for (const at of (0..size).stepBy(16)) {
+                const value = self.loadAs(from.plus(at), Type.Vector, 16, false);
+                const done = self.lanes(work, shape.size, other, value);
+                self.storeAs(holder.plus(at), done, 16);
+            }
+            self.keepFrom(body, i.dest, holder);
+            return;
+        }
         for (const n of 0..self.compiler.types.get(type).data as usize) {
             const value = self.loadAs(from.plus(n * shape.size), kind, shape.size, false);
             let done: u32 = 0;
@@ -1971,6 +2072,22 @@ export struct Translator {
         if (shape.form != Form.Float && (operator == Tok.Percent || operator == Tok.Slash)) { self.refuse("a division of vectors"); return; }
         const (left, right) = (self.operandSpot(body, i.a), self.operandSpot(body, i.b));
         const holder = self.temporary(type);
+        const isFloat = shape.form == Form.Float;
+        const work = match (operator) {
+            Plus => Some(isFloat ? LaneWork.FloatAdd : LaneWork.Add), Minus => Some(isFloat ? LaneWork.FloatSubtract : LaneWork.Subtract),
+            Star => Some(isFloat ? LaneWork.FloatMultiply : LaneWork.Multiply), Slash => Some(LaneWork.FloatDivide), Amp => Some(LaneWork.And),
+            Pipe => Some(LaneWork.Or), Caret => Some(LaneWork.Xor), _ => null,
+        };
+        const size = self.layouts.size(type);
+        if (size % 16 == 0 && work != null && self.knowsLanes(work!, shape.size)) {
+            for (const at of (0..size).stepBy(16)) {
+                const (first, second) = (self.loadAs(left.plus(at), Type.Vector, 16, false), self.loadAs(right.plus(at), Type.Vector, 16, false));
+                const done = self.lanes(work!, shape.size, first, second);
+                self.storeAs(holder.plus(at), done, 16);
+            }
+            self.keepFrom(body, i.dest, holder);
+            return;
+        }
         for (const n of 0..self.compiler.types.get(type).data as usize) {
             const at = n * shape.size;
             const (first, second) = (self.loadAs(left.plus(at), kind, shape.size, shape.isSigned), self.loadAs(right.plus(at), kind, shape.size, shape.isSigned));
@@ -1988,6 +2105,13 @@ export struct Translator {
         const holder = self.temporary(type);
         if (name == "simdSplat") {
             const value = self.scalar(body, body.item(i.b, 0));
+            const size = count * shape.size;
+            if (size % 16 == 0) {
+                const all = self.spread(value, shape.size);
+                for (const at of (0..size).stepBy(16)) { self.storeAs(holder.plus(at), all, 16); }
+                self.keepFrom(body, i.dest, holder);
+                return;
+            }
             for (const n of 0..count) { self.storeAs(holder.plus(n * shape.size), value, shape.size); }
             self.keepFrom(body, i.dest, holder);
             return;
@@ -2003,6 +2127,10 @@ export struct Translator {
         }
         const second = total > 1 && !isShift ? self.operandSpot(body, body.item(i.b, 1)) : first;
         const third = total > 2 ? self.operandSpot(body, body.item(i.b, 2)) : first;
+        if (self.wholeVector(name, shape, count * shape.size, holder, [first, second, third], distance)) {
+            self.keepFrom(body, i.dest, holder);
+            return;
+        }
         // Masks of floats are bits.
         const bits = shape.size == 8 ? Type.Long : Type.Short;
         const isComparison = name == "simdEqual" || name == "simdLess" || name == "simdAtMost";

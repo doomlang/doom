@@ -492,6 +492,7 @@ extend Assigner {
     // Registers that no instruction changes while an interval lives.
     private function allowed(self: &Assigner, interval: &Interval): u64 {
         const isVector = isFloat(self.graph.values[interval.group].type);
+        const isWide = self.graph.values[interval.group].type == Type.Vector;
         let out = self.bank.usable & (isVector ? 0xFFFFFFFF00000000 as u64 : 0xFFFFFFFF);
         for (const range of &interval.ranges) {
             // The first change that ends behind the start
@@ -501,7 +502,11 @@ extend Assigner {
                 if (self.changes[middle].range.end <= range.start) { low = middle + 1; } else { high = middle; }
             }
             while (low < self.changes.length && self.changes[low].range.start < range.end) {
-                if (self.changes[low].range.end > range.start) { out &= ~self.changes[low].registers; }
+                if (self.changes[low].range.end > range.start) {
+                    out &= ~self.changes[low].registers;
+                    // Others only preserve the lower half of a vector.
+                    if (isWide && self.changes[low].registers == self.bank.lost) { out = 0; }
+                }
                 low += 1;
             }
         }
