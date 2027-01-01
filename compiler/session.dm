@@ -179,10 +179,7 @@ export struct Session {
         show("checking");
         let compiler = self.prepare();
         const debug = !self.options.release && self.options.emit != "c";
-        self.options.crossFile = crossFileFlags(&self.options);
-        const isProgram = self.options.emit == "exe" || self.options.emit == "shared";
-        const split = isProgram && (debug || !self.options.crossFile.isEmpty());
-        const program = compiler.load(&self.options.input) ? self.write(&mut compiler, entry, debug, split) : null;
+        const program = compiler.load(&self.options.input) ? self.write(&mut compiler, entry, debug) : null;
         const _ = self.report(&mut compiler);
         // Warnings must appear again, and headers depend on other files.
         if (!compiler.sources.diagnostics.isEmpty() || compiler.modules.iterate().some((item) => item.path.endsWith(".h"))) {
@@ -196,8 +193,9 @@ export struct Session {
     }
 
     // Machine code if this compiler can write it, and C otherwise.
-    private function write(self: &mut Session, compiler: &mut Compiler, entry: Entry, debug: bool, split: bool): Translation | null {
-        if (!isNative(&self.options, &self.home)) { return compiler.translate(entry, debug, split).map((units) => Translation.Units(units)); }
+    private function write(self: &mut Session, compiler: &mut Compiler, entry: Entry, debug: bool): Translation | null {
+        self.options.crossFile.clear();
+        if (!isNative(&self.options, &self.home)) { const split = self.shouldSplit(debug); return compiler.translate(entry, debug, split).map((units) => Translation.Units(units)); }
         const main = compiler.analyze(entry);
         if (compiler.sources.errors > 0) { return null; }
         const object = compiler.writeMachineCode(targetPlatform(&self.options), main, entry, isDescribed(&self.options), self.options.release);
@@ -205,7 +203,15 @@ export struct Session {
             Ok(bytes) => { return Translation.Machine(bytes); },
             Err(what) => { if (self.options.timings) { printProblem(`using C because of ${what}`); } },
         }
+        const split = self.shouldSplit(debug);
         return compiler.writeC(main, entry, debug, split).map((units) => Translation.Units(units));
+    }
+
+    // Whether several C compilers can share the work.
+    private function shouldSplit(self: &mut Session, debug: bool): bool {
+        self.options.crossFile = crossFileFlags(&self.options);
+        const isProgram = self.options.emit == "exe" || self.options.emit == "shared";
+        return isProgram && (debug || !self.options.crossFile.isEmpty());
     }
 
     private function outputPath(self: &Session): String {
