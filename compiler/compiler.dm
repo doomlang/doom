@@ -193,6 +193,8 @@ export struct Compiler {
     unsolved: Vector<Unsolved>;
     // Whether the function that is looked up is called with a byte.
     takesByte: bool;
+    // Whether closures can give away what they own because their parameter is unknown.
+    isLenient: bool;
     // Functions that build variants, by the expressions that name them.
     builders: Map<u32, u32>;
     // Structs that stand for type parameters by their names, see `checkGenerics`.
@@ -273,6 +275,7 @@ export struct Compiler {
             openingIds: Map.new(),
             unsolved: Vector.new(),
             takesByte: false,
+            isLenient: false,
             builders: Map.new(),
             standIns: Map.new(),
             probe: Probe.new(),

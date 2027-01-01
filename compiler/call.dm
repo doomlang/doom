@@ -491,7 +491,10 @@ extend Compiler {
             const param = self.ast.get(self.ast.item(n.c, i as u32));
             if (self.allBound(params, &env)) { break; }
             const state = self.snapshot();
+            // The parameter might be a function that runs once. This is checked later.
+            const isLenient = replace(&mut self.isLenient, true);
             const type = self.raw(items[i], ANY).type;
+            self.isLenient = isLenient;
             if (broken == 0 && self.sources.errors != state.errors && self.isTyped(items[i])) { broken = items[i]; }
             self.rollback(state);
             const saved = self.enter(method.module, env.clone());
@@ -505,7 +508,9 @@ extend Compiler {
             if (bound == null) {
                 if (broken != 0) {
                     // The mistake inside of the argument is the reason.
+                    const isLenient = replace(&mut self.isLenient, true);
                     const _ = self.raw(broken, ANY);
+                    self.isLenient = isLenient;
                     return nothing(ERROR);
                 }
                 // A wrong type is there, which was reported already.
@@ -1327,7 +1332,7 @@ extend Compiler {
         const env = self.frame.env.clone();
         const (diagnostics, errors) = (self.sources.diagnostics.length, self.sources.errors);
         const trial = self.frame.trial;
-        const isOnce = (flags & ONCE) != 0;
+        const isOnce = (flags & ONCE) != 0 || self.isLenient;
         const (facts, before) = (self.facts.length, self.instances.length);
         let frame = self.closureBody(node, n, &params, result, isOnce, []);
         // The closure ends with its only call, so a result must not refer to it. This
