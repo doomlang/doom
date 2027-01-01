@@ -445,12 +445,51 @@ extend Simplifier {
             },
             ShiftRightUnsigned => match (self.constantOf(value.b)) { Some(count) => all >> (count & 63), None => all },
             Divide if (!value.isSigned) => match (self.constantOf(value.b)) { Some(divisor) => self.limit(value.a, depth - 1) / divisor.max(1), None => all },
-            Remainder if (!value.isSigned) => match (self.constantOf(value.b)) { Some(divisor) => divisor.max(1) - 1, None => all },
+            Remainder if (!value.isSigned) => match (self.constantOf(value.b)) { Some(divisor) => self.limit(value.a, depth - 1).min(divisor.max(1) - 1), None => all },
+            Add | AddChecked | Multiply | MultiplyChecked | ShiftLeft | Or | Xor => self.limitOfResult(value, all, depth - 1),
+            Subtract | SubtractChecked if (isExactDifference(value)) => {
+                const most = self.limit(value.a, depth - 1);
+                most.saturatingSub(self.constantOf(value.b) ?? 0)
+            },
+            Phi => self.limitOfChoice(id, value, all, depth - 1),
             CountBits => 64,
             Choose => self.limit(value.b, depth - 1).max(self.limit(value.c, depth - 1)),
             Narrow => self.limit(value.a, depth - 1).min(0xFFFFFFFF),
             _ => all,
         };
+    }
+
+    private function limitOfResult(self: &Simplifier, value: Value, all: u64, depth: u32): u64 {
+        const isSum = value.op == Do.Add || value.op == Do.AddChecked;
+        const (first, second) = (self.limit(value.a, depth), value.op == Do.ShiftLeft ? 0 : self.limit(value.b, depth));
+        if (first == all || second == all) { return all; }
+        const result: u64 | null = match (value.op) {
+            Or | Xor => Some(0xFFFFFFFFFFFFFFFF as u64 >> (first | second | 1).leadingZeros() as u64),
+            ShiftLeft => {
+                const count = self.constantOf(value.b) ?? return all;
+                count < first.leadingZeros() as u64 ? Some(first << count) : null
+            },
+            _ => isSum ? first.checkedAdd(second) : first.checkedMul(second),
+        };
+        return result == null ? all : result!.min(all);
+    }
+
+    // A number that only gets smaller in a loop stays below its first value.
+    private function limitOfChoice(self: &Simplifier, id: u32, value: Value, all: u64, depth: u32): u64 {
+        const list = &self.graph.lists[value.list];
+        if (list.length > 3) { return all; }
+        let most: u64 = 0;
+        for (const item of list) {
+            let own = renamed(&self.map, *item);
+            for (const _ of 0..4) {
+                if (own == id || !isExactDifference(self.graph.values[own])) { break; }
+                own = renamed(&self.map, self.graph.values[own].a);
+            }
+            if (own == id) { continue; }
+            most = most.max(self.limit(renamed(&self.map, *item), depth));
+            if (most >= all) { return all; }
+        }
+        return most;
     }
 
     // Whether the sign of a value is never set.
@@ -1155,4 +1194,9 @@ function keyOf(value: &Value): (u64, u64, u64) {
     return (
         value.op as u64 | value.type as u64 << 8 | kind << 16 | size << 24 | isSigned << 31 | value.c as u64 << 32, value.a as u64 | value.b as u64 << 32, value.number,
     );
+}
+
+// Whether a difference of numbers without a sign never goes below zero.
+function isExactDifference(value: Value): bool {
+    return !value.isSigned && (value.op == Do.SubtractChecked || value.op == Do.Subtract && value.kind == EXACT);
 }
