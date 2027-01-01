@@ -170,7 +170,22 @@ extend Compiler {
     function readOnly(self: &mut Compiler, node: u32, variable: u32, message: String): void {
         let source = node;
         if (variable != 0) {
-            for (const n of &self.ast.nodes) { if (n.kind == Kind.Let && n.a == variable) { source = n.c; } }
+            let items: u32 = 0;
+            for (const n of &self.ast.nodes) {
+                if (n.kind == Kind.Let && n.a == variable) { source = n.c; }
+                if (n.kind == Kind.ForOf && n.a == variable) { items = n.b; }
+            }
+            if (items != 0) {
+                const start = self.ast.get(items).start;
+                const isBorrow = self.ast.get(items).kind == Kind.Borrow;
+                const named = isBorrow ? self.ast.get(items).a : items;
+                if (self.ast.get(named).kind == Kind.Name || self.ast.get(named).kind == Kind.Member) {
+                    const text = self.sourceText(named).toString();
+                    self.errorAt(node, `${message}, loop over '&mut ${text}' instead`);
+                    self.sources.suggest(self.ast.get(node).start, start, self.ast.get(named).start, `&mut `);
+                    return;
+                }
+            }
         }
         while (true) {
             const n = self.ast.get(source);
