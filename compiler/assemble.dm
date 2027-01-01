@@ -14,8 +14,10 @@ import { Lent } from "./share.dm";
 import { EMPTY } from "./symbols.dm";
 import { I32, NEVER, TypeKind, VOID } from "./types.dm";
 import { Symbol, symbolKey } from "./units.dm";
+import { findMistake } from "./verify.dm";
 import { truncate } from "std/core/intrinsics";
 import { Processor, System } from "std/os";
+import { environment } from "std/process";
 import { parallelMap } from "std/thread";
 
 // Instructions of the functions that one task translates.
@@ -234,13 +236,21 @@ struct Program {
         ranges.push((first, needed.length));
         const (lent, layouts, graphs) = (Lent.new(compiler), Lent.new(self.layouts), Lent.new(&done.graphs));
         const origins = Lent.new(&done.origins);
+        // Tests want to know about it.
+        const isStrict = environment("DOOM_STRICT") != null;
         const written = parallelMap(&ranges, (range) => {
             let writer = Writer.new(lent.get(), layouts.get(), platform, false);
             for (const n of range.0..range.1) {
                 const key = owners[needed[n]];
                 let graph = graphs.get()[needed[n]].clone();
                 complete(&mut graph, lent.get(), writer.asm.get());
-                const ready = getReady(graph, writer.asm.get());
+                // The simpler translation is right when a step made a mistake.
+                const mistake = findMistake(&graph);
+                if (mistake != null && isStrict) {
+                    const what = key >> 32 == Symbol.Function as u64 ? lent.get().instances[(key & 0xFFFFFFFF) as u32].name.clone() : `function ${key}`;
+                    panic(`the optimizer made a mistake in ${what}: ${mistake!}`);
+                }
+                const ready = mistake != null ? null : getReady(graph, writer.asm.get());
                 if (ready != null) { writer = emit(ready!, key, writer, platform.system == System.Windows); continue; }
                 const id = (key & 0xFFFFFFFF) as u32;
                 if (key >> 32 == Symbol.Destructor as u64) {
