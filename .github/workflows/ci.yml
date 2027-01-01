@@ -33,7 +33,7 @@ jobs:
       - name: Test
         run: build/doom test tests
       - name: Test optimized programs
-        run: build/doom test tests/std tests/language --release
+        run: build/doom test tests/std tests/language --release --backend c
       - name: Compare machine code with C
         if: ${{ !cancelled() }}
         run: |
