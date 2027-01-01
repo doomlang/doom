@@ -5,6 +5,8 @@ export enum Tok {
     None, Eof, Ident, Int, Float, Char, Str, CStr,
     // A template chunk that is followed by an expression, and the final one.
     TemplateHead, TemplateTail,
+    // A width with the notation of an integer, as `08x` in `${value:08x}`.
+    Notation,
 
     Import, Export, From, As, Function, Let, Const, Comptime, Struct, Enum, Interface, Extend,
     Implements, Extends, If, Else, While, For, Of, Match, Return, Break, Continue, Defer, Unsafe,
@@ -257,6 +259,10 @@ struct Lexer {
         }
         const value = digits.parseU64Base(base);
         if (value == null) {
+            if (self.peek(0) == '}' && !self.templates.isEmpty() && isNotation(&digits)) {
+                self.push(Tok.Notation, 0, 0, start);
+                return Ok();
+            }
             return self.fail(start, &self.wrongNumber(start, "malformed or out-of-range integer literal"));
         }
         self.push(Tok.Int, symbol, value!, start);
@@ -372,6 +378,12 @@ export function lex(sources: &mut Sources, symbols: &mut Symbols, file: usize): 
     while (lexer.token()?) {}
     if (lexer.templates.length > 0) { lexer.fail(lexer.text.length, "unterminated template literal")?; }
     return Ok(lexer.tokens);
+}
+
+// Whether the text is a width with the notation of an integer.
+function isNotation(text: str): bool {
+    const last = text.bytes().last().cloned() ?? return false;
+    return "xXboc".bytes().contains(&last) && text[0..text.length - 1].parseU64() != null;
 }
 
 // What to write for a line that begins with `#` in other languages.

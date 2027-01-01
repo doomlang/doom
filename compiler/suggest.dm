@@ -36,7 +36,7 @@ const FOREIGN = [
     ("console", "'println(...)'"), ("undefined", "'null'"), ("nil", "'null'"), ("None", "'null'"), ("nullptr", "'null'"), ("this", "'self'"),
     ("True", "'true'"), ("False", "'false'"), ("printf", "'println(...)' with a template"), ("Math", "methods of numbers such as 'x.sqrt()'"),
     ("boolean", "'bool'"), ("int", "'i32'"), ("uint", "'u32'"), ("long", "'i64'"), ("float", "'f32'"), ("double", "'f64'"), ("byte", "'u8'"),
-    ("char", "'u8' for a byte or 'u32' for a character"), ("Vec", "'Vector'"), ("HashMap", "'Map'"), ("Dict", "'Map'"), ("Record", "'Map'"),
+    ("char", "'u8' for a byte or 'u32' for a character, '${value:c}' shows it in a template"), ("Vec", "'Vector'"), ("HashMap", "'Map'"), ("Dict", "'Map'"), ("Record", "'Map'"),
     ("HashSet", "'Set'"), ("BTreeMap", "'SortedMap'"), ("BigInteger", "'BigInt'"), ("RegExp", "'Regex'"), ("setTimeout", "'sleep' of std/time or std/async"),
     ("require", "'import'"), ("fetch", "'Client' of std/http"), ("process", "the functions of std/process"),
     ("unreachable", "'panic(...)' with a reason"), ("todo", "'panic(...)' with a reason"), ("unimplemented", "'panic(...)' with a reason"),

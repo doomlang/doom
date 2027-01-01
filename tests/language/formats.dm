@@ -31,3 +31,11 @@ test "an index can choose where a range starts and ends" {
     assert(text[isLong ? 1 : 2..] == "bcdef" && text[..isLong ? 1 : 2] == "a");
     assert(text[isLong ? 1 : 2..isLong ? 4 : 5] == "bcd" && [1, 2, 3][..=isLong ? 1 : 0] == [1, 2]);
 }
+
+test "a letter chooses the notation of an integer" {
+    const byte: u8 = 'A';
+    assert(`${byte:x} ${byte:08b} ${byte:o} ${0xBEEF:X} ${0xBEEF:08x} ${0xBEEF:<6X}|` == "41 01000001 101 BEEF 0000beef BEEF  |");
+    assert(`${0:x} ${-1 as i8:x} ${-2 as i64:X} ${0 as u128 - 0 + 1 << 100:x}` == `0 ff FFFFFFFFFFFFFFFE 1${"0".repeat(25)}`);
+    assert(`${&byte:c}${byte:>3c}${0x1F980 as u32:c}|${byte:3c}|` == "A  A🦀|A  |");
+    assert(`${0xD800:c}${-1:c}` == "\u{FFFD}\u{FFFD}");
+}

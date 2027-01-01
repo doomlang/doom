@@ -1749,6 +1749,10 @@ Append digits in a base from 2 to 36.
   Number of zeros before the highest bit that is one.
 - `function trailingZeros(self: T): u32`  
   Number of zeros after the lowest bit that is one.
+- `function formatAs(self: T, out: &mut String, notation: u32): void`  
+  Append the notation of a template: 1 and 2 for `${value:x}` and
+  `${value:X}`, 3 for `b`, 4 for `o`, and 5 for the character of `c`.
+  Negative numbers show their bits.
 - `function toBase(self: T, base: u32): String`  
   Text in a base from 2 to 36.
 - `function checkedAdd(self: T, other: T): T | null`  

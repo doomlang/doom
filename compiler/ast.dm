@@ -125,6 +125,8 @@ export const ALIGN_LEFT = 1 as u32;
 export const ALIGN_RIGHT = 2 as u32;
 export const ALIGN_CENTER = 3 as u32;
 export const FILL_ZERO = 4 as u32;
+// The bits above hold how an integer is written, 1 for `x` to 5 for `c`.
+export const NOTATION = 3 as u32;
 
 // Fixed records stored in the list buffer.
 export struct FunctionInfo {

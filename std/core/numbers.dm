@@ -227,6 +227,26 @@ extend<T extends Integer> T implements Clone, Display, Ordered, Hashable, Equal 
         return trailingZeros(self);
     }
 
+    // Append the notation of a template: 1 and 2 for `${value:x}` and
+    // `${value:X}`, 3 for `b`, 4 for `o`, and 5 for the character of `c`.
+    // Negative numbers show their bits.
+    function formatAs(self: T, out: &mut String, notation: u32): void {
+        if (notation == 5) {
+            const code = self < 0 ? 0xFFFD : truncate<u64, T>(self);
+            out.pushChar(code > 0x10FFFF || code >= 0xD800 && code < 0xE000 ? 0xFFFD : code as u32);
+            return;
+        }
+        const base: u64 = match (notation) { 3 => 2, 4 => 8, _ => 16 };
+        let digits = String.new();
+        if (sizeOf<T>() > 8) {
+            formatWideBase(truncate<u128, T>(self), base as u128, &mut digits);
+        } else {
+            const unused = (64 - sizeOf<T>() * 8) as u64;
+            formatUnsigned(truncate<u64, T>(self) << unused >> unused, base, notation == 2 ? &mut digits : out);
+        }
+        out.push(notation == 2 ? digits.toUpperAscii() : digits);
+    }
+
     // Text in a base from 2 to 36.
     @caller
     function toBase(self: T, base: u32): String {

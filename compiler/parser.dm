@@ -5,7 +5,7 @@ import { EMPTY, FUTURE, IS, MOVE, ONCE_NAME, SELF, SELF_TYPE, SOME, Symbols, THR
 import { ONCE, OWNED, SHAREABLE } from "./types.dm";
 import {
     ASYNC, Ast, CALLER, COMPTIME, EXPORTED, EXTERN_C, INTRINSIC, KERNEL, Kind, MUTABLE, Node, PRIVATE, READONLY, UNION,
-    UNSAFE, VARIADIC, ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, FILL_ZERO,
+    UNSAFE, VARIADIC, ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, FILL_ZERO, NOTATION,
 } from "./ast.dm";
 
 type Parsed = Result<u32, Failure>;
@@ -1781,8 +1781,8 @@ struct Parser {
         return Ok(self.add(Kind.Template, start, self.ast.addList(&parts), 0, 0, 0));
     }
 
-    // The part of `${price:>8.2}` after the colon: a side, a width, and the
-    // number of decimal places plus one.
+    // The part of `${price:>8.2}` after the colon: a side with the notation, a
+    // width, and the number of decimal places plus one.
     private function valueFormat(self: &mut Parser): Result<(u32, u32, u32), Failure> {
         const first = self.at;
         const start = self.bump().end;
@@ -1792,7 +1792,7 @@ struct Parser {
         const found = readFormat(text);
         if (found != null) { return Ok(found!); }
         self.at = first;
-        return Err(self.fail("the format of a value is a side '<', '>', or '^', a width, and decimal places, as in '>8.2'"));
+        return Err(self.fail("the format of a value is a side '<', '>', or '^', a width, and decimal places, or 'x', 'X', 'b', 'o', 'c' for integers, as in '>8.2' and '08x'"));
     }
 
     function matchExpression(self: &mut Parser, start: u32): Parsed {
@@ -1962,8 +1962,17 @@ export function parseMethods(ast: &mut Ast, sources: &mut Sources, symbols: &mut
     return methods;
 }
 
-// The side with the fill, the width, and the number of decimal places plus one.
+// The side with the fill and the notation, the width, and the number of decimal
+// places plus one.
 function readFormat(text: str): (u32, u32, u32) | null {
+    // `08x` is a width and a notation for integers.
+    const notation = match (text.bytes().last().cloned() ?? return null) { 'x' => 1 as u32, 'X' => 2, 'b' => 3, 'o' => 4, 'c' => 5, _ => 0 };
+    if (notation != 0) {
+        const front = text[0..text.length - 1];
+        if (front.isEmpty()) { return (notation << NOTATION, 0, 0); }
+        const (style, width, places) = readFormat(front)?;
+        return places == 0 && style >> NOTATION == 0 && !front.endsWith(".") ? (style | notation << NOTATION, width, 0) : null;
+    }
     const side = match (text.bytes().first().cloned() ?? return null) { '<' => ALIGN_LEFT, '>' => ALIGN_RIGHT, '^' => ALIGN_CENTER, _ => 0 };
     const rest = side == 0 ? text : text[1..];
     const (before, after) = rest.splitOnce(".") ?? (rest, "");

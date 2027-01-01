@@ -1,5 +1,5 @@
 // Lowering of expressions.
-import { ALIGN_LEFT, ALIGN_RIGHT, COMPTIME, EXTERN_C, FILL_ZERO, Kind, MUTABLE, Node, PRIVATE, UNION } from "./ast.dm";
+import { ALIGN_LEFT, ALIGN_RIGHT, COMPTIME, EXTERN_C, FILL_ZERO, Kind, MUTABLE, NOTATION, Node, PRIVATE, UNION } from "./ast.dm";
 import { Binding, Compiler, Constant, EntityKind, Env, Finding, Frame, Method, plural } from "./compiler.dm";
 import { Tok } from "./lexer.dm";
 import { Value, nothing } from "./lower.dm";
@@ -2002,7 +2002,7 @@ extend Compiler {
             if (value.type == ERROR || value.type == NEVER) { continue; }
             const format = i + 1 < self.ast.count(n.a) ? self.ast.get(self.ast.item(n.a, i + 1)) : item;
             // Every second part is text.
-            const isPlain = i % 2 == 0 || format.c == 0 && format.d == 0;
+            const isPlain = i % 2 == 0 || format.b == 0 && format.c == 0 && format.d == 0;
             if (isPlain) { self.appendText(part, out, value); } else { self.appendAligned(part, out, value, format); }
         }
         return self.placeValue(out);
@@ -2014,7 +2014,15 @@ extend Compiler {
         const start = self.compute(Op.Assign, 0, USIZE, length, 0, 0, node);
         const isFloat = self.types.isFloat(value.type);
         const isNumber = isFloat || self.types.isInteger(value.type);
-        if (format.d == 0) {
+        const notation = format.b >> NOTATION;
+        if (notation != 0) {
+            if (!self.types.isInteger(value.type)) {
+                self.errorAt(node, `only integers have a notation, this is ${self.describe(value.type)}`);
+                return;
+            }
+            const method = self.findMethod(value.type, self.symbols.add("formatAs")).expect("formatAs");
+            self.callWith(node, method, value, [self.borrow(out, true, node), self.integer(U32, notation as u64)]);
+        } else if (format.d == 0) {
             self.appendText(node, out, value);
         } else if (isFloat) {
             const wide = self.convert(node, value, F64);
@@ -2023,7 +2031,7 @@ extend Compiler {
             self.errorAt(node, `only 'f32' and 'f64' have decimal places, this is ${self.describe(value.type)}`);
         }
         if (format.c == 0) { return; }
-        const side = (format.b & 3) != 0 ? format.b & 3 : isNumber ? ALIGN_RIGHT : ALIGN_LEFT;
+        const side = (format.b & 3) != 0 ? format.b & 3 : isNumber && notation != 5 ? ALIGN_RIGHT : ALIGN_LEFT;
         const style = self.integer(U32, (side | (format.b & FILL_ZERO)) as u64);
         self.callText(node, out, "fillWidth", [start, self.integer(USIZE, format.c as u64), style]);
     }
