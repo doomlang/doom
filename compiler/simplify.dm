@@ -748,6 +748,10 @@ extend Simplifier {
             const result = match (op) { Add => a + b, Subtract => a - b, _ => a * b };
             return result <= truncate<i64, u64>(largest) && result >= -truncate<i64, u64>(largest);
         }
+        if (value.isSigned) {
+            const (a, b) = (self.reach(value.a, size, 3), self.reach(value.b, size, 3));
+            if (a <= largest && b <= largest && (op == Do.Multiply ? b == 0 || a <= largest / b : a <= largest - b)) { return true; }
+        }
         match (op) {
             Add => {
                 if (isSmall && first <= largest && second <= largest && first <= largest - second) { return true; }
@@ -769,6 +773,30 @@ extend Simplifier {
             },
             _ => { return isSmall && first <= largest && second <= largest && (second == 0 || first <= largest / second); },
         }
+    }
+
+    // The furthest that a number with a sign can be from zero, or more than any
+    // number if nobody knows.
+    private function reach(self: &Simplifier, id: u32, size: u64, depth: u32): u64 {
+        const value = self.graph.values[id];
+        if (depth == 0) { return ANYTHING; }
+        const isExact = value.kind == EXACT && value.isSigned;
+        return match (value.op) {
+            Constant => {
+                const number = truncate<i64, u64>(extended(value.number, size, true));
+                number < 0 ? (0 as u64).wrappingSub(truncate<u64, i64>(number)) : truncate<u64, i64>(number)
+            },
+            Extend | Load if ((value.size as u64) < size) => 1 as u64 << (value.size as u64 * 8 - (value.isSigned ? 1 : 0)),
+            Add | Subtract if (isExact) => {
+                const (a, b) = (self.reach(value.a, size, depth - 1), self.reach(value.b, size, depth - 1));
+                a < ANYTHING / 4 && b < ANYTHING / 4 ? a + b : ANYTHING
+            },
+            Multiply if (isExact) => {
+                const (a, b) = (self.reach(value.a, size, depth - 1), self.reach(value.b, size, depth - 1));
+                a < 1 << 31 && b < 1 << 31 ? a * b : ANYTHING
+            },
+            _ => ANYTHING,
+        };
     }
 
     // The side of `high << 32 | low` that decides the lower bits.
@@ -1209,6 +1237,8 @@ extend Simplifier {
 // Marks a sum that nobody had to check, because it always fits its type.
 export const EXACT: u8 = 1;
 // A key for the answers of values that are no comparison.
+
+const ANYTHING: u64 = 0xFFFFFFFFFFFFFFFF;
 const ALWAYS: u64 = 0xFFFFFFFFFFFFFFFF;
 
 // Whether a call only reads two texts and compares them.
