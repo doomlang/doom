@@ -128,6 +128,11 @@ listed as `std`.
 
 ### Fixed
 
+- `let list = [];`, `let done = Ok(1);`, and other values whose type nothing decides are
+  errors again. Since 0.3.3, the compiler left them out of the program without a word, and
+  all code that used them as well.
+- `doom fix` writes `{ path: path.toString() }` for the short form `{ path }`, and keeps
+  the rest of a file working when it corrects the name of an import.
 - `doom check FILE`, `doom fix FILE`, and editors find the program around a file also in a
   repository without `doom.toml`, and prefer the program that uses the most files. Before,
   they could report correct code, and `doom fix` could change it, also in other files.
