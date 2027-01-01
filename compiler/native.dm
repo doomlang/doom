@@ -4,13 +4,10 @@
 // Every local lives in memory or in one register for the whole function, and
 // instructions only keep values in registers while they run. Calls follow the
 // rules of C, so functions of both kinds can call each other.
+import { Arm64 } from "./arm64.dm";
 import {
-    ADD, ADD_FLAGS, Address, AND, Arm64, at, Condition, DIVIDE, DIVIDE_UNSIGNED, FLOAT_ADD, FLOAT_DIVIDE, FLOAT_FROM_BITS,
-    FLOAT_FROM_BITS_32, FLOAT_FROM_SIGNED, FLOAT_FROM_UNSIGNED, FLOAT_MOVE, FLOAT_MULTIPLY, FLOAT_NARROW, FLOAT_NEGATE,
-    FLOAT_SUBTRACT, FLOAT_TO_SIGNED, FLOAT_TO_UNSIGNED, FLOAT_WIDEN, FRAME, inStack, LEADING_ZEROS,
-    MULTIPLY, MULTIPLY_HIGH, MULTIPLY_HIGH_UNSIGNED, opposite, OR, OR_NOT, REVERSE_BITS, SHIFT_LEFT, SHIFT_RIGHT,
-    SHIFT_RIGHT_UNSIGNED, SINGLE, STACK, SUBTRACT, SUBTRACT_CARRY_FLAGS, SUBTRACT_FLAGS, XOR, ZERO,
-} from "./arm64.dm";
+    Address, at, Atomic, BitCount, Condition, FloatOperation, FRAME, inStack, Machine, Operation, opposite, Roles, ZERO,
+} from "./machine.dm";
 import { TESTS } from "./assemble.dm";
 import { EXTERN_C, Kind, UNION, VARIADIC } from "./ast.dm";
 import { Compiler, InstanceKind } from "./compiler.dm";
@@ -20,6 +17,7 @@ import { Body, Instruction, Local, Op, OperandKind, Place, Projection } from "./
 import { EMPTY } from "./symbols.dm";
 import { BOOL, F32, NEVER, STR, TypeKind, U128, VOID } from "./types.dm";
 import { Symbol, symbolKey } from "./units.dm";
+import { Owned } from "std/box";
 import { bitCast, truncate } from "std/core/intrinsics";
 
 // Layouts
@@ -173,12 +171,14 @@ export enum Helper {
 export const HELPERS: []str = [
     "doom_rtn_trap", "doom_rtn_index", "doom_rtn_text_equal", "doom_rtn_text_compare", "doom_rtn_text_range", "doom_rtn_destroy_closure",
     "doom_rtn_wide", "doom_rtn_wide_shift", "doom_rtn_wide_count", "doom_rtn_wide_to_double", "doom_rtn_wide_to_float",
-    "doom_rtn_wide_from_double", "doom_rt_allocate", "doom_rt_release", "doom_rt_panic", "doom_rt_start", "doom_rt_finish",
+    "doom_rtn_wide_from_double", "doom_rt_allocate", "doom_rt_release", "doom_rtn_panic", "doom_rt_start", "doom_rt_finish",
     "doom_rt_run_tests", "fmod", "fmodf",
 ];
 
-// Operations of `doom_rtn_wide`.
+// Operations of `doom_rtn_wide`, together with `SIGNED`.
 enum WideOperation { Add, Subtract, Multiply, Divide, Remainder, WrappingAdd, WrappingSubtract, WrappingMultiply }
+
+const SIGNED: u64 = 256;
 
 // How an instruction refers to something that has no address yet.
 export enum LinkKind {
@@ -190,7 +190,7 @@ export enum LinkKind {
 }
 
 export struct Link {
-    // Index of the instruction.
+    // Distance from the start of the code in bytes.
     at: u32;
     kind: LinkKind;
     key: u64;
@@ -199,7 +199,7 @@ export struct Link {
 // A finished function.
 export struct Routine {
     key: u64;
-    // Index of its first instruction.
+    // Distance from the start of the code in bytes.
     start: u32;
 }
 
@@ -315,20 +315,16 @@ const C: u32 = 11;
 const D: u32 = 12;
 // Addresses of whatever is read.
 const S: u32 = 13;
+const E: u32 = 8;
 // The frame of an async function. The registers up to 28 hold locals.
 const ASYNC_FRAME: u32 = 19;
 const FIRST_SAVED: u32 = 19;
-const SAVED: u32 = 10;
 const FIRST_VECTOR: u32 = 8;
-const VECTORS: u32 = 8;
 // Vector registers that instructions use.
 const V: u32 = 18;
 const W: u32 = 19;
 const NONE: u32 = 0xFFFFFFFF;
 
-const NO_OPERATION: u32 = 0xD503201F;
-const RETURN: u32 = 0xD65F03C0;
-const BREAK: u32 = 0xD4200020;
 // What `Symbol.Entry` stands for.
 export const PROBE: u32 = 0;
 export const GLOBALS: u32 = 1;
@@ -390,7 +386,8 @@ export struct Writer {
     private compiler: &Compiler;
     private layouts: &Layouts;
     private isApple: bool;
-    asm: Arm64;
+    asm: Owned<dyn Machine>;
+    private roles: Roles;
     links: Vector<Link>;
     routines: Vector<Routine>;
     // Texts that the code points to. They end with a zero.
@@ -437,8 +434,10 @@ export struct Writer {
     private blocks: Vector<Block>;
 
     function new(compiler: &Compiler, layouts: &Layouts, isApple: bool): Writer {
+        const asm = Owned<dyn Machine>.from(Arm64.new());
+        const roles = asm.get().roles();
         return Writer {
-            compiler: compiler, layouts: layouts, isApple: isApple, asm: Arm64.new(), links: Vector.new(), routines: Vector.new(),
+            compiler: compiler, layouts: layouts, isApple: isApple, asm: asm, roles: roles, links: Vector.new(), routines: Vector.new(),
             texts: Vector.new(), textUses: Vector.new(), textOffsets: Map.new(), messageOffsets: Map.new(), placeOffsets: Map.new(),
             wanted: Vector.new(), isWanted: Map.new(), problem: String.new(), slots: Vector.new(),
             signature: Signature { isClosure: false, isTracked: false }, failures: Vector.new(), moved: Vector.new(), flags: 0, movedFlags: 0,
@@ -463,8 +462,8 @@ export struct Writer {
     // References to other parts of the program
 
     private function callKey(self: &mut Writer, key: u64): void {
-        self.links.push(Link { at: self.asm.code.length as u32, kind: LinkKind.Call, key: key });
-        self.asm.emit(0x94000000);
+        const at = self.asm.callLater();
+        self.links.push(Link { at: at as u32, kind: LinkKind.Call, key: key });
     }
 
     private function callHelper(self: &mut Writer, helper: Helper): void {
@@ -472,9 +471,8 @@ export struct Writer {
     }
 
     private function addressOfKey(self: &mut Writer, to: u32, key: u64, isLoaded: bool): void {
-        self.links.push(Link { at: self.asm.code.length as u32, kind: isLoaded ? LinkKind.Loaded : LinkKind.Address, key: key });
-        self.asm.emit(0x90000000 | to);
-        self.asm.emit((isLoaded ? 0xF9400000 as u32 : 0x91000000) | to << 5 | to);
+        const at = self.asm.addressLater(to, isLoaded);
+        self.links.push(Link { at: at as u32, kind: isLoaded ? LinkKind.Loaded : LinkKind.Address, key: key });
     }
 
     private function functionAddress(self: &mut Writer, to: u32, instance: u32): void {
@@ -489,8 +487,8 @@ export struct Writer {
     }
 
     private function textAddress(self: &mut Writer, to: u32, offset: u32): void {
-        self.textUses.push(TextUse { at: self.asm.code.length as u32, offset: offset });
-        self.asm.emit(0x10000000 | to);
+        const at = self.asm.textLater(to);
+        self.textUses.push(TextUse { at: at as u32, offset: offset });
     }
 
     private function symbolText(self: &mut Writer, to: u32, symbol: u32): void {
@@ -530,14 +528,9 @@ export struct Writer {
 
     // Resolve the texts after the last function.
     function finish(self: &mut Writer): void {
-        const end = self.asm.code.length as i64 * 4;
-        for (const use of &self.textUses) {
-            const distance = end + use.offset as i64 - use.at as i64 * 4;
-            if (distance >= 1048576) { self.asm.tooFar = true; }
-            const bits = truncate<u32, i64>(distance);
-            self.asm.code[use.at] |= (bits & 3) << 29 | (bits >> 2 & 0x7FFFF) << 5;
-        }
-        if (self.asm.tooFar) { self.refuse("a function with more than a megabyte of code"); }
+        const end = self.asm.position();
+        for (const use of &self.textUses) { self.asm.fillText(use.at as usize, end + use.offset as usize); }
+        if (self.asm.isTooFar()) { self.refuse("a function with more than a megabyte of code"); }
     }
 
     // Failures
@@ -646,10 +639,10 @@ export struct Writer {
                     if (operand.kind == OperandKind.Integer && operand.value < 65536) {
                         spot.address = spot.address.plus(operand.value as usize * size);
                     } else {
-                        if (spare < 14) { self.refuse("an index that depends on many others"); return spot; }
+                        if (spare < self.roles.lastSpare) { self.refuse("an index that depends on many others"); return spot; }
                         const index = self.integerAt(body, step.index, spare, spare - 1);
                         self.asm.addressOf(scratch, spot.address);
-                        self.addScaled(scratch, scratch, index, size);
+                        self.asm.addScaled(scratch, scratch, index, size);
                         spot = inMemory(at(scratch));
                     }
                 },
@@ -664,16 +657,6 @@ export struct Writer {
         if (spot.home == Home.Register) { return inMemory(at(spot.register)); }
         self.asm.load(scratch, spot.address, 8, false);
         return inMemory(at(scratch));
-    }
-
-    // to = base + index * size
-    private function addScaled(self: &mut Writer, to: u32, base: u32, index: u32, size: usize): void {
-        if (size != 0 && (size & (size - 1)) == 0) {
-            self.asm.computeShifted(ADD, to, base, index, (size as u64).trailingZeros() as u32);
-        } else {
-            self.asm.constant(17, size as u64);
-            self.asm.multiplyAdd(to, index, 17, base);
-        }
     }
 
     // Operands
@@ -745,7 +728,7 @@ export struct Writer {
         const bits = isSingle ? unsafe { bitCast<f32, u32>(value as f32) } as u64 : unsafe { bitCast<f64, u64>(value) };
         const register = bits == 0 ? ZERO : S;
         if (bits != 0) { self.asm.constant(S, bits); }
-        self.asm.convert(isSingle ? FLOAT_FROM_BITS_32 : FLOAT_FROM_BITS, to, register);
+        self.asm.floatFromBits(to, register, isSingle);
     }
 
     // Write an operand to memory.
@@ -829,7 +812,7 @@ export struct Writer {
         const spot = self.spot(body, dest, D);
         match (spot.home) {
             Nothing => {},
-            Vector => { if (spot.register != register) { self.asm.convert(FLOAT_MOVE, spot.register, register); } },
+            Vector => { self.asm.moveFloat(spot.register, register); },
             _ => { self.asm.storeFloat(register, spot.address, self.layouts.size(body.place(dest).type)); },
         }
     }
@@ -882,12 +865,8 @@ export struct Writer {
         self.out = self.asm.label();
         const saved = self.arrange(body, outgoing);
 
-        const start = self.asm.code.length;
-        self.routines.push(Routine { key: key, start: start as u32 });
-        self.asm.emit(0xA9BF7BFD);
-        self.asm.add(FRAME, STACK, 0);
-        // Space for the stack is reserved here once its size is known.
-        for (const _ of 0..3) { self.asm.emit(NO_OPERATION); }
+        self.routines.push(Routine { key: key, start: self.asm.position() as u32 });
+        const start = self.asm.enter();
         self.saveRegisters(&saved, false);
         self.receive(body);
         if (body.taken > 0) {
@@ -906,26 +885,14 @@ export struct Writer {
         self.giveBack(body);
         self.asm.place(self.out);
         self.saveRegisters(&saved, true);
-        self.asm.add(STACK, FRAME, 0);
-        self.asm.emit(0xA8C17BFD);
-        self.asm.emit(RETURN);
+        self.asm.leave();
         self.writeFailures();
         self.asm.finish();
-        self.reserve(start + 2, aligned(self.frameSize, 16) + aligned(saved.length * 8, 16));
-    }
-
-    // Write the instructions that move the stack pointer. Large frames touch
-    // every page, so an overflow always meets the page that guards the stack.
-    private function reserve(self: &mut Writer, first: usize, size: usize): void {
-        if (size == 0) { return; }
-        if (size < 4096) {
-            self.asm.code[first] = 0xD1000000 | size as u32 << 10 | STACK << 5 | STACK;
-            return;
-        }
-        self.asm.code[first] = 0xD2800000 | (size & 0xFFFF) as u32 << 5 | 16;
-        self.asm.code[first + 1] = 0xF2A00000 | (size >> 16 & 0xFFFF) as u32 << 5 | 16;
-        self.asm.code[first + 2] = 0x94000000;
-        self.links.push(Link { at: first as u32 + 2, kind: LinkKind.Call, key: self.want(Symbol.Entry as u32, PROBE) });
+        // Large frames touch every page, so an overflow always meets the page
+        // that guards the stack.
+        const size = aligned(self.frameSize, 16) + aligned(saved.length * 8, 16);
+        const probed = self.asm.reserve(start, size);
+        if (probed != null) { self.links.push(Link { at: probed! as u32, kind: LinkKind.Call, key: self.want(Symbol.Entry as u32, PROBE) }); }
     }
 
     // Registers below 32 are general, and the others hold floats.
@@ -1101,11 +1068,11 @@ export struct Writer {
         let (general, vectors) = (0 as u32, 0 as u32);
         for (const (_, local) of &candidates) {
             if (self.shape(body.locals[*local].type).form == Form.Float) {
-                if (vectors == VECTORS) { continue; }
+                if (vectors == self.roles.savedVectors) { continue; }
                 self.slots[*local] = Slot { home: Home.Vector, at: FIRST_VECTOR + vectors };
                 saved.push(32 + FIRST_VECTOR + vectors);
                 vectors += 1;
-            } else if (general < SAVED) {
+            } else if (general < self.roles.saved) {
                 self.slots[*local] = Slot { home: Home.Register, at: FIRST_SAVED + general };
                 saved.push(FIRST_SAVED + general);
                 general += 1;
@@ -1147,7 +1114,7 @@ export struct Writer {
     // Take the arguments from where C puts them.
     private function receive(self: &mut Writer, body: &Body): void {
         const result = self.shape(body.result);
-        if (result.passing == Passing.Indirect) { self.asm.store(8, inStack(self.resultPlace), 8); }
+        if (result.passing == Passing.Indirect) { self.asm.store(self.roles.indirect, inStack(self.resultPlace), 8); }
         if (self.signature.isClosure) {
             self.asm.store(0, inStack(self.environment), 8);
             if (self.isAsync) { self.asm.load(ASYNC_FRAME, Address { base: 0, offset: -8 }, 8, false); }
@@ -1170,7 +1137,7 @@ export struct Writer {
                 if (argument.inStack) {
                     self.asm.loadFloat(slot.at, incoming, shape.size);
                 } else {
-                    self.asm.convert(FLOAT_MOVE, slot.at, argument.register);
+                    self.asm.moveFloat(slot.at, argument.register);
                 }
             } else if (argument.inStack) {
                 self.asm.copy(home, incoming, slot.home == Home.Far ? 8 : shape.size);
@@ -1219,13 +1186,13 @@ export struct Writer {
         const spot = self.local(0, S);
         match (spot.home) {
             Nothing => { return; },
-            Register => { self.asm.move(0, spot.register); return; },
-            Vector => { self.asm.convert(FLOAT_MOVE, 0, spot.register); return; },
+            Register => { self.asm.move(self.roles.result, spot.register); return; },
+            Vector => { self.asm.moveFloat(0, spot.register); return; },
             _ => {},
         }
         match (shape.passing) {
             Floats => { for (const k of 0..shape.floats) { self.asm.loadFloat(k, spot.address.plus(k as usize * shape.unit), shape.unit); } },
-            General => { self.loadWords(0, spot.address, shape); },
+            General => { self.loadWords(self.roles.result, spot.address, shape); },
             Indirect => {
                 // Other functions wrote it there directly.
                 if (!self.isAsync) { return; }
@@ -1251,11 +1218,11 @@ export struct Writer {
     private function storeWords(self: &mut Writer, to: Address, shape: Shape): void {
         if (shape.size % 8 != 0) {
             const holder = self.temporary(16);
-            for (const k of 0..2 as usize) { self.asm.store(k as u32, holder.plus(k * 8), 8); }
+            for (const k of 0..2 as usize) { self.asm.store(self.roles.result + k as u32, holder.plus(k * 8), 8); }
             self.asm.copy(to, holder, shape.size);
             return;
         }
-        for (const k of 0..shape.size / 8) { self.asm.store(k as u32, to.plus(k * 8), 8); }
+        for (const k of 0..shape.size / 8) { self.asm.store(self.roles.result + k as u32, to.plus(k * 8), 8); }
     }
 
     // Calls
@@ -1310,7 +1277,7 @@ export struct Writer {
             } else if (shape.size == 4 && shape.form == Form.Float && i.op == Op.Call && self.isVariadic(i.a)) {
                 // C widens floats without a declared type.
                 const value = self.float(body, id, V);
-                self.asm.convert(FLOAT_WIDEN, V, value);
+                self.asm.convertFloat(V, value, false);
                 self.asm.storeFloat(V, to, 8);
             } else {
                 self.storeOperand(body, id, to);
@@ -1328,7 +1295,7 @@ export struct Writer {
                 self.ownInteger(body, id, argument.register);
             } else if (shape.form == Form.Float) {
                 const register = self.float(body, id, argument.register);
-                if (register != argument.register) { self.asm.convert(FLOAT_MOVE, argument.register, register); }
+                self.asm.moveFloat(argument.register, register);
             } else if (operand.kind == OperandKind.Text) {
                 self.symbolText(argument.register, operand.value as u32);
                 self.asm.constant(argument.register + 1, self.compiler.text(operand.value as u32).length as u64);
@@ -1350,11 +1317,11 @@ export struct Writer {
         let holder: Address | null = null;
         if (result.passing == Passing.Indirect) {
             if (i.dest != 0 && self.isSeparate(body, i.dest, i.b)) {
-                const spot = self.spot(body, i.dest, 8);
-                self.asm.addressOf(8, spot.address);
+                const spot = self.spot(body, i.dest, self.roles.indirect);
+                self.asm.addressOf(self.roles.indirect, spot.address);
             } else {
                 holder = self.temporary(result.size);
-                self.asm.addressOf(8, holder!);
+                self.asm.addressOf(self.roles.indirect, holder!);
             }
         }
         match (i.op) {
@@ -1392,8 +1359,8 @@ export struct Writer {
             Nothing => {},
             Indirect => { if (holder != null) { self.keepFrom(body, dest, holder!); } },
             _ if (shape.form == Form.Integer) => {
-                const register = self.target(body, dest, 0);
-                self.asm.extend(register, 0, shape.size, shape.isSigned);
+                const register = self.target(body, dest, self.roles.result);
+                self.asm.extend(register, self.roles.result, shape.size, shape.isSigned);
                 self.keep(body, dest, register);
             },
             _ if (shape.form == Form.Float) => { self.keepFloat(body, dest, 0); },
@@ -1636,7 +1603,7 @@ export struct Writer {
             },
             Suspend => { self.suspend(body); },
             Return => { if (self.position + 1 < body.code.length) { self.asm.jump(self.leave); } },
-            Unreachable => { self.asm.emit(BREAK); },
+            Unreachable => { self.asm.stop(); },
         }
     }
 
@@ -1649,9 +1616,9 @@ export struct Writer {
             self.asm.load(D, inStack(self.resultPlace), 8, false);
             self.asm.clear(at(D), shape.size);
         } else {
-            self.asm.constant(0, 0);
-            self.asm.constant(1, 0);
-            for (const k of 0..shape.floats) { self.asm.convert(FLOAT_FROM_BITS, k, ZERO); }
+            self.asm.constant(self.roles.result, 0);
+            self.asm.constant(self.roles.result + 1, 0);
+            for (const k of 0..shape.floats) { self.asm.floatFromBits(k, ZERO, false); }
         }
         self.asm.jump(self.out);
         self.asm.place(self.resumes[self.resumed - 1]);
@@ -1665,7 +1632,7 @@ export struct Writer {
             Register => { self.ownInteger(body, id, spot.register); },
             Vector => {
                 const register = self.float(body, id, spot.register);
-                if (register != spot.register) { self.asm.convert(FLOAT_MOVE, spot.register, register); }
+                self.asm.moveFloat(spot.register, register);
             },
             _ => { self.storeOperand(body, id, spot.address); },
         }
@@ -1702,25 +1669,26 @@ export struct Writer {
         const base = self.operandAddress(body, i.a, S);
         if (type == STR) {
             // The runtime looks at the characters.
-            self.asm.load(0, base, 8, false);
-            self.asm.load(1, base.plus(8), 8, false);
-            self.ownInteger(body, i.b, 2);
-            self.ownInteger(body, i.c, 3);
-            self.location(4, i.node);
+            const holder = self.temporary(16);
+            self.asm.copy(holder, base, 16);
+            self.ownInteger(body, i.b, 1);
+            self.ownInteger(body, i.c, 2);
+            self.location(3, i.node);
+            self.asm.addressOf(0, holder);
             self.callHelper(Helper.TextRange);
-            self.keepPair(body, i.dest, 0, 1);
+            self.keepFrom(body, i.dest, holder);
             return;
         }
         self.asm.load(A, base, 8, false);
         self.asm.load(B, base.plus(8), 8, false);
         const from = self.integer(body, i.b, C);
-        const to = self.integer(body, i.c, 8);
+        const to = self.integer(body, i.c, E);
         self.asm.compare(from, to);
         self.failIf(Condition.Above, "slice range out of bounds", i.node);
         self.asm.compare(to, B);
         self.failIf(Condition.Above, "slice range out of bounds", i.node);
-        self.asm.compute(SUBTRACT, B, to, from);
-        self.addScaled(A, A, from, self.layouts.size(self.compiler.types.argument(type, 0)));
+        self.asm.compute(Operation.Subtract, B, to, from);
+        self.asm.addScaled(A, A, from, self.layouts.size(self.compiler.types.argument(type, 0)));
         self.keepPair(body, i.dest, A, B);
     }
 
@@ -1757,7 +1725,7 @@ export struct Writer {
             self.asm.place(again);
             self.asm.copy(at(A).plus(unit), at(A), unit);
             self.asm.add(A, A, unit as i64);
-            self.asm.emit(0xF1000400 | B << 5 | B);
+            self.asm.decrement(B);
             self.asm.jumpIf(Condition.NotEqual, again);
             self.asm.place(end);
             return;
@@ -1867,9 +1835,9 @@ export struct Writer {
         self.asm.constant(1, layout.align as u64);
         self.callHelper(Helper.Allocate);
         const label = self.failure("out of memory", i.node);
-        self.asm.jumpIfZero(0, label);
+        self.asm.jumpIfZero(self.roles.result, label);
         // Storing operands leaves this register alone.
-        self.asm.move(D, 0);
+        self.asm.move(D, self.roles.result);
         self.addressOfKey(A, symbolKey(Symbol.Block, i.a), false);
         self.asm.store(A, at(D), 8);
         if (target.resumable) {
@@ -1907,17 +1875,13 @@ export struct Writer {
 
     private function open(self: &mut Writer, key: u64): void {
         self.signature = Signature { isClosure: false, isTracked: false };
-        self.routines.push(Routine { key: key, start: self.asm.code.length as u32 });
-        self.asm.emit(0xA9BE7BFD);
-        self.asm.add(FRAME, STACK, 0);
-        self.asm.pair(false, false, 19, 20, inStack(16));
+        self.routines.push(Routine { key: key, start: self.asm.position() as u32 });
+        self.asm.enterSmall();
         self.asm.move(19, 0);
     }
 
     private function close(self: &mut Writer): void {
-        self.asm.pair(true, false, 19, 20, inStack(16));
-        self.asm.emit(0xA8C27BFD);
-        self.asm.emit(RETURN);
+        self.asm.leaveSmall();
         self.asm.finish();
     }
 
@@ -1992,7 +1956,7 @@ export struct Writer {
                 self.asm.place(again);
                 self.destroyAt(0, inner);
                 self.asm.add(19, 19, self.layouts.size(inner) as i64);
-                self.asm.emit(0xF1000400 | 20 << 5 | 20);
+                self.asm.decrement(20);
                 self.asm.jumpIf(Condition.NotEqual, again);
             },
             Enum | Tuple | Struct => {
@@ -2032,29 +1996,16 @@ export struct Writer {
             self.callHelper(Helper.RunTests);
         } else {
             self.callKey(symbolKey(Symbol.Entry, RUN));
+            self.asm.move(0, self.roles.result);
             self.callHelper(Helper.Finish);
         }
         self.close();
     }
 
-    // Move the stack pointer by the number in register 16 and touch every
-    // page on the way.
+    // The function that makes room for large frames.
     function probe(self: &mut Writer): void {
-        self.routines.push(Routine { key: symbolKey(Symbol.Entry, PROBE), start: self.asm.code.length as u32 });
-        self.asm.add(17, STACK, 0);
-        const (again, end) = (self.asm.label(), self.asm.label());
-        self.asm.place(again);
-        self.asm.compareConstant(16, 4095);
-        self.asm.jumpIf(Condition.BelowEqual, end);
-        self.asm.add(17, 17, -4096);
-        self.asm.store(ZERO, at(17), 8);
-        self.asm.add(16, 16, -4096);
-        self.asm.jump(again);
-        self.asm.place(end);
-        self.asm.compute(SUBTRACT, 17, 17, 16);
-        self.asm.store(ZERO, at(17), 8);
-        self.asm.add(STACK, 17, 0);
-        self.asm.emit(RETURN);
+        self.routines.push(Routine { key: symbolKey(Symbol.Entry, PROBE), start: self.asm.position() as u32 });
+        self.asm.probe();
         self.asm.finish();
     }
 
@@ -2081,8 +2032,6 @@ export struct Writer {
     }
 
     // Arithmetic
-
-    private function isSingle(self: &Writer, type: u32): u32 { return type == F32 ? SINGLE : 0; }
 
     // Use the flags of a comparison: for the jump that follows, or as a value.
     private function decide(self: &mut Writer, body: &Body, dest: u32, condition: Condition): void {
@@ -2112,7 +2061,7 @@ export struct Writer {
         if (self.compiler.types.kind(type) == TypeKind.Simd) { self.vectorNegate(body, i, type); return; }
         if (shape.form == Form.Float) {
             const value = self.float(body, i.a, V);
-            self.asm.convert(FLOAT_NEGATE ^ self.isSingle(type), V, value);
+            self.asm.negateFloat(V, value, type == F32);
             self.keepFloat(body, i.dest, V);
             return;
         }
@@ -2122,7 +2071,7 @@ export struct Writer {
             if (kind == Tok.Tilde as u32) {
                 for (const k of 0..2) {
                     self.asm.load(A, from.plus(k * 8), 8, false);
-                    self.asm.compute(OR_NOT, A, ZERO, A);
+                    self.asm.invert(A, A);
                     self.asm.store(A, holder.plus(k * 8), 8);
                 }
             } else {
@@ -2140,40 +2089,18 @@ export struct Writer {
             return;
         }
         if (kind == Tok.Tilde as u32) {
-            self.asm.compute(OR_NOT, A, ZERO, value);
+            self.asm.invert(A, value);
             self.asm.extend(A, A, shape.size, shape.isSigned);
         } else {
-            self.arithmetic(Tok.Minus, A, ZERO, value, shape, i.node);
+            self.arithmetic(Operation.Subtract, A, ZERO, value, shape, i.node);
         }
         self.keep(body, i.dest, A);
     }
 
     // Calculate with two registers and stop when the result does not fit.
-    private function arithmetic(self: &mut Writer, operator: Tok, to: u32, left: u32, right: u32, shape: Shape, node: u32): void {
-        const message = "integer overflow";
-        if (shape.size < 8) {
-            // The exact result fits into 64 bits.
-            self.asm.compute(match (operator) { Plus => ADD, Minus => SUBTRACT, _ => MULTIPLY }, to, left, right);
-            self.asm.compareReduced(to, shape.size, shape.isSigned);
-            self.failIf(Condition.NotEqual, message, node);
-            return;
-        }
-        if (operator == Tok.Star) {
-            // The upper half only repeats the sign, or is zero.
-            self.asm.compute(shape.isSigned ? MULTIPLY_HIGH : MULTIPLY_HIGH_UNSIGNED, S, left, right);
-            self.asm.compute(MULTIPLY, to, left, right);
-            if (shape.isSigned) {
-                // Compare with the sign: cmp S, to, asr #63
-                self.asm.emit(SUBTRACT_FLAGS | 2 << 22 | to << 16 | 63 << 10 | S << 5 | ZERO);
-            } else {
-                self.asm.compare(S, ZERO);
-            }
-            self.failIf(Condition.NotEqual, message, node);
-            return;
-        }
-        const isPlus = operator == Tok.Plus;
-        self.asm.compute(isPlus ? ADD_FLAGS : SUBTRACT_FLAGS, to, left, right);
-        self.failIf(shape.isSigned ? Condition.Overflow : isPlus ? Condition.AboveEqual : Condition.Below, message, node);
+    private function arithmetic(self: &mut Writer, operation: Operation, to: u32, left: u32, right: u32, shape: Shape, node: u32): void {
+        const condition = self.asm.checked(operation, to, left, right, shape.size, shape.isSigned);
+        self.failIf(condition, "integer overflow", node);
     }
 
     private function binary(self: &mut Writer, body: &Body, i: Instruction, type: u32): void {
@@ -2186,17 +2113,16 @@ export struct Writer {
         if (shape.form == Form.Float) {
             if (operator == Tok.Percent) {
                 const left = self.float(body, i.a, 0);
-                if (left != 0) { self.asm.convert(FLOAT_MOVE, 0, left); }
+                self.asm.moveFloat(0, left);
                 const right = self.float(body, i.b, 1);
-                if (right != 1) { self.asm.convert(FLOAT_MOVE, 1, right); }
+                self.asm.moveFloat(1, right);
                 self.callHelper(type == F32 ? Helper.RemainderSingle : Helper.Remainder);
                 self.keepFloat(body, i.dest, 0);
                 return;
             }
             const (left, right) = (self.float(body, i.a, V), self.float(body, i.b, W));
-            const word = match (operator) { Plus => FLOAT_ADD, Minus => FLOAT_SUBTRACT, Star => FLOAT_MULTIPLY, _ => FLOAT_DIVIDE };
             const to = self.target(body, i.dest, V);
-            self.asm.compute(word ^ self.isSingle(type), to, left, right);
+            self.asm.computeFloats(floatOperation(operator), to, left, right, type == F32);
             self.keepFloat(body, i.dest, to);
             return;
         }
@@ -2206,28 +2132,27 @@ export struct Writer {
             Plus | Minus | Star => {
                 // A failure never returns, so the result can go to its place.
                 const to = operator == Tok.Star ? A : self.target(body, i.dest, A);
-                self.arithmetic(operator, to, left, right, shape, i.node);
+                self.arithmetic(operationOf(operator, shape.isSigned), to, left, right, shape, i.node);
                 self.keep(body, i.dest, to);
             },
             Slash | Percent => {
                 const label = self.failure("division by zero", i.node);
                 self.asm.jumpIfZero(right, label);
                 if (operator == Tok.Percent) {
-                    self.asm.compute(shape.isSigned ? DIVIDE : DIVIDE_UNSIGNED, S, left, right);
-                    self.asm.multiplySubtract(A, S, right, left);
+                    self.asm.remainder(A, left, right, shape.isSigned);
                     self.keep(body, i.dest, A);
                     return;
                 }
                 if (shape.isSigned && shape.size == 8) {
                     // The smallest number has no counterpart.
                     const fine = self.asm.label();
-                    self.asm.compareNegative(right, 1);
+                    self.asm.compareConstant(right, 0xFFFFFFFFFFFFFFFF);
                     self.asm.jumpIf(Condition.NotEqual, fine);
-                    self.asm.compute(SUBTRACT_FLAGS, ZERO, ZERO, left);
-                    self.failIf(Condition.Overflow, "integer overflow", i.node);
+                    self.asm.compareConstant(left, 0x8000000000000000);
+                    self.failIf(Condition.Equal, "integer overflow", i.node);
                     self.asm.place(fine);
                 }
-                self.asm.compute(shape.isSigned ? DIVIDE : DIVIDE_UNSIGNED, A, left, right);
+                self.asm.divide(A, left, right, shape.isSigned);
                 if (shape.isSigned && shape.size < 8) {
                     self.asm.compareReduced(A, shape.size, true);
                     self.failIf(Condition.NotEqual, "integer overflow", i.node);
@@ -2237,17 +2162,13 @@ export struct Writer {
             LessLess | GreaterGreater => {
                 self.asm.compareConstant(right, shape.size as u64 * 8);
                 self.failIf(Condition.AboveEqual, "shift count out of range", i.node);
-                if (operator == Tok.LessLess) {
-                    self.asm.compute(SHIFT_LEFT, A, left, right);
-                    self.asm.extend(A, A, shape.size, shape.isSigned);
-                } else {
-                    self.asm.compute(shape.isSigned ? SHIFT_RIGHT : SHIFT_RIGHT_UNSIGNED, A, left, right);
-                }
+                self.asm.compute(operationOf(operator, shape.isSigned), A, left, right);
+                if (operator == Tok.LessLess) { self.asm.extend(A, A, shape.size, shape.isSigned); }
                 self.keep(body, i.dest, A);
             },
             _ => {
                 const to = self.target(body, i.dest, A);
-                self.asm.compute(match (operator) { Amp => AND, Pipe => OR, _ => XOR }, to, left, right);
+                self.asm.compute(operationOf(operator, shape.isSigned), to, left, right);
                 self.keep(body, i.dest, to);
             },
         }
@@ -2264,11 +2185,11 @@ export struct Writer {
             const isEquality = operator == Tok.EqualEqual || operator == Tok.BangEqual;
             self.callHelper(isEquality ? Helper.TextEqual : Helper.TextCompare);
             if (isEquality) {
-                self.asm.extend(A, 0, 1, false);
+                self.asm.extend(A, self.roles.result, 1, false);
                 self.asm.compare(A, ZERO);
                 self.decide(body, i.dest, operator == Tok.EqualEqual ? Condition.NotEqual : Condition.Equal);
             } else {
-                self.asm.extend(A, 0, 4, true);
+                self.asm.extend(A, self.roles.result, 4, true);
                 self.asm.compare(A, ZERO);
                 self.decide(body, i.dest, conditionOf(operator, true));
             }
@@ -2276,33 +2197,23 @@ export struct Writer {
         }
         if (shape.form == Form.Float) {
             const (left, right) = (self.float(body, i.a, V), self.float(body, i.b, W));
-            self.asm.compareFloats(left, right, inner == F32);
-            // Nothing holds for a value that is not a number, except that it
-            // differs from others.
-            self.decide(body, i.dest, match (operator) {
-                Less => Condition.Negative,
-                LessEqual => Condition.BelowEqual,
-                _ => conditionOf(operator, true),
-            });
+            const condition = self.asm.compareFloats(conditionOf(operator, true), left, right, inner == F32);
+            self.decide(body, i.dest, condition);
             return;
         }
         if (shape.form == Form.Wide) {
             // "Greater" is "less" with the sides exchanged.
             const isSwapped = operator == Tok.Greater || operator == Tok.LessEqual;
             const left = self.operandAddress(body, isSwapped ? i.b : i.a, C);
-            const right = self.operandAddress(body, isSwapped ? i.a : i.b, 8);
+            const right = self.operandAddress(body, isSwapped ? i.a : i.b, E);
             self.asm.load(A, left, 8, false);
             self.asm.load(B, left.plus(8), 8, false);
-            self.asm.load(0, right, 8, false);
-            self.asm.load(1, right.plus(8), 8, false);
-            self.asm.compare(A, 0);
-            if (operator == Tok.EqualEqual || operator == Tok.BangEqual) {
-                self.asm.compareAlso(Condition.Equal, B, 1);
-                self.decide(body, i.dest, conditionOf(operator, true));
-                return;
-            }
-            self.asm.compute(SUBTRACT_CARRY_FLAGS, ZERO, B, 1);
-            self.decide(body, i.dest, conditionOf(operator == Tok.Less || operator == Tok.Greater ? Tok.Less : Tok.GreaterEqual, shape.isSigned));
+            self.asm.load(S, right, 8, false);
+            self.asm.load(D, right.plus(8), 8, false);
+            const isEquality = operator == Tok.EqualEqual || operator == Tok.BangEqual;
+            self.asm.compareWide(A, B, S, D, isEquality);
+            const order = operator == Tok.Less || operator == Tok.Greater ? Tok.Less : Tok.GreaterEqual;
+            self.decide(body, i.dest, conditionOf(isEquality ? operator : order, shape.isSigned));
             return;
         }
         if (shape.form == Form.Memory) { self.refuse("a comparison of values in memory"); return; }
@@ -2316,18 +2227,18 @@ export struct Writer {
     private function wide(
         self: &mut Writer, operation: WideOperation, out: Address, left: Address, right: Address, isSigned: bool, node: u32,
     ): void {
+        // In this order, no address changes before its use.
+        self.asm.addressOf(1, out);
         self.asm.addressOf(2, left);
         self.asm.addressOf(3, right);
-        self.asm.addressOf(1, out);
-        self.asm.constant(0, operation as u64);
-        self.asm.constant(4, isSigned ? 1 : 0);
+        self.asm.constant(0, operation as u64 | (isSigned ? SIGNED : 0));
         self.callHelper(Helper.Wide);
         if (node == 0) { return; }
         if (operation == WideOperation.Divide || operation == WideOperation.Remainder) {
-            self.asm.emit(0x71000000 | 2 << 10 | ZERO);
+            self.asm.compareShort(self.roles.result, 2);
             self.failIf(Condition.Equal, "division by zero", node);
         }
-        self.asm.emit(0x71000000 | ZERO);
+        self.asm.compareShort(self.roles.result, 0);
         self.failIf(Condition.NotEqual, "integer overflow", node);
     }
 
@@ -2335,30 +2246,29 @@ export struct Writer {
         const left = self.operandAddress(body, i.a, C);
         const holder = self.temporary(16);
         if (operator == Tok.LessLess || operator == Tok.GreaterGreater) {
-            const isWide = self.shape(body.operand(i.b).type).form == Form.Wide;
-            if (isWide) {
-                const count = self.operandAddress(body, i.b, 8);
-                self.asm.load(2, count, 8, false);
+            let count = E;
+            if (self.shape(body.operand(i.b).type).form == Form.Wide) {
+                const place = self.operandAddress(body, i.b, E);
+                self.asm.load(E, place, 8, false);
             } else {
-                self.ownInteger(body, i.b, 2);
+                count = self.integer(body, i.b, E);
             }
             self.asm.addressOf(1, left);
+            self.asm.move(2, count);
             self.asm.addressOf(0, holder);
-            self.asm.constant(3, operator == Tok.LessLess ? 1 : 0);
-            self.asm.constant(4, shape.isSigned ? 1 : 0);
+            self.asm.constant(3, (operator == Tok.LessLess ? 1 as u64 : 0) | (shape.isSigned ? SIGNED : 0));
             self.callHelper(Helper.WideShift);
-            self.asm.emit(0x71000000 | ZERO);
+            self.asm.compareShort(self.roles.result, 0);
             self.failIf(Condition.NotEqual, "shift count out of range", i.node);
             self.keepFrom(body, i.dest, holder);
             return;
         }
-        const right = self.operandAddress(body, i.b, 8);
-        const bits = match (operator) { Amp => AND, Pipe => OR, Caret => XOR, _ => 0 };
-        if (bits != 0) {
+        const right = self.operandAddress(body, i.b, E);
+        if (operator == Tok.Amp || operator == Tok.Pipe || operator == Tok.Caret) {
             for (const k of 0..2) {
                 self.asm.load(A, left.plus(k * 8), 8, false);
                 self.asm.load(B, right.plus(k * 8), 8, false);
-                self.asm.compute(bits, A, A, B);
+                self.asm.compute(operationOf(operator, false), A, A, B);
                 self.asm.store(A, holder.plus(k * 8), 8);
             }
         } else {
@@ -2387,7 +2297,7 @@ export struct Writer {
             if (source.form == Form.Float) {
                 const value = self.float(body, i.a, V);
                 if (from == to) { self.keepFloat(body, i.dest, value); return; }
-                self.asm.convert(to == F32 ? FLOAT_NARROW : FLOAT_WIDEN, V, value);
+                self.asm.convertFloat(V, value, to == F32);
                 self.keepFloat(body, i.dest, V);
             } else if (source.form == Form.Wide) {
                 const value = self.operandAddress(body, i.a, C);
@@ -2397,7 +2307,7 @@ export struct Writer {
                 self.keepFloat(body, i.dest, 0);
             } else {
                 const value = self.integer(body, i.a, A);
-                self.asm.convert((source.isSigned ? FLOAT_FROM_SIGNED : FLOAT_FROM_UNSIGNED) ^ self.isSingle(to), V, value);
+                self.asm.floatFromInteger(V, value, source.isSigned, to == F32);
                 self.keepFloat(body, i.dest, V);
             }
             return;
@@ -2480,16 +2390,17 @@ export struct Writer {
         const given = self.float(body, i.a, V);
         let value = given;
         if (from == F32) {
-            self.asm.convert(FLOAT_WIDEN, V, given);
+            self.asm.convertFloat(V, given, false);
             value = V;
         }
         if (result.form == Form.Wide) {
+            // The runtime replaces the float with the integer.
             const holder = self.temporary(16);
-            if (value != 0) { self.asm.convert(FLOAT_MOVE, 0, value); }
+            self.asm.storeFloat(value, holder, 8);
             self.asm.addressOf(0, holder);
             self.asm.constant(1, result.isSigned ? 1 : 0);
             self.callHelper(Helper.WideFromDouble);
-            self.asm.extend(A, 0, 1, false);
+            self.asm.extend(A, self.roles.result, 1, false);
             const label = self.failure(message, i.node);
             self.asm.jumpIfZero(A, label);
             self.keepFrom(body, i.dest, holder);
@@ -2502,12 +2413,12 @@ export struct Writer {
         // Numbers with 64 bits have no float between the lowest one and the next.
         const isInclusive = result.isSigned && bits == 64;
         self.floatConstant(W, result.isSigned ? (isInclusive ? -power : -power - 1.0) : -1.0, false);
-        self.asm.compareFloats(value, W, false);
-        self.failIf(isInclusive ? Condition.Less : Condition.LessEqual, message, i.node);
+        const above = self.asm.compareFloats(isInclusive ? Condition.GreaterEqual : Condition.Greater, value, W, false);
+        self.failIf(opposite(above), message, i.node);
         self.floatConstant(W, power, false);
-        self.asm.compareFloats(value, W, false);
-        self.failIf(Condition.AboveEqual, message, i.node);
-        self.asm.convert(result.isSigned ? FLOAT_TO_SIGNED : FLOAT_TO_UNSIGNED, A, value);
+        const below = self.asm.compareFloats(Condition.Less, value, W, false);
+        self.failIf(opposite(below), message, i.node);
+        self.asm.floatToInteger(A, value, result.isSigned);
         self.keep(body, i.dest, A);
     }
 
@@ -2535,7 +2446,7 @@ export struct Writer {
             "pointerAdd" => {
                 const size = self.layouts.size(self.compiler.types.argument(type, 0));
                 const (base, count) = (self.integer(body, arg(0), A), self.integer(body, arg(1), B));
-                self.addScaled(A, base, count, size);
+                self.asm.addScaled(A, base, count, size);
                 self.keep(body, i.dest, A);
             },
             "volatileRead" => {
@@ -2559,7 +2470,7 @@ export struct Writer {
             "truncate" => { self.truncate(body, i, type); },
             "wrappingAdd" | "wrappingSub" | "wrappingMul" => {
                 if (shape.form == Form.Wide) {
-                    const (left, right) = (self.operandAddress(body, arg(0), C), self.operandAddress(body, arg(1), 8));
+                    const (left, right) = (self.operandAddress(body, arg(0), C), self.operandAddress(body, arg(1), E));
                     const holder = self.temporary(16);
                     const operation = match (name) {
                         "wrappingAdd" => WideOperation.WrappingAdd,
@@ -2571,15 +2482,15 @@ export struct Writer {
                     return;
                 }
                 const (left, right) = (self.integer(body, arg(0), A), self.integer(body, arg(1), B));
-                const word = match (name) { "wrappingAdd" => ADD, "wrappingSub" => SUBTRACT, _ => MULTIPLY };
+                const operation = match (name) { "wrappingAdd" => Operation.Add, "wrappingSub" => Operation.Subtract, _ => Operation.Multiply };
                 const to = self.target(body, i.dest, A);
-                self.asm.compute(word, to, left, right);
+                self.asm.compute(operation, to, left, right);
                 if (shape.size < 8) { self.asm.extend(to, to, shape.size, shape.isSigned); }
                 self.keep(body, i.dest, to);
             },
             "multiplyHigh" => {
                 const (left, right) = (self.integer(body, arg(0), A), self.integer(body, arg(1), B));
-                self.asm.compute(MULTIPLY_HIGH_UNSIGNED, A, left, right);
+                self.asm.compute(Operation.MultiplyHigh, A, left, right);
                 self.keep(body, i.dest, A);
             },
             "addOverflow" | "subOverflow" | "mulOverflow" => { self.overflow(body, i, name, shape); },
@@ -2596,7 +2507,7 @@ export struct Writer {
             const bits: u64 = type == F32 ? 0x7F7FFFFF : 0x7FEFFFFFFFFFFFFF;
             const sign: u64 = type == F32 ? 0x80000000 : 0x8000000000000000;
             self.asm.constant(A, isMaximum ? bits : bits | sign);
-            self.asm.convert(type == F32 ? FLOAT_FROM_BITS_32 : FLOAT_FROM_BITS, V, A);
+            self.asm.floatFromBits(V, A, type == F32);
             self.keepFloat(body, i.dest, V);
             return;
         }
@@ -2639,7 +2550,7 @@ export struct Writer {
     private function overflow(self: &mut Writer, body: &Body, i: Instruction, name: str, shape: Shape): void {
         const (left, right, out) = (body.item(i.b, 0), body.item(i.b, 1), body.item(i.b, 2));
         if (shape.form == Form.Wide) {
-            const (first, second) = (self.operandAddress(body, left, C), self.operandAddress(body, right, 8));
+            const (first, second) = (self.operandAddress(body, left, C), self.operandAddress(body, right, E));
             const pointer = self.integer(body, out, D);
             const operation = match (name) {
                 "addOverflow" => WideOperation.Add,
@@ -2647,29 +2558,14 @@ export struct Writer {
                 _ => WideOperation.Multiply,
             };
             self.wide(operation, at(pointer), first, second, shape.isSigned, 0);
-            self.asm.extend(A, 0, 4, false);
+            self.asm.extend(A, self.roles.result, 4, false);
             self.keep(body, i.dest, A);
             return;
         }
         const (first, second) = (self.integer(body, left, A), self.integer(body, right, B));
         const pointer = self.integer(body, out, C);
-        const isPlus = name == "addOverflow";
-        let condition = Condition.NotEqual;
-        if (shape.size < 8) {
-            self.asm.compute(isPlus ? ADD : name == "subOverflow" ? SUBTRACT : MULTIPLY, A, first, second);
-            self.asm.compareReduced(A, shape.size, shape.isSigned);
-        } else if (name == "mulOverflow") {
-            self.asm.compute(shape.isSigned ? MULTIPLY_HIGH : MULTIPLY_HIGH_UNSIGNED, S, first, second);
-            self.asm.compute(MULTIPLY, A, first, second);
-            if (shape.isSigned) {
-                self.asm.emit(SUBTRACT_FLAGS | 2 << 22 | A << 16 | 63 << 10 | S << 5 | ZERO);
-            } else {
-                self.asm.compare(S, ZERO);
-            }
-        } else {
-            self.asm.compute(isPlus ? ADD_FLAGS : SUBTRACT_FLAGS, A, first, second);
-            condition = shape.isSigned ? Condition.Overflow : isPlus ? Condition.AboveEqual : Condition.Below;
-        }
+        const operation = match (name) { "addOverflow" => Operation.Add, "subOverflow" => Operation.Subtract, _ => Operation.Multiply };
+        const condition = self.asm.checked(operation, A, first, second, shape.size, shape.isSigned);
         self.asm.store(A, at(pointer), shape.size);
         self.decide(body, i.dest, condition);
     }
@@ -2681,61 +2577,34 @@ export struct Writer {
             self.asm.addressOf(0, from);
             self.asm.constant(1, match (name) { "countOnes" => 0, "leadingZeros" => 1, _ => 2 });
             self.callHelper(Helper.WideCount);
-            self.keep(body, i.dest, 0);
+            self.keep(body, i.dest, self.roles.result);
             return;
         }
         const value = self.integer(body, id, A);
         self.asm.extend(A, value, shape.size, false);
-        const bits = shape.size as i64 * 8;
-        match (name) {
-            "countOnes" => { self.asm.countOnes(A, A); },
-            "leadingZeros" => {
-                self.asm.convert(LEADING_ZEROS, A, A);
-                self.asm.add(A, A, bits - 64);
-            },
-            _ => {
-                // A bit behind the value ends the search.
-                if (bits < 64) {
-                    self.asm.constant(B, 1 as u64 << bits as u64);
-                    self.asm.compute(OR, A, A, B);
-                }
-                self.asm.convert(REVERSE_BITS, A, A);
-                self.asm.convert(LEADING_ZEROS, A, A);
-            },
-        }
+        const what = match (name) { "countOnes" => BitCount.Ones, "leadingZeros" => BitCount.Leading, _ => BitCount.Trailing };
+        self.asm.countBits(what, A, A, shape.size);
         self.keep(body, i.dest, A);
     }
 
     private function atomic(self: &mut Writer, body: &Body, i: Instruction, name: str, shape: Shape): void {
         if (name == "atomicFence") { self.asm.fence(); return; }
         if (shape.form != Form.Integer) { self.refuse("an atomic value that is not a number"); return; }
-        const size = shape.size;
+        const operation = match (name) {
+            "atomicLoad" => Atomic.Load,
+            "atomicStore" => Atomic.Store,
+            "atomicSwap" => Atomic.Swap,
+            "atomicAdd" => Atomic.Add,
+            "atomicSub" => Atomic.Subtract,
+            "atomicAnd" => Atomic.And,
+            "atomicOr" => Atomic.Or,
+            _ => Atomic.CompareSwap,
+        };
         const pointer = self.integer(body, body.item(i.b, 0), C);
-        if (name == "atomicLoad") {
-            self.asm.loadOrdered(A, pointer, size);
-            self.asm.extend(A, A, size, shape.isSigned);
-            self.keep(body, i.dest, A);
-            return;
-        }
-        const value = self.integer(body, body.item(i.b, 1), B);
-        if (name == "atomicStore") { self.asm.storeOrdered(value, pointer, size); return; }
-        const other = name == "atomicCompareSwap" ? self.integer(body, body.item(i.b, 2), 8) : ZERO;
-        // Repeat until nobody else wrote in between.
-        const (again, end) = (self.asm.label(), self.asm.label());
-        self.asm.place(again);
-        self.asm.loadReserved(A, pointer, size);
-        if (name == "atomicCompareSwap") {
-            self.asm.extend(A, A, size, shape.isSigned);
-            self.asm.compare(A, value);
-            self.asm.jumpIf(Condition.NotEqual, end);
-        }
-        const word = match (name) { "atomicAdd" => ADD, "atomicSub" => SUBTRACT, "atomicAnd" => AND, "atomicOr" => OR, _ => 0 };
-        if (word != 0) { self.asm.compute(word, D, A, value); }
-        self.asm.storeReserved(S, word != 0 ? D : name == "atomicSwap" ? value : other, pointer, size);
-        self.asm.jumpIfNotZero(S, again);
-        self.asm.place(end);
-        self.asm.extend(A, A, size, shape.isSigned);
-        self.keep(body, i.dest, A);
+        const value = operation == Atomic.Load ? ZERO : self.integer(body, body.item(i.b, 1), B);
+        const other = operation == Atomic.CompareSwap ? self.integer(body, body.item(i.b, 2), E) : ZERO;
+        self.asm.atomic(operation, pointer, value, other, shape.size, shape.isSigned);
+        if (operation != Atomic.Store) { self.keep(body, i.dest, A); }
     }
 
     // Vectors, one lane after another.
@@ -2748,11 +2617,11 @@ export struct Writer {
         for (const n of 0..self.compiler.types.get(type).data as usize) {
             if (shape.form == Form.Float) {
                 self.asm.loadFloat(V, from.plus(n * shape.size), shape.size);
-                self.asm.convert(FLOAT_NEGATE ^ self.isSingle(lane), V, V);
+                self.asm.negateFloat(V, V, lane == F32);
                 self.asm.storeFloat(V, to.plus(n * shape.size), shape.size);
             } else {
                 self.asm.load(A, from.plus(n * shape.size), shape.size, false);
-                self.asm.compute(i.kind == Tok.Tilde as u32 ? OR_NOT : SUBTRACT, A, ZERO, A);
+                if (i.kind == Tok.Tilde as u32) { self.asm.invert(A, A); } else { self.asm.compute(Operation.Subtract, A, ZERO, A); }
                 self.asm.store(A, to.plus(n * shape.size), shape.size);
             }
         }
@@ -2761,34 +2630,25 @@ export struct Writer {
     private function vectorBinary(self: &mut Writer, body: &Body, i: Instruction, operator: Tok, type: u32): void {
         const lane = self.compiler.types.laneOf(type);
         const shape = self.shape(lane);
-        const (left, right) = (self.operandAddress(body, i.a, C), self.operandAddress(body, i.b, 8));
+        const (left, right) = (self.operandAddress(body, i.a, C), self.operandAddress(body, i.b, E));
         const to = self.spot(body, i.dest, S).address;
         for (const n of 0..self.compiler.types.get(type).data as usize) {
             const at = n * shape.size;
             if (shape.form == Form.Float) {
                 self.asm.loadFloat(V, left.plus(at), shape.size);
                 self.asm.loadFloat(W, right.plus(at), shape.size);
-                const word = match (operator) { Plus => FLOAT_ADD, Minus => FLOAT_SUBTRACT, Star => FLOAT_MULTIPLY, _ => FLOAT_DIVIDE };
-                self.asm.compute(word ^ self.isSingle(lane), V, V, W);
+                self.asm.computeFloats(floatOperation(operator), V, V, W, lane == F32);
                 self.asm.storeFloat(V, to.plus(at), shape.size);
                 continue;
             }
             self.asm.load(A, left.plus(at), shape.size, shape.isSigned);
             self.asm.load(B, right.plus(at), shape.size, shape.isSigned);
-            const word = match (operator) {
-                Plus => ADD,
-                Minus => SUBTRACT,
-                Star => MULTIPLY,
-                Slash => shape.isSigned ? DIVIDE : DIVIDE_UNSIGNED,
-                Amp => AND,
-                Pipe => OR,
-                Caret => XOR,
-                LessLess => SHIFT_LEFT,
-                GreaterGreater => shape.isSigned ? SHIFT_RIGHT : SHIFT_RIGHT_UNSIGNED,
-                _ => 0,
-            };
-            if (word == 0) { self.refuse("a remainder of vectors"); return; }
-            self.asm.compute(word, A, A, B);
+            if (operator == Tok.Percent) { self.refuse("a remainder of vectors"); return; }
+            if (operator == Tok.Slash) {
+                self.asm.divide(A, A, B, shape.isSigned);
+            } else {
+                self.asm.compute(operationOf(operator, shape.isSigned), A, A, B);
+            }
             self.asm.store(A, to.plus(at), shape.size);
         }
     }
@@ -2809,48 +2669,44 @@ export struct Writer {
         const isShift = name.startsWith("simdShift");
         const total = body.count(i.b);
         if (isShift) { self.ownInteger(body, body.item(i.b, 1), B); }
-        const second = total > 1 && !isShift ? self.operandAddress(body, body.item(i.b, 1), 8) : first;
+        const second = total > 1 && !isShift ? self.operandAddress(body, body.item(i.b, 1), E) : first;
         const third = total > 2 ? self.operandAddress(body, body.item(i.b, 2), D) : first;
         const to = self.spot(body, i.dest, S).address;
         const isComparison = name == "simdEqual" || name == "simdLess" || name == "simdAtMost";
         for (const n of 0..count) {
             const at = n * shape.size;
             if (isComparison) {
+                const relation = match (name) { "simdEqual" => Tok.EqualEqual, "simdLess" => Tok.Less, _ => Tok.LessEqual };
+                let condition = conditionOf(relation, shape.isSigned);
                 if (shape.form == Form.Float) {
                     self.asm.loadFloat(V, first.plus(at), shape.size);
                     self.asm.loadFloat(W, second.plus(at), shape.size);
-                    self.asm.compareFloats(V, W, lane == F32);
+                    condition = self.asm.compareFloats(conditionOf(relation, true), V, W, lane == F32);
                 } else {
                     self.asm.load(A, first.plus(at), shape.size, shape.isSigned);
                     self.asm.load(B, second.plus(at), shape.size, shape.isSigned);
                     self.asm.compare(A, B);
                 }
-                const isFloat = shape.form == Form.Float;
-                const condition = match (name) {
-                    "simdEqual" => Condition.Equal,
-                    "simdLess" => isFloat ? Condition.Negative : conditionOf(Tok.Less, shape.isSigned),
-                    _ => isFloat ? Condition.BelowEqual : conditionOf(Tok.LessEqual, shape.isSigned),
-                };
                 self.asm.set(A, condition);
-                self.asm.compute(SUBTRACT, A, ZERO, A);
+                self.asm.compute(Operation.Subtract, A, ZERO, A);
                 self.asm.store(A, to.plus(at), shape.size);
                 continue;
             }
             self.asm.load(A, first.plus(at), shape.size, shape.isSigned);
             if (total > 1 && !isShift) { self.asm.load(B, second.plus(at), shape.size, false); }
             match (name) {
-                "simdAnd" => { self.asm.compute(AND, A, A, B); },
-                "simdOr" => { self.asm.compute(OR, A, A, B); },
-                "simdNot" => { self.asm.compute(OR_NOT, A, ZERO, A); },
+                "simdAnd" => { self.asm.compute(Operation.And, A, A, B); },
+                "simdOr" => { self.asm.compute(Operation.Or, A, A, B); },
+                "simdNot" => { self.asm.invert(A, A); },
                 "simdSelect" => {
-                    self.asm.load(0, third.plus(at), shape.size, false);
-                    self.asm.compute(AND, B, B, A);
                     // Bits of the third one where the mask has none.
-                    self.asm.compute(0x8A200000, 0, 0, A);
-                    self.asm.compute(OR, A, B, 0);
+                    self.asm.load(16, third.plus(at), shape.size, false);
+                    self.asm.compute(Operation.Xor, B, B, 16);
+                    self.asm.compute(Operation.And, B, B, A);
+                    self.asm.compute(Operation.Xor, A, B, 16);
                 },
-                "simdShiftLeft" => { self.asm.compute(SHIFT_LEFT, A, A, B); },
-                "simdShiftRight" => { self.asm.compute(shape.isSigned ? SHIFT_RIGHT : SHIFT_RIGHT_UNSIGNED, A, A, B); },
+                "simdShiftLeft" => { self.asm.compute(Operation.ShiftLeft, A, A, B); },
+                "simdShiftRight" => { self.asm.compute(shape.isSigned ? Operation.ShiftRight : Operation.ShiftRightUnsigned, A, A, B); },
                 _ => { self.refuse(name); return; },
             }
             self.asm.store(A, to.plus(at), shape.size);
@@ -2866,5 +2722,27 @@ function conditionOf(operator: Tok, isSigned: bool): Condition {
         LessEqual => isSigned ? Condition.LessEqual : Condition.BelowEqual,
         Greater => isSigned ? Condition.Greater : Condition.Above,
         _ => isSigned ? Condition.GreaterEqual : Condition.AboveEqual,
+    };
+}
+
+function operationOf(operator: Tok, isSigned: bool): Operation {
+    return match (operator) {
+        Plus => Operation.Add,
+        Minus => Operation.Subtract,
+        Star => Operation.Multiply,
+        Amp => Operation.And,
+        Pipe => Operation.Or,
+        Caret => Operation.Xor,
+        LessLess => Operation.ShiftLeft,
+        _ => isSigned ? Operation.ShiftRight : Operation.ShiftRightUnsigned,
+    };
+}
+
+function floatOperation(operator: Tok): FloatOperation {
+    return match (operator) {
+        Plus => FloatOperation.Add,
+        Minus => FloatOperation.Subtract,
+        Star => FloatOperation.Multiply,
+        _ => FloatOperation.Divide,
     };
 }

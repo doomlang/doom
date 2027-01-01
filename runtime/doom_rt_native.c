@@ -1,6 +1,10 @@
 // What programs call when the compiler writes machine code itself. Programs
-// that are translated to C get the same from doom_rt.h.
+// that are translated to C get the same from doom_rt.h. No function takes more
+// than four arguments or structs by value, because those go to other places on
+// each system.
 #include "doom_rt.h"
+
+#include <string.h>
 
 DOOM_COLD void doom_rtn_trap(const char *message, const char *place) {
     doom_rt_trap(message, place);
@@ -10,12 +14,20 @@ DOOM_COLD void doom_rtn_index(uintptr_t index, uintptr_t length, const char *pla
     doom_rt_index_failed(index, length, place);
 }
 
-bool doom_rtn_text_equal(doom_str left, doom_str right) { return doom_rt_str_equal(left, right); }
+DOOM_COLD void doom_rtn_panic(const uint8_t *message, uintptr_t length, const char *place) {
+    doom_rt_panic((doom_str){message, length}, place);
+}
 
-int32_t doom_rtn_text_compare(doom_str left, doom_str right) { return doom_rt_str_compare(left, right); }
+bool doom_rtn_text_equal(const uint8_t *left, uintptr_t left_length, const uint8_t *right, uintptr_t right_length) {
+    return doom_rt_str_equal((doom_str){left, left_length}, (doom_str){right, right_length});
+}
 
-doom_str doom_rtn_text_range(doom_str value, uintptr_t start, uintptr_t end, const char *place) {
-    return doom_rt_str_range(value, start, end, place);
+int32_t doom_rtn_text_compare(const uint8_t *left, uintptr_t left_length, const uint8_t *right, uintptr_t right_length) {
+    return doom_rt_str_compare((doom_str){left, left_length}, (doom_str){right, right_length});
+}
+
+void doom_rtn_text_range(doom_str *value, uintptr_t start, uintptr_t end, const char *place) {
+    *value = doom_rt_str_range(*value, start, end, place);
 }
 
 void doom_rtn_destroy_closure(doom_closure *closure) { doom_rt_destroy_closure(*closure); }
@@ -28,7 +40,9 @@ typedef unsigned __int128 uwide;
 
 // Returns 0, or 1 for an overflow, 2 for a division by zero, and 3 for a
 // shift that is too long.
-uint32_t doom_rtn_wide(uint32_t operation, uwide *out, const uwide *left, const uwide *right, bool is_signed) {
+uint32_t doom_rtn_wide(uint32_t what, uwide *out, const uwide *left, const uwide *right) {
+    uint32_t operation = what & 255;
+    bool is_signed = what & 256;
     uwide a = *left, b = *right;
     wide signed_a = (wide)a, signed_b = (wide)b;
     switch (operation) {
@@ -58,7 +72,8 @@ uint32_t doom_rtn_wide(uint32_t operation, uwide *out, const uwide *left, const 
     }
 }
 
-uint32_t doom_rtn_wide_shift(uwide *out, const uwide *value, uint64_t count, bool is_left, bool is_signed) {
+uint32_t doom_rtn_wide_shift(uwide *out, const uwide *value, uint64_t count, uint32_t what) {
+    bool is_left = what & 1, is_signed = what & 256;
     if (count >= 128) return 3;
     *out = is_left ? *value << count : is_signed ? (uwide)((wide)*value >> count) : *value >> count;
     return 0;
@@ -80,8 +95,10 @@ float doom_rtn_wide_to_float(const uwide *value, bool is_signed) {
     return is_signed ? (float)(wide)*value : (float)*value;
 }
 
-// Returns whether the number fits.
-bool doom_rtn_wide_from_double(uwide *out, double value, bool is_signed) {
+// Replace a float with the integer, and return whether it fits.
+bool doom_rtn_wide_from_double(uwide *out, bool is_signed) {
+    double value;
+    memcpy(&value, out, sizeof value);
     if (is_signed) {
         if (!(value >= -0x1p127 && value < 0x1p127)) return false;
         *out = (uwide)(wide)value;

@@ -9,7 +9,7 @@ import { Lent } from "./share.dm";
 import { EMPTY } from "./symbols.dm";
 import { I32, NEVER, TypeKind, VOID } from "./types.dm";
 import { Symbol, symbolKey } from "./units.dm";
-import { sliceFrom, truncate } from "std/core/intrinsics";
+import { truncate } from "std/core/intrinsics";
 import { parallelMap } from "std/thread";
 
 // Instructions of the functions that one task translates.
@@ -44,7 +44,7 @@ export struct ObjectFile {
 
 // The code of several functions, and the texts behind it.
 struct Chunk {
-    code: Vector<u32>;
+    code: Vector<u8>;
     texts: Vector<u8>;
     links: Vector<Link>;
     routines: Vector<Routine>;
@@ -56,7 +56,7 @@ function finished(writer: Writer): Chunk {
     let own = writer;
     own.finish();
     return Chunk {
-        code: own.asm.code.clone(), texts: own.texts.clone(), links: own.links.clone(), routines: own.routines.clone(), wanted: own.wanted.clone(),
+        code: own.asm.bytes(), texts: own.texts.clone(), links: own.links.clone(), routines: own.routines.clone(), wanted: own.wanted.clone(),
         problem: own.problem.clone(),
     };
 }
@@ -209,17 +209,17 @@ struct Program {
 
     private function join(self: &mut Program, chunks: &Vector<Chunk>): void {
         let size: usize = 0;
-        for (const chunk of chunks) { size += chunk.code.length * 4 + chunk.texts.length + 16; }
+        for (const chunk of chunks) { size += chunk.code.length + chunk.texts.length + 16; }
         self.file.text.reserve(size);
         let starts = Vector<usize>.new();
         for (const chunk of chunks) {
             fillTo(&mut self.file.text, 16);
             const start = self.file.text.length;
             starts.push(start);
-            self.file.text.append(asBytes(&chunk.code));
+            self.file.text.append(&chunk.code);
             self.file.text.append(&chunk.texts);
             for (const routine of &chunk.routines) {
-                const offset = start + routine.start as usize * 4;
+                const offset = start + routine.start as usize;
                 self.places.set(routine.key, Target { section: Section.Text, offset: offset });
                 const isMain = routine.key == symbolKey(Symbol.Entry, MAIN);
                 const id = (routine.key & 0xFFFFFFFF) as u32;
@@ -230,7 +230,7 @@ struct Program {
             }
         }
         for (const n of 0..chunks.length) {
-            for (const link of &chunks[n].links) { self.resolve(starts[n] + link.at as usize * 4, link); }
+            for (const link of &chunks[n].links) { self.resolve(starts[n] + link.at as usize, link); }
         }
     }
 
@@ -441,12 +441,6 @@ const ZEROS: u32 = 2;
 export const TESTS: u32 = 7;
 // Keys for the start of the data, which has no key of its own.
 const WHOLE_DATA: u32 = 8;
-
-// The instructions of a processor that stores the lowest byte first.
-function asBytes(code: &Vector<u32>): []u8 {
-    if (code.isEmpty()) { return []; }
-    return unsafe { sliceFrom(&code[0] as *const u32 as *const u8, code.length * 4) };
-}
 
 // Translate a program to an object file. The error names what only the C
 // compiler can translate.
