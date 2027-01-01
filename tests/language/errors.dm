@@ -1,5 +1,5 @@
 // Errors that `?` puts into the error type of the function.
-import { FromJson, Json, JsonError } from "std/json";
+import { Json, JsonError } from "std/json";
 import { readText } from "std/fs";
 import { IoError } from "std/os";
 import { run } from "std/async";
@@ -30,4 +30,14 @@ test "an error goes into the variant that holds it" {
     assert(parse("{") is Err(Syntax(_)) && parse("{}") is Err(Missing(_)));
     assert(parse("{\"count\": 3}").ok() == Some(3));
     assert(run(later("[")) is Err(Syntax(_)));
+}
+
+function count(text: str): Result<i64, LoadError> {
+    const found = Json.parse(text).map((json) => json.asInt()).mapErr((error) => Missing(`${error.offset}`))?;
+    return Ok(found ?? 0);
+}
+
+test "a closure makes the error that the function returns" {
+    assert(count("7").ok() == Some(7));
+    assert(count("[").err() is Some(Missing(place)) && place == "1");
 }

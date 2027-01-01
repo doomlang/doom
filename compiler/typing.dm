@@ -4,7 +4,7 @@ import { Kind, MUTABLE, Node, UNION } from "./ast.dm";
 import { Compiler, Entity, EntityKind, Env, Method, plural } from "./compiler.dm";
 import { ADD, CLONE_INTERFACE, COPY, DROP, FLOAT, INTEGER, NEGATE, OPTION, SCALE, SELF_TYPE, SIMD, SIMD_TYPE, THREAD_SAFE, UNDERSCORE } from "./symbols.dm";
 import { Tok } from "./lexer.dm";
-import { ERROR, I32, NEVER, NULL, OWNED, PRIMITIVES, SHAREABLE, Type, TypeKind, U32, VOID } from "./types.dm";
+import { ANY, ERROR, I32, NEVER, NULL, OWNED, PRIMITIVES, SHAREABLE, Type, TypeKind, U32, VOID } from "./types.dm";
 
 export struct FieldInfo {
     index: u32;
@@ -974,7 +974,7 @@ extend Compiler {
         match (n.kind) {
             TypeName => {
                 if (n.a == 0 && self.isParam(params, n.b)) {
-                    if (env.get(n.b) == null && actual != ERROR && actual != NULL && actual != NEVER) {
+                    if (env.get(n.b) == null && actual != ANY && actual != ERROR && actual != NULL && actual != NEVER) {
                         env.add(n.b, actual);
                     }
                     return;
