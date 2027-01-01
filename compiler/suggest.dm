@@ -1,5 +1,5 @@
 // Finds what was probably meant when a name does not exist.
-import { Kind, PRIVATE } from "./ast.dm";
+import { Kind, Node, PRIVATE } from "./ast.dm";
 import { editDistance } from "./distance.dm";
 import { Compiler, EntityKind, Env } from "./compiler.dm";
 import { AS_STR, GET, RESULT } from "./symbols.dm";
@@ -19,7 +19,7 @@ const FAMILIAR = [
     ("toLowerCase", "toLowerAscii"), ("toLower", "toLowerAscii"), ("splice", "removeRange"), ("remove", "removeAt"),
     ("sort_by", "sortBy"), ("any", "some"), ("all", "every"), ("fold", "reduce"), ("recv", "receive"), ("parseInt", "parseI64"), ("parseU32", "parseInteger"), ("parseU8", "parseInteger"), ("parseUsize", "parseInteger"),
     ("parseFloat", "parseF64"), ("peek", "last"), ("collect", "toVector"),
-    ("position", "findIndex"), ("isMatch", "matches"), ("is_match", "matches"), ("test", "matches"), ("getOrDefault", "getOrSet"), ("getOrInsert", "getOrSet"), ("rev", "reverse"),
+    ("copied", "cloned"), ("position", "findIndex"), ("isMatch", "matches"), ("is_match", "matches"), ("test", "matches"), ("getOrDefault", "getOrSet"), ("getOrInsert", "getOrSet"), ("rev", "reverse"),
     ("create", "new"), ("splitWhitespace", "words"), ("split_whitespace", "words"), ("compile", "parse"), ("spawn", "start"), ("unique", "dedup"),
 ];
 
@@ -159,6 +159,25 @@ extend Compiler {
             source = n.a;
         }
         self.errorAt(node, message);
+    }
+
+    // Report a module that the standard library does not have. What is imported
+    // from it tells which one is meant.
+    function unknownModule(self: &mut Compiler, node: Node, specifier: str): void {
+        const message = `there is no module '${specifier}'`;
+        const names = node.b == 0 ? Vector.new() : self.ast.itemsOf(node.b);
+        for (const i of 0..names.length / 3) {
+            const word = self.text(names[i * 3]).toString();
+            const module = self.standardModule(&word) ?? continue;
+            self.sources.error(node.start, node.end, `${message}, '${word}' is in "${module}"`);
+            self.sources.suggest(node.start, node.start, node.end, `"${module}"`);
+            return;
+        }
+        const _ = self.standardModule("");
+        let nearest = Nearest.new(specifier);
+        for (const module of self.exported.values()) { nearest.consider(module); }
+        const hint = nearest.name.isEmpty() ? String.new() : `, did you mean '${nearest.name}'?`;
+        self.sources.error(node.start, node.end, `${message}${hint}`);
     }
 
     // Report a name in an import that its module does not have.

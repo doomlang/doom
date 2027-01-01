@@ -603,6 +603,10 @@ export struct Compiler {
                 self.sources.error(node.start, node.end, `nothing is called '${specifier}', ${advice}`);
                 continue;
             }
+            if (found == null && specifier.startsWith("std/") && !self.overlays.has(&target!.0) && !exists(&target!.0)) {
+                self.unknownModule(node, specifier);
+                continue;
+            }
             if (found == null) {
                 // Files belong to the root when they are reached by relative paths from it.
                 const root = self.modules[index].root && !specifier.startsWith("std/") && !isPackage;
