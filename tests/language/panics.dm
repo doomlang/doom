@@ -1,6 +1,7 @@
 // Tests that expect a panic.
 import { sleep } from "std/async";
 import { Thread } from "std/thread";
+import { System, system } from "std/os";
 import { Duration } from "std/time";
 
 function pick(list: []i32, at: usize): i32 { return list[at]; }
@@ -17,5 +18,6 @@ test "a panic after waiting" panics "later" {
     panic("a bit later");
 }
 test "a panic in another thread" panics "in a thread" {
+    if (system() == System.Wasi) { panic("no panic in a thread, WASI has none"); }
     const _ = Thread.start(() => panic("in a thread")).expect("start").join();
 }
