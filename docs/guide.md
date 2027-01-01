@@ -357,7 +357,7 @@ function main(): void {
     ages["Eve"] = 34;
     ages["Eve"] += 1;
     println(ages["Eve"]);                   // 35
-    println(ages.get("Adam") ?? &0);        // 0
+    println(ages.get("Adam") ?? 0);         // 0
 }
 ```
 

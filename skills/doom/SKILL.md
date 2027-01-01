@@ -198,6 +198,8 @@ test "no first number" panics "index" { const _ = [1, 2][2..][0]; }
   field needs parentheses.
 - `if (a) { x } else { y }` gives a value, and so does `a ? x : y`. To leave early:
   `const n = text.parseU64() ?? return Err("no number");`.
+- `counts.get(key) ?? 0` and `names.first() ?? "none"` work although `get` and `first` return
+  references.
 - `T | null` must be checked: `?? other`, `!`, or `if (x != null)`, after which
   a `const` can be used directly, and so can a field like `node.next` unless it is behind
   `&mut`. There is no `?.`, use `x.asRef().map((value) => ...)`.

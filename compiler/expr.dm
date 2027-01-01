@@ -5,7 +5,7 @@ import { Tok } from "./lexer.dm";
 import { Value, nothing } from "./lower.dm";
 import { Op, OperandKind, Place, Projection } from "./mir.dm";
 import {
-    ADD, AS_MUT_SLICE, AT, AT_MUT, COMPARE, DISPLAY, EMPTY, EQUALS, ERR, FAIL, FORMAT, LENGTH, NEGATE, NEW, NONE, OK, OPERATOR_METHODS, OPTION, POINTER, RANGE, RESULT, SCALE, SOME,
+    AS_STR, ADD, AS_MUT_SLICE, AT, AT_MUT, COMPARE, DISPLAY, EMPTY, EQUALS, ERR, FAIL, FORMAT, LENGTH, NEGATE, NEW, NONE, OK, OPERATOR_METHODS, OPTION, POINTER, RANGE, RESULT, SCALE, SOME,
     STRING,
 } from "./symbols.dm";
 import { ANY, BOOL, ERROR, F64, I32, I64, NEVER, NULL, STR, TypeKind, U32, U8, USIZE, VOID } from "./types.dm";
@@ -572,7 +572,7 @@ extend Compiler {
     // Such a case is stored once, so that references to it last forever.
     private function caseValue(self: &mut Compiler, node: u32, type: u32, kind: u32): Value {
         const key = type as u64 << 32 | kind as u64;
-        let instance = self.cases.get(key).map((known) => *known) ?? 0;
+        let instance = self.cases.get(key) ?? 0;
         if (instance == 0) {
             self.begin(Frame.new(self.frame.module, Env.new(), VOID));
             const made = self.compute(Op.Aggregate, kind, type, 0, 0, 0, node);
@@ -787,7 +787,7 @@ extend Compiler {
         }
         const inner = self.types.argument(value.type, 0);
         // `a ?? b` stays optional when `b` is.
-        const result = self.staysOptional(n.b, value.type) ? value.type : inner;
+        const result = self.staysOptional(n.b, value.type) ? value.type : self.readFallback(n.b, inner);
         const source = self.materialize(value, n.a);
         const dest = self.local(EMPTY, result, true, node);
         const missing = self.label();
@@ -807,6 +807,27 @@ extend Compiler {
         self.place(end, node);
         self.schedule(dest);
         return self.placeValue(dest);
+    }
+
+    // The type of a value that is `inner` or what another expression gives, as
+    // in `list.last() ?? 0`. If only `inner` is a reference, it is read: plain
+    // values are copied, and text and lists give a view.
+    function readFallback(self: &mut Compiler, node: u32, inner: u32): u32 {
+        if (self.types.kind(inner) != TypeKind.Reference || self.types.isOpen(inner)) { return inner; }
+        if (self.canBe(node, inner)) { return inner; }
+        const plain = self.types.stripReferences(inner);
+        if (self.isCopyable(plain)) { return plain; }
+        const element = self.elementOf(plain);
+        const view = self.viewMethod(plain, AS_STR) != null ? STR : element == ERROR ? ERROR : self.types.slice(element, false);
+        return view != ERROR && self.canBe(node, view) ? view : inner;
+    }
+
+    private function canBe(self: &mut Compiler, node: u32, type: u32): bool {
+        const state = self.snapshot();
+        self.expr(node, type);
+        const isFine = self.sources.errors == state.errors;
+        self.rollback(state);
+        return isFine;
     }
 
     // Whether the other value of `??` can be null itself.
@@ -1677,6 +1698,8 @@ extend Compiler {
 
     private function ternary(self: &mut Compiler, node: u32, n: Node, want: u32): Value {
         const named = self.bindsNames(n.a);
+        const start = self.snapshot();
+        const matches = self.frame.matches.length;
         const condition = named ? 0 : self.condition(n.a);
         let known = want == ANY || self.types.kind(want) == TypeKind.Pointer ? ANY : want;
         if (want == ANY && self.isNull(n.b) != self.isNull(n.c)) {
@@ -1701,10 +1724,10 @@ extend Compiler {
         if (named) {
             self.decide(n.a, !swap, other);
         } else if (swap) {
-            const start = self.label();
-            self.branch(condition, start, node);
+            const inside = self.label();
+            self.branch(condition, inside, node);
             self.jump(other, node);
-            self.place(start, node);
+            self.place(inside, node);
         } else {
             self.branch(condition, other, node);
         }
@@ -1736,6 +1759,16 @@ extend Compiler {
         self.jump(end, node);
         self.place(other, node);
         self.narrow(n.a, swap);
+        if (known == ANY && self.types.kind(type) == TypeKind.Reference) {
+            const plain = self.readFallback(second, type);
+            if (plain != type) {
+                // The first branch is a reference to what the second one is.
+                self.rollback(start);
+                self.frame.bindings.truncate(names);
+                self.frame.matches.truncate(matches);
+                return self.ternary(node, n, plain);
+            }
+        }
         type = self.branchValue(second, dest, type);
         self.frame.bindings.truncate(names);
         self.jump(end, node);

@@ -672,7 +672,7 @@ export struct Compiler {
         if (!isAsync) { return; }
         const (path, package) = self.targetOf(index, "std/async") ?? return;
         if (!self.moduleIds.has(&path) && !self.addModule(path.clone(), 0, false, package)) { return; }
-        self.executor = self.moduleIds.get(&path).map((id) => *id) ?? 0;
+        self.executor = self.moduleIds.get(&path) ?? 0;
     }
 
     // The module with the contents of all C headers that a module imports.

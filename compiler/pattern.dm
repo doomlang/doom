@@ -32,6 +32,9 @@ extend Compiler {
     private function matchArms(self: &mut Compiler, node: u32, n: Node, want: u32, discard: bool, skipsNull: bool): Value {
         let patterns = Vector<u32>.new();
         for (const i of 0..self.ast.count(n.b)) { patterns.push(self.ast.get(self.ast.item(n.b, i)).a); }
+        const state = self.snapshot();
+        const first = self.frame.bindings.length;
+        const matches = self.frame.matches.length;
         const (raw, mode) = self.subject(n.a, &patterns);
         if (raw.type == ERROR || raw.type == NEVER) { return raw; }
         const place = raw.place;
@@ -55,6 +58,16 @@ extend Compiler {
             if (discard) {
                 self.discard(arm.c);
             } else if (!skipsNull || !self.isNull(arm.c)) {
+                if (want == ANY && self.types.kind(result) == TypeKind.Reference) {
+                    const plain = self.readFallback(arm.c, result);
+                    if (plain != result) {
+                        // An arm before this one is a reference to what this one is.
+                        self.rollback(state);
+                        self.frame.bindings.truncate(first);
+                        self.frame.matches.truncate(matches);
+                        return self.matchArms(node, n, plain, false, skipsNull);
+                    }
+                }
                 result = self.branchValue(arm.c, dest, result);
             }
             self.closeScope(mark, arm.c);

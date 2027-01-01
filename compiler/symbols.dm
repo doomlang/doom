@@ -20,7 +20,7 @@ export struct Symbols {
 
     // The number of a text that was added before, or zero.
     function find(self: &Symbols, text: str): u32 {
-        return self.ids.get(text).map((id) => *id) ?? 0;
+        return self.ids.get(text) ?? 0;
     }
 
     // Add all texts to other symbols and return their numbers there.

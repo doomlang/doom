@@ -59,6 +59,8 @@ listed as `std`.
   first, each with its type and its comment, and names of other modules bring their import
   along. It also works in the middle of unfinished code, and large programs answer about
   eight times faster.
+- `counts.get(key) ?? 0`, `names.first() ?? "none"`, and `lists.get(key) ?? []` work although
+  these methods return references. So does `isLong ? list[0] : 0` with a reference on one side.
 - Messages name the method that allows a change, such as `lastMut` for `last`, and the
   declaration that is missing when a type cannot be printed or compared. `doom fix` adds it.
 - `?` puts an error into your own enum of errors. In a function that returns
