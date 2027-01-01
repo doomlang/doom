@@ -7,6 +7,7 @@ import { Compiler, Env, Frame, Instance, InstanceKind, Method } from "./compiler
 import * as interpreter from "./comptime.dm";
 import * as async_ from "./async.dm";
 import { emitHeader } from "./header.dm";
+import { Platform } from "./machine.dm";
 import { checkOwnership } from "./ownership.dm";
 import * as typing from "./typing.dm";
 import * as lower from "./lower.dm";
@@ -493,8 +494,8 @@ extend Compiler {
 
     // Produce an object file with machine code for a program without errors.
     // The error names what only a C compiler can translate.
-    function writeMachineCode(self: &mut Compiler, main: u32 | null, entry: Entry): Result<ObjectFile, String> {
-        const object = assemble(self, main, entry == Entry.Tests);
+    function writeMachineCode(self: &mut Compiler, platform: Platform, main: u32 | null, entry: Entry): Result<ObjectFile, String> {
+        const object = assemble(self, platform, main, entry == Entry.Tests);
         self.timings.mark("generate code");
         return object;
     }

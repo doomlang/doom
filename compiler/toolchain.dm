@@ -4,7 +4,9 @@ import { Timings } from "./timings.dm";
 import { ObjectFile } from "./assemble.dm";
 import { HeaderReader } from "./cimport.dm";
 import { linkCacheFlag } from "./crossfile.dm";
+import { writeElf } from "./elf.dm";
 import { link as linkObjects } from "./linker.dm";
+import { Platform } from "./machine.dm";
 import { writeMachO } from "./macho.dm";
 import { START } from "./start.dm";
 import { Options } from "./options.dm";
@@ -36,6 +38,17 @@ export function targetSystem(options: &Options): System {
     if (target.contains("darwin") || target.contains("macos")) { return System.MacOs; }
     if (target.contains("wasi")) { return System.Wasi; }
     return target.contains("linux") ? System.Linux : System.Other;
+}
+
+export function targetPlatform(options: &Options): Platform {
+    const target = options.target.asStr();
+    const found = match (target.split("-").next() ?? "") {
+        "" => processor(),
+        "x86_64" | "amd64" => Processor.X86_64,
+        "aarch64" | "arm64" => Processor.Arm64,
+        _ => Processor.Other,
+    };
+    return Platform { processor: found, system: targetSystem(options) };
 }
 
 // Whether pointers of a target have 32 bits.
@@ -147,7 +160,7 @@ export function headerReader(options: &Options): HeaderReader {
 
 export function programCommand(options: &Options, home: str, program: str): Command {
     if (options.runner.length == 0) {
-        const own = isNative(options, home) ? executablePath().ok() : null;
+        const own = canLink(options) && isNative(options, home) ? executablePath().ok() : null;
         if (own == null) { return Command.new(program); }
         let command = Command.new(&own!);
         command.arg(START);
@@ -317,10 +330,16 @@ export function isNative(options: &Options, home: str): bool {
     // them to debuggers. Nobody debugs what runs only once.
     const runsOnce = options.command == "run" || options.command == "test" || options.command == "eval";
     if (options.backend == "c" || options.backend.isEmpty() && !runsOnce) { return false; }
-    const isHere = options.target.isEmpty() && options.runner.isEmpty() && system() == System.MacOs && processor() == Processor.Arm64;
+    const platform = targetPlatform(options);
+    const isKnown = (platform.processor == Processor.Arm64 || platform.processor == Processor.X86_64) && (platform.system == System.MacOs || platform.system == System.Linux);
     // Flags for the C compiler can change what a program does.
-    return isHere && options.flags.isEmpty() && !options.release && options.emit == "exe" && !options.freestanding
+    return isKnown && options.flags.isEmpty() && !options.release && options.emit == "exe" && !options.freestanding
         && exists(supportFile(home));
+}
+
+// Whether the linker of this compiler knows the system.
+function canLink(options: &Options): bool {
+    return options.target.isEmpty() && options.runner.isEmpty() && system() == System.MacOs && processor() == Processor.Arm64;
 }
 
 // Turn a translated program into the requested artifact.
@@ -364,7 +383,7 @@ export function compileProgram(options: &Options, home: str, program: &Translati
     }
     match (program) {
         Machine(object) => {
-            if (options.links.isEmpty() && options.emit == "exe") {
+            if (canLink(options) && options.links.isEmpty()) {
                 const linked = linkProgram(object, objects.files[1..], output);
                 if (linked.isOk()) {
                     timings.mark("link");
@@ -373,7 +392,9 @@ export function compileProgram(options: &Options, home: str, program: &Translati
                 const reason = linked.err()!;
                 if (options.timings) { printProblem(`using the linker of the system because of ${reason}`); }
             }
-            writeBytes(&objects.files[0], &writeMachO(object)).mapErr((_) => `cannot write '${objects.files[0]}'`)?;
+            const platform = targetPlatform(options);
+            const bytes = platform.system == System.MacOs ? writeMachO(object) : writeElf(object, platform.processor);
+            writeBytes(&objects.files[0], &bytes).mapErr((_) => `cannot write '${objects.files[0]}'`)?;
         },
         Units(_) => {},
     }

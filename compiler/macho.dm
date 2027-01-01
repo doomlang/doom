@@ -17,6 +17,11 @@ export const VARIABLE_PAGE: u32 = 8;
 export const VARIABLE_PAGE_OFFSET: u32 = 9;
 export const ADDEND: u32 = 10;
 
+export function put16(out: &mut Vector<u8>, value: u32): void {
+    out.push((value & 255) as u8);
+    out.push((value >> 8 & 255) as u8);
+}
+
 export function put32(out: &mut Vector<u8>, value: u32): void {
     for (const i of 0..4) { out.push((value >> (i * 8) as u32 & 255) as u8); }
 }

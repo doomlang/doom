@@ -5,7 +5,7 @@
 import { LinkKind } from "./native.dm";
 import { ObjectFile } from "./assemble.dm";
 import {
-    ADDEND, BRANCH, fillTo, LOADED_PAGE, LOADED_PAGE_OFFSET, PAGE, PAGE_OFFSET, put32, put64, putName, UNSIGNED, VARIABLE_PAGE, VARIABLE_PAGE_OFFSET,
+    ADDEND, BRANCH, fillTo, LOADED_PAGE, LOADED_PAGE_OFFSET, PAGE, PAGE_OFFSET, put16, put32, put64, putName, UNSIGNED, VARIABLE_PAGE, VARIABLE_PAGE_OFFSET,
 } from "./macho.dm";
 import { strFrom, truncate } from "std/core/intrinsics";
 import { isUtf8 } from "std/core/text";
@@ -668,11 +668,6 @@ function putSegment(out: &mut Vector<u8>, name: str, memory: (usize, usize), fil
     putName(out, name);
     for (const value of [memory.0, memory.1, file.0, file.1] as [usize; 4]) { put64(out, *value as u64); }
     for (const value of [rights, rights, sections, 0] as [u32; 4]) { put32(out, *value); }
-}
-
-function put16(out: &mut Vector<u8>, value: u32): void {
-    out.push((value & 255) as u8);
-    out.push((value >> 8 & 255) as u8);
 }
 
 // Signatures store the highest byte first.

@@ -6,8 +6,9 @@
 // rules of C, so functions of both kinds can call each other.
 import { Arm64 } from "./arm64.dm";
 import {
-    Address, at, Atomic, BitCount, Condition, FloatOperation, FRAME, inStack, Machine, Operation, opposite, Roles, ZERO,
+    Address, at, Atomic, BitCount, Condition, FloatOperation, FRAME, inStack, Machine, Operation, opposite, Platform, Roles, ZERO,
 } from "./machine.dm";
+import { Abi, X64 } from "./x64.dm";
 import { TESTS } from "./assemble.dm";
 import { EXTERN_C, Kind, UNION, VARIADIC } from "./ast.dm";
 import { Compiler, InstanceKind } from "./compiler.dm";
@@ -19,6 +20,7 @@ import { BOOL, F32, NEVER, STR, TypeKind, U128, VOID } from "./types.dm";
 import { Symbol, symbolKey } from "./units.dm";
 import { Owned } from "std/box";
 import { bitCast, truncate } from "std/core/intrinsics";
+import { Processor, System } from "std/os";
 
 // Layouts
 
@@ -47,6 +49,9 @@ export struct Shape {
     // size of each.
     floats: u32;
     unit: usize;
+    // One bit for each word that belongs in a vector register, when it is
+    // passed as words.
+    vectors: u32;
 }
 
 // The layouts of all types, in a form that threads can read quickly.
@@ -70,12 +75,13 @@ export struct Layouts {
 
 extend Compiler {
     // Compute the layout of every type that values can have.
-    function layouts(self: &mut Compiler): Layouts {
+    function layouts(self: &mut Compiler, platform: Platform): Layouts {
+        const convention = conventionOf(platform);
         let out = Layouts { shapes: Vector.new(), offsets: Vector.new(), tags: Vector.new() };
         out.offsets.resize(self.shapes.partCount(), 0);
         for (const id of 0..self.types.list.length as u32) {
             const ty = self.types.get(id);
-            const empty = Shape { form: Form.Empty, isSigned: false, size: 0, align: 1, passing: Passing.Nothing, floats: 0, unit: 0 };
+            const empty = Shape { form: Form.Empty, isSigned: false, size: 0, align: 1, passing: Passing.Nothing, floats: 0, unit: 0, vectors: 0 };
             out.tags.push(0);
             if (!self.isComplete(id)) {
                 out.shapes.push(empty);
@@ -98,11 +104,21 @@ extend Compiler {
                 : self.types.isFloat(id) ? Form.Float
                 : self.types.isInteger(id) ? Form.Wide : Form.Memory;
             const (floats, unit) = self.floatsIn(id);
-            const passing = layout.size == 0 ? Passing.Nothing
-                : floats > 0 && floats <= 4 ? Passing.Floats
-                : layout.size <= 16 ? Passing.General : Passing.Indirect;
+            const size = layout.size;
+            const passing = size == 0 ? Passing.Nothing : match (convention) {
+                SystemV => floats == 1 ? Passing.Floats : size <= 16 ? Passing.General : Passing.Indirect,
+                Windows => form == Form.Float ? Passing.Floats : size <= 8 && size.isPowerOfTwo() ? Passing.General : Passing.Indirect,
+                _ => floats > 0 && floats <= 4 ? Passing.Floats : size <= 16 ? Passing.General : Passing.Indirect,
+            };
+            let vectors: u32 = 0;
+            if (convention == Convention.SystemV && passing == Passing.General && form == Form.Memory) {
+                let integers: u32 = 0;
+                self.findIntegers(id, 0, &mut integers);
+                vectors = ~integers & (size > 8 ? 3 : 1);
+            }
             out.shapes.push(Shape {
                 form: form, isSigned: self.types.isSigned(id), size: layout.size, align: layout.align, passing: passing, floats: floats, unit: unit,
+                vectors: vectors,
             });
         }
         return out;
@@ -133,6 +149,29 @@ extend Compiler {
             total = isUnion ? total.max(count) : total + count;
         }
         return (total, size);
+    }
+
+    // Mark the words of a value with something else than floats in them.
+    private function findIntegers(self: &mut Compiler, id: u32, offset: usize, words: &mut u32): void {
+        const layout = self.layout(id);
+        if (layout.size == 0 || self.types.isFloat(id)) { return; }
+        const ty = self.types.get(id);
+        match (ty.kind) {
+            Simd if (layout.size == 8 || layout.size == 16) => {},
+            Array => {
+                const inner = self.types.argument(id, 0);
+                const step = self.layout(inner).size;
+                for (const n of 0..ty.data as usize) { self.findIntegers(inner, offset + n * step, words); }
+            },
+            Tuple | Struct | Enum => {
+                if (layout.tag > 0) { *words |= 1 << (offset / 8) as u32; }
+                for (const variant of 0..(ty.kind == TypeKind.Enum ? self.fieldCount(id) : 1)) {
+                    const parts = self.partsOf(id, variant);
+                    for (const n of 0..parts.length) { self.findIntegers(parts[n], offset + self.partAddress(0, id, variant, n as u32) as usize, words); }
+                }
+            },
+            _ => { for (const n of offset / 8..(offset + layout.size + 7) / 8) { *words |= 1 << n as u32; } },
+        }
     }
 
     // Whether values of a type can exist.
@@ -254,32 +293,96 @@ struct Argument {
     passing: Passing;
     // First register, unless it lies on the stack.
     register: u32;
+    // First vector register of a value whose words are in both kinds.
+    vector: u32;
     inStack: bool;
     offset: usize;
+    // C does not know its type.
+    isExtra: bool;
+}
+
+// The rules for calls of each system.
+enum Convention {
+    // Systems of Apple pack small arguments on the stack, and pass those
+    // without a declared type there only.
+    Apple,
+    Arm,
+    // The same, but functions with a variable number of arguments take floats
+    // in general registers.
+    ArmWindows,
+    // Everything except Windows on x86-64.
+    SystemV,
+    // Each argument has a number, which selects one register of either kind.
+    Windows,
+}
+
+function conventionOf(platform: Platform): Convention {
+    const isWindows = platform.system == System.Windows;
+    if (platform.processor == Processor.X86_64) { return isWindows ? Convention.Windows : Convention.SystemV; }
+    return isWindows ? Convention.ArmWindows : platform.system == System.MacOs ? Convention.Apple : Convention.Arm;
 }
 
 // Distributes arguments to registers and the stack.
 struct Assignment {
+    convention: Convention;
     general: u32;
     floats: u32;
     stack: usize;
-    // Systems of Apple pack small arguments on the stack, and pass those
-    // without a declared type there only.
-    isApple: bool;
+    isVariadic: bool;
 
-    function new(isApple: bool, first: u32): Assignment {
-        return Assignment { general: first, floats: 0, stack: 0, isApple: isApple };
+    function new(convention: Convention, first: u32, isVariadic: bool): Assignment {
+        return Assignment { convention: convention, general: first, floats: 0, stack: 0, isVariadic: isVariadic };
     }
 
     function add(self: &mut Assignment, shape: Shape, isExtra: bool): Argument {
-        const onStack = isExtra && self.isApple;
         if (shape.passing == Passing.Nothing) {
-            return Argument { passing: Passing.Nothing, register: 0, inStack: false, offset: 0 };
+            return Argument { passing: Passing.Nothing, register: 0, vector: 0, inStack: false, offset: 0, isExtra: false };
         }
-        if (shape.passing == Passing.Floats) {
+        let argument = match (self.convention) {
+            SystemV => self.addSystemV(shape),
+            Windows => self.addNumbered(shape),
+            _ => self.addArm(shape, isExtra && self.convention == Convention.Apple),
+        };
+        argument.isExtra = isExtra;
+        return argument;
+    }
+
+    private function addSystemV(self: &mut Assignment, shape: Shape): Argument {
+        const words = (shape.size as u32 + 7) / 8;
+        const isFloat = shape.passing == Passing.Floats;
+        const vectors = isFloat ? 1 : shape.vectors.countOnes();
+        const general = isFloat ? 0 as u32 : words - vectors;
+        const argument = Argument {
+            passing: shape.passing, register: isFloat ? self.floats : self.general, vector: self.floats, inStack: false, offset: 0, isExtra: false,
+        };
+        // Large values lie between the arguments on the stack.
+        if (shape.passing == Passing.Indirect || self.general + general > 6 || self.floats + vectors > 8) {
+            const offset = aligned(self.stack, shape.align.max(8));
+            self.stack = offset + aligned(shape.size, 8);
+            const passing = isFloat ? Passing.Floats : Passing.General;
+            return Argument { passing: passing, register: 0, vector: 0, inStack: true, offset: offset, isExtra: false };
+        }
+        self.general += general;
+        self.floats += vectors;
+        return argument;
+    }
+
+    private function addNumbered(self: &mut Assignment, shape: Shape): Argument {
+        const number = self.general;
+        self.general += 1;
+        // The first four also have a place on the stack, for the function.
+        self.stack = self.general as usize * 8;
+        return Argument {
+            passing: shape.passing, register: number, vector: number, inStack: number >= 4, offset: number as usize * 8, isExtra: false,
+        };
+    }
+
+    private function addArm(self: &mut Assignment, shape: Shape, onStack: bool): Argument {
+        const isWord = self.isVariadic && self.convention == Convention.ArmWindows;
+        if (shape.passing == Passing.Floats && !isWord) {
             if (!onStack && self.floats + shape.floats <= 8) {
                 self.floats += shape.floats;
-                return Argument { passing: Passing.Floats, register: self.floats - shape.floats, inStack: false, offset: 0 };
+                return Argument { passing: Passing.Floats, register: self.floats - shape.floats, vector: 0, inStack: false, offset: 0, isExtra: false };
             }
             self.floats = 8;
             return self.push(shape, shape.size, shape.align, onStack);
@@ -288,10 +391,11 @@ struct Assignment {
         const align = shape.passing == Passing.Indirect ? 8 as usize : shape.align;
         const count = (size as u32 + 7) / 8;
         if (!onStack) {
-            if (align == 16 && !self.isApple) { self.general += self.general % 2; }
+            if (align == 16 && self.convention != Convention.Apple) { self.general += self.general % 2; }
             if (self.general + count <= 8) {
                 self.general += count;
-                return Argument { passing: shape.passing, register: self.general - count, inStack: false, offset: 0 };
+                const passing = isWord && shape.passing == Passing.Floats ? Passing.General : shape.passing;
+                return Argument { passing: passing, register: self.general - count, vector: 0, inStack: false, offset: 0, isExtra: false };
             }
             self.general = 8;
         }
@@ -299,11 +403,11 @@ struct Assignment {
     }
 
     private function push(self: &mut Assignment, shape: Shape, size: usize, align: usize, isExtra: bool): Argument {
-        const isPacked = self.isApple && !isExtra && (shape.form == Form.Integer || shape.form == Form.Float || shape.passing == Passing.Floats);
+        const isPacked = self.convention == Convention.Apple && !isExtra && (shape.form == Form.Integer || shape.form == Form.Float || shape.passing == Passing.Floats);
         const unit = isPacked ? align : align.max(8);
         const offset = (self.stack + unit - 1) / unit * unit;
         self.stack = offset + (isPacked ? size : (size + 7) / 8 * 8);
-        return Argument { passing: shape.passing, register: 0, inStack: true, offset: offset };
+        return Argument { passing: shape.passing, register: 0, vector: 0, inStack: true, offset: offset, isExtra: false };
     }
 }
 
@@ -332,7 +436,7 @@ export const MAIN: u32 = 2;
 export const RUN: u32 = 3;
 
 const POINTER = Shape {
-    form: Form.Integer, isSigned: false, size: 8, align: 8, passing: Passing.General, floats: 0, unit: 0,
+    form: Form.Integer, isSigned: false, size: 8, align: 8, passing: Passing.General, floats: 0, unit: 0, vectors: 0,
 };
 // Uses inside a loop count this many times.
 const LOOP_WEIGHT: u32 = 8;
@@ -385,7 +489,7 @@ function aligned(value: usize, align: usize): usize { return (value + align - 1)
 export struct Writer {
     private compiler: &Compiler;
     private layouts: &Layouts;
-    private isApple: bool;
+    private convention: Convention;
     asm: Owned<dyn Machine>;
     private roles: Roles;
     links: Vector<Link>;
@@ -433,11 +537,13 @@ export struct Writer {
     private isFused: bool;
     private blocks: Vector<Block>;
 
-    function new(compiler: &Compiler, layouts: &Layouts, isApple: bool): Writer {
-        const asm = Owned<dyn Machine>.from(Arm64.new());
+    function new(compiler: &Compiler, layouts: &Layouts, platform: Platform): Writer {
+        const convention = conventionOf(platform);
+        const asm = platform.processor != Processor.X86_64 ? Owned<dyn Machine>.from(Arm64.new())
+            : Owned<dyn Machine>.from(X64.new(convention == Convention.Windows ? Abi.Windows : Abi.SystemV));
         const roles = asm.get().roles();
         return Writer {
-            compiler: compiler, layouts: layouts, isApple: isApple, asm: asm, roles: roles, links: Vector.new(), routines: Vector.new(),
+            compiler: compiler, layouts: layouts, convention: convention, asm: asm, roles: roles, links: Vector.new(), routines: Vector.new(),
             texts: Vector.new(), textUses: Vector.new(), textOffsets: Map.new(), messageOffsets: Map.new(), placeOffsets: Map.new(),
             wanted: Vector.new(), isWanted: Map.new(), problem: String.new(), slots: Vector.new(),
             signature: Signature { isClosure: false, isTracked: false }, failures: Vector.new(), moved: Vector.new(), flags: 0, movedFlags: 0,
@@ -560,8 +666,8 @@ export struct Writer {
                 self.location(1, node);
                 self.callHelper(Helper.Trap);
             } else {
-                self.asm.move(0, index);
                 self.asm.move(1, length);
+                self.asm.move(0, index);
                 self.location(2, node);
                 self.callHelper(Helper.Index);
             }
@@ -949,12 +1055,22 @@ export struct Writer {
                 },
                 _ => {},
             }
-            if ((i.op == Op.Call || i.op == Op.CallValue || i.op == Op.CallMethod) && body.count(i.b) > 2) {
+            if ((i.op == Op.Call || i.op == Op.CallValue || i.op == Op.CallMethod) && (body.count(i.b) > 2 || self.roles.isX64)) {
                 outgoing = outgoing.max(self.assign(body, *i).0.stack);
             }
         }
-        return aligned(outgoing, 16);
+        // Functions of Windows can always use four words of their caller.
+        return aligned(self.convention == Convention.Windows ? outgoing.max(32) : outgoing, 16);
     }
+
+    // Whether a function gets the address of a large argument.
+    private function isLent(self: &Writer, shape: Shape): bool {
+        return shape.passing == Passing.Indirect && self.convention != Convention.SystemV;
+    }
+
+    // Processors without a register for the address of the result take it as
+    // the first argument.
+    private function hiddenArguments(self: &Writer, result: Shape): u32 { return self.roles.isX64 && result.passing == Passing.Indirect ? 1 : 0; }
 
     private function usePlace(self: &mut Writer, body: &Body, id: u32): void {
         const place = body.place(id);
@@ -1019,7 +1135,7 @@ export struct Writer {
                 self.slots[n] = Slot { home: Home.Frame, at: frame!.locals[n] as u32 };
                 continue;
             }
-            if (shape.passing == Passing.Indirect && (isParameter || n == 0)) {
+            if (n == 0 && shape.passing == Passing.Indirect || isParameter && self.isLent(shape)) {
                 const place = n == 0 ? self.resultPlace : aligned(end, 8);
                 if (n != 0) { end = place + 8; }
                 self.slots[n] = Slot { home: Home.Far, at: place as u32 };
@@ -1115,11 +1231,12 @@ export struct Writer {
     private function receive(self: &mut Writer, body: &Body): void {
         const result = self.shape(body.result);
         if (result.passing == Passing.Indirect) { self.asm.store(self.roles.indirect, inStack(self.resultPlace), 8); }
+        const hidden = self.hiddenArguments(result);
         if (self.signature.isClosure) {
-            self.asm.store(0, inStack(self.environment), 8);
-            if (self.isAsync) { self.asm.load(ASYNC_FRAME, Address { base: 0, offset: -8 }, 8, false); }
+            self.asm.store(hidden, inStack(self.environment), 8);
+            if (self.isAsync) { self.asm.load(ASYNC_FRAME, Address { base: hidden, offset: -8 }, 8, false); }
         }
-        let assignment = Assignment.new(self.isApple, self.signature.isClosure ? 1 : 0);
+        let assignment = Assignment.new(self.convention, hidden + (self.signature.isClosure ? 1 : 0), false);
         for (const n of 1..body.parameters + 1) {
             const shape = self.shape(body.locals[n].type);
             const argument = assignment.add(shape, false);
@@ -1144,8 +1261,7 @@ export struct Writer {
             } else if (argument.passing == Passing.Floats) {
                 for (const k of 0..shape.floats) { self.asm.storeFloat(argument.register + k, home.plus(k as usize * shape.unit), shape.unit); }
             } else {
-                const size = slot.home == Home.Far ? 8 as usize : shape.size;
-                for (const k of 0..(size + 7) / 8) { self.asm.store(argument.register + k as u32, home.plus(k * 8), 8); }
+                self.storeWords(argument.register, argument.vector, home, slot.home == Home.Far ? POINTER : shape);
             }
         }
         if (self.signature.isTracked) {
@@ -1192,47 +1308,68 @@ export struct Writer {
         }
         match (shape.passing) {
             Floats => { for (const k of 0..shape.floats) { self.asm.loadFloat(k, spot.address.plus(k as usize * shape.unit), shape.unit); } },
-            General => { self.loadWords(self.roles.result, spot.address, shape); },
+            General => { self.loadWords(self.roles.result, 0, spot.address, shape); },
             Indirect => {
                 // Other functions wrote it there directly.
-                if (!self.isAsync) { return; }
-                self.asm.load(D, inStack(self.resultPlace), 8, false);
-                self.asm.copy(at(D), spot.address, shape.size);
+                if (self.isAsync) {
+                    self.asm.load(D, inStack(self.resultPlace), 8, false);
+                    self.asm.copy(at(D), spot.address, shape.size);
+                }
+                if (self.roles.isX64) { self.asm.load(self.roles.result, inStack(self.resultPlace), 8, false); }
             },
             Nothing => {},
         }
     }
 
     // Load a value of at most sixteen bytes into one or two registers.
-    private function loadWords(self: &mut Writer, first: u32, from: Address, shape: Shape): void {
-        if (shape.form == Form.Integer) { self.asm.load(first, from, shape.size, shape.isSigned); return; }
+    private function loadWords(self: &mut Writer, general: u32, vector: u32, from: Address, shape: Shape): void {
+        if (shape.form == Form.Integer) { self.asm.load(general, from, shape.size, shape.isSigned); return; }
         let place = from;
         if (shape.size % 8 != 0) {
             // Nothing behind the value may be read.
             place = self.temporary(16);
             self.asm.copy(place, from, shape.size);
         }
-        for (const k of 0..(shape.size + 7) / 8) { self.asm.load(first + k as u32, place.plus(k * 8), 8, false); }
+        let (register, float) = (general, vector);
+        for (const k of 0..(shape.size + 7) / 8) {
+            if ((shape.vectors >> k as u32 & 1) != 0) {
+                self.asm.loadFloat(float, place.plus(k * 8), 8);
+                float += 1;
+            } else {
+                self.asm.load(register, place.plus(k * 8), 8, false);
+                register += 1;
+            }
+        }
     }
 
-    private function storeWords(self: &mut Writer, to: Address, shape: Shape): void {
-        if (shape.size % 8 != 0) {
-            const holder = self.temporary(16);
-            for (const k of 0..2 as usize) { self.asm.store(self.roles.result + k as u32, holder.plus(k * 8), 8); }
-            self.asm.copy(to, holder, shape.size);
-            return;
+    // Store whole words, which can be more than the size of the value.
+    private function storeWords(self: &mut Writer, general: u32, vector: u32, to: Address, shape: Shape): void {
+        let (register, float) = (general, vector);
+        for (const k of 0..(shape.size + 7) / 8) {
+            if ((shape.vectors >> k as u32 & 1) != 0) {
+                self.asm.storeFloat(float, to.plus(k * 8), 8);
+                float += 1;
+            } else {
+                self.asm.store(register, to.plus(k * 8), 8);
+                register += 1;
+            }
         }
-        for (const k of 0..shape.size / 8) { self.asm.store(self.roles.result + k as u32, to.plus(k * 8), 8); }
     }
 
     // Calls
 
+    private function resultShape(self: &Writer, body: &Body, i: Instruction): Shape {
+        return self.shape(i.op == Op.Call && i.dest == 0 ? self.resultOf(i.a) : body.place(i.dest).type);
+    }
+
     private function assign(self: &Writer, body: &Body, i: Instruction): (Assignment, Vector<Argument>) {
         const isForeign = i.op == Op.CallValue && self.compiler.types.kind(body.operand(i.a).type) == TypeKind.ForeignFunction;
         const isFunction = i.op == Op.Call;
-        let assignment = Assignment.new(self.isApple, isFunction || isForeign ? 0 : 1);
+        const isVariadic = isFunction && self.isVariadic(i.a);
+        const first = self.hiddenArguments(self.resultShape(body, i)) + (isFunction || isForeign ? 0 : 1);
+        let assignment = Assignment.new(self.convention, first, isVariadic);
         let out = Vector<Argument>.withCapacity(body.count(i.b) as usize + 1);
-        const fixed = isFunction && self.isVariadic(i.a) ? self.compiler.instances[i.a].parameters.length as u32 : NONE;
+        const fixed = isVariadic ? self.compiler.instances[i.a].parameters.length as u32 : NONE;
         for (const n of 0..body.count(i.b)) {
             out.push(assignment.add(self.shape(body.operand(body.item(i.b, n)).type), n >= fixed));
         }
@@ -1246,10 +1383,10 @@ export struct Writer {
     }
 
     private function call(self: &mut Writer, body: &Body, i: Instruction): void {
-        const type = body.place(i.dest).type;
         const count = body.count(i.b);
-        const (_, arguments) = self.assign(body, i);
-        const result = i.op == Op.Call && i.dest == 0 ? self.shape(self.resultOf(i.a)) : self.shape(type);
+        const (assignment, arguments) = self.assign(body, i);
+        const result = self.resultShape(body, i);
+        const hidden = self.hiddenArguments(result);
 
         // Large values are passed by their address. A value that moves away
         // can stay where it is, and others need a copy.
@@ -1272,13 +1409,9 @@ export struct Writer {
                 self.asm.store(A, to, 8);
             } else if (shape.form == Form.Integer) {
                 const register = self.integer(body, id, A);
-                const isExtra = i.op == Op.Call && self.isVariadic(i.a);
-                self.asm.store(register, to, self.isApple && !isExtra ? shape.size : 8);
-            } else if (shape.size == 4 && shape.form == Form.Float && i.op == Op.Call && self.isVariadic(i.a)) {
-                // C widens floats without a declared type.
-                const value = self.float(body, id, V);
-                self.asm.convertFloat(V, value, false);
-                self.asm.storeFloat(V, to, 8);
+                self.asm.store(register, to, self.convention == Convention.Apple && !argument.isExtra ? shape.size : 8);
+            } else if (argument.isExtra && shape.form == Form.Float) {
+                self.asm.storeFloat(self.extraFloat(body, id), to, 8);
             } else {
                 self.storeOperand(body, id, to);
             }
@@ -1293,6 +1426,14 @@ export struct Writer {
                 self.lend(body, id, copies[n], argument.register);
             } else if (shape.form == Form.Integer) {
                 self.ownInteger(body, id, argument.register);
+            } else if (shape.form == Form.Float && assignment.isVariadic) {
+                const register = argument.isExtra ? self.extraFloat(body, id) : self.float(body, id, V);
+                if (argument.passing == Passing.Floats) { self.asm.moveFloat(argument.register, register); }
+                if (self.convention == Convention.Windows || self.convention == Convention.ArmWindows) {
+                    const holder = self.temporary(8);
+                    self.asm.storeFloat(register, holder, 8);
+                    self.asm.load(argument.register, holder, 8, false);
+                }
             } else if (shape.form == Form.Float) {
                 const register = self.float(body, id, argument.register);
                 self.asm.moveFloat(argument.register, register);
@@ -1304,7 +1445,7 @@ export struct Writer {
                 if (argument.passing == Passing.Floats) {
                     for (const k of 0..shape.floats) { self.asm.loadFloat(argument.register + k, from.plus(k as usize * shape.unit), shape.unit); }
                 } else {
-                    self.loadWords(argument.register, from, shape);
+                    self.loadWords(argument.register, argument.vector, from, shape);
                 }
             }
         }
@@ -1325,10 +1466,14 @@ export struct Writer {
             }
         }
         match (i.op) {
-            Call => { self.callKey(symbolKey(Symbol.Function, i.a)); },
+            Call => {
+                // C wants to know how many vector registers hold arguments.
+                if (assignment.isVariadic && self.convention == Convention.SystemV) { self.asm.constant(A, assignment.floats as u64); }
+                self.callKey(symbolKey(Symbol.Function, i.a));
+            },
             CallMethod => {
                 const callee = self.operandAddress(body, i.a, S);
-                self.asm.load(0, callee, 8, false);
+                self.asm.load(hidden, callee, 8, false);
                 self.asm.load(16, callee.plus(8), 8, false);
                 self.asm.load(16, at(16).plus(i.c as usize * 8), 8, false);
                 self.asm.call(16);
@@ -1340,13 +1485,21 @@ export struct Writer {
                 } else {
                     const callee = self.operandAddress(body, i.a, S);
                     self.asm.load(16, callee, 8, false);
-                    self.asm.load(0, callee.plus(8), 8, false);
+                    self.asm.load(hidden, callee.plus(8), 8, false);
                     self.asm.call(16);
                 }
             },
         }
         if (i.dest != 0) { self.takeResult(body, i.dest, result, holder); }
         self.releasedList(body, i.b);
+    }
+
+    // C widens floats without a declared type.
+    private function extraFloat(self: &mut Writer, body: &Body, id: u32): u32 {
+        const value = self.float(body, id, V);
+        if (body.operand(id).type != F32) { return value; }
+        self.asm.convertFloat(V, value, false);
+        return V;
     }
 
     private function resultOf(self: &Writer, instance: u32): u32 {
@@ -1370,8 +1523,13 @@ export struct Writer {
                 for (const k of 0..shape.floats) { self.asm.storeFloat(k, spot.address.plus(k as usize * shape.unit), shape.unit); }
             },
             General => {
-                const spot = self.spot(body, dest, D);
-                if (spot.home != Home.Nothing) { self.storeWords(spot.address, shape); }
+                // Results can be where other addresses of destinations go.
+                const spot = self.spot(body, dest, S);
+                if (spot.home == Home.Nothing) { return; }
+                const isWhole = shape.size % 8 == 0;
+                const to = isWhole ? spot.address : self.temporary(16);
+                self.storeWords(self.roles.result, 0, to, shape);
+                if (!isWhole) { self.asm.copy(spot.address, to, shape.size); }
             },
         }
     }

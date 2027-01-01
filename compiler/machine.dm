@@ -3,6 +3,14 @@
 //
 // Registers have the numbers that 64-bit ARM gives them. The assembler for
 // x86-64 has fewer and translates these numbers to its own.
+import { Processor, System } from "std/os";
+
+// Where a program runs.
+export struct Platform {
+    processor: Processor;
+    system: System;
+}
+
 // Reads as zero and ignores writes, or is the stack pointer in an address.
 export const ZERO: u32 = 31;
 export const STACK: u32 = 31;

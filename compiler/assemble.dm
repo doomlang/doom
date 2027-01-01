@@ -3,6 +3,7 @@
 import { globalOrder } from "./cgen.dm";
 import { Compiler, InstanceKind, NO_METHOD } from "./compiler.dm";
 import { fillTo } from "./macho.dm";
+import { Platform } from "./machine.dm";
 import { Body, Instruction, Local, Op, OperandKind, Place } from "./mir.dm";
 import { GLOBALS, HELPERS, Layouts, Link, LinkKind, MAIN, PROBE, Routine, RUN, Signature, Writer } from "./native.dm";
 import { Lent } from "./share.dm";
@@ -10,6 +11,7 @@ import { EMPTY } from "./symbols.dm";
 import { I32, NEVER, TypeKind, VOID } from "./types.dm";
 import { Symbol, symbolKey } from "./units.dm";
 import { truncate } from "std/core/intrinsics";
+import { Processor, System } from "std/os";
 import { parallelMap } from "std/thread";
 
 // Instructions of the functions that one task translates.
@@ -69,6 +71,9 @@ struct Target {
 struct Program {
     compiler: &Compiler;
     layouts: &Layouts;
+    platform: Platform;
+    // What C puts before the names of functions.
+    prefix: str;
     file: ObjectFile;
     places: Map<u64, Target>;
     // Symbols of other files by their keys.
@@ -80,7 +85,7 @@ struct Program {
     problem: String;
 
     private function translateAll(self: &mut Program, main: u32 | null, tests: bool): Vector<Chunk> {
-        const compiler = self.compiler;
+        const (compiler, platform) = (self.compiler, self.platform);
         let ranges = Vector<(usize, usize)>.new();
         let (first, work) = (0 as usize, 0 as usize);
         for (const id of 0..compiler.instances.length) {
@@ -94,7 +99,7 @@ struct Program {
         const (lent, layouts) = (Lent.new(compiler), Lent.new(self.layouts));
         let chunks = parallelMap(&ranges, (range) => {
             const compiler = lent.get();
-            let writer = Writer.new(compiler, layouts.get(), true);
+            let writer = Writer.new(compiler, layouts.get(), platform);
             for (const id of range.0..range.1) {
                 const instance = &compiler.instances[id];
                 const body = match (&instance.body) { Some(found) => found, None => { continue; } };
@@ -108,7 +113,7 @@ struct Program {
         });
 
         // What the functions asked for can ask for more.
-        let writer = Writer.new(compiler, self.layouts, true);
+        let writer = Writer.new(compiler, self.layouts, platform);
         self.entry(&mut writer, main, tests);
         for (const chunk of &chunks) { for (const key of &chunk.wanted) { writer.want((*key >> 32) as u32, (*key & 0xFFFFFFFF) as u32); } }
         for (const table of &compiler.tables) {
@@ -200,7 +205,7 @@ struct Program {
         if (known != null) { return *known!; }
         const (kind, id) = (key >> 32, (key & 0xFFFFFFFF) as u32);
         const name = kind == Symbol.Helper as u64 ? HELPERS[id] : self.compiler.text(self.compiler.ast.get(self.compiler.instances[id].node).a);
-        const symbol = self.addSymbol(`_${name}`, Section.Elsewhere, 0, true);
+        const symbol = self.addSymbol(`${self.prefix}${name}`, Section.Elsewhere, 0, true);
         self.foreign.set(key, symbol);
         return symbol;
     }
@@ -224,8 +229,8 @@ struct Program {
                 const isMain = routine.key == symbolKey(Symbol.Entry, MAIN);
                 const id = (routine.key & 0xFFFFFFFF) as u32;
                 const isExported = isMain || routine.key >> 32 == Symbol.Function as u64 && self.compiler.instances[id].exported;
-                const name = isMain ? String.from("_main")
-                    : isExported ? `_${self.compiler.text(self.compiler.ast.get(self.compiler.instances[id].node).a)}` : self.nameOf(routine.key);
+                const name = isMain ? `${self.prefix}main`
+                    : isExported ? `${self.prefix}${self.compiler.text(self.compiler.ast.get(self.compiler.instances[id].node).a)}` : self.nameOf(routine.key);
                 self.addSymbol(name, Section.Text, offset, isExported);
             }
         }
@@ -248,6 +253,12 @@ struct Program {
         }
         const to = target!.offset;
         const distance = to as i64 - at as i64;
+        if (self.platform.processor == Processor.X86_64) {
+            // Both kinds end with the distance from the next instruction.
+            if (distance >= 0x7FFFFFFF || distance < -0x7FFFFFFF) { self.problem = String.from("more than two gigabytes of code"); }
+            self.patch(at, truncate<u32, i64>(distance - 4));
+            return;
+        }
         if (link.kind == LinkKind.Call) {
             if (distance >= 134217728 || distance < -134217728) { self.problem = String.from("more than 128 megabytes of code"); }
             self.patch(at, truncate<u32, i64>(distance >> 2) & 0x03FFFFFF);
@@ -444,11 +455,11 @@ const WHOLE_DATA: u32 = 8;
 
 // Translate a program to an object file. The error names what only the C
 // compiler can translate.
-export function assemble(compiler: &mut Compiler, main: u32 | null, tests: bool): Result<ObjectFile, String> {
+export function assemble(compiler: &mut Compiler, platform: Platform, main: u32 | null, tests: bool): Result<ObjectFile, String> {
     compiler.describeShapes();
-    const layouts = compiler.layouts();
+    const layouts = compiler.layouts(platform);
     let program = Program {
-        compiler: compiler, layouts: &layouts,
+        compiler: compiler, layouts: &layouts, platform: platform, prefix: platform.system == System.MacOs ? "_" : "",
         file: ObjectFile {
             text: Vector.new(), data: Vector.new(), zeroSize: 0, symbols: Vector.new(), textLinks: Vector.new(), dataLinks: Vector.new(),
         },
