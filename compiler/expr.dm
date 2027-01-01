@@ -924,7 +924,7 @@ extend Compiler {
             return self.compute(Op.Binary, Tok.EqualEqual as u32, BOOL, a, b, 0, node);
         }
         if (!direct) {
-            self.errorAt(node, `${self.describe(left.type)} does not implement Equal`);
+            self.lacks(node, left.type, "Equal");
             return nothing(ERROR);
         }
         const a = self.use(left, node);
@@ -983,7 +983,7 @@ extend Compiler {
             const (a, b) = self.tags(node, left, right);
             return self.compute(Op.Binary, n.c, BOOL, a, b, 0, node);
         }
-        self.errorAt(node, `${self.describe(left.type)} does not implement Ordered`);
+        self.lacks(node, left.type, "Ordered");
         return nothing(ERROR);
     }
 
@@ -1838,7 +1838,7 @@ extend Compiler {
 
     private function displayMethod(self: &mut Compiler, node: u32, type: u32): Method | null {
         const method = self.findMethod(type, FORMAT);
-        if (method == null) { self.errorAt(node, `${self.describe(type)} does not implement Display`); }
+        if (method == null) { self.lacks(node, type, "Display"); }
         return method;
     }
 }

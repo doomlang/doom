@@ -273,7 +273,9 @@ extend Compiler {
                 self.errorAt(node, `${self.describe(*reader!)} shares its value only for reading, put what changes in a 'Cell' or 'Mutex'`);
                 return false;
             }
-            self.errorAt(node, `cannot change data behind ${self.describe(holder)}`);
+            const message = `cannot change data behind ${self.describe(holder)}`;
+            const isLocal = depth == self.outer.length && !place.isGlobal && index == 0;
+            self.readOnly(node, isLocal ? self.frame.body.locals[place.local as usize].node : 0, message);
             return false;
         }
         if (place.isGlobal) {

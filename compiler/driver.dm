@@ -280,7 +280,8 @@ extend Compiler {
             const items = type != ERROR ? self.resolveList(name.c) : Vector<u32>.new();
             self.finish();
             if (!isInterface) {
-                self.errorAt(id, `unknown interface '${self.text(name.b)}'`);
+                const word = self.text(name.b).toString();
+                if (!self.missingImport(id, &word, "interface")) { self.errorAt(id, `unknown interface '${word}'`); }
                 continue;
             }
             const declaration = self.ast.get(entity!);

@@ -554,6 +554,7 @@ extend Compiler {
         if (self.types.isInteger(type) || self.types.isFloat(type) || type == BOOL || type == STR) { return value; }
         const text = self.textOf(value, node);
         if (text != null) { return text!; }
+        if (type == ERROR) { return value; }
         self.errorAt(node, `${self.describe(type)} cannot be matched with ${what}`);
         return nothing(ERROR);
     }

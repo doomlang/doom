@@ -72,7 +72,93 @@ extend Compiler {
         if (nearest.distance > 0 && self.missingImport(node, &word, "name")) { return; }
         const start = self.ast.get(node).start;
         if (nearest.distance > 1 && self.explainName(start, "name", &word)) { return; }
+        const owner = nearest.distance > 0 ? self.variantOwner(name) : String.new();
+        if (!owner.isEmpty()) {
+            self.sources.error(start, start + word.length as u32, `unknown name '${word}', write '${owner}.${word}'`);
+            self.sources.suggest(start, start, start, `${owner}.`);
+            return;
+        }
         self.unknown(start, `unknown name '${word}'`, &word, &nearest.name);
+    }
+
+    // Report a type that misses an interface. The compiler can write the methods
+    // of some interfaces when a type only names them.
+    function lacks(self: &mut Compiler, node: u32, type: u32, name: str): void {
+        const message = `${self.describe(type)} does not implement ${name}`;
+        const isDerived = ["Clone", "Display", "Equal", "Hashable", "Ordered", "FromJson", "ToJson"].iterate().some((known) => name == *known);
+        // The items of a list decide for the list.
+        let owner = self.types.stripReferences(type);
+        while (isDerived && owner != ERROR && !self.isOwnType(owner)) {
+            const items = self.types.argumentList(owner);
+            owner = ERROR;
+            for (const item of items) {
+                const inner = self.types.stripReferences(*item);
+                if (self.isOwnType(inner) || self.types.argumentList(inner).length > 0) { owner = inner; }
+            }
+        }
+        if (!isDerived || owner == ERROR) { return self.errorAt(node, message); }
+        const declaration = self.ast.get(self.types.get(owner).data);
+        const start = declaration.start;
+        const file = &self.sources.files[self.sources.fileOf(start)];
+        const head = file.text[(start - file.base) as usize..];
+        const header = head[..head.indexOf("{") ?? head.length].trimEnd();
+        // A name that is there already needs an import.
+        if (header.contains(name)) { return self.errorAt(node, message); }
+        const at = start + header.length as u32;
+        const text = header.contains(" implements ") ? `, ${name}` : ` implements ${name}`;
+        const word = declaration.kind == Kind.Enum ? "enum" : "struct";
+        self.errorAt(node, `${message}, declare '${word} ${self.text(declaration.a)} implements ${name}'`);
+        self.sources.suggest(self.ast.get(node).start, at, at, text);
+    }
+
+    // Whether the program declares a type, and not the standard library.
+    private function isOwnType(self: &Compiler, type: u32): bool {
+        const kind = self.types.kind(type);
+        if (kind != TypeKind.Struct && kind != TypeKind.Enum) { return false; }
+        const start = self.ast.get(self.types.get(type).data).start;
+        return !self.sources.files[self.sources.fileOf(start)].path.startsWith(&`${self.standard}/`);
+    }
+
+    // The enum in scope that has a certain variant, or an empty text.
+    private function variantOwner(self: &mut Compiler, name: u32): String {
+        for (const (known, entity) of self.modules[self.frame.module as usize].scope.iterate()) {
+            if (entity.kind != EntityKind.Type) { continue; }
+            const n = self.ast.get(entity.id);
+            if (n.kind != Kind.Enum) { continue; }
+            for (const i of 0..self.ast.count(n.c)) {
+                if (self.ast.get(self.ast.item(n.c, i)).a == name) { return self.text(*known).toString(); }
+            }
+        }
+        return String.new();
+    }
+
+    // Report a change of something that is only lent for reading, and name the
+    // method that lends it for changes. The value can come from a variable.
+    function readOnly(self: &mut Compiler, node: u32, variable: u32, message: String): void {
+        let source = node;
+        if (variable != 0) {
+            for (const n of &self.ast.nodes) { if (n.kind == Kind.Let && n.a == variable) { source = n.c; } }
+        }
+        while (true) {
+            const n = self.ast.get(source);
+            const callee = n.kind == Kind.Call ? self.ast.get(n.a) : n;
+            if (n.kind == Kind.Call && callee.kind == Kind.Member) {
+                const name = self.text(callee.b).toString();
+                const isReader = ["get", "at", "first", "last"].iterate().some((known) => name == *known);
+                if (!isReader && source != node) { break; }
+                if (!isReader) {
+                    // The method that changes it.
+                    source = callee.a;
+                    continue;
+                }
+                self.errorAt(node, `${message}, call '${name}Mut' instead of '${name}'`);
+                self.sources.suggest(self.ast.get(node).start, callee.end, callee.end, `Mut`);
+                return;
+            }
+            if (n.kind != Kind.Unwrap && n.kind != Kind.Try && n.kind != Kind.Member && n.kind != Kind.Index) { break; }
+            source = n.a;
+        }
+        self.errorAt(node, message);
     }
 
     // Report a name in an import that its module does not have.
@@ -186,10 +272,16 @@ extend Compiler {
         if (near.isEmpty() && self.types.kind(type) == TypeKind.Array && grows.iterate().some((name) => word == *name)) {
             return self.unknown(start, `${message}, its length is fixed, use 'Vector.from([...])'`, &word, "");
         }
+        const isPart = ["slice", "substring", "substr", "subarray", "subslice"].iterate().some((name) => word == *name);
+        const plain = self.types.stripReferences(type);
+        if (near.isEmpty() && isPart && (self.elementOf(type) != ERROR || plain == STR || self.describe(plain) == "String")) {
+            return self.unknown(start, `${message}, write 'value[from..to]'`, &word, "");
+        }
         // Bytes and other plain values have functions instead.
-        const module = near.isEmpty() ? self.standardModule(&word) : null;
-        if (module != null && word.bytes()[0] >= 'a') {
-            return self.unknown(start, `${message}, call '${word}(...)' of ${module!}`, &word, "");
+        const own = self.types.isInteger(type) ? byteFunction(&word) : word.asStr();
+        const module = near.isEmpty() ? self.standardModule(own) : null;
+        if (module != null && own.bytes()[0] >= 'a') {
+            return self.unknown(start, `${message}, call '${own}(...)' of ${module!}`, &word, "");
         }
         if (near == word) { return self.unknown(start, `'${word}' needs a slice that can change, ${self.describe(type)} is shared`, &word, ""); }
         self.unknown(start, `${message}${near.isEmpty() ? self.listed(type) : String.new()}`, &word, &near);
@@ -377,4 +469,17 @@ extend Compiler {
             if (contract != null) { lists.push(self.ast.get(contract!).c); }
         }
     }
+}
+
+// What std/ascii calls a question about a byte.
+function byteFunction(word: str): str {
+    return match (word) {
+        "isAlphabetic" | "isAlpha" | "is_alphabetic" | "is_ascii_alphabetic" => "isLetter",
+        "isAlphanumeric" | "isAlnum" | "is_alphanumeric" | "is_ascii_alphanumeric" => "isLetterOrDigit",
+        "isWhitespace" | "is_whitespace" | "is_ascii_whitespace" => "isSpace",
+        "isNumeric" | "is_numeric" | "is_digit" | "is_ascii_digit" => "isDigit",
+        "isUppercase" | "is_uppercase" => "isUpper",
+        "isLowercase" | "is_lowercase" => "isLower",
+        _ => word,
+    };
 }

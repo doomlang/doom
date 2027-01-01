@@ -725,8 +725,8 @@ extend Compiler {
                 const bound = self.ast.item(param.b, b);
                 const type = env.get(param.a)!;
                 if (self.conforms(type, bound)) { continue; }
-                const name = self.text(self.ast.get(bound).b);
-                self.errorAt(node, `${self.describe(type)} does not implement ${name}`);
+                const name = self.text(self.ast.get(bound).b).toString();
+                self.lacks(node, type, &name);
                 ok = false;
             }
         }
@@ -1361,8 +1361,8 @@ extend Compiler {
         const interface_ = self.types.get(dynamic).data;
         const items = self.types.argumentList(dynamic);
         if (!self.implementsInterface(type, interface_, &items)) {
-            const name = self.text(self.ast.get(interface_).a);
-            self.errorAt(node, `${self.describe(type)} does not implement ${name}`);
+            const name = self.text(self.ast.get(interface_).a).toString();
+            self.lacks(node, type, &name);
             return nothing(ERROR);
         }
         const table = self.methodTable(node, type, dynamic);
@@ -1421,7 +1421,7 @@ extend Compiler {
         }
         const method = self.findMethod(value.type, CLONE);
         if (method == null) {
-            self.errorAt(node, `${self.describe(value.type)} does not implement Clone`);
+            self.lacks(node, value.type, "Clone");
             return nothing(ERROR);
         }
         return self.callMethod(node, method!, value);

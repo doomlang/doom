@@ -1,4 +1,5 @@
 // Type expressions, layout properties, method lookup, and conformance.
+import { JSON_ALIAS } from "./derive.dm";
 import { Kind, MUTABLE, Node, UNION } from "./ast.dm";
 import { Compiler, Entity, EntityKind, Env, Method, plural } from "./compiler.dm";
 import { ADD, CLONE_INTERFACE, COPY, DROP, FLOAT, INTEGER, NEGATE, OPTION, SCALE, SELF_TYPE, SIMD, SIMD_TYPE, THREAD_SAFE, UNDERSCORE } from "./symbols.dm";
@@ -162,6 +163,8 @@ extend Compiler {
         const value = items.length == 0 ? self.constantInteger(node) : null;
         if (value != null && value! <= 0xFFFFFFFF) { return self.numberType(value! as u32); }
         const name = self.text(n.b).toString();
+        // The interface of the derived method is missing, which is an error already.
+        if (name == JSON_ALIAS) { return ERROR; }
         if (!self.missingImport(node, &name, "type")) { self.unknownType(node, &name); }
         return ERROR;
     }
@@ -280,9 +283,8 @@ extend Compiler {
             for (const b of 0..self.ast.count(param.b)) {
                 const bound = self.ast.item(param.b, b);
                 if (!self.conforms(items[i as usize], bound)) {
-                    const name = self.text(self.ast.get(bound).b);
-                    const message = `${self.describe(items[i as usize])} does not implement ${name}`;
-                    self.errorAt(node, message);
+                    const name = self.text(self.ast.get(bound).b).toString();
+                    self.lacks(node, items[i as usize], &name);
                     ok = false;
                 }
             }
@@ -823,7 +825,8 @@ extend Compiler {
         const n = self.ast.get(interfaceNode);
         const entity = self.namedEntity(n);
         if (entity == null) {
-            self.errorAt(interfaceNode, `unknown interface '${self.text(n.b)}'`);
+            const word = self.text(n.b).toString();
+            if (!self.missingImport(interfaceNode, &word, "interface")) { self.errorAt(interfaceNode, `unknown interface '${word}'`); }
             return true;
         }
         const items = self.resolveList(n.c);

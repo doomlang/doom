@@ -332,7 +332,10 @@ export struct Compiler {
             const problem = &self.sources.diagnostics[first];
             const (start, end) = (problem.start, problem.end);
             const hint = name == "from" && item.name.startsWith("Vector") ? ", 'of' moves the values instead" : "";
-            const message = `'${name}' does not work with ${self.typesOf(id)}: ${problem.message}${hint}`;
+            // Moving the values needs no declaration.
+            const shown = hint.isEmpty() ? null : problem.message.indexOf(", declare");
+            const reason = problem.message[..shown ?? problem.message.length];
+            const message = `'${name}' does not work with ${self.typesOf(id)}: ${reason}${hint}`;
             while (self.sources.diagnostics.length > first) {
                 const last = self.sources.diagnostics.pop()!;
                 if (last.severity == Severity.Error) { self.sources.errors -= 1; }
