@@ -11,6 +11,7 @@ import { hoist } from "./loops.dm";
 import { Platform, Roles } from "./machine.dm";
 import { Layouts, Signature } from "./native.dm";
 import { Lent } from "./share.dm";
+import { splitRanges } from "./ranges.dm";
 import { select } from "./select.dm";
 import { removeStores } from "./stores.dm";
 import { tidy } from "./simplify.dm";
@@ -157,6 +158,11 @@ function improve(graph: &mut Graph, own: u64, library: &Library, compiler: &Comp
     }
     if (hoist(graph)) {
         tidy(graph, compiler);
+        if (hoist(graph)) { tidy(graph, compiler); }
+    }
+    if (splitRanges(graph)) {
+        clean(graph);
+        for (const _ of 0..3) { if (!tidy(graph, compiler)) { break; } }
         if (hoist(graph)) { tidy(graph, compiler); }
     }
     if (removeStores(graph)) { sweep(graph); }

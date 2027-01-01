@@ -682,6 +682,10 @@ extend Emitter {
                 const (yes, no) = (self.targets[first], self.targets[second]);
                 if (self.isNext(no)) {
                     self.jumpIf(test, yes, true);
+                } else if (!self.isNext(yes) && self.homes.starts[yes] <= self.homes.starts[block]) {
+                    // Another round of a loop is more likely than its end.
+                    self.jumpIf(test, yes, true);
+                    self.out.asm.jump(self.labels[no]);
                 } else {
                     self.jumpIf(test, no, false);
                     if (!self.isNext(yes)) { self.out.asm.jump(self.labels[yes]); }

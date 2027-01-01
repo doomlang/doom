@@ -101,54 +101,12 @@ function peel(graph: &mut Graph, paths: &Paths, loops: &Loops, own: u32, rounds:
     const isInside = (block: u32): bool => (block as usize) < loops.of.length && loops.contains(own, block);
     let blocks = Vector<u32>.new();
     for (const block of &paths.order) { if (isInside(*block)) { blocks.push(*block); } }
-    // Others get the values of the loop from memory, whichever round was the
-    // last one.
-    for (const block of &blocks) { if (isUsedOutside(graph, *block, isInside)) { demote(graph, *block); } }
+    separate(graph, &blocks, isInside);
     for (const _ of 0..rounds) {
         const before = entrance(graph, header, isInside);
         const way = graph.blocks[header].from.iterate().findIndex((from) => *from == before) ?? return;
-        let places = Map<u32, u32>.new();
-        let map = Map<u32, u32>.new();
-        for (const block of &blocks) { const copy = graph.addBlock(); places.set(*block, copy); }
-        // Choices can take values that come later, so they get numbers first.
-        for (const block of &blocks) {
-            for (const id of &graph.blocks[*block].code) {
-                const value = graph.values[*id];
-                if (value.op != Do.Phi) { continue; }
-                map.set(*id, *block == header ? graph.lists[value.list][way] : 0);
-            }
-        }
-        let choices = Vector<(u32, u32)>.new();
-        for (const block of &blocks) {
-            const copy = mapped(&places, *block);
-            for (const id of graph.blocks[*block].code.clone().intoIterator()) {
-                const value = graph.values[id];
-                if (value.op == Do.Phi && *block == header) { continue; }
-                const made = value.op == Do.Phi ? graph.create({ ...value, block: copy }) : copyValue(graph, id, copy, &map);
-                if (value.op == Do.Phi) { choices.push((made, value.list)); }
-                map.set(id, made);
-                graph.blocks[copy].code.push(made);
-            }
-        }
-        for (const (made, list) of &choices) { const given = copyList(graph, *list, true, &map); graph.values[*made].list = given; }
-        for (const block of &blocks) {
-            const copy = mapped(&places, *block);
-            const (end, test, yes, no, list) = (graph.blocks[*block].end, graph.blocks[*block].test, graph.blocks[*block].yes, graph.blocks[*block].no, graph.blocks[*block].list);
-            const ownList = copyList(graph, list, false, &map);
-            const from = graph.blocks[*block].from.iterate().map((other) => mapped(&places, *other)).collect();
-            const target = &mut graph.blocks[copy];
-            target.end = end;
-            target.test = mapped(&map, test);
-            target.list = ownList;
-            target.from = *block == header ? Vector.from([before]) : from;
-            const leads = (next: u32): u32 => next != header && isInside(next) ? mapped(&places, next) : next;
-            target.yes = end == End.Jump || end == End.Branch ? leads(yes) : 0;
-            target.no = end == End.Branch ? leads(no) : 0;
-            if (end == End.Jump || end == End.Branch) { if (leads(yes) == yes) { enterFrom(graph, yes, *block, copy, &map); } }
-            if (end == End.Branch && leads(no) == no) { enterFrom(graph, no, *block, copy, &map); }
-        }
         // The way into the loop leads to the copy.
-        const first = mapped(&places, header);
+        const first = copyLoop(graph, &blocks, before, false);
         graph.blocks[before].yes = first;
         graph.blocks[header].from.removeAt(way);
         for (const id of graph.blocks[header].code.clone().intoIterator()) {
@@ -156,6 +114,65 @@ function peel(graph: &mut Graph, paths: &Paths, loops: &Loops, own: u32, rounds:
             if (value.op == Do.Phi) { graph.lists[value.list].removeAt(way); }
         }
     }
+}
+
+// Copy the blocks of a loop, whose header is the first one. The copy is reached
+// from the block `before`. It is a loop of its own, or a single round that leads
+// to the original. Returns the header of the copy.
+export function copyLoop(graph: &mut Graph, blocks: &Vector<u32>, before: u32, isLoop: bool): u32 {
+    const header = blocks[0];
+    const way = graph.blocks[header].from.iterate().findIndex((from) => *from == before) ?? 0;
+    let places = Map<u32, u32>.new();
+    let map = Map<u32, u32>.new();
+    for (const block of blocks) { const copy = graph.addBlock(); places.set(*block, copy); }
+    const isChosen = (block: u32): bool => isLoop || block != header;
+    if (!isLoop) {
+        for (const id of &graph.blocks[header].code) {
+            const value = graph.values[*id];
+            if (value.op == Do.Phi) { map.set(*id, graph.lists[value.list][way]); }
+        }
+    }
+    let choices = Vector<(u32, u32)>.new();
+    for (const block of blocks) {
+        const copy = mapped(&places, *block);
+        for (const id of graph.blocks[*block].code.clone().intoIterator()) {
+            const value = graph.values[id];
+            if (value.op != Do.Phi) {
+                const made = copyValue(graph, id, copy, &map);
+                map.set(id, made);
+                graph.blocks[copy].code.push(made);
+            } else if (isChosen(*block)) {
+                // Choices can take values that come later.
+                const made = graph.create({ ...value, block: copy });
+                choices.push((made, value.list));
+                map.set(id, made);
+                graph.blocks[copy].code.push(made);
+            }
+        }
+    }
+    for (const (made, list) of &choices) { const given = copyList(graph, *list, true, &map); graph.values[*made].list = given; }
+    for (const block of blocks) {
+        const copy = mapped(&places, *block);
+        const (end, test, yes, no, list) = (graph.blocks[*block].end, graph.blocks[*block].test, graph.blocks[*block].yes, graph.blocks[*block].no, graph.blocks[*block].list);
+        const ownList = copyList(graph, list, false, &map);
+        const from = graph.blocks[*block].from.iterate().map((other) => mapped(&places, *other)).collect();
+        const leads = (next: u32): u32 => isChosen(next) ? mapped(&places, next) : next;
+        const target = &mut graph.blocks[copy];
+        target.end = end;
+        target.test = mapped(&map, test);
+        target.list = ownList;
+        target.from = isChosen(*block) ? from : Vector.from([before]);
+        target.yes = end == End.Jump || end == End.Branch ? leads(yes) : 0;
+        target.no = end == End.Branch ? leads(no) : 0;
+        if ((end == End.Jump || end == End.Branch) && leads(yes) == yes) { enterFrom(graph, yes, *block, copy, &map); }
+        if (end == End.Branch && leads(no) == no) { enterFrom(graph, no, *block, copy, &map); }
+    }
+    return mapped(&places, header);
+}
+
+// Others get the values of a loop from memory, so that it can have copies.
+export function separate(graph: &mut Graph, blocks: &Vector<u32>, isInside: (u32) => bool): void {
+    for (const block of blocks) { if (isUsedOutside(graph, *block, isInside)) { demote(graph, *block); } }
 }
 
 function isUsedOutside(graph: &Graph, block: u32, isInside: (u32) => bool): bool {

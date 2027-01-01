@@ -1053,7 +1053,7 @@ extend Simplifier {
 }
 
 // Marks a sum that nobody had to check, because it always fits its type.
-const EXACT: u8 = 1;
+export const EXACT: u8 = 1;
 // A key for the answers of values that are no comparison.
 const ALWAYS: u64 = 0xFFFFFFFFFFFFFFFF;
 
