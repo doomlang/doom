@@ -195,3 +195,37 @@ test "functions that return before their first call" {
     assert(firstLong(&["a", "long", "b"], 2) == 101);
     assert(firstLong(&["a"], 0) == 1);
 }
+
+struct Flags { kind: u8; isOpen: bool; count: u16; total: i32; place: u32; scale: f32; last: i8; }
+
+function fill(flags: &mut Flags, count: u16): void {
+    flags.kind = 7;
+    flags.isOpen = true;
+    flags.count = count;
+    flags.count = 0x1234;
+    flags.total = -2;
+    flags.place = 0xFFFFFFFF;
+    flags.scale = 1.5;
+    flags.last = -1;
+}
+
+// The pointers can be the same.
+function writeBoth(first: *mut u8, second: *mut u8): u8 {
+    unsafe {
+        *first = 1;
+        *second = 2;
+        first[1] = 3;
+        return *first;
+    }
+}
+
+test "constants next to each other in memory" {
+    let flags = Flags { kind: 0, isOpen: false, count: 9, total: 1, place: 2, scale: 0.0, last: 5 };
+    fill(&mut flags, 3);
+    assert(flags.kind == 7 && flags.isOpen && flags.count == 0x1234 && flags.total == -2);
+    assert(flags.place == 0xFFFFFFFF && flags.scale == 1.5 && flags.last == -1);
+    let bytes: [u8; 4] = [9; 4];
+    const start = &mut bytes[0] as *mut u8;
+    assert(writeBoth(start, start) == 2 && bytes == [2, 3, 9, 9]);
+    assert(writeBoth(start, unsafe { &mut start[1] as *mut u8 }) == 1 && bytes == [1, 3, 9, 9]);
+}
