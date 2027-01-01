@@ -596,8 +596,12 @@ stands there on its own and not inside of an expression.
 The last type parameters of a struct, enum, alias, or function can have defaults, as
 in `struct Counter<T, N = u64>`. A type that leaves out such an argument gets the
 default. A call gets it if the arguments of the call do not decide the type, and an
-argument that is a plain number takes the type of the default if that is a type of
-numbers. A default can use the parameters before it.
+argument that takes its type from its surroundings, such as a plain number, `null`, a
+variant without the name of its enum, or a struct literal without a type, gets that of
+the default if it fits. A number whose type is still open, as after `let wanted = 2;`,
+does too. This also holds behind a reference, as for `value: &Q`. A default can use
+the other parameters, also in both directions: with `<T = U, U = T>` either one can
+decide the other.
 
 Brackets work on types with these methods: `x[key]` calls `at(key)`, which returns a
 reference, and changing the item calls `atMut(key)`. `x[key] = value;` calls

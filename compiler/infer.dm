@@ -4,7 +4,7 @@
 // on trial until their uses settle the types. Then everything since the
 // variable is undone and lowered again with the types that were found.
 import { Kind, Node } from "./ast.dm";
-import { Compiler, Fact, InstanceKind } from "./compiler.dm";
+import { Compiler, Env, Fact, InstanceKind } from "./compiler.dm";
 import { Body, Instruction, Op } from "./mir.dm";
 import { Diagnostic } from "./source.dm";
 import { replace } from "std/memory";
@@ -80,11 +80,12 @@ extend Compiler {
         const (hasNumbers, opensNumbers) = (self.hasNumbers, self.opensNumbers);
         const (errors, first) = (self.sources.errors, self.sources.diagnostics.length);
         const (facts, before) = (self.facts.length, self.instances.length);
+        const hasDoubts = replace(&mut self.hasDoubts, false);
         self.hasNumbers = false;
         self.opensNumbers = false;
         self.lowerBody(index);
         const mistakes = self.sources.errors - errors;
-        if (mistakes != 0 && self.hasNumbers) {
+        if ((mistakes != 0 || self.hasDoubts) && self.hasNumbers) {
             const after = self.instances.length;
             let kept = Vector<Diagnostic>.new();
             while (self.sources.diagnostics.length > first) { kept.push(self.sources.diagnostics.pop()!); }
@@ -93,8 +94,19 @@ extend Compiler {
             self.sources.errors = errors;
             self.opensNumbers = true;
             self.lowerBody(index);
-            if (self.sources.errors - errors < mistakes) {
+            const left = self.sources.errors - errors;
+            if (left < mistakes || self.hasDoubts && left == mistakes) {
                 self.dropClosures(before, after);
+            } else if (self.hasDoubts) {
+                // The first attempt is not complete, so it cannot be kept.
+                self.dropClosures(before, self.instances.length);
+                self.sources.diagnostics.truncate(first);
+                self.sources.errors = errors;
+                self.facts.truncate(facts);
+                self.opensNumbers = false;
+                self.keepsNumbers = true;
+                self.lowerBody(index);
+                self.keepsNumbers = false;
             } else {
                 self.sources.diagnostics.truncate(first);
                 while (kept.pop() is Some(item)) { self.sources.diagnostics.push(item); }
@@ -105,6 +117,7 @@ extend Compiler {
         }
         self.hasNumbers = hasNumbers;
         self.opensNumbers = opensNumbers;
+        self.hasDoubts = hasDoubts;
     }
 
     // Nothing calls the closures of the first attempt any more.
@@ -172,6 +185,34 @@ extend Compiler {
         const type = self.types.kind(first.type) == TypeKind.Open ? second.type : first.type;
         const place = self.local(EMPTY, type, true, left);
         return (self.placeValue(place), self.placeValue(place));
+    }
+
+    // A number for `Q` gets the type of `K` if the parameter is `Q = K`, as
+    // the key of a map or the other side of `assertEqual`. Returns false when
+    // the two differ and a second look at the numbers of the function, which
+    // `lowerNumbers` takes, can change that.
+    function pairDefaults(self: &mut Compiler, params: u32, env: &Env): bool {
+        for (const i of 0..self.ast.count(params)) {
+            const param = self.ast.get(self.ast.item(params, i));
+            if (param.d == 0 || self.ast.get(param.d).kind != Kind.TypeName) { continue; }
+            const given = env.get(param.a) ?? continue;
+            const other = env.get(self.ast.get(param.d).b) ?? continue;
+            if (given == other || !self.isNumeric(given) || !self.isNumeric(other)) { continue; }
+            if (self.frame.trial) { self.learn(given, other, false); }
+            if (!self.hasNumbers || self.opensNumbers || self.keepsNumbers) { continue; }
+            self.hasDoubts = true;
+            return false;
+        }
+        return true;
+    }
+
+    // Whether a type is a number, or still open as that of a number without a
+    // suffix.
+    private function isNumeric(self: &Compiler, type: u32): bool {
+        const known = self.knownType(type);
+        const ty = self.types.get(known);
+        const found = ty.kind == TypeKind.Open ? self.openings[ty.data as usize].found : known;
+        return found == ANY || self.types.isInteger(found) || self.types.isFloat(found);
     }
 
     // Fill in what is known about the type of a value on trial, so that its

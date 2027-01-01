@@ -264,7 +264,8 @@ extend Compiler {
     function useDefaults(self: &mut Compiler, params: u32, module: u32, env: &mut Env): void {
         for (const i of 0..self.ast.count(params)) {
             const param = self.ast.get(self.ast.item(params, i));
-            if (param.d == 0 || env.get(param.a) != null) { continue; }
+            // Two parameters can stand in for each other, as in `<T = U, U = T>`.
+            if (param.d == 0 || env.get(param.a) != null || !self.isResolvable(param.d, params, env)) { continue; }
             const saved = self.enter(module, env.clone());
             const type = self.resolveValue(param.d);
             self.leave(saved);

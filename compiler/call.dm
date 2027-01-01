@@ -8,7 +8,7 @@ import { Diagnostic } from "./source.dm";
 import { Tok } from "./lexer.dm";
 import { Op, OperandKind, Projection } from "./mir.dm";
 import { AS_MUT_SLICE, AS_SLICE, CLONE, DISPLAY, EMPTY, FIELD, FORMAT, GET, GET_MUT, HOLDER, OK, RESULT, SELF, SELF_TYPE } from "./symbols.dm";
-import { ANY, BOOL, ERROR, I64, NEVER, ONCE, OWNED, SHAREABLE, STR, TypeKind, U8, USIZE, VOID } from "./types.dm";
+import { ANY, BOOL, ERROR, I64, NEVER, NULL, ONCE, OWNED, SHAREABLE, STR, TypeKind, U8, USIZE, VOID } from "./types.dm";
 import { bitCast } from "std/core/intrinsics";
 import { replace } from "std/memory";
 
@@ -630,6 +630,7 @@ extend Compiler {
                     continue;
                 }
                 const param = self.ast.get(self.ast.item(n.c, i as u32 + skip));
+                self.callee = n.a;
                 const value = self.argument(item, param.b, params, method.module, &mut env);
                 if (value.type == ERROR) { return nothing(ERROR); }
                 if (value.type == NEVER) { operands[i + skip as usize] = self.use(value, item); }
@@ -656,6 +657,7 @@ extend Compiler {
             if (env.get(name) == null) { env.add(name, type!); }
             bound.push(type!);
         }
+        if (!self.pairDefaults(params, &env)) { return nothing(ERROR); }
         if (!self.checkMethodBounds(node, params, &method, &env)) { return nothing(ERROR); }
 
         const saved = self.enter(method.module, env.clone());
@@ -871,7 +873,9 @@ extend Compiler {
             value = self.closure(item, n, &known, result, shape.d);
         } else {
             // Pass on the known shape, such as `&T` for `&value`.
-            value = self.raw(item, self.literalFor(item, n.kind, type, params, module, env));
+            const likely = self.literalFor(item, n.kind, type, params, module, env);
+            value = self.raw(item, likely);
+            if (value.type == NULL && likely != ANY) { value = self.coerce(item, value, likely); }
         }
         if (value.type == ERROR || value.type == NEVER) { return value; }
         if (!self.requireValue(item, value.type)) { return nothing(ERROR); }
@@ -891,17 +895,21 @@ extend Compiler {
         return borrows ? self.adapt(item, value, want) : self.coerce(item, value, want);
     }
 
-    // The type of a plain number, array, or tuple that is passed for a type
-    // parameter with a default, or for an array of known items, or `ANY`.
+    // The type of a plain value, such as a number or the variant of an enum,
+    // that is passed for a type parameter with a default or for a reference to
+    // one, or for an array of known items, or `ANY`.
     private function literalFor(self: &mut Compiler, item: u32, kind: Kind, type: u32, params: u32, module: u32, env: &Env): u32 {
         const n = self.ast.get(item);
         if (kind == Kind.Position) { return self.literalFor(n.a, self.ast.get(n.a).kind, type, params, module, env); }
         if (kind == Kind.Borrow && n.b == 0) {
             // `&5` refers to such a value.
-            const target = self.literalFor(n.a, self.ast.get(n.a).kind, type, params, module, env);
+            const given = self.ast.get(type);
+            const inner = given.kind == Kind.TypeReference ? given.a : type;
+            const target = self.literalFor(n.a, self.ast.get(n.a).kind, inner, params, module, env);
             return target == ANY ? ANY : self.types.reference(target, false);
         }
         const shape = self.ast.get(type);
+        if (shape.kind == Kind.TypeReference && shape.b == 0) { return self.literalFor(item, kind, shape.a, params, module, env); }
         if (kind == Kind.Array && shape.kind == Kind.TypeArray && self.isResolvable(shape.a, params, env)) {
             // The items of `[T; N]` are known before their number is.
             const saved = self.enter(module, env.clone());
@@ -909,12 +917,24 @@ extend Compiler {
             self.leave(saved);
             return element == ERROR ? ANY : self.types.add(TypeKind.Array, self.ast.count(n.a), [element]);
         }
-        const isNumber = self.isLiteral(item);
-        if (!isNumber && kind != Kind.Array && kind != Kind.Tuple || !self.isParamName(type, params)) { return ANY; }
+        const isNumber = kind != Kind.Null && self.isLiteral(item);
+        // Only a name can be a variant, with or without values.
+        const name = kind == Kind.Name ? n.a : kind == Kind.Call && self.ast.get(n.a).kind == Kind.Name ? self.ast.get(n.a).a : EMPTY;
+        const isVariant = name != EMPTY && self.findBinding(name) == null && self.lookup(name) == null;
+        const isFields = kind == Kind.StructLiteral && n.a == 0;
+        const isPlain = isNumber || isVariant || isFields || kind == Kind.Array || kind == Kind.Tuple || kind == Kind.Null;
+        if (!isPlain || !self.isParamName(type, params)) { return ANY; }
         let filled = env.clone();
         self.useDefaults(params, module, &mut filled);
         const found = filled.get(self.ast.get(type).b) ?? ANY;
+        if (kind == Kind.Null) { return self.isOption(found) ? found : ANY; }
+        if (isNumber && self.isOption(found)) {
+            const inner = self.types.argument(found, 0);
+            return self.types.isInteger(inner) || self.types.isFloat(inner) ? inner : ANY;
+        }
+        if (isVariant) { return self.types.kind(found) == TypeKind.Enum ? found : ANY; }
         const fits = match (self.types.kind(found)) {
+            Struct => isFields,
             Array => kind == Kind.Array,
             Tuple => kind == Kind.Tuple,
             _ => isNumber && (self.types.isInteger(found) || self.types.isFloat(found)),
@@ -1304,12 +1324,19 @@ extend Compiler {
         return false;
     }
 
+    // `sortBy` compares two items, `sortByKey` takes a function of one.
+    private function keyHint(self: &mut Compiler, count: u32): String {
+        const name = self.text(self.callee).toString();
+        const isKnown = count == 1 && ["sortBy", "minBy", "maxBy"].contains(&name.asStr());
+        return isKnown ? `, use '${name}Key' to order by one value of each item` : String.new();
+    }
+
     // Lower a closure. Unknown parameter types are ANY, and an unknown result
     // is taken from the body. The flags are those of the wanted type.
     function closure(self: &mut Compiler, node: u32, n: Node, known: []u32, wanted: u32, flags: u32): Value {
         const count = self.ast.count(n.a);
         if (known.length > 0 && known.length != count as usize) {
-            self.errorAt(node, `this function takes ${count} parameters, expected ${known.length}`);
+            self.errorAt(node, `this function takes ${plural(count, "parameter")}, expected ${known.length}${self.keyHint(count)}`);
             return nothing(ERROR);
         }
         let params = Vector<u32>.new();

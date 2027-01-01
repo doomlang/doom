@@ -197,6 +197,8 @@ export struct Compiler {
     isLenient: bool;
     // Functions that build variants, by the expressions that name them.
     builders: Map<u32, u32>;
+    // The name of the function whose argument is lowered next.
+    callee: u32;
     // Structs that stand for type parameters by their names, see `checkGenerics`.
     standIns: Map<u32, u32>;
     // The unfinished word in an editor, see `complete.dm`.
@@ -211,6 +213,10 @@ export struct Compiler {
     // whether later uses decide their types.
     hasNumbers: bool;
     opensNumbers: bool;
+    // Whether a call got two types of numbers where one is usual.
+    hasDoubts: bool;
+    // Whether such calls are final.
+    keepsNumbers: bool;
     // Unsaved files by path.
     overlays: Map<String, String>;
     // A program that imports the root file and has extensions for it, or
@@ -277,6 +283,7 @@ export struct Compiler {
             takesByte: false,
             isLenient: false,
             builders: Map.new(),
+            callee: 0,
             standIns: Map.new(),
             probe: Probe.new(),
             declaring: 0,
@@ -285,6 +292,8 @@ export struct Compiler {
             isSettled: false,
             hasNumbers: false,
             opensNumbers: false,
+            hasDoubts: false,
+            keepsNumbers: false,
             overlays: Map.new(),
             companion: String.new(),
             observing: false,
