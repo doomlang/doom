@@ -1,5 +1,5 @@
 // Writes the instructions of a graph whose values have registers.
-import { Do, End, FLOATS, Graph, isCall, isFixed, ON_STACK, stackOffset, stackSize, conditionFrom, Type, Value } from "./graph.dm";
+import { Do, End, FLOATS, Graph, isCall, isFixed, NOTHING, ON_STACK, stackOffset, stackSize, conditionFrom, Type, Value } from "./graph.dm";
 import {
     Address, at, Atomic, BitCount, Condition, FloatChange, FloatOperation, FRAME, Indexed, inStack, LaneWork, Machine, opposite, Roles, Second, STACK, ZERO,
 } from "./machine.dm";
@@ -79,6 +79,8 @@ struct Emitter {
     isReady: bool;
     leave: u32;
     takesAll: bool;
+    // The comparison that the processor still remembers.
+    compared: Value;
 }
 
 // A function whose values have registers.
@@ -102,7 +104,7 @@ export function emit(ready: Ready, key: u64, out: Writer, isWindows: bool): Writ
     let work = Emitter {
         graph: ready.graph, out: out, plan: ready.plan, homes: ready.homes, roles: roles, spare: bank.spare, callee: bank.callee, free: bank.lost, isWindows: isWindows,
         labels: Vector.new(), targets: Vector.new(), next: 0, number: 0, nextLoad: 0, failures: Vector.new(), known: Map.new(), slots: Vector.new(), words: 0, saved: Vector.new(),
-        hasFrame: false, isReady: false, leave: 0, takesAll: false,
+        hasFrame: false, isReady: false, leave: 0, takesAll: false, compared: NOTHING,
     };
     for (const register of 0..64 as u32) {
         if (((work.homes.used & bank.usable & ~bank.lost) >> register as u64 & 1) == 1) { work.saved.push(register); }
@@ -131,6 +133,7 @@ extend Emitter {
             const block = order[n];
             self.next = n + 1 < order.length ? order[n + 1] : 0;
             self.out.asm.place(self.labels[block]);
+            self.compared = NOTHING;
             if (startsEarly) {
                 if (block == self.plan.entrance) { self.enter(size); } else { self.isReady = !self.plan.isEarly[block]; }
             }
@@ -143,6 +146,7 @@ extend Emitter {
                 // An access that is volatile stays one of its own.
                 const isVolatile = self.graph.values[id].isVolatile;
                 if (isVolatile) { self.out.asm.settle(); }
+                if (!self.keepsFlags(op)) { self.compared = NOTHING; }
                 self.instruction(id);
                 if (isVolatile) { self.out.asm.settle(); }
                 self.keep(id);
@@ -473,10 +477,19 @@ extend Emitter {
         return Address { base: place.base, offset: place.offset };
     }
 
+    // Whether an instruction keeps the result of the comparison before it.
+    private function keepsFlags(self: &Emitter, op: Do): bool {
+        return !self.roles.isX64 && match (op) {
+            Load | Store | Add | Subtract | And | Or | Xor | ShiftLeft | ShiftRight | ShiftRightUnsigned | Multiply | Extend | Narrow | Compare | Choose | TrapIf => true,
+            _ => false,
+        };
+    }
+
     // Compare, and tell what holds if the test is true.
     private function test(self: &mut Emitter, id: u32): Condition {
         const value = self.graph.values[id];
         if (!self.plan.isFolded[id]) {
+            self.compared = NOTHING;
             self.out.asm.compareWith(self.register(id), Second { register: 0, shift: 0, isConstant: true, value: 0 }, value.type == Type.Long);
             return Condition.NotEqual;
         }
@@ -484,6 +497,9 @@ extend Emitter {
     }
 
     private function compare(self: &mut Emitter, value: Value): Condition {
+        const known = self.compared;
+        if (value.op == Do.Compare && known.op == Do.Compare && known.a == value.a && known.b == value.b && known.size == value.size) { return conditionFrom(value.kind); }
+        self.compared = value;
         const left = self.register(value.a);
         if (value.op == Do.CompareFloats) { return self.out.asm.compareFloats(conditionFrom(value.kind), left, self.register(value.b), value.size == 4); }
         const right = self.second(value.b);
