@@ -250,6 +250,9 @@ def check(number):
     if "error:" in first:
         return f"{path}: does not compile\n{first[max(0, first.index('error:') - 60):][:500]}"
     if first != second:
+        for name, output in (("c", first), ("native", second)):
+            with open(f"{path}.{name}.txt", "w", encoding="utf-8") as file:
+                file.write(output)
         return f"{path}: the results differ"
     os.remove(path)
     return None
