@@ -8,6 +8,7 @@ import { Compiler, InstanceKind } from "./compiler.dm";
 import { clean, compact, rotate, sweep, thread } from "./flow.dm";
 import { Do, Graph, Paths } from "./graph.dm";
 import { combineBits } from "./bits.dm";
+import { collapseLoops } from "./collapse.dm";
 import { gatherLoads } from "./gather.dm";
 import { addIndices } from "./indices.dm";
 import { joinTests } from "./joins.dm";
@@ -186,6 +187,10 @@ function improve(graph: &mut Graph, own: u64, library: &Library, compiler: &Comp
             tidy(graph, compiler);
         }
         compact(graph);
+    }
+    if (collapseLoops(graph)) {
+        tidy(graph, compiler);
+        clean(graph);
     }
     if (dropOrderChecks(graph)) {
         for (const _ of 0..2) { if (!tidy(graph, compiler)) { break; } }
