@@ -14,6 +14,7 @@ import { Layouts, Signature } from "./native.dm";
 import { Lent } from "./share.dm";
 import { splitRanges } from "./ranges.dm";
 import { select } from "./select.dm";
+import { mergeStores } from "./merge.dm";
 import { removeStores } from "./stores.dm";
 import { tidy } from "./simplify.dm";
 import { specialize } from "./specialize.dm";
@@ -205,4 +206,5 @@ export function complete(graph: &mut Graph, compiler: &Compiler, asm: &dyn Machi
         sweep(graph);
         compact(graph);
     }
+    mergeStores(graph);
 }
