@@ -51,7 +51,8 @@ jobs:
       - name: Build the compiler with its own optimizer
         if: ${{ !cancelled() }}
         run: |
-          build/doom build --release --backend native compiler/main.dm -o build/optimized
+          build/doom build --release --backend native compiler/main.dm -o build/optimized 2>&1 | tee optimized.log
+          if grep "using C because" optimized.log; then exit 1; fi
           DOOM_HOME=$PWD build/optimized test tests/std tests/language
 
   gcc:
