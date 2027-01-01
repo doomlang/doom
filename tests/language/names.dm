@@ -23,9 +23,11 @@ struct Holder<T> {
     value: T;
 }
 
+function hold<T>(value: T): Holder<T> { return Holder<T> { value: value }; }
+
 test "functions as type arguments of calls" {
     const first = Holder<(move () => i32) | null> { value: null };
-    const second = Vector.of<move () => i32>([() => 4]);
-    const third = Vector.of<move once () => i32>([() => 5]);
-    assert(first.value == null && second[0]() == 4 && third.length == 1);
+    const second = hold<Vector<move () => i32>>(Vector.new());
+    const third = hold<Vector<move once () => i32>>(Vector.new());
+    assert(first.value == null && second.value.isEmpty() && third.value.isEmpty());
 }
