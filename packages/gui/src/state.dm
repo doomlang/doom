@@ -186,7 +186,7 @@ export struct State {
         if (*window.get().isLoaded.get()) { setText(id, Text.Script, &script); } else { window.get().waiting.get().push(script); }
     }
 
-    private function emitAll(self: &State, script: str): void {
+    function emitAll(self: &State, script: str): void {
         for (const id of self.windows.get().keys().cloned().collect()) { self.emit(id, script.toString()); }
     }
 
