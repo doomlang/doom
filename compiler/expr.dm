@@ -747,7 +747,7 @@ extend Compiler {
                 const types = `${self.describe(left.type)} and ${self.describe(right.type)}`;
                 // `flags & 4 != 0` compares first.
                 const isBits = symbol == "&" || symbol == "|" || symbol == "^";
-                const advice = isBits && (left.type == BOOL || right.type == BOOL) ? ", comparisons come first, use parentheses" : "";
+                const advice = isBits && (left.type == BOOL || right.type == BOOL) ? ", comparisons come first, use parentheses" : self.numberHint(node, left.type, right.type);
                 self.errorAt(node, `operator '${symbol}' needs operands of one type, found ${types}${advice}`);
                 return nothing(ERROR);
             }
@@ -762,6 +762,22 @@ extend Compiler {
         const kind = self.types.kind(type);
         if (kind != TypeKind.Struct && kind != TypeKind.Enum) { return null; }
         const method = self.findMethod(type, contract + OPERATOR_METHODS);
+    // Show how the number with the smaller range becomes the other type.
+    private function numberHint(self: &Compiler, operation: u32, first: u32, second: u32): String {
+        const n = self.ast.get(operation);
+        if (n.kind != Kind.Binary && n.kind != Kind.Assign) { return String.new(); }
+        const isFloat = (self.types.isFloat(first), self.types.isFloat(second));
+        if (!isFloat.0 && !self.types.isInteger(first) || !isFloat.1 && !self.types.isInteger(second)) { return String.new(); }
+        // The place on the left of `+=` keeps its type.
+        const isLess = isFloat.0 != isFloat.1 ? isFloat.1 : self.types.bits(first) < self.types.bits(second);
+        const (node, type) = isLess && n.kind == Kind.Binary ? (n.a, second) : (n.b, first);
+        const kind = self.ast.get(node).kind;
+        const text = self.sourceText(node);
+        if (text.length > 40 || text.contains("\n")) { return `, write 'as ${self.describe(type)}' after one of them`; }
+        const isPlain = kind == Kind.Name || kind == Kind.Member || kind == Kind.Call || kind == Kind.Index;
+        return `, write '${isPlain ? text.toString() : `(${text})`} as ${self.describe(type)}'`;
+    }
+
         // A pinned standard library can be older.
         const entity = self.exported(0, contract);
         if (method == null || entity == null) { return null; }
@@ -1012,7 +1028,7 @@ extend Compiler {
                 const (x, y) = (self.viewSlice(node, left, false), self.viewSlice(node, right, false));
                 if (x != null && y != null) { return element == other ? self.equal(node, x!, y!) : self.equalTexts(node, x!, y!); }
             }
-            self.errorAt(node, `cannot compare ${self.describe(left.type)} with ${self.describe(right.type)}`);
+            self.errorAt(node, `cannot compare ${self.describe(left.type)} with ${self.describe(right.type)}${self.numberHint(node, left.type, right.type)}`);
             return nothing(ERROR);
         }
         const kind = self.types.kind(left.type);
@@ -1138,7 +1154,7 @@ extend Compiler {
         if (left.type == ERROR || right.type == ERROR) { return nothing(ERROR); }
         if (left.type == NEVER || right.type == NEVER) { return nothing(NEVER); }
         if (left.type != right.type) {
-            self.errorAt(node, `cannot compare ${self.describe(left.type)} with ${self.describe(right.type)}`);
+            self.errorAt(node, `cannot compare ${self.describe(left.type)} with ${self.describe(right.type)}${self.numberHint(node, left.type, right.type)}`);
             return nothing(ERROR);
         }
         const kind = self.types.kind(left.type);
