@@ -468,7 +468,8 @@ function main(): void {
 ```
 
 If your function returns `Result<T, String>`, `?` turns other errors into text by
-itself. You only need `mapErr` to add something, like the path above.
+itself. You only need `mapErr` to add something, like the path above. If one variant of
+your own enum should hold the text, its name is enough: `.mapErr(ConfigError.Broken)`.
 
 Text is enough to show an error. If your callers should react to it, write an enum with
 one variant for each kind of error. `?` picks the variant that holds the error:

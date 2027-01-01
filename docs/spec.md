@@ -336,6 +336,11 @@ Where an enum is expected, or an optional value of it, its variants need no name
 the enum: `const shape: Shape = Circle(1.0);`. Variables, functions, and constants
 with the same name come first.
 
+Where a function is expected, a variant with values stands for the function that
+creates it. `load(path).mapErr(Broken)` means
+`load(path).mapErr((reason) => Broken(reason))`, and `sizes.map(Shape.Circle)` makes
+circles.
+
 ### Missing values
 
 `T | null` is `Option<T>` with the variants `Some` and `None`. A `T` converts to

@@ -74,6 +74,10 @@ listed as `std`.
 - Messages say to loop over `list.intoIterator()` when a loop moves the items out, how to
   call a function that belongs to a type and not to a value, and to `lock()` a mutex first.
 - `async function main()` works, and tests and `doom eval` can use `await`.
+- A variant with values works as a function: `read(path).mapErr(Broken)` and
+  `sizes.map(Shape.Circle)`.
+- Names from other languages, such as `readFile`, `getenv`, and `map.entry(...)`, lead to
+  what does the same in DOOM.
 
 ### Fixed
 

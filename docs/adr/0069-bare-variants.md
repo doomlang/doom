@@ -13,6 +13,7 @@ every line. Only `Some`, `None`, `Ok`, and `Err` worked alone.
 - A type with the same name does not get in the way, since a type is not a value. So
   `enum Shape { Circle(circle: Circle) }` allows `Circle({ radius: 1 })`.
 - Without an expected enum it is an error, and the message names the enum.
+- Where a function is expected, a variant with values stands for a closure that builds it.
 
 Swift writes `.number(value)` for this. The dot tells readers that a name is a variant, but
 then patterns would need it too, or both would look different.

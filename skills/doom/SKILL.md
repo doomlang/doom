@@ -186,7 +186,8 @@ test "no first number" panics "index" { const _ = [1, 2][2..][0]; }
 - `` `${name:12} ${price:>8.2} ${id:05}` `` sets side, width, and decimal places in a
   template. Use it instead of `padStart` and `toFixed`.
 - Where the enum is known, its variants need no name of it: `return Err(Missing(name));`,
-  `paint(Red)`, `color == Red`. Otherwise write `Color.Red`.
+  `paint(Red)`, `color == Red`. Otherwise write `Color.Red`. A variant with values also
+  works as a function: `.mapErr(Broken)`, `sizes.map(Shape.Circle)`.
 - `const { x, y: height } = point;` takes a struct apart, also in `for` and
   `match`. Patterns never repeat the type: `{ x: 0, y } => y`, not `Point { x: 0, y }`.
 - `map[key]` panics without such a key, `map.get(key)` gives `&V | null`.
