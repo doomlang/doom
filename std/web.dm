@@ -197,9 +197,7 @@ export function redirect(target: str): Response {
 }
 
 export function html(status: u16, content: str): Response {
-    let response = Response.text(status, content);
-    response.headers.set("Content-Type", "text/html; charset=utf-8");
-    return response;
+    return Response.html(status, content);
 }
 
 // Text that shows as it is in HTML, also inside of quoted attributes.

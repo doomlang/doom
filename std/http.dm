@@ -254,6 +254,13 @@ export struct Response implements Clone {
         return response;
     }
 
+    // A page. Use `escapeHtml` of `std/web` for text from somewhere else.
+    function html(status: u16, content: str): Response {
+        let response = Response.text(status, content);
+        response.headers.set("Content-Type", "text/html; charset=utf-8");
+        return response;
+    }
+
     // A response whose body the server sends part by part, such as a long
     // download or events that happen later. The function gives one part after
     // the other, and null at the end. After an error, the client notices that

@@ -38,6 +38,7 @@ listed as `std`.
   `const task = await spawn(load());`.
 - Closures and blocks can wait: `serve(listener, async move (request) => { ... })` and
   `await spawn(async { ... })`. `async move` gives every call its own share of an `Arc` or `Rc`.
+- `Response.html(200, page)` answers with a page.
 - `allDone` waits for a list of futures without values.
 - `serve` also takes async functions, and options as its last argument.
 - `test "empty list" panics "index" { ... }` passes when the code panics with that message.

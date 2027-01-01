@@ -2905,6 +2905,8 @@ export struct Response implements Clone {
 
 - `function new(status: u16): Response`
 - `function text(status: u16, content: str): Response`
+- `function html(status: u16, content: str): Response`  
+  A page. Use `escapeHtml` of `std/web` for text from somewhere else.
 - `function stream(status: u16, next: (move () => Future<BodyPart>) & ThreadSafe): Response`  
   A response whose body the server sends part by part, such as a long
   download or events that happen later. The function gives one part after
