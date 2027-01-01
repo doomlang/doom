@@ -9,6 +9,7 @@ import { promote } from "./promote.dm";
 import { Compiler, NO_METHOD } from "./compiler.dm";
 import { conditionFrom, Do, End, Graph, isCall, isFixed, isPure, Loops, NOTHING, NOWHERE, Paths, renamed, Type, Value } from "./graph.dm";
 import { Condition, opposite } from "./machine.dm";
+import { Helper } from "./native.dm";
 import { Symbol, symbolKey } from "./units.dm";
 import { bitCast, truncate } from "std/core/intrinsics";
 import { replace } from "std/memory";
@@ -24,6 +25,8 @@ struct Known {
 }
 
 const SLOT: u64 = 1 << 32;
+// In place of an address: the value is a comparison of text that happened.
+const COMPARED: u64 = 1 << 33;
 // Places that are remembered at once.
 const MOST_KNOWN: usize = 40;
 
@@ -160,17 +163,14 @@ extend Simplifier {
             self.graph.blocks[block].code = self.code.clone();
             states[block] = replace(&mut self.memory, Vector.new());
         }
+        self.decideWays();
         const map = replace(&mut self.map, Vector.new());
         self.graph.rename(&map);
         const code = replace(&mut self.graph.blocks[0].code, Vector.new());
-        self.decideWays();
         self.constants.append(&code);
         self.graph.blocks[0].code = self.constants.clone();
     }
 
-    private function writesOf(self: &Simplifier, blocks: &Vector<u32>): Writes {
-        let out = Writes { isAnything: false, isPointer: false, slots: Vector.new() };
-        for (const block of blocks) {
     // A branch says what its test was on both ways. `a && b` is `a` itself
     // where `a` was false.
     private function decideWays(self: &mut Simplifier): void {
@@ -198,9 +198,13 @@ extend Simplifier {
         }
     }
 
+    private function writesOf(self: &Simplifier, blocks: &Vector<u32>): Writes {
+        let out = Writes { isAnything: false, isPointer: false, slots: Vector.new() };
+        for (const block of blocks) {
             for (const id of &self.graph.blocks[*block].code) {
                 const value = self.graph.values[*id];
                 match (value.op) {
+                    Call if (isComparison(value)) => {},
                     Call | CallPointer | Atomic | Fence => { out.isAnything = true; },
                     Store | Copy | Clear => {
                         const base = self.graph.values[value.a];
@@ -288,7 +292,16 @@ extend Simplifier {
         }
         const value = self.graph.values[id];
         if (value.op == Do.Nothing) { return; }
-        if (isPure(value.op)) {
+        if (isComparison(value)) {
+            const same = self.sameComparison(value);
+            if (same != 0) {
+                self.map[id] = same;
+                self.isChanged = true;
+                return;
+            }
+        }
+        // What a call leaves can only be asked for twice if it happens once.
+        if (isPure(value.op) || value.op == Do.Result) {
             const known = self.equal.get(&keyOf(&value));
             if (known != null && self.paths.dominates(self.graph.values[*known!].block, self.block)) {
                 self.map[id] = *known!;
@@ -1058,8 +1071,23 @@ extend Simplifier {
         self.memory.push(known);
     }
 
+    // An earlier comparison of the same text, which nobody wrote to since.
+    private function sameComparison(self: &Simplifier, value: Value): u32 {
+        const list = &self.graph.lists[value.list];
+        for (const item of &self.memory) {
+            if (item.base != COMPARED) { continue; }
+            const other = self.graph.values[item.value];
+            if (other.number == value.number && self.graph.lists[other.list] == *list) { return item.value; }
+        }
+        return 0;
+    }
+
     private function access(self: &mut Simplifier, id: u32): void {
         const value = self.graph.values[id];
+        if (isComparison(value)) {
+            self.note(Known { base: COMPARED, offset: 0, size: 0, isSigned: false, value: id });
+            return;
+        }
         if (isCall(value.op) || value.op == Do.Atomic || value.op == Do.Fence || value.isVolatile) {
             const shared = &self.isShared;
             self.memory.retain((item) => (item.base & SLOT) != 0 && !shared[(item.base & 0xFFFFFFFF) as u32]);
@@ -1093,6 +1121,11 @@ extend Simplifier {
 export const EXACT: u8 = 1;
 // A key for the answers of values that are no comparison.
 const ALWAYS: u64 = 0xFFFFFFFFFFFFFFFF;
+
+// Whether a call only reads two texts and compares them.
+function isComparison(value: Value): bool {
+    return value.op == Do.Call && (value.number == symbolKey(Symbol.Helper, Helper.TextEqual as u32) || value.number == symbolKey(Symbol.Helper, Helper.TextCompare as u32));
+}
 
 // Equal keys mean equal results.
 function keyOf(value: &Value): (u64, u64, u64) {
