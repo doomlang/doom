@@ -6,6 +6,7 @@ import * as access from "./access.dm";
 import { startsProgram } from "./project.dm";
 import { collectSources, programAround, Session } from "./session.dm";
 import { clear, isInteractive, printProblem, shortTime, show, styleOf } from "./terminal.dm";
+import { hasPrebuilt } from "./linking.dm";
 import { headerReader, stem } from "./toolchain.dm";
 import {
     createDirectories, exists, isDirectory, metadata, readText, removeTree, rename, writeAtomic,
@@ -233,9 +234,11 @@ export function doctor(options: &Options, home: str): i32 {
     for (const part of &reader.command[1..]) { command.arg(part); }
     command.arg("--version");
     const about = command.output().ok();
-    if (about == null || about!.status != 0) {
-        ok = false;
-        line("C compiler", marked(false, `'${options.cc}' does not work, install clang or choose another with --cc or DOOM_CC`));
+    const hasCompiler = about != null && about!.status == 0;
+    if (!hasCompiler) {
+        ok = hasPrebuilt(home);
+        const need = ok ? "needed for --release, C code, and other systems" : "install clang or choose another with --cc or DOOM_CC";
+        line("C compiler", marked(ok, `'${options.cc}' does not work, ${need}`));
     } else {
         const text = String.fromUtf8Lossy(&about!.stdout);
         line("C compiler", marked(true, text.lines().next() ?? ""));
@@ -249,7 +252,7 @@ export function doctor(options: &Options, home: str): i32 {
     let session = Session.new(options.clone(), home);
     session.options.input = String.from("doctor.dm");
     // A program that no cache has, built and started for real.
-    session.options.release = true;
+    session.options.release = hasCompiler;
     session.text = Some(`function main(): void { println("works"); } // ${DateTime.now()}`);
     session.quiet = true;
     const result = session.runQuietly([], Duration.fromSeconds(60));
