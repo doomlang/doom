@@ -30,8 +30,35 @@ export function hashWords(first: u64, second: u64, seed: u64): u64 {
     return foldedProduct(first ^ seed, second ^ seed.rotateLeft(32) ^ 0x9E3779B97F4A7C15);
 }
 
+// All pairs of digits.
+const PAIRS = "00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899";
+
+// Append decimal digits, two at a time.
+function formatDecimal(value: u64, out: &mut String): void {
+    let digits: [u8; 20] = [0; 20];
+    let at = digits.length;
+    let rest = value;
+    while (rest >= 100) {
+        const pair = (rest % 100) as usize * 2;
+        rest /= 100;
+        at -= 2;
+        digits[at] = PAIRS[pair];
+        digits[at + 1] = PAIRS[pair + 1];
+    }
+    if (rest >= 10) {
+        at -= 2;
+        digits[at] = PAIRS[rest as usize * 2];
+        digits[at + 1] = PAIRS[rest as usize * 2 + 1];
+    } else {
+        at -= 1;
+        digits[at] = '0' + rest as u8;
+    }
+    out.push(unsafe { strFrom(&digits[at], digits.length - at) });
+}
+
 // Append digits in a base from 2 to 36.
 export function formatUnsigned(value: u64, base: u64, out: &mut String): void {
+    if (base == 10) { return formatDecimal(value, out); }
     let digits: [u8; 64] = [0; 64];
     let count: usize = 0;
     let rest = value;
