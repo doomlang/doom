@@ -1,11 +1,11 @@
 // Lowering of statements.
 import { Kind, Node, PRIVATE } from "./ast.dm";
 import { search } from "./expr.dm";
-import { Binding, Cleanup, CleanupKind, Compiler, Loop } from "./compiler.dm";
+import { Binding, Cleanup, CleanupKind, Compiler, Loop, Method } from "./compiler.dm";
 import { Tok } from "./lexer.dm";
 import { Value, nothing } from "./lower.dm";
 import { Op, OperandKind, Projection } from "./mir.dm";
-import { AS_MUT_SLICE, AT, EMPTY, FUTURE, INTO_ITERATOR, ITERATE, NEXT, RESULT, SELF, SET } from "./symbols.dm";
+import { AS_MUT_SLICE, AT, EMPTY, FUTURE, INTO_ITERATOR, ITERATE, NEXT, NEXT_ASYNC, RESULT, SELF, SET } from "./symbols.dm";
 import { ANY, BOOL, ERROR, NEVER, NULL, TypeKind, USIZE, VOID } from "./types.dm";
 import { replace } from "std/memory";
 
@@ -676,7 +676,10 @@ extend Compiler {
         const mark = self.frame.cleanups.length;
         const names = self.frame.bindings.length;
         const items = self.ast.get(n.b);
-        if (items.kind == Kind.Range) {
+        if (items.kind == Kind.Range && (n.d & 2) != 0) {
+            self.errorAt(n.b, "the numbers of a range are there at once, write 'for' without 'await'");
+            self.declareNames(n.a, ERROR);
+        } else if (items.kind == Kind.Range) {
             self.rangeLoop(node, n, items);
         } else {
             self.itemLoop(node, n);
@@ -756,6 +759,7 @@ extend Compiler {
             self.declareNames(n.a, ERROR);
             return;
         }
+        if ((n.d & 2) != 0) { return self.awaitLoop(node, n, raw); }
         const mutableSlice = self.types.kind(raw.type) == TypeKind.Reference && self.types.isMutable(raw.type)
             || self.types.kind(raw.type) == TypeKind.Slice && self.types.isMutable(raw.type);
         while (true) {
@@ -768,9 +772,8 @@ extend Compiler {
             self.frame.lenders.set(n.a, n.b);
         }
         const slice = self.sliceOf(raw, mutableSlice, n.b);
-        const exit = self.label();
-        const next = self.label();
         if (slice != null) {
+            const (exit, next) = (self.label(), self.label());
             const place = self.materialize(slice!, n.b);
             const counter = self.local(EMPTY, USIZE, true, node);
             self.emit(Op.Assign, 0, counter, self.integer(USIZE, 0).operand, 0, 0, node);
@@ -783,7 +786,7 @@ extend Compiler {
             const at = self.frame.body.addOperand(OperandKind.Copy, USIZE, counter as u64);
             const element = self.types.argument(slice!.type, 0);
             const item = self.project(place, Projection.Index, at, 0, element);
-            self.destructure(n.a, item, self.types.isMutable(slice!.type) ? 2 : 1, n.d == 1);
+            self.destructure(n.a, item, self.types.isMutable(slice!.type) ? 2 : 1, (n.d & 1) == 1);
             self.body(n.c, exit, next);
             self.place(next, node);
             self.closeScope(mark, node);
@@ -805,10 +808,37 @@ extend Compiler {
             found = self.findMethod(raw.type, NEXT);
         }
         if (found == null) {
-            self.errorAt(n.b, `${self.describe(raw.type)} cannot be iterated`);
+            const isAsync = self.findMethod(self.types.stripReferences(raw.type), NEXT_ASYNC) != null;
+            self.errorAt(n.b, `${self.describe(raw.type)} cannot be iterated${isAsync ? " without waiting, write 'for await'" : ""}`);
             self.declareNames(n.a, ERROR);
             return;
         }
+        self.visitItems(node, n, raw, found!);
+    }
+
+    // Lower `for await (const item of source)`. The type of the source has a
+    // method `nextAsync` whose future ends with the next item.
+    private function awaitLoop(self: &mut Compiler, node: u32, n: Node, source: Value): void {
+        let raw = source;
+        while (true) {
+            const type = self.types.stripReferences(raw.type);
+            const found = self.findMethod(type, NEXT_ASYNC);
+            if (found != null) { return self.visitItems(node, n, raw, found!); }
+            if (self.heldBy(type) == ERROR) { break; }
+            raw = self.lend(n.b, raw, true)!;
+            if (raw.type == ERROR) { return self.declareNames(n.a, ERROR); }
+        }
+        const type = self.types.stripReferences(source.type);
+        const isPlain = self.sliceOf(source, false, n.b) != null || self.findMethod(type, NEXT) != null || self.findMethod(type, ITERATE) != null;
+        const hint = isPlain ? "has its items at once, write 'for' without 'await'" : "has no method 'nextAsync' to wait for";
+        self.errorAt(n.b, `${self.describe(source.type)} ${hint}`);
+        self.declareNames(n.a, ERROR);
+    }
+
+    // Run the body of a loop for what a method of an iterator returns until it
+    // is null.
+    private function visitItems(self: &mut Compiler, node: u32, n: Node, raw: Value, found: Method): void {
+        const (exit, next) = (self.label(), self.label());
         // The loop owns an iterator that is not borrowed.
         let iterator = self.follow(raw, n.b);
         if (iterator.type == raw.type) {
@@ -821,13 +851,14 @@ extend Compiler {
         self.jump(next, node);
         self.place(next, node);
         const mark = self.frame.cleanups.length;
-        const item = self.callMethod(n.b, found!, iterator);
-        if (item.type == ERROR) { return; }
+        let item = self.callMethod(n.b, found, iterator);
+        if ((n.d & 2) != 0) { item = self.awaitValue(node, n.b, item); }
+        if (item.type == ERROR || item.type == NEVER) { return self.declareNames(n.a, ERROR); }
         const present = self.isPresent(item.place, node);
         self.branch(present, exit, node);
         const inner = self.types.argument(item.type, 0);
         const payload = self.project(item.place, Projection.Payload, 0, 1, inner);
-        self.destructure(n.a, payload, 0, n.d == 1);
+        self.destructure(n.a, payload, 0, (n.d & 1) == 1);
         self.frame.loops.push(Loop { label: replace(&mut self.frame.label, 0), exit: exit, next: next, cleanups: mark });
         self.block(n.c, VOID);
         self.frame.loops.pop();

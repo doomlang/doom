@@ -173,6 +173,7 @@ function separated(before: Tok, first: Tok, second: Tok, written: bool): bool {
         // A sign after an operand is binary, otherwise it belongs to its operand.
         return endsOperand(before) && (written || !isUnclear(before));
     }
+    if (left == Tok.Await && before == Tok.For) { return true; }
     if (right == Tok.LeftParen && isKeyword(left)) { return written || left == Tok.If || left == Tok.While || left == Tok.For; }
     if (isKeyword(left) && (isKeyword(right) || right == Tok.Ident)) { return true; }
     return written;

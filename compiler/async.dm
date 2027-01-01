@@ -206,7 +206,7 @@ extend Compiler {
         return self.types.kind(type) == TypeKind.Struct && self.types.get(type).data == self.preludeType(FUTURE);
     }
 
-    private function awaitValue(self: &mut Compiler, node: u32, item: u32, raw: Value): Value {
+    function awaitValue(self: &mut Compiler, node: u32, item: u32, raw: Value): Value {
         if (raw.type == ERROR || raw.type == NEVER) { return raw; }
         if (!self.isFuture(raw.type)) {
             self.errorAt(item, `'await' needs a Future, found ${self.describe(raw.type)}`);

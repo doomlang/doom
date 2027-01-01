@@ -812,7 +812,12 @@ extend Compiler {
         const value = self.follow(left, n.a);
         if (value.type == ERROR) { return value; }
         if (!self.isOption(value.type)) {
-            self.errorAt(n.a, `operator '??' needs an optional value, found ${self.describe(value.type)}`);
+            const isResult = self.isDeclared(value.type, RESULT);
+            self.errorAt(n.a, `operator '??' needs an optional value, found ${self.describe(value.type)}${isResult ? ", call 'ok()' to ignore the error" : ""}`);
+            if (isResult) {
+                const left = self.ast.get(n.a);
+                self.sources.suggest(left.start, left.end, left.end, `.ok()`);
+            }
             return nothing(ERROR);
         }
         const inner = self.types.argument(value.type, 0);

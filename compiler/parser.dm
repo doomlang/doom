@@ -1120,6 +1120,8 @@ struct Parser {
     }
 
     function forLoop(self: &mut Parser, start: u32): Parsed {
+        const waits = self.take(Tok.Await);
+        if (waits) { self.awaits += 1; }
         self.expect(Tok.LeftParen)?;
         if (self.kind() == Tok.Const || self.kind() == Tok.Let) {
             const save = self.at;
@@ -1132,10 +1134,11 @@ struct Parser {
                 self.expect(Tok.RightParen)?;
                 const body = self.body("for")?;
                 self.distinctNames(pattern);
-                return Ok(self.add(Kind.ForOf, start, pattern, items, body, mutable));
+                return Ok(self.add(Kind.ForOf, start, pattern, items, body, waits ? mutable | 2 : mutable));
             }
             self.at = save;
         }
+        if (waits) { return Err(self.fail("'for await' needs 'const', a name, and 'of'")); }
         const first = self.kind() == Tok.Semicolon ? 0 : self.simple()?;
         self.expect(Tok.Semicolon)?;
         const condition = self.kind() == Tok.Semicolon ? 0 : self.expression()?;
@@ -1243,6 +1246,13 @@ struct Parser {
         if (isMove || self.kind() == Tok.LeftBrace) {
             if (isMove) { self.at += 1; }
             const body = self.block()?;
+            const block = self.ast.get(body);
+            if (block.b != 0) {
+                // The last expression is the value, as in every block that has one.
+                let items = Vector.from(self.ast.itemsOf(block.a));
+                items.push(self.ast.add({ ...self.ast.get(block.b), kind: Kind.Return, a: block.b, b: 0, c: 0, d: 0 }));
+                self.ast.nodes[body] = { ...block, a: self.ast.addList(&items), b: 0 };
+            }
             return Ok(self.add(Kind.Async, start, body, 0, isMove ? 1 : 0, 0));
         }
         const closure = self.closure(start)?;
