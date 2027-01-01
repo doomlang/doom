@@ -26,6 +26,9 @@ function now(): i64 {
 }
 
 const NEVER: i64 = 9223372036854775807;
+// How long tasks can run before the executor asks the system for events again,
+// in nanoseconds. Asking takes longer than most tasks need to continue.
+const PATIENCE: i64 = 50000;
 
 // A time at which a task continues, the earliest first.
 struct Alarm implements Ordered {
@@ -57,12 +60,14 @@ struct Executor {
     queue: Vector<usize>;
     alarms: Heap<Alarm>;
     idle: usize;
+    // When the system was asked for events.
+    asked: i64;
 
     function new(): Executor {
         const events = unsafe { doom_rt_events_new() };
         if (events as usize == 0) { panic("the system has no more events"); }
         return Executor {
-            events: events, slots: Vector.new(), free: Vector.new(), queue: Vector.new(), alarms: Heap.new(), idle: 0,
+            events: events, slots: Vector.new(), free: Vector.new(), queue: Vector.new(), alarms: Heap.new(), idle: 0, asked: 0,
         };
     }
 
@@ -154,6 +159,10 @@ struct Executor {
             const next = self.alarms.peek();
             limit = next == null ? -1 : (next!.time - now()).max(0);
             if (next == null && self.idle == self.slots.length - self.free.length) { panic("every task waits for another one"); }
+        } else {
+            const time = now();
+            if (time - self.asked < PATIENCE) { return; }
+            self.asked = time;
         }
         let tasks: [u64; 256] = [0; 256];
         const count = unsafe { doom_rt_events_wait(self.events, &mut tasks[0], 256, limit) };
