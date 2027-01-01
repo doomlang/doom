@@ -1,7 +1,8 @@
 // Runs async functions and combines futures. One thread runs all tasks of an
 // executor, and tasks give way to each other where they await something.
-import { Task, Waker } from "./core/future.dm";
-import { requireStatic } from "./core/intrinsics.dm";
+import { AsyncIterator, Task, Waker } from "./core/future.dm";
+import { maxValue, requireStatic } from "./core/intrinsics.dm";
+import { LineBuffer } from "./core/lines.dm";
 import { Cell, Rc, Weak } from "./box.dm";
 import { Heap } from "./heap.dm";
 import { drop, replace } from "./memory.dm";
@@ -9,7 +10,7 @@ import { TcpListener, TcpStream } from "./net.dm";
 import { IoError } from "./os.dm";
 import { Arc, channel, Mutex, Sender } from "./sync.dm";
 import { Thread } from "./thread.dm";
-import { Duration } from "./time.dm";
+import { Duration, Instant } from "./time.dm";
 
 extern "C" {
     function doom_rt_time(monotonic: bool): i64;
@@ -404,8 +405,120 @@ function ready(handle: i64, write: bool): Future<void> {
     };
 }
 
-// A listener whose `accept` lets other tasks run.
-export struct AsyncListener {
+// Something that bytes come from while other tasks run.
+export interface AsyncReader {
+    // Append up to `limit` bytes and return the count. Zero means the end.
+    function read(self: &mut Self, limit: usize, out: &mut Vector<u8>): Future<Result<usize, IoError>>;
+}
+
+// Something that takes bytes while other tasks run.
+export interface AsyncWriter {
+    // Write every byte.
+    function write(self: &mut Self, bytes: []u8): Future<Result<void, IoError>>;
+
+    function writeText(self: &mut Self, text: str): Future<Result<void, IoError>> {
+        return self.write(text.bytes());
+    }
+}
+
+// Reads lines or exact counts of bytes like `BufferedReader` of `std/io`:
+// `for await (const line of AsyncBufferedReader.new(stream)) { ... }`. Each line is
+// a `Result`.
+export struct AsyncBufferedReader<R extends AsyncReader> {
+    private source: R;
+    private buffer: LineBuffer;
+    private ended: bool;
+    private failed: bool;
+
+    function new(source: R): AsyncBufferedReader<R> {
+        return AsyncBufferedReader.withLimit(source, maxValue<usize>());
+    }
+
+    // A longer line is an `InvalidData` error. Use this for senders that you do not
+    // trust, who could fill the memory with a line that never ends.
+    function withLimit(source: R, limit: usize): AsyncBufferedReader<R> {
+        return AsyncBufferedReader { source: source, buffer: LineBuffer.new(limit), ended: false, failed: false };
+    }
+
+    // What it reads from, for example to answer on the same connection. Bytes that
+    // are in the buffer are no longer there.
+    function inner(self: &mut AsyncBufferedReader<R>): &mut R {
+        return &mut self.source;
+    }
+
+    // Read another piece, and return false at the end.
+    private async function fill(self: &mut AsyncBufferedReader<R>): Result<bool, IoError> {
+        if (self.ended) { return Ok(false); }
+        self.buffer.compact();
+        const count = await self.source.read(65536, &mut self.buffer.bytes);
+        self.failed = count.isErr();
+        self.ended = count? == 0;
+        return Ok(!self.ended);
+    }
+
+    // The next line without its ending, or null at the end. Nothing is lost when
+    // the future is canceled, for example by `timeout`.
+    async function readLine(self: &mut AsyncBufferedReader<R>): Result<String | null, IoError> {
+        while (true) {
+            const line = self.buffer.takeLine(self.ended)?;
+            if (line != null || !(await self.fill())? && self.buffer.rest().isEmpty()) { return Ok(line); }
+        }
+    }
+
+    // Exactly `count` bytes, or null at the end. An end in the middle of them is an
+    // `InvalidData` error.
+    async function readExactly(self: &mut AsyncBufferedReader<R>, count: usize): Result<Vector<u8> | null, IoError> {
+        while (true) {
+            const bytes = self.buffer.takeExactly(count);
+            if (bytes != null) { return Ok(bytes); }
+            if ((await self.fill())?) { continue; }
+            return self.buffer.rest().isEmpty() ? Ok(null) : Err(IoError.InvalidData);
+        }
+    }
+}
+
+extend<R extends AsyncReader> AsyncBufferedReader<R> implements AsyncReader {
+    async function read(self: &mut AsyncBufferedReader<R>, limit: usize, out: &mut Vector<u8>): Result<usize, IoError> {
+        if (self.buffer.rest().isEmpty()) { return await self.source.read(limit, out); }
+        return Ok(self.buffer.takeSome(limit, out));
+    }
+}
+
+extend<R extends AsyncReader> AsyncBufferedReader<R> implements AsyncIterator<Result<String, IoError>> {
+    async function nextAsync(self: &mut AsyncBufferedReader<R>): Result<String, IoError> | null {
+        if (self.failed || self.buffer.isTooLong) { return null; }
+        return match (await self.readLine()) {
+            Ok(null) => null,
+            Ok(Some(line)) => Ok(line),
+            Err(error) => Err(error),
+        };
+    }
+}
+
+// Gives the time at a steady pace, see `every`.
+export struct Ticks implements AsyncIterator<Instant> {
+    private pace: i64;
+    private due: i64;
+
+    async function nextAsync(self: &mut Ticks): Instant | null {
+        await sleep(Duration.fromNanoseconds(self.due - now()));
+        // Ticks that were missed are left out.
+        const late = (now() - self.due).max(0);
+        self.due += self.pace * (late / self.pace + 1);
+        return Instant.now();
+    }
+}
+
+// Do something again and again: `for await (const _ of every(Duration.fromSeconds(1)))`.
+// The first time is after one duration. Slow work does not move the later times.
+export function every(pace: Duration): Ticks {
+    const step = pace.nanoseconds.max(1);
+    return Ticks { pace: step, due: now().saturatingAdd(step) };
+}
+
+// A listener whose `accept` lets other tasks run. `for await` loops over the
+// connections, each of which is a `Result`.
+export struct AsyncListener implements AsyncIterator<Result<AsyncStream, IoError>> {
     private inner: Arc<TcpListener>;
 
     function bind(host: str, port: u16): Result<AsyncListener, IoError> {
@@ -434,6 +547,10 @@ export struct AsyncListener {
         }
     }
 
+    async function nextAsync(self: &mut AsyncListener): Result<AsyncStream, IoError> | null {
+        return await self.accept();
+    }
+
     // Wait until somebody connects, unless another task is faster.
     function ready(self: &AsyncListener): Future<void> {
         return ready(self.inner.get().handle, false);
@@ -441,7 +558,7 @@ export struct AsyncListener {
 }
 
 // A connection whose reads and writes let other tasks run.
-export struct AsyncStream {
+export struct AsyncStream implements AsyncReader, AsyncWriter {
     private inner: TcpStream;
 
     function from(stream: TcpStream): Result<AsyncStream, IoError> {
@@ -511,6 +628,49 @@ export struct AsyncStream {
     // Tell the peer that no more data follows.
     function finish(self: &mut AsyncStream): Result<void, IoError> {
         return self.inner.finish();
+    }
+
+    // Read in one task and write in another. The connection closes when both
+    // parts are gone.
+    function split(self: AsyncStream): (ReadHalf, WriteHalf) {
+        const stream = Rc.new(Cell.new(self));
+        return (ReadHalf { stream: stream.share() }, WriteHalf { stream: stream });
+    }
+}
+
+// The part of an `AsyncStream` that reads.
+export struct ReadHalf implements AsyncReader {
+    private stream: Rc<Cell<AsyncStream>>;
+
+    async function read(self: &mut ReadHalf, limit: usize, out: &mut Vector<u8>): Result<usize, IoError> {
+        while (true) {
+            const result = self.stream.update((stream) => stream.tryRead(limit, out));
+            if (!wouldBlock(&result)) { return result; }
+            await ready(self.stream.update((stream) => stream.handle()), false);
+        }
+    }
+}
+
+// The part of an `AsyncStream` that writes. Without it, the peer learns that no
+// more data follows.
+export struct WriteHalf implements AsyncWriter {
+    private stream: Rc<Cell<AsyncStream>>;
+
+    async function write(self: &mut WriteHalf, bytes: []u8): Result<void, IoError> {
+        let rest = bytes;
+        while (rest.length > 0) {
+            const result = self.stream.update((stream) => stream.tryWrite(rest));
+            if (wouldBlock(&result)) {
+                await ready(self.stream.update((stream) => stream.handle()), true);
+                continue;
+            }
+            rest = rest[result?..];
+        }
+        return Ok();
+    }
+
+    function drop(self: &mut WriteHalf): void {
+        const _ = self.stream.update((stream) => stream.finish());
     }
 }
 
