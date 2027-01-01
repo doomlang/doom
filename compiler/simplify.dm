@@ -4,8 +4,9 @@
 // is known already, finds equal values, follows values through memory, and
 // remembers what the branches and checks before a place say. Checks that
 // cannot fail disappear this way.
+import { clean, lift, sweep } from "./flow.dm";
+import { promote } from "./promote.dm";
 import { Compiler, NO_METHOD } from "./compiler.dm";
-import { lift } from "./flow.dm";
 import { conditionFrom, Do, End, Graph, isCall, isFixed, isPure, Loops, NOTHING, NOWHERE, Paths, renamed, Type, Value } from "./graph.dm";
 import { Condition, opposite } from "./machine.dm";
 import { Symbol, symbolKey } from "./units.dm";
@@ -53,6 +54,15 @@ struct Simplifier {
     // Constants, which go to the start of the function.
     constants: Vector<u32>;
     isChanged: bool;
+}
+
+// Take variables out of memory and fold what is known.
+export function tidy(graph: &mut Graph, compiler: &Compiler): bool {
+    const paths = Paths.new(graph);
+    const isPromoted = promote(graph, &paths);
+    const isSimpler = simplify(graph, &paths, compiler);
+    sweep(graph);
+    return clean(graph) || isPromoted || isSimpler;
 }
 
 // Returns whether anything became simpler.
@@ -773,6 +783,10 @@ extend Simplifier {
                 return 0;
             }
         }
+        if (self.graph.values[value.a].op == Do.Choose && right != null) {
+            const chosen = self.compareChoice(id, value, right!);
+            if (chosen != 0) { return chosen; }
+        }
         if (self.shorten(id, value, size, right)) { return 0; }
         const (key, isNegated) = Simplifier.answerKey(condition, value.size, value.a, value.b);
         const known = self.answer(key);
@@ -810,11 +824,39 @@ extend Simplifier {
         return true;
     }
 
+    // Compare both values of a choice instead. The result is 0 if that does not
+    // help.
+    private function compareChoice(self: &mut Simplifier, id: u32, value: Value, number: u64): u32 {
+        const choice = self.graph.values[value.a];
+        const yes = self.compareWith(value, choice.b, number) ?? return 0;
+        const no = self.compareWith(value, choice.c, number) ?? return 0;
+        if (yes == no) { return self.constant(Type.Short, yes ? 1 : 0); }
+        if (yes && self.isTruth(choice.a, 4)) { return choice.a; }
+        const size: u8 = self.graph.values[choice.a].type == Type.Long ? 8 : 4;
+        const zero = self.constant(self.graph.values[choice.a].type, 0);
+        self.graph.values[id] = Value { ...value, a: choice.a, b: zero, size: size, isSigned: false, kind: (yes ? Condition.NotEqual : Condition.Equal) as u8 };
+        return 0;
+    }
+
+    // What a comparison with a constant says about a value, if it is known.
+    private function compareWith(self: &Simplifier, compare: Value, id: u32, number: u64): bool | null {
+        const (condition, size) = (conditionFrom(compare.kind), compare.size as u64);
+        if (self.constantOf(id) is Some(known)) { return Some(holds(condition, known, number, size)); }
+        if (!self.isTruth(id, 4)) { return null; }
+        const answer = holds(condition, 0, number, size);
+        return holds(condition, 1, number, size) == answer ? Some(answer) : null;
+    }
+
     private function foldChoose(self: &mut Simplifier, id: u32, value: Value): u32 {
         const test = self.tested(value.a);
         if (self.constantOf(test) is Some(number)) { return number == 0 ? value.c : value.b; }
         if (value.b == value.c) { return value.b; }
         if (value.type == Type.Short && self.isTruth(test, 4) && self.isConstant(value.b, 1) && self.isConstant(value.c, 0)) { return test; }
+        if (value.type == Type.Short && self.isTruth(test, 4) && self.isConstant(value.b, 0) && self.isConstant(value.c, 1)) {
+            const zero = self.constant(Type.Short, 0);
+            self.graph.values[id] = Value { ...value, op: Do.Compare, kind: Condition.Equal as u8, size: 4, a: test, b: zero, c: 0 };
+            return 0;
+        }
         const inner = self.graph.values[test];
         // Exchange the sides instead of inverting the test.
         if (inner.op == Do.Compare && conditionFrom(inner.kind) == Condition.Equal && inner.size == 4 && self.isConstant(inner.b, 0) && self.isTruth(inner.a, 4)) {

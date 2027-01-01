@@ -152,11 +152,15 @@ export function inline(graph: &mut Graph, own: u64, library: &Library, paths: &P
 function hasFunction(graph: &Graph, id: u32): bool {
     const list = &graph.lists[graph.values[id].list];
     for (let n: usize = 1; n < list.length; n += 2) {
-        const value = graph.values[list[n]];
-        const kind = value.number >> 32;
-        if (value.op == Do.Address && (kind == Symbol.Function as u64 || kind == Symbol.Wrapper as u64 || kind == Symbol.Receiver as u64)) { return true; }
+        if (isFunction(graph.values[list[n]])) { return true; }
     }
     return false;
+}
+
+// Whether a value is the address of a function of the program.
+export function isFunction(value: Value): bool {
+    const kind = value.number >> 32;
+    return value.op == Do.Address && (kind == Symbol.Function as u64 || kind == Symbol.Wrapper as u64 || kind == Symbol.Receiver as u64);
 }
 
 function isSameLocation(left: u32, right: u32): bool {

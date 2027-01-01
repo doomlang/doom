@@ -4,15 +4,16 @@
 // functions that it calls, and becomes simpler until nothing changes. Both
 // steps look at one function at a time, so they run on all processor cores.
 import { Compiler, InstanceKind } from "./compiler.dm";
-import { clean, compact, rotate, sweep, thread } from "./flow.dm";
+import { clean, compact, rotate, thread } from "./flow.dm";
 import { Do, Graph, Paths } from "./graph.dm";
 import { inline, Library } from "./inline.dm";
 import { hoist } from "./loops.dm";
 import { Platform, Roles } from "./machine.dm";
 import { Layouts, Signature } from "./native.dm";
-import { promote } from "./promote.dm";
 import { Lent } from "./share.dm";
-import { simplify } from "./simplify.dm";
+import { select } from "./select.dm";
+import { tidy } from "./simplify.dm";
+import { specialize } from "./specialize.dm";
 import { Translator } from "./translate.dm";
 import { Symbol, symbolKey } from "./units.dm";
 import { parallelMap } from "std/thread";
@@ -25,6 +26,8 @@ const ROUNDS: usize = 4;
 export struct Optimized {
     graphs: Vector<Graph>;
     places: Map<u64, u32>;
+    // Which function each copy is from.
+    origins: Vector<u64>;
 }
 
 // Translate a program and make it faster. Functions that are missing in the
@@ -65,6 +68,7 @@ export function optimize(compiler: &Compiler, layouts: &Layouts, platform: Platf
         }
     }
 
+    const origins = specialize(&mut graphs, &mut places, compiler);
     let library = Library.new(graphs, places.clone());
     for (const table of &compiler.tables) { for (const method of &table.methods) { library.keep(symbolKey(Symbol.Function, *method)); } }
     for (const id of 0..compiler.instances.length as u32) {
@@ -94,7 +98,7 @@ export function optimize(compiler: &Compiler, layouts: &Layouts, platform: Platf
             }
         }
     }
-    return Optimized { graphs: library.graphs, places: places };
+    return Optimized { graphs: library.graphs, places: places, origins: origins };
 }
 
 function tasksOf(count: usize): Vector<(usize, usize)> {
@@ -123,15 +127,6 @@ function translateOne(compiler: &Compiler, translator: &mut Translator, key: u64
     return Some(graph);
 }
 
-// Take variables out of memory and fold what is known.
-function tidy(graph: &mut Graph, compiler: &Compiler): bool {
-    const paths = Paths.new(graph);
-    const isPromoted = promote(graph, &paths);
-    const isSimpler = simplify(graph, &paths, compiler);
-    sweep(graph);
-    return clean(graph) || isPromoted || isSimpler;
-}
-
 function improve(graph: &mut Graph, own: u64, library: &Library, compiler: &Compiler): void {
     for (const round of 0..ROUNDS) {
         const isLarger = inline(graph, own, library, &Paths.new(graph));
@@ -143,6 +138,10 @@ function improve(graph: &mut Graph, own: u64, library: &Library, compiler: &Comp
             tidy(graph, compiler);
         }
         compact(graph);
+    }
+    if (select(graph)) {
+        clean(graph);
+        for (const _ of 0..3) { if (!tidy(graph, compiler)) { break; } }
     }
     if (rotate(graph)) {
         clean(graph);

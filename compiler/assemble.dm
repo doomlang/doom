@@ -72,11 +72,11 @@ function finished(writer: Writer): Chunk {
 }
 
 // Write a function without the optimizer.
-function compileSimply(writer: &mut Writer, compiler: &Compiler, id: u32): void {
+function compileSimply(writer: &mut Writer, compiler: &Compiler, id: u32, key: u64): void {
     const instance = &compiler.instances[id];
     const body = match (&instance.body) { Some(found) => found, None => { return; } };
     if (compiler.isComputed(id)) { return; }
-    writer.compile(symbolKey(Symbol.Function, id), body, Signature { isClosure: instance.kind == InstanceKind.Closure, isTracked: compiler.isTracked(id) });
+    writer.compile(key, body, Signature { isClosure: instance.kind == InstanceKind.Closure, isTracked: compiler.isTracked(id) });
     if (body.resumable) { writer.dropFrame(body, id); }
     writer.finishBlocks();
 }
@@ -215,7 +215,7 @@ struct Program {
             } else if (kind == Symbol.Wrapper as u64 || kind == Symbol.Receiver as u64) {
                 writer.forward(key, id, kind == Symbol.Wrapper as u64);
             } else if (kind == Symbol.Function as u64) {
-                compileSimply(&mut writer, compiler, id);
+                compileSimply(&mut writer, compiler, id, key);
             }
         }
 
@@ -233,14 +233,23 @@ struct Program {
         }
         ranges.push((first, needed.length));
         const (lent, layouts, graphs) = (Lent.new(compiler), Lent.new(self.layouts), Lent.new(&done.graphs));
+        const origins = Lent.new(&done.origins);
         const written = parallelMap(&ranges, (range) => {
             let writer = Writer.new(lent.get(), layouts.get(), platform, false);
             for (const n of range.0..range.1) {
                 const key = owners[needed[n]];
+                if (environment("DOOM_LIMIT") is Some(limit) && n >= limit.parseU64()! as usize && key >> 32 == Symbol.Function as u64) { compileSimply(&mut writer, lent.get(), (key & 0xFFFFFFFF) as u32, key); continue; }
+                if (environment("DOOM_LIMIT") is Some(limit) && n + 1 == limit.parseU64()! as usize) { println(`last ${n} ${lent.get().instances[(key & 0xFFFFFFFF) as u32].name} ${key >> 32} ${key & 0xFFFFFFFF}`); }
                 const ready = getReady(graphs.get()[needed[n]].clone(), writer.asm.get());
                 if (ready != null) { writer = emit(ready!, key, writer, platform.system == System.Windows); continue; }
                 const id = (key & 0xFFFFFFFF) as u32;
-                if (key >> 32 == Symbol.Destructor as u64) { writer.destructor(id); } else { compileSimply(&mut writer, lent.get(), id); }
+                if (key >> 32 == Symbol.Destructor as u64) {
+                    writer.destructor(id);
+                } else {
+                    // A copy takes the same arguments as its function.
+                    const origin = key >> 32 == Symbol.Copy as u64 ? origins.get()[id] : key;
+                    compileSimply(&mut writer, lent.get(), (origin & 0xFFFFFFFF) as u32, key);
+                }
             }
             return finished(writer);
         });
@@ -292,6 +301,7 @@ struct Program {
         if (kind == Symbol.Function as u64) { return `f${id}_${self.compiler.instances[id].name}`; }
         if (kind == Symbol.Destructor as u64) { return `destroy_${self.compiler.describe(id)}`; }
         if (kind == Symbol.Entry as u64) { return id == GLOBALS ? String.from("doom_globals") : id == RUN ? String.from("doom_run") : `doom_entry_${id}`; }
+        if (kind == Symbol.Copy as u64) { return `copy_${id}`; }
         return `helper_${kind}_${id}`;
     }
 

@@ -20,6 +20,8 @@ export enum Symbol {
     Function, Global, Destructor, Wrapper, Receiver, Table, Constant, Frame, Block,
     // A function of the runtime, and what is written for a whole program.
     Helper, Entry,
+    // A function that the optimizer made for one of its uses.
+    Copy,
 }
 
 export function symbolKey(kind: Symbol, id: u32): u64 {
