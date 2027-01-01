@@ -13,7 +13,7 @@ in the list of variables. The C compiler knew nothing better, because it never s
 
 The compiler describes its machine code in DWARF 4, which gdb and lldb both read.
 `doom build` therefore writes machine code by default where we also link: on Linux, and on
-Macs with an Apple processor.
+Macs with an Apple processor. [0082](0082-programs-without-tools.md) adds the other Macs.
 
 - **Only what someone wrote.** Variables without a name are left out. Functions and types have
   their names from the source, such as `Vector<i32>.push`.
@@ -39,9 +39,9 @@ Macs with an Apple processor.
 
 ## What is missing
 
-Windows has debuggers that read another format, PDB, and on Macs with an Intel processor we use
-the linker of the system, which drops what it finds in a strange object file. Both keep using C
-for `doom build`, and so do programs with libraries or C files on a Mac. A breakpoint on `main`
+Windows has debuggers that read another format, PDB, so `doom build` keeps using C there. So do
+programs with libraries or C files on a Mac, because the linker of the system drops what it finds
+in a strange object file. A breakpoint on `main`
 stops twice on Linux when the linker of the system is used, because C has a function with that
 name too.
 

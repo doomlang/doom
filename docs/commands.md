@@ -139,19 +139,28 @@ command, `doom update`.
 
 On Linux, macOS, and Windows, `doom run`, `doom test`, and `doom eval` write machine code
 themselves, for x86-64 and ARM64. That takes a small part of the time that a C compiler
-needs. `doom build` does the same on Linux and on Macs with an Apple processor, and describes
-the program to gdb and lldb as it goes. Everything else goes through C: optimized programs
-with `--release`, `doom build` on Windows and on Macs with an Intel processor, and programs
-for other processors. A program for graphics cards also takes that way without being asked,
-and so does one with `--cflag`, or with libraries or C files on a Mac.
+needs. `doom build` does the same on Linux and macOS, and describes the program to gdb and
+lldb as it goes. Everything else goes through C: optimized programs with `--release`,
+`doom build` on Windows, and programs for other processors. A program for graphics cards also
+takes that way without being asked, and so does one with `--cflag`, or `doom build` with
+libraries or C files on a Mac.
 
 Both ways have to give the same results. If a program behaves differently with
 `--backend c`, please [report it](https://github.com/doomlang/doom/issues). With
 `--backend native`, `doom build` skips the C compiler everywhere, also for static libraries and
-with `--freestanding`. The C compiler is still needed once for the runtime, for programs with C
-code or `--link`, and to link on Windows and on Macs with an Intel processor.
+with `--freestanding`.
 
-On such a Mac, `doom run` and `doom test` load such a program into a process of `doom` instead of
+### Without a C compiler
+
+An installed DOOM brings its runtime ready-made, so `doom run`, `doom test`, `doom eval`, and
+`doom build` work on a computer that has no C compiler. On Windows, such a build has no
+information for debuggers. You need a C compiler for
+
+- `--release`, `--cflag`, and `--target`,
+- packages with C files, `--link`, and imported C headers,
+- a DOOM that you built yourself, which compiles the runtime once.
+
+On Macs with an Apple processor, `doom run` and `doom test` load such a program into a process of `doom` instead of
 starting its file, because macOS takes a moment to check every new file. In a list of
 processes it is called `doom @start`. The program does not notice.
 

@@ -15,10 +15,12 @@ listed as `std`.
   macOS, and Windows, for x86-64 and ARM64. Translating the compiler itself this way takes
   7 ms, and Clang takes 1.8 seconds. `--backend native` and `--backend c` choose one for any
   command.
-- On Linux and on Macs with an Apple processor, these programs are linked without other tools
-  as well. After a change of a small program, `doom run` needs 5 ms instead of 37 ms on Linux,
-  and 12 ms instead of 340 ms on such a Mac.
-- `doom build` uses it too on Linux and on Macs with an Apple processor. A debug build of the
+- These programs are linked without other tools as well. After a change of a small program,
+  `doom run` needs 5 ms instead of 37 ms on Linux, 12 ms instead of 340 ms on a Mac with an
+  Apple processor, and about 60 ms instead of 200 ms on Windows.
+- You no longer need a C compiler to run, test, and build programs. Only `--release`, C code,
+  and other targets still need one. `doom doctor` says what works without it.
+- `doom build` writes machine code too on Linux and macOS. A debug build of the
   compiler takes 145 ms instead of 2 seconds.
 - gdb and lldb show such programs as you wrote them: `break main` and `break Counter.hit`
   work, types are called `i64` and `Vector<str>`, two variables with the same name stay

@@ -31,6 +31,7 @@ The [status page](status.md#platforms) says how each one is tested.
 
 ## Windows
 
+`doom run` and `doom test` need no C compiler with an installed DOOM. Everything else does.
 Every Clang for Windows works, and each one brings or needs different libraries:
 
 - Clang from [llvm.org](https://github.com/llvm/llvm-project/releases), also

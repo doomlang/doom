@@ -59,3 +59,5 @@ recent record and take the next number.
 - [0078 Write machine code for debug builds](0078-machine-code.md)
 - [0079 Link and start debug builds ourselves](0079-link-and-start.md)
 - [0080 Machine code for every desktop system](0080-more-processors.md)
+- [0081 Describe programs to debuggers](0081-describe-programs.md)
+- [0082 Programs without a C compiler](0082-programs-without-tools.md)
