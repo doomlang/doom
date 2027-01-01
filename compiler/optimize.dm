@@ -16,6 +16,7 @@ import { splitRanges } from "./ranges.dm";
 import { select } from "./select.dm";
 import { replaceDivisions } from "./divide.dm";
 import { mergeStores } from "./merge.dm";
+import { loopBack } from "./recursion.dm";
 import { removeStores } from "./stores.dm";
 import { tidy } from "./simplify.dm";
 import { specialize } from "./specialize.dm";
@@ -153,6 +154,7 @@ function translateOne(compiler: &Compiler, translator: &mut Translator, key: u64
         let done = graph;
         clean(&mut done);
         tidy(&mut done, compiler);
+        if (loopBack(&mut done, own)) { clean(&mut done); }
         compact(&mut done);
         out.push((own, done));
     }

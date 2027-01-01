@@ -52,7 +52,7 @@ export function sweep(graph: &mut Graph): void {
 }
 
 // Forget that one block leads to another.
-function disconnect(graph: &mut Graph, from: u32, to: u32): void {
+export function disconnect(graph: &mut Graph, from: u32, to: u32): void {
     const at = graph.blocks[to].from.iterate().findIndex((id) => *id == from) ?? return;
     graph.blocks[to].from.removeAt(at);
     for (const n of 0..graph.blocks[to].code.length) {

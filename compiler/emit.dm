@@ -425,7 +425,9 @@ extend Emitter {
             }
             // All of them wait for each other.
             const place = moves[0].to;
-            const holder = Emitter.inRegister(self.spare + FLOATS);
+            // Only moves that read or write memory need the general register for moments.
+            const isFree = place.register < FLOATS && moves.every((move) => move.from.kind == PlaceKind.Register && move.to.kind == PlaceKind.Register);
+            const holder = Emitter.inRegister(isFree ? SCRATCH : self.spare + FLOATS);
             self.moveOne(Move { to: holder, from: place, value: 0 });
             for (const move of moves.iterateMut()) { if (Emitter.isSame(move.from, place)) { move.from = holder; } }
         }
