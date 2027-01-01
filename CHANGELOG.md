@@ -102,6 +102,11 @@ listed as `std`.
   copy of the text. So does everything else that compares to the items.
 - `colors.contains(Red)`, `map.has(Red)`, and `sizes.contains(null)` know the type of what
   they look for, and after `let id = 5;` a `map.get(id)` makes it a `u64` if the keys are.
+- `sizes.get(name).okOr(Missing(name))?` and other functions know the error that the function
+  returns, so the variant needs no name of its enum.
+- An optional reference compares with plain values: `tokens.peek() == Comma`,
+  `list.first() == 5`, and `names.get(1) == Some(name)`.
+- `cloned` also works for a `Result` with a reference, and messages suggest it.
 - `assertEqual(name, "a")` compares a `String` with a `str`.
 - `Rc` and `Arc` can be printed and compared, and with `Box` they can be keys of a map.
   They act like the value that they hold.

@@ -336,7 +336,9 @@ can have a number, as in `Red = 3`, and convert to integers with `as`.
 
 Where an enum is expected, or an optional value of it, its variants need no name of
 the enum: `const shape: Shape = Circle(1.0);`. Variables, functions, and constants
-with the same name come first.
+with the same name come first. An argument of a generic function can be such a variant
+too: in `return sizes.get(name).cloned().okOr(Missing(name));` the result of the
+function names the enum.
 
 Where a function is expected, a variant with values stands for the function that
 creates it. `load(path).mapErr(Broken)` means
@@ -361,6 +363,9 @@ it. The value inside is not accessible without a check:
   no `&mut`, index, or holder from outside the standard library.
 - `x.asRef()` and `x.asMut()` give a reference to the value inside. `&x` does it as well
   where a `(&T) | null` or `(&mut T) | null` is expected.
+- `==` and `!=` compare an optional value with a plain one or with another optional value,
+  also if one of them holds a reference: `tokens.get(0) == Comma`. Two that are null are
+  equal.
 
 ## Declarations and statements
 
