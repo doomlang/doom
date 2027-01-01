@@ -40,13 +40,13 @@ test "changes only compile the parts they affect" {
     if (!supported()) { return; }
     const space = Workspace.new("build");
     space.write("main.dm", &program("1"));
-    assert(space.doom(".", ["run", "main.dm"]) == "21333600\n");
+    assert(space.doom(".", ["run", "--backend", "c", "main.dm"]) == "21333600\n");
     const first = objects(&space);
     assert(first.length > 3);
-    assert(space.doom(".", ["run", "main.dm", "--jobs", "1"]) == "21333600\n");
+    assert(space.doom(".", ["run", "--backend", "c", "--jobs", "1", "main.dm"]) == "21333600\n");
     assert(objects(&space) == first);
     space.write("main.dm", &program("5"));
-    assert(space.doom(".", ["run", "main.dm"]) == "21333604\n");
+    assert(space.doom(".", ["run", "--backend", "c", "main.dm"]) == "21333604\n");
     assert(objects(&space).length == first.length + 1);
     assert(space.doom(".", ["build", "main.dm", "--release", "-o", "fast"]) != null);
     assert(space.run(".", `${space.root}/${programName("fast")}`, []) == "21333604\n");
@@ -58,6 +58,17 @@ test "sizes of pointers on other targets" {
     space.write("main.dm", `import { sizeOf } from "std/core/intrinsics";
         const COUNT: usize = comptime { [1 as u8, 2].toVector().length };
         function main(): void { println(comptime sizeOf<String>() + COUNT); }`);
-    assert(space.doom(".", ["run", "main.dm"]) == Some(`${sizeOf<String>() + 2}\n`));
+    assert(space.doom(".", ["run", "--backend", "c", "main.dm"]) == Some(`${sizeOf<String>() + 2}\n`));
     assert(space.doom(".", ["check", "main.dm", "--target", "wasm32-wasi"]) == null);
+}
+
+test "programs do the same with and without a C compiler" {
+    if (!supported()) { return; }
+    const space = Workspace.new("backends");
+    space.write("main.dm", &program("3"));
+    space.write("broken.dm", "function main(): void { let sum: u8 = 250; while (true) { sum += 1; } }\n");
+    for (const backend of ["native", "c"] as [str; 2]) {
+        assert(space.doom(".", ["run", "--backend", *backend, "main.dm"]) == "21333602\n");
+        assert(space.doom(".", ["run", "--backend", *backend, "broken.dm"]) == null);
+    }
 }
