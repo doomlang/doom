@@ -577,6 +577,10 @@ and checks every call with that. A call through `&dyn` follows the rules of ever
 type of the program that is used behind that interface. For function types the
 compiler assumes every parameter that could.
 
+Where a `&T` or a `[]T` is expected, a `&mut T` or a `[]mut T` is only borrowed for
+reading. So `compare(list, list)` works for a `list: &mut List` when `compare` takes two
+`&List`, and others can read the list as long as the result is in use.
+
 A closure uses its captured variables like references that it received, one for each.
 It cannot store a reference that is one of its arguments in them, and cannot return a
 reference to a captured variable that it changes.

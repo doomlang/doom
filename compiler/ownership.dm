@@ -740,9 +740,15 @@ extend Checker {
         return self.fit(type, Held { outer: inner.clone(), inner: inner });
     }
 
+    private function isReader(self: &Checker, type: u32): bool {
+        const kind = self.compiler.types.kind(type);
+        return (kind == TypeKind.Slice || kind == TypeKind.Reference) && !self.compiler.types.isMutable(type);
+    }
+
     // Read an operand and return its loans. Copying a mutable reference
-    // borrows its target again.
-    private function read(self: &mut Checker, body: &Body, id: u32, node: u32): Held {
+    // borrows its target again, and a conversion for readers leaves it to others
+    // as well.
+    private function read(self: &mut Checker, body: &Body, id: u32, isShared: bool, node: u32): Held {
         const operand = body.operand(id);
         if (operand.kind != OperandKind.Copy && operand.kind != OperandKind.Move) { return Held.empty(); }
         const path = self.paths[operand.value as usize];
@@ -755,8 +761,8 @@ extend Checker {
         const isTemporary = !path.isGlobal && path.count == 0 && path.root as usize < body.locals.length && body.locals[path.root as usize].temporary;
         if (isView && self.compiler.types.isMutable(operand.type) && !isTemporary && !path.isGlobal && !path.isRaw) {
             const target = self.extended(path);
-            self.access(body, target, true, false, node);
-            const loan = self.loan(id as u64 << 32, target, self.compiler.types.argument(operand.type, 0), true, node);
+            self.access(body, target, !isShared, false, node);
+            const loan = self.loan(id as u64 << 32, target, self.compiler.types.argument(operand.type, 0), !isShared, node);
             merge(&mut held.outer, [loan]);
         }
         return held;
@@ -1113,10 +1119,12 @@ extend Checker {
             _ => {},
         }
         const (first, end) = (self.operandStarts[at], self.operandStarts[at + 1]);
+        // As in `first(items)` for a `[]mut T`, when the function takes a `[]T`.
+        const isShared = i.op == Op.Cast && self.isReader(body.place(i.dest).type);
         let values = Vector<Held>.withCapacity((end - first) as usize);
         for (const n of first..end) {
             const id = self.operandList[n];
-            values.push(self.read(body, id, i.node));
+            values.push(self.read(body, id, isShared, i.node));
         }
         let held = Held.empty();
         match (i.op) {

@@ -536,7 +536,11 @@ extend Compiler {
         if (target.kind == TypeKind.Reference && kind == TypeKind.Reference) {
             const inner = self.types.argument(from, 0);
             const wanted = self.types.argument(want, 0);
-            if (inner == wanted && target.data == 0) { return self.retype(value, want, node); }
+            if (inner == wanted && target.data == 0) {
+                // Others can read what is behind it at the same time.
+                if (value.place != 0 && self.types.isMutable(from)) { return self.borrow(self.dereference(value, node).place, false, node); }
+                return self.retype(value, want, node);
+            }
             if (inner != wanted && self.canLend(inner, wanted) && (target.data == 0 || self.types.isMutable(from))) {
                 const lent = self.lend(node, value, target.data == 1);
                 if (lent != null) {

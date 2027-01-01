@@ -297,3 +297,37 @@ test "text that a collection refers to outlives the collection" {
     const text = String.from("a b");
     assert(lookedUp(&text) == "a b" && firstOf(&text) == "a b");
 }
+
+struct Shelf { books: Vector<i32>; }
+
+function count(shelf: &Shelf): i32 { return shelf.books.length as i32; }
+
+function both(left: &Shelf, right: &Shelf): i32 { return count(left) + count(right); }
+
+function top(shelf: &Shelf): &i32 { return &shelf.books[0]; }
+
+function stock(shelf: &mut Shelf): i32 {
+    let total = both(shelf, shelf);
+    for (const book of &shelf.books) { total += count(shelf) * *book; }
+    const first = top(shelf);
+    total += *first + count(shelf);
+    shelf.books.push(total);
+    return total;
+}
+
+function joined(left: []i32, right: []i32): i32 { return left[0] * 10 + right[right.length - 1]; }
+
+function rest(items: []i32): []i32 { return items[1..]; }
+
+function update(items: []mut i32): void {
+    const last = joined(items, rest(items));
+    items[0] = last;
+}
+
+test "readers of something that can change" {
+    let shelf = Shelf { books: Vector.from([3, 4]) };
+    assert(stock(&mut shelf) == 4 + 14 + 5 && shelf.books.length == 3);
+    let items = [1, 2, 3];
+    update(&mut items);
+    assert(items == [13, 2, 3]);
+}
