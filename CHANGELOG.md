@@ -11,6 +11,9 @@ listed as `std`.
 
 ### Added
 
+- `doom run`, `doom test`, and `doom eval` write machine code without a C compiler on Macs
+  with an Apple processor. Translating the compiler itself this way takes 7 ms, and Clang
+  takes 1.8 seconds. `--backend native` and `--backend c` choose one for any command.
 - `doom upgrade` installs the newest version of DOOM, or the one that you name.
   `doom upgrade --check` only says whether there is one.
 - `let list = Vector.new();` needs no type when a later line decides it, such as
@@ -132,6 +135,8 @@ listed as `std`.
 
 ### Fixed
 
+- Fields and variables called `f1`, `T2`, or `d3` no longer break the C code of a program.
+- `a < (f<u8>(x) > y ? 1 : 2)` is a comparison again, and not a list of types.
 - `let list = [];`, `let done = Ok(1);`, and other values whose type nothing decides are
   errors again. Since 0.3.3, the compiler left them out of the program without a word, and
   all code that used them as well.

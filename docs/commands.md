@@ -135,11 +135,25 @@ This works for a `doom` from the [installers](../installers/README.md). If you b
 yourself, get the new source with `git pull` and build it again. Packages have their own
 command, `doom update`.
 
+## Machine code
+
+On a Mac with an Apple processor, `doom run`, `doom test`, and `doom eval` write machine
+code themselves, which takes a small part of the time that a C compiler needs. Everything
+else goes through C: programs from `doom build`, because a debugger can read those,
+optimized ones with `--release`, and all programs on other systems. A program for graphics
+cards also takes that way without being asked.
+
+Both ways have to give the same results. If a program behaves differently with
+`--backend c`, please [report it](https://github.com/doomlang/doom/issues). With
+`--backend native`, `doom build` skips the C compiler too. The C compiler is still
+needed to link programs, and once for the runtime.
+
 ## Environment
 
 | Variable | What it sets |
 |---|---|
 | `DOOM_CC` | C compiler, `clang` by default |
+| `DOOM_BACKEND` | `native` or `c`, as with `--backend` |
 | `DOOM_CACHE` | where compiled objects and downloads are kept |
 | `DOOM_HOME` | directory with `std` and `runtime`. An installed `doom` finds it by itself |
 | `DOOM_DOWNLOADS` | where `doom upgrade` finds releases, for mirrors |

@@ -89,7 +89,9 @@ A source file passes through these steps, which are also the names of files in
    function and turn it into simple instructions, described in `mir`.
 4. `ownership` checks moves and borrows, and adds the code that frees values.
 5. `comptime` runs what has to run while compiling.
-6. `cgen` writes C, and `toolchain` starts the C compiler.
+6. `cgen` writes C, and `toolchain` starts the C compiler. For debug builds on a Mac,
+   `native` writes machine code with the instructions in `arm64`, `assemble` puts the
+   program together, and `macho` writes the object file.
 
 ### Changing the language
 
@@ -108,6 +110,8 @@ together with other changes.
 
 `python3 tools/fuzz.py` feeds damaged programs to the compiler for a minute and
 reports crashes. It is a good idea after changes to the parser.
+`python3 tools/backends.py` compares machine code with what comes out of C, for changes
+to `native` or `cgen`.
 
 ## Pull requests
 
