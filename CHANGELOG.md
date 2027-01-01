@@ -137,6 +137,16 @@ listed as `std`.
 
 ### Fixed
 
+- `doom build` compares the contents of files with those of the last build. It compared
+  sizes and times, so a file from `cp -p` or a backup could leave an old program in place
+  ([#20](https://github.com/doomlang/doom/issues/20)).
+- `Json.parse` rejects numbers such as `1e400`, which no `f64` can hold. They became
+  infinity, and `null` when written again ([#19](https://github.com/doomlang/doom/issues/19)).
+- The specification says what shifts do: `<<` drops bits that leave the type, and only the
+  distance is checked. It claimed more than that, while programs always worked this way
+  ([#18](https://github.com/doomlang/doom/issues/18)).
+- The specification and the status page name the right version
+  ([#21](https://github.com/doomlang/doom/issues/21)).
 - Fields and variables called `f1`, `T2`, or `d3` no longer break the C code of a program.
 - `a < (f<u8>(x) > y ? 1 : 2)` is a comparison again, and not a list of types.
 - `let list = [];`, `let done = Ok(1);`, and other values whose type nothing decides are
