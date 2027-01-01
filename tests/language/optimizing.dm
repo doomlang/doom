@@ -229,3 +229,22 @@ test "constants next to each other in memory" {
     assert(writeBoth(start, start) == 2 && bytes == [2, 3, 9, 9]);
     assert(writeBoth(start, unsafe { &mut start[1] as *mut u8 }) == 1 && bytes == [1, 3, 9, 9]);
 }
+
+function orders(left: i32, right: i32): [bool; 6] {
+    const order = left.compare(&right);
+    return [order < 0, order <= 0, order == 0, order != 0, order >= 0, order > 0];
+}
+
+function unsignedOrders(left: u64, right: u64): [bool; 6] {
+    const order = left.compare(&right);
+    return [order < 0, order <= 0, order == 0, order != 0, order >= 0, order > 0];
+}
+
+test "questions about an order" {
+    assert(orders(-1, 1) == [true, true, false, true, false, false]);
+    assert(orders(1, 1) == [false, true, true, false, true, false]);
+    assert(orders(1, -1) == [false, false, false, true, true, true]);
+    assert(unsignedOrders(1, 0xFFFFFFFFFFFFFFFF) == [true, true, false, true, false, false]);
+    assert(unsignedOrders(7, 7) == [false, true, true, false, true, false]);
+    assert(unsignedOrders(0xFFFFFFFFFFFFFFFF, 1) == [false, false, false, true, true, true]);
+}
