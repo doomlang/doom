@@ -878,6 +878,7 @@ extend Simplifier {
     // help.
     private function compareChoice(self: &mut Simplifier, id: u32, value: Value, number: u64): u32 {
         const choice = self.graph.values[value.a];
+        if (self.compareOrder(id, value, choice, number)) { return 0; }
         const yes = self.compareWith(value, choice.b, number) ?? return 0;
         const no = self.compareWith(value, choice.c, number) ?? return 0;
         if (yes == no) { return self.constant(Type.Short, yes ? 1 : 0); }
@@ -886,6 +887,25 @@ extend Simplifier {
         const zero = self.constant(self.graph.values[choice.a].type, 0);
         self.graph.values[id] = Value { ...value, a: choice.a, b: zero, size: size, isSigned: false, kind: (yes ? Condition.NotEqual : Condition.Equal) as u8 };
         return 0;
+    }
+
+    // The test of an order such as `left.compare(right) <= 0` needs one
+    // comparison, although the order comes from two: -1 if `x < y`, and
+    // otherwise whether `y < x`.
+    private function compareOrder(self: &mut Simplifier, id: u32, value: Value, choice: Value, number: u64): bool {
+        const (less, more) = (self.graph.values[choice.a], self.graph.values[choice.c]);
+        const kind = conditionFrom(less.kind);
+        const isOrder = less.op == Do.Compare && more.op == Do.Compare && less.kind == more.kind && less.size == more.size
+            && (kind == Condition.Less || kind == Condition.Below)
+            && renamed(&self.map, less.a) == renamed(&self.map, more.b) && renamed(&self.map, less.b) == renamed(&self.map, more.a);
+        if (!isOrder) { return false; }
+        const ifLess = self.compareWith(value, choice.b, number) ?? return false;
+        const (condition, size) = (conditionFrom(value.kind), value.size as u64);
+        const (ifSame, ifMore) = (holds(condition, 0, number, size), holds(condition, 1, number, size));
+        if (ifSame == ifMore) { return false; }
+        const answer = ifLess != ifSame ? (ifLess ? Condition.NotEqual : Condition.Equal) : ifMore ? kind : opposite(kind);
+        self.graph.values[id] = Value { ...more, block: value.block, kind: answer as u8 };
+        return true;
     }
 
     // What a comparison with a constant says about a value, if it is known.
