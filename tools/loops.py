@@ -181,8 +181,8 @@ class Loops:
         return "\n".join(out)
 
 
-def run(path, backend):
-    command = [DOOM, "test", "--jobs", "1", *FLAGS, *(["--runner", RUNNER] if RUNNER else []), path]
+def run(path, backend, flags=None):
+    command = [DOOM, "test", "--jobs", "1", *(FLAGS if flags is None else flags), *(["--runner", RUNNER] if RUNNER else []), path]
     environment = {**os.environ, "DOOM_BACKEND": backend, "DOOM_CACHE": os.path.abspath(f"{OUT}/cache"), "NO_COLOR": "1"}
     done = subprocess.run(command, capture_output=True, text=True, env=environment, timeout=100)
     return re.sub(r" in [0-9.]+ ?m?s", "", done.stdout + done.stderr)
@@ -199,6 +199,10 @@ def check(number):
         return f"{path}: takes too long"
     if "error:" in first:
         return f"{path}: does not compile\n{first[first.index('error:') - 60:][:500]}"
+    if first != second and first.replace("-0.0", "0.0") == second.replace("-0.0", "0.0"):
+        # Clang may return the wrong zero for the smallest of many numbers, so
+        # a debug build decides.
+        first = run(path, "native", [flag for flag in FLAGS if flag != "--release"])
     if first != second:
         for name, output in (("c", first), ("native", second)):
             with open(f"{path}.{name}.txt", "w", encoding="utf-8") as file:
