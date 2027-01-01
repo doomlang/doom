@@ -1176,6 +1176,12 @@ export struct X64 implements Machine {
 
     function movePair(self: &mut X64, first: u32, second: u32, place: Address, isLoad: bool): bool { return false; }
 
+    function pushPair(self: &mut X64, first: u32, second: u32, size: usize, isLoad: bool): void {}
+
+    function canPush(self: &X64, first: u32, second: u32, size: usize): bool { return false; }
+
+    function leavePlain(self: &mut X64): void { self.leave(); }
+
     function hasLanes(self: &X64, work: LaneWork, size: usize): bool {
         return match (work) { Multiply => size == 2, Equal | Less => size < 8, LessUnsigned => false, _ => true };
     }

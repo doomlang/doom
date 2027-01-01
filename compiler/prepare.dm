@@ -4,6 +4,7 @@
 // add a shifted number, or access memory at a sum. This file finds the values
 // that become a part of another instruction, puts constants where somebody
 // needs them, and decides the order of the blocks.
+import { divideStart } from "./early.dm";
 import { lift } from "./flow.dm";
 import { Do, End, Graph, hasFirst, isCall, isFixed, Loops, NOWHERE, Paths, Type, Value } from "./graph.dm";
 import { Machine, Operation } from "./machine.dm";
@@ -16,6 +17,10 @@ export struct Plan {
     isFolded: Vector<bool>;
     // In how many loops each block is.
     depths: Vector<u32>;
+    // The block that builds the frame, or 0 if the function starts with that.
+    entrance: u32;
+    // The blocks before it.
+    isEarly: Vector<bool>;
 }
 
 struct Preparer {
@@ -29,6 +34,7 @@ struct Preparer {
 export function prepare(graph: &mut Graph, asm: &dyn Machine): Plan {
     divideWays(graph);
     lift(graph);
+    const start = divideStart(graph);
     const paths = Paths.new(graph);
     const loops = Loops.new(graph, &paths);
     let work = Preparer { graph: graph, asm: asm, isFolded: Vector.new(), placed: Map.new() };
@@ -41,18 +47,20 @@ export function prepare(graph: &mut Graph, asm: &dyn Machine): Plan {
     let depths = Vector.filled(0 as u32, work.graph.blocks.length);
     for (const n of 0..work.graph.blocks.length as u32) { depths[n] = loops.depth(n); }
     const order = arrange(work.graph, &paths, &loops);
-    return Plan { order: order, isFolded: work.isFolded, depths: depths };
+    return Plan { order: order, isFolded: work.isFolded, depths: depths, entrance: start.entrance, isEarly: start.isEarly };
 }
 
 // A block that chooses needs blocks before it that lead nowhere else, because
-// they move the values to their place.
+// they move the values to their place. Those before the end of the function can
+// become ends themselves, see `divideStart`.
 function divideWays(graph: &mut Graph): void {
     for (const id of 0..graph.blocks.length as u32) {
         if (graph.blocks[id].end != End.Branch) { continue; }
         for (const isYes of [true, false]) {
             const next = *isYes ? graph.blocks[id].yes : graph.blocks[id].no;
             if (graph.blocks[next].from.length < 2) { continue; }
-            if (!graph.blocks[next].code.iterate().some((own) => graph.values[*own].op == Do.Phi)) { continue; }
+            const isEnd = graph.blocks[next].end == End.Return && graph.blocks[next].code.isEmpty();
+            if (!isEnd && !graph.blocks[next].code.iterate().some((own) => graph.values[*own].op == Do.Phi)) { continue; }
             const at = graph.blocks[next].from.iterate().findIndex((from) => *from == id) ?? continue;
             const between = graph.addBlock();
             graph.jump(between, next);

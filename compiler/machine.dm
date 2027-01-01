@@ -272,6 +272,13 @@ export interface Machine {
     // in memory. Returns false without doing anything if it takes two
     // instructions anyway.
     function movePair(self: &mut Self, first: u32, second: u32, place: Address, isLoad: bool): bool;
+    // Take `size` bytes of the stack and store two registers there, or load
+    // them and give the bytes back.
+    function pushPair(self: &mut Self, first: u32, second: u32, size: usize, isLoad: bool): void;
+    // Whether that takes one instruction.
+    function canPush(self: &Self, first: u32, second: u32, size: usize): bool;
+    // Return from a function whose frame is back at its start.
+    function leavePlain(self: &mut Self): void;
     // Vectors with 16 bytes that hold numbers of `size` bytes.
     function hasLanes(self: &Self, work: LaneWork, size: usize): bool;
     function calculateLanes(self: &mut Self, work: LaneWork, to: u32, left: u32, right: u32, size: usize): void;

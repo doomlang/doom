@@ -5,6 +5,7 @@
 // that saves. A group can lose its register to a more important one. Then it
 // moves to memory, and only the pieces of code that use it load it again.
 import { Do, End, FLOATS, Graph, isCall, isFixed, ON_STACK, Type, Value } from "./graph.dm";
+import { APART } from "./early.dm";
 import { Bank, BitCount, Machine, Work } from "./machine.dm";
 import { Plan } from "./prepare.dm";
 import { Heap } from "std/heap";
@@ -107,6 +108,15 @@ export struct Homes {
     function wordOf(self: &Homes, value: u32): u32 | null {
         const word = self.words[self.groups[value]];
         return word == NONE ? null : Some(word);
+    }
+
+    // Whether a value only lives in some registers.
+    function staysIn(self: &Homes, value: u32, registers: u64): bool {
+        const group = self.groups[value];
+        return self.words[group] == NONE && self.pieces[group].iterate().every((id) => {
+            const register = self.intervals[*id].register;
+            return register == NONE || (registers >> register as u64 & 1) == 1;
+        });
     }
 }
 
@@ -450,7 +460,7 @@ extend Assigner {
                 const value = self.graph.values[*id];
                 if (self.homes.numbers[*id] == NONE) { continue; }
                 if (value.op == Do.Narrow && !self.plan.isFolded[value.a]) { wishes.push((self.costs[*block], *id, value.a)); }
-                if (value.op != Do.Phi) { continue; }
+                if (value.op != Do.Phi || value.kind == APART) { continue; }
                 for (const n of 0..self.graph.lists[value.list].length) {
                     const other = self.graph.lists[value.list][n];
                     if (!self.plan.isFolded[other]) { wishes.push((self.costs[self.graph.blocks[*block].from[n]], *id, other)); }

@@ -59,6 +59,8 @@ struct Emitter {
     roles: Roles;
     spare: u32;
     callee: u32;
+    // Registers that calls change.
+    free: u64;
     isWindows: bool;
     labels: Vector<u32>;
     // Where a jump to each block ends up.
@@ -73,7 +75,10 @@ struct Emitter {
     words: usize;
     saved: Vector<u32>;
     hasFrame: bool;
+    // The start of the function is done, and the frame is there.
+    isReady: bool;
     leave: u32;
+    takesAll: bool;
 }
 
 // A function whose values have registers.
@@ -95,9 +100,9 @@ export function getReady(given: Graph, asm: &dyn Machine): Ready | null {
 export function emit(ready: Ready, key: u64, out: Writer, isWindows: bool): Writer {
     const (roles, bank) = (out.asm.get().roles(), out.asm.get().bank());
     let work = Emitter {
-        graph: ready.graph, out: out, plan: ready.plan, homes: ready.homes, roles: roles, spare: bank.spare, callee: bank.callee, isWindows: isWindows,
+        graph: ready.graph, out: out, plan: ready.plan, homes: ready.homes, roles: roles, spare: bank.spare, callee: bank.callee, free: bank.lost, isWindows: isWindows,
         labels: Vector.new(), targets: Vector.new(), next: 0, number: 0, nextLoad: 0, failures: Vector.new(), known: Map.new(), slots: Vector.new(), words: 0, saved: Vector.new(),
-        hasFrame: false, leave: 0,
+        hasFrame: false, isReady: false, leave: 0, takesAll: false,
     };
     for (const register of 0..64 as u32) {
         if (((work.homes.used & bank.usable & ~bank.lost) >> register as u64 & 1) == 1) { work.saved.push(register); }
@@ -113,14 +118,8 @@ extend Emitter {
         self.out.routines.push(Routine { key: key, start: self.out.asm.position() as u32 });
         for (const _ of 0..self.graph.blocks.length) { self.labels.push(self.out.asm.label()); }
         self.leave = self.out.asm.label();
-        if (self.hasFrame) {
-            const probed = self.out.asm.enterFrame(size);
-            if (probed != null) {
-                const probe = self.out.want(Symbol.Entry as u32, PROBE);
-                self.out.links.push(Link { at: probed! as u32, kind: LinkKind.Call, key: probe });
-            }
-            self.saveRegisters(false);
-        }
+        const startsEarly = self.hasFrame && self.startsEarly(size);
+        if (!startsEarly) { self.enter(size); }
         self.receive();
         let isLeft = false;
         for (const n of 0..self.graph.blocks.length as u32) { const target = self.destination(n); self.targets.push(target); }
@@ -131,6 +130,9 @@ extend Emitter {
             const block = order[n];
             self.next = n + 1 < order.length ? order[n + 1] : 0;
             self.out.asm.place(self.labels[block]);
+            if (startsEarly) {
+                if (block == self.plan.entrance) { self.enter(size); } else { self.isReady = !self.plan.isEarly[block]; }
+            }
             for (const k of 0..self.graph.blocks[block].code.length) {
                 const id = self.graph.blocks[block].code[k];
                 const op = self.graph.values[id].op;
@@ -145,6 +147,7 @@ extend Emitter {
             if (self.end(block)) { isLeft = true; }
         }
         if (isLeft) {
+            self.isReady = true;
             self.out.asm.place(self.leave);
             self.finish();
         }
@@ -153,6 +156,34 @@ extend Emitter {
     }
 
     // The frame
+
+    private function enter(self: &mut Emitter, size: usize): void {
+        self.isReady = true;
+        if (!self.hasFrame) { return; }
+        // The last pair of registers can take the whole frame at once.
+        const last = self.saved.length.max(2) - 2;
+        const isPair = self.saved.length % 2 == 0 && size == self.saved.length * 8 && size > 0;
+        self.takesAll = isPair && self.out.asm.canPush(self.saved[last + 1], self.saved[last], size);
+        const probed = self.out.asm.enterFrame(self.takesAll ? 0 : size);
+        if (probed != null) {
+            const probe = self.out.want(Symbol.Entry as u32, PROBE);
+            self.out.links.push(Link { at: probed! as u32, kind: LinkKind.Call, key: probe });
+        }
+        self.saveRegisters(false);
+    }
+
+    // Whether the start of the function found registers that need no frame. A
+    // large frame changes registers itself.
+    private function startsEarly(self: &Emitter, size: usize): bool {
+        if (self.plan.entrance == 0 || size >= 4096) { return false; }
+        for (const n of 0..self.plan.isEarly.length) {
+            if (!self.plan.isEarly[n]) { continue; }
+            for (const id of &self.graph.blocks[n].code) {
+                if (self.homes.numbers[*id] != 0xFFFFFFFF && !self.homes.staysIn(*id, self.free)) { return false; }
+            }
+        }
+        return true;
+    }
 
     // Find places on the stack. The result is the size of the frame.
     private function arrange(self: &mut Emitter): usize {
@@ -191,12 +222,15 @@ extend Emitter {
     private function saveRegisters(self: &mut Emitter, isLoad: bool): void {
         const size = self.savedSize();
         let first: usize = 0;
-        while (first + 1 < self.saved.length) {
+        const end = self.takesAll ? self.saved.length - 2 : self.saved.length;
+        // Nothing may be below the end of the stack.
+        if (self.takesAll && !isLoad) { self.out.asm.pushPair(self.saved[end + 1], self.saved[end], self.saved.length * 8, false); }
+        while (first + 1 < end) {
             const place = Address { base: FRAME, offset: 0 - ((first + 2) * size) as i64 };
             if (!self.out.asm.movePair(self.saved[first + 1], self.saved[first], place, isLoad)) { break; }
             first += 2;
         }
-        for (const i of first..self.saved.length) {
+        for (const i of first..end) {
             const place = Address { base: FRAME, offset: 0 - ((i + 1) * size) as i64 };
             const register = self.saved[i];
             if (register >= FLOATS) {
@@ -207,12 +241,13 @@ extend Emitter {
                 self.out.asm.store(register, place, 8);
             }
         }
+        if (self.takesAll && isLoad) { self.out.asm.pushPair(self.saved[end + 1], self.saved[end], self.saved.length * 8, true); }
     }
 
     private function finish(self: &mut Emitter): void {
-        if (!self.hasFrame) { self.out.asm.leaveDirectly(); return; }
+        if (!self.hasFrame || !self.isReady) { self.out.asm.leaveDirectly(); return; }
         self.saveRegisters(true);
-        self.out.asm.leave();
+        if (self.takesAll) { self.out.asm.leavePlain(); } else { self.out.asm.leave(); }
     }
 
     // Places
@@ -693,7 +728,7 @@ extend Emitter {
         let own = block;
         for (const _ of 0..8) {
             const item = &self.graph.blocks[own];
-            if (item.end != End.Jump || item.yes == own || !item.code.iterate().every((id) => self.homes.numbers[*id] == 0xFFFFFFFF)) { break; }
+            if (item.end != End.Jump || own == self.plan.entrance && own != 0 || item.yes == own || !item.code.iterate().every((id) => self.homes.numbers[*id] == 0xFFFFFFFF)) { break; }
             const before = self.number;
             self.number = self.homes.ends[own];
             const isEmpty = self.movesTo(own).isEmpty();
@@ -734,7 +769,7 @@ extend Emitter {
                 const given = &self.graph.lists[list];
                 for (let n: usize = 0; n < given.length; n += 2) { moves.push(self.moveOf(self.placeOf(given[n], true), given[n + 1])); }
                 self.moveAll(moves);
-                if (self.saved.length <= 2) { self.finish(); return false; }
+                if (self.saved.length <= 2 || !self.isReady) { self.finish(); return false; }
                 if (self.next != 0) { self.out.asm.jump(self.leave); }
                 return true;
             },

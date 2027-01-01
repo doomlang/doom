@@ -829,6 +829,20 @@ export struct Arm64 implements Machine {
 
     function leaveDirectly(self: &mut Arm64): void { self.emit(RETURN); }
 
+    function pushPair(self: &mut Arm64, first: u32, second: u32, size: usize, isLoad: bool): void {
+        const isFloat = first >= 32;
+        const distance = (isLoad ? size as u32 / 8 : 128 - size as u32 / 8) << 15;
+        const word = (isFloat ? 0x6C000000 as u32 : 0xA8000000) | (isLoad ? 0xC00000 : 0x1800000);
+        self.emit(word | distance | (second & 31) << 10 | STACK << 5 | first & 31);
+    }
+
+    function canPush(self: &Arm64, first: u32, second: u32, size: usize): bool { return (first >= 32) == (second >= 32) && size <= 504; }
+
+    function leavePlain(self: &mut Arm64): void {
+        self.emit(0xA8C17BFD);
+        self.emit(RETURN);
+    }
+
     function movePair(self: &mut Arm64, first: u32, second: u32, place: Address, isLoad: bool): bool {
         const isFloat = first >= 32;
         if (isFloat != (second >= 32) || place.offset % 8 != 0 || place.offset < -512 || place.offset > 504) { return false; }
