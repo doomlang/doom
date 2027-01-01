@@ -109,6 +109,10 @@ listed as `std`.
 - `(&mut lines).take(2)` takes two lines out of an iterator and leaves the others. Every
   function for iterators accepts `&mut lines`, and `&mut dyn Iterator<T>` has all methods
   of iterators, such as `map` and `count`.
+- `text.splitWhere((c) => c == ',' || c == ';')` splits at every character that passes a
+  test. `sortedBy` and `sortedByKey` put the items of an iterator in an order.
+- Errors about borrows name the variable that still holds the borrow, as in
+  `'total' can still hold the borrow`.
 - `nextIf` of a `Peekable` takes the next item if it passes a test.
 - `text += more;` appends to a `String`, and `name ??= value;` stores a value where there
   is none.
