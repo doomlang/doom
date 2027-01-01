@@ -25,6 +25,9 @@ jobs:
       - uses: actions/checkout@v7
       - name: Bootstrap from the C seed
         run: sh tools/bootstrap.sh
+      - name: Install a debugger
+        if: runner.os == 'Linux'
+        run: command -v gdb || { sudo apt-get update && sudo apt-get install -y gdb; }
       - name: Check formatting
         run: build/doom fmt --check compiler std examples benchmarks
       - name: Test
