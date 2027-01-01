@@ -47,6 +47,7 @@ jobs:
           DOOM_TEST_FLAGS=--release python3 tools/calls.py 2 60
           DOOM_TEST_FLAGS=--release python3 tools/loops.py 2 60
           DOOM_TEST_FLAGS=--release python3 tools/waits.py 2 60
+          DOOM_TEST_FLAGS=--release python3 tools/vectors.py 2 40
       - name: Build the compiler with its own optimizer
         if: ${{ !cancelled() }}
         run: |
@@ -168,6 +169,7 @@ jobs:
           DOOM_TEST_FLAGS=--release python tools/calls.py 2 60
           DOOM_TEST_FLAGS=--release python tools/loops.py 2 60
           DOOM_TEST_FLAGS=--release python tools/waits.py 2 60
+          DOOM_TEST_FLAGS=--release python tools/vectors.py 2 40
       - run: build/doom test tests/tools
         if: ${{ !cancelled() }}
 
@@ -194,6 +196,7 @@ jobs:
           DOOM_TEST_FLAGS=--release python tools/calls.py 2 60
           DOOM_TEST_FLAGS=--release python tools/loops.py 2 60
           DOOM_TEST_FLAGS=--release python tools/waits.py 2 60
+          DOOM_TEST_FLAGS=--release python tools/vectors.py 2 40
 
   installers:
     runs-on: windows-2022
