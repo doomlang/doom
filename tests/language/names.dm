@@ -10,3 +10,11 @@ test "names like those of the compiler" {
     const d1 = f0(f2);
     assert(f1(d1, f2) == 4 && f2.d1 && d1.f1 == 0.5);
 }
+
+function same<T>(value: T): T { return value; }
+
+test "comparing the results of generic calls" {
+    const point = S2 { f0: 1, f1: 2.0 };
+    const limit: bool = point.f0 < (same<usize>(4) > (point.f0) ? 3 : 0 as usize);
+    assert(limit && (point.f0 < (same<usize>(4))) == ((1 as usize) < (2)));
+}

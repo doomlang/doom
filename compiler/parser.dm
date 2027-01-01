@@ -1454,7 +1454,12 @@ struct Parser {
                 Less => { angles += 1; },
                 Greater => { angles -= 1; },
                 GreaterGreater => { angles -= 2; },
-                LeftParen => { parens += 1; },
+                LeftParen => {
+                    // That is a call, as in `a < b(c) > d`.
+                    const before = ahead == 0 ? Tok.None : self.ahead(ahead - 1);
+                    if (before == Tok.Ident || before == Tok.Greater || before == Tok.GreaterGreater) { return 0; }
+                    parens += 1;
+                },
                 RightParen => {
                     parens -= 1;
                     if (parens < 0) { return 0; }
