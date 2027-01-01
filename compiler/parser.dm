@@ -400,6 +400,7 @@ struct Parser {
                 flags |= CALLER;
                 continue;
             }
+            if (self.isWord("derive")) { return Err(self.fail(&self.wrongDerive())); }
             if (!self.isWord("repr")) { return Err(self.fail("unknown attribute, '@repr' and '@caller' are supported")); }
             self.at += 1;
             self.expect(Tok.LeftParen)?;
@@ -412,6 +413,18 @@ struct Parser {
             flags |= EXTERN_C;
         }
         return Ok(flags);
+    }
+
+    // `@derive(Clone)` and `#[derive(Clone)]` come from Rust.
+    private function wrongDerive(self: &Parser): String {
+        let names = Vector<str>.new();
+        let at = self.at + 1;
+        while (at < self.tokens.length && self.tokens[at].kind != Tok.RightParen) {
+            if (self.tokens[at].kind == Tok.Ident) { names.push(self.symbols.text(self.tokens[at].symbol)); }
+            at += 1;
+        }
+        const list = names.isEmpty() ? "Clone".toString() : names.join(", ");
+        return `name the interfaces at the type, as in 'struct Item implements ${list}'`;
     }
 
     private function isWord(self: &Parser, word: str): bool {

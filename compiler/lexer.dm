@@ -214,7 +214,7 @@ struct Lexer {
             self.push(item.1, 0, 0, start);
             return Ok();
         }
-        return self.fail(start, "unexpected character");
+        return self.fail(start, first == '#' ? wrongHash(self.text[start + 1..]) : "unexpected character");
     }
 
     function number(self: &mut Lexer, start: usize): Result<void, Failure> {
@@ -372,4 +372,13 @@ export function lex(sources: &mut Sources, symbols: &mut Symbols, file: usize): 
     while (lexer.token()?) {}
     if (lexer.templates.length > 0) { lexer.fail(lexer.text.length, "unterminated template literal")?; }
     return Ok(lexer.tokens);
+}
+
+// What to write for a line that begins with `#` in other languages.
+function wrongHash(rest: str): str {
+    if (rest.startsWith("[derive")) { return "name the interfaces at the type, as in 'struct Item implements Clone'"; }
+    if (rest.startsWith("[")) { return "attributes begin with '@', as in '@repr(\"C\")'"; }
+    if (rest.startsWith("include")) { return "write 'import c \"stdio.h\";' to use a C header"; }
+    if (rest.startsWith("define")) { return "write 'const name = value;' for a constant"; }
+    return "a comment begins with '//'";
 }

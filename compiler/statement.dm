@@ -26,7 +26,7 @@ extend Compiler {
         let result = nothing(VOID);
         if (n.b != 0) {
             if (want == VOID) {
-                result = self.discard(n.b);
+                result = self.frame.ending == node ? self.lastValue(n.b) : self.discard(n.b);
             } else {
                 const dest = self.joined(want, n.b);
                 const inner = self.frame.cleanups.length;
@@ -44,6 +44,33 @@ extend Compiler {
         self.frame.bindings.truncate(names);
         if (!self.frame.live) { return nothing(NEVER); }
         return result;
+    }
+
+    // Lower the end of a function. A `match` or an `if` there that has the value
+    // of the function needs a `return`, which is clearer than every mistake that
+    // follows from ignoring its value.
+    private function lastValue(self: &mut Compiler, node: u32): Value {
+        const wanted = self.frame.wanted;
+        const kind = self.ast.get(node).kind;
+        if (kind != Kind.Match && kind != Kind.If || wanted == VOID || wanted == ERROR || wanted == ANY || self.frame.trial) { return self.discard(node); }
+        const state = self.snapshot();
+        const names = self.frame.bindings.length;
+        const value = self.discard(node);
+        const canEnd = self.isDeclared(wanted, RESULT) && self.types.argument(wanted, 0) == VOID;
+        if (!self.frame.live || canEnd && self.sources.errors == state.errors) { return value; }
+        const mistakes = self.sources.errors;
+        self.rollback(state);
+        self.frame.bindings.truncate(names);
+        self.expr(node, wanted);
+        // Other mistakes inside stay, as long as the value explains the rest.
+        if (self.sources.errors != state.errors && self.sources.errors >= mistakes) {
+            self.rollback(state);
+            self.frame.bindings.truncate(names);
+            return self.discard(node);
+        }
+        self.wantReturn(node, "function");
+        self.frame.live = false;
+        return nothing(ERROR);
     }
 
     // Lower an expression for its effects.

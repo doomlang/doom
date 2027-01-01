@@ -124,6 +124,7 @@ extend Compiler {
             self.frame.bindings.push(Binding { name: item.name, place: place, type: item.type, narrowed: item.isNarrowed, node: item.node });
         }
         if (self.ast.get(body).kind == Kind.Block) {
+            self.endsWith(body, wanted);
             const value = self.block(body, VOID);
             const tail = self.ast.get(body).b;
             if (value.type != VOID && value.type != NEVER && value.type != ERROR && tail != 0) {

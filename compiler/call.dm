@@ -1284,6 +1284,7 @@ extend Compiler {
     // Lower a block that ends its function.
     private function functionBody(self: &mut Compiler, body: u32, node: u32): void {
         const block = self.ast.get(body);
+        self.endsWith(body, self.frame.body.result);
         const value = self.block(body, VOID);
         if (value.type != VOID && value.type != NEVER && value.type != ERROR && block.b != 0) {
             self.wantReturn(block.b, "function");
@@ -1547,6 +1548,12 @@ extend Compiler {
         self.frame.cleanups.truncate(mark);
     }
 
+    // Remember which block ends the function, and what it returns.
+    function endsWith(self: &mut Compiler, body: u32, result: u32): void {
+        self.frame.ending = body;
+        self.frame.wanted = result;
+    }
+
     // Report a last expression that has no `return`.
     function wantReturn(self: &mut Compiler, node: u32, what: str): void {
         const n = self.ast.get(node);
@@ -1556,6 +1563,7 @@ extend Compiler {
     }
 
     function functionBodyOf(self: &mut Compiler, body: u32, node: u32): void {
+        self.endsWith(body, self.frame.inferResult ? ANY : self.frame.body.result);
         const value = self.block(body, VOID);
         const block = self.ast.get(body);
         if (value.type != VOID && value.type != NEVER && value.type != ERROR && block.b != 0) {

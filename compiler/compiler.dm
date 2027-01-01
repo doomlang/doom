@@ -13,7 +13,7 @@ import { Shapes } from "./shapes.dm";
 import { Severity, Sources } from "./source.dm";
 import { MAIN, SELF_TYPE, Symbols } from "./symbols.dm";
 import { Timings } from "./timings.dm";
-import { ANY, Types } from "./types.dm";
+import { ANY, Types, VOID } from "./types.dm";
 import { Body, Operand, Projection } from "./mir.dm";
 import { canonicalPath, currentDirectory, exists, readDirectory, readText } from "std/fs";
 import { replace } from "std/memory";
@@ -1020,6 +1020,9 @@ export struct Frame {
     decided: bool;
     // The code is only lowered to learn types, see `infer.dm`.
     trial: bool;
+    // The outermost block of a function, and the type of its result.
+    ending: u32;
+    wanted: u32;
     learned: Map<u64, u32>;
     // Temporary variables with the value of a holder that cannot change, such
     // as `Rc`, and the type of the holder.
@@ -1059,6 +1062,8 @@ export struct Frame {
             hasPaths: false,
             decided: false,
             trial: false,
+            ending: 0,
+            wanted: VOID,
             learned: Map.new(),
         };
     }
