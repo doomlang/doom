@@ -560,6 +560,7 @@ extend Emitter {
         match (value.op) {
             Nothing | Phi | Parameter | Result => {},
             Constant | Float | Slot | Address | Text | Written => {
+                if (self.homes.isForgotten(id)) { return; }
                 const register = self.target(id);
                 self.compute(value.op == Do.Float ? register + FLOATS : register, id);
             },

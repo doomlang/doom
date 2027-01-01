@@ -110,6 +110,17 @@ export struct Homes {
         return word == NONE ? null : Some(word);
     }
 
+    // Whether a constant leaves its register as soon as it is there. Those that
+    // use it compute it again.
+    function isForgotten(self: &Homes, value: u32): bool {
+        const moment = self.numbers[value] * SPAN + WRITE;
+        return self.pieces[self.groups[value]].iterate().every((id) => {
+            const interval = &self.intervals[*id];
+            const range = interval.ranges[0];
+            return interval.level != 0 && (moment < range.start || range.end <= moment || range.end == moment + 1);
+        });
+    }
+
     // Whether a value only lives in some registers.
     function staysIn(self: &Homes, value: u32, registers: u64): bool {
         const group = self.groups[value];
