@@ -54,6 +54,8 @@ export function keywordOf(word: str): Tok {
     return Tok.Ident;
 }
 
+const NUMBER_TYPES = ["i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize", "f32", "f64"];
+
 // Longer operators come before their prefixes.
 const OPERATORS = [
     ("<<=", Tok.LessLessEqual), (">>=", Tok.GreaterGreaterEqual), ("..=", Tok.DotDotEqual),
@@ -249,14 +251,28 @@ struct Lexer {
         }
         const symbol = self.symbols.add(&digits);
         if (float) {
-            if (digits.parseF64() == null) { return self.fail(start, "malformed float literal"); }
+            if (digits.parseF64() == null) { return self.fail(start, &self.wrongNumber(start, "malformed float literal")); }
             self.push(Tok.Float, symbol, 0, start);
             return Ok();
         }
         const value = digits.parseU64Base(base);
-        if (value == null) { return self.fail(start, "malformed or out-of-range integer literal"); }
+        if (value == null) {
+            return self.fail(start, &self.wrongNumber(start, "malformed or out-of-range integer literal"));
+        }
         self.push(Tok.Int, symbol, value!, start);
         return Ok();
+    }
+
+    // Name the way to write a number such as `10u8`, which has its type at the end in other languages.
+    function wrongNumber(self: &Lexer, start: usize, otherwise: str): String {
+        const text = self.text[start..self.at];
+        for (const name of NUMBER_TYPES) {
+            if (!text.endsWith(name) || text.length == name.length) { continue; }
+            let end = text.length - name.length;
+            if (text[end - 1] == '_') { end -= 1; }
+            return `a number has no type at its end, write '${text[0..end]} as ${name}'`;
+        }
+        return String.from(otherwise);
     }
 
     function escape(self: &mut Lexer, out: &mut String): Result<void, Failure> {
