@@ -43,6 +43,20 @@ const FOREIGN = [
     ("assert_eq", "'assertEqual' of std/testing"),
 ];
 
+// Functions of other languages, and those of the standard library that do the same.
+const ELSEWHERE = [
+    ("readFile", "readText", "std/fs"), ("readFileSync", "readText", "std/fs"), ("read_to_string", "readText", "std/fs"),
+    ("writeFile", "writeText", "std/fs"), ("writeFileSync", "writeText", "std/fs"), ("readdir", "readDirectory", "std/fs"),
+    ("readDir", "readDirectory", "std/fs"), ("read_dir", "readDirectory", "std/fs"), ("listDirectory", "readDirectory", "std/fs"),
+    ("mkdir", "createDirectories", "std/fs"), ("unlink", "removeFile", "std/fs"), ("deleteFile", "removeFile", "std/fs"),
+    ("rmdir", "removeDirectory", "std/fs"), ("fileExists", "exists", "std/fs"), ("existsSync", "exists", "std/fs"),
+    ("stat", "metadata", "std/fs"), ("cwd", "currentDirectory", "std/fs"), ("getcwd", "currentDirectory", "std/fs"),
+    ("arguments", "args", "std/process"), ("argv", "args", "std/process"), ("getenv", "environment", "std/process"),
+    ("env", "environment", "std/process"), ("exec", "Command", "std/process"),
+    ("Process", "Command", "std/process"), ("Rand", "Random", "std/random"), ("Date", "DateTime", "std/time"),
+    ("Regexp", "Regex", "std/regex"), ("input", "readLine", "std/io"), ("readline", "readLine", "std/io"), ("prompt", "readLine", "std/io"),
+];
+
 // The most similar name that is close enough to be a typo.
 struct Nearest {
     wanted: str;
@@ -76,7 +90,7 @@ extend Compiler {
         }
         if (nearest.distance > 0 && self.missingImport(node, &word, "name")) { return; }
         const start = self.ast.get(node).start;
-        if (nearest.distance > 1 && self.explainName(start, "name", &word)) { return; }
+        if (nearest.distance > 1 && (self.explainName(start, "name", &word) || self.explainElsewhere(start, `unknown name '${word}'`, &word))) { return; }
         const owner = nearest.distance > 0 ? self.variantOwner(name) : String.new();
         if (!owner.isEmpty()) {
             self.sources.error(start, start + word.length as u32, `unknown name '${word}', write '${owner}.${word}'`);
@@ -199,9 +213,13 @@ extend Compiler {
             self.sources.error(start, start + word.length as u32, `${message}, import it from "${place}"`);
             return;
         }
+        if (isStandard && self.explainElsewhere(start, &message, &word)) { return; }
         let nearest = Nearest.new(&word);
         for (const known of self.modules[module as usize].exports.keys()) { nearest.consider(self.text(*known)); }
-        self.unknown(start, &message, &word, &nearest.name);
+        let names = self.modules[module as usize].exports.keys().map((known) => `'${self.text(*known)}'`).collect();
+        names.sort();
+        const all = nearest.name.isEmpty() && names.length > 0 && names.length <= 8 ? `, it has ${names.join(", ")}` : String.new();
+        self.unknown(start, `${message}${all}`, &word, &nearest.name);
     }
 
     function unknownType(self: &mut Compiler, node: u32, word: str): void {
@@ -220,6 +238,19 @@ extend Compiler {
             // Only a single name can take its place.
             const isName = advice.endsWith("'") && plain.bytes().every((byte) => *byte >= '0' && *byte <= 'z' && *byte != '<');
             if (isName) { self.sources.suggest(start, start, end, String.from(plain)); }
+            return true;
+        }
+        return false;
+    }
+
+    // Name the function of the standard library that does what one of another
+    // language does.
+    private function explainElsewhere(self: &mut Compiler, start: u32, message: str, word: str): bool {
+        for (const (name, known, module) of &ELSEWHERE) {
+            if (*name != word) { continue; }
+            const end = start + word.length as u32;
+            self.sources.error(start, end, `${message}, use '${*known}' of ${*module}`);
+            self.sources.suggest(start, start, end, known.toString());
             return true;
         }
         return false;
@@ -322,6 +353,9 @@ extend Compiler {
         const module = near.isEmpty() ? self.standardModule(own, type == U8) : null;
         if (module != null && own.bytes()[0] >= 'a') {
             return self.unknown(start, `${message}, call '${own}(...)' of ${module!}`, &word, "");
+        }
+        if (word == "entry" && !self.memberNamed(type, "getOrSet").isEmpty()) {
+            return self.unknown(start, `${message}, 'getOrSet(key, value)' adds what is missing and returns a reference`, &word, "");
         }
         if (near == word) { return self.unknown(start, `'${word}' needs a slice that can change, ${self.describe(type)} is shared`, &word, ""); }
         self.unknown(start, `${message}${near.isEmpty() ? self.listed(type) : String.new()}`, &word, &near);
