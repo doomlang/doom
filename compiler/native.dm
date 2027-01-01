@@ -38,7 +38,7 @@ export enum Form {
 }
 
 // How C passes values of a type.
-enum Passing { Nothing, General, Floats, Indirect }
+export enum Passing { Nothing, General, Floats, Indirect }
 
 export struct Shape {
     form: Form;
@@ -216,9 +216,9 @@ export const HELPERS: []str = [
 ];
 
 // Operations of `doom_rtn_wide`, together with `SIGNED`.
-enum WideOperation { Add, Subtract, Multiply, Divide, Remainder, WrappingAdd, WrappingSubtract, WrappingMultiply }
+export enum WideOperation { Add, Subtract, Multiply, Divide, Remainder, WrappingAdd, WrappingSubtract, WrappingMultiply }
 
-const SIGNED: u64 = 256;
+export const SIGNED: u64 = 256;
 
 // How an instruction refers to something that has no address yet.
 export enum LinkKind {
@@ -292,7 +292,7 @@ function inMemory(address: Address): Spot {
 }
 
 // One argument of a call.
-struct Argument {
+export struct Argument {
     passing: Passing;
     // First register, unless it lies on the stack.
     register: u32;
@@ -305,7 +305,7 @@ struct Argument {
 }
 
 // The rules for calls of each system.
-enum Convention {
+export enum Convention {
     // Systems of Apple pack small arguments on the stack, and pass those
     // without a declared type there only.
     Apple,
@@ -319,14 +319,14 @@ enum Convention {
     Windows,
 }
 
-function conventionOf(platform: Platform): Convention {
+export function conventionOf(platform: Platform): Convention {
     const isWindows = platform.system == System.Windows;
     if (platform.processor == Processor.X86_64) { return isWindows ? Convention.Windows : Convention.SystemV; }
     return isWindows ? Convention.ArmWindows : platform.system == System.MacOs ? Convention.Apple : Convention.Arm;
 }
 
 // Distributes arguments to registers and the stack.
-struct Assignment {
+export struct Assignment {
     convention: Convention;
     general: u32;
     floats: u32;
@@ -438,7 +438,7 @@ export const GLOBALS: u32 = 1;
 export const MAIN: u32 = 2;
 export const RUN: u32 = 3;
 
-const POINTER = Shape {
+export const POINTER = Shape {
     form: Form.Integer, isSigned: false, size: 8, align: 8, passing: Passing.General, floats: 0, unit: 0, vectors: 0,
 };
 // Uses inside a loop count this many times.
@@ -486,7 +486,7 @@ struct FrameLayout {
     state: usize;
 }
 
-function aligned(value: usize, align: usize): usize { return (value + align - 1) / align * align; }
+export function aligned(value: usize, align: usize): usize { return (value + align - 1) / align * align; }
 
 // Writes functions one after another.
 export struct Writer {
@@ -571,7 +571,7 @@ export struct Writer {
         };
     }
 
-    private function refuse(self: &mut Writer, what: str): void {
+    function refuse(self: &mut Writer, what: str): void {
         if (self.problem.isEmpty()) { self.problem = what.toString(); }
     }
 
@@ -585,7 +585,7 @@ export struct Writer {
 
     // References to other parts of the program
 
-    private function callKey(self: &mut Writer, key: u64): void {
+    function callKey(self: &mut Writer, key: u64): void {
         const at = self.asm.callLater();
         self.links.push(Link { at: at as u32, kind: LinkKind.Call, key: key });
     }
@@ -594,7 +594,7 @@ export struct Writer {
         self.callKey(symbolKey(Symbol.Helper, helper as u32));
     }
 
-    private function addressOfKey(self: &mut Writer, to: u32, key: u64, isForeign: bool): void {
+    function addressOfKey(self: &mut Writer, to: u32, key: u64, isForeign: bool): void {
         const isLoaded = isForeign && self.hasLibraries;
         const at = self.asm.addressLater(to, isLoaded);
         self.links.push(Link { at: at as u32, kind: isLoaded ? LinkKind.Loaded : LinkKind.Address, key: key });
@@ -616,7 +616,7 @@ export struct Writer {
         self.textUses.push(TextUse { at: at as u32, offset: offset });
     }
 
-    private function symbolText(self: &mut Writer, to: u32, symbol: u32): void {
+    function symbolText(self: &mut Writer, to: u32, symbol: u32): void {
         const known = self.textOffsets.get(symbol);
         if (known != null) { self.textAddress(to, *known!); return; }
         const text = self.compiler.text(symbol);
@@ -625,7 +625,7 @@ export struct Writer {
         self.textAddress(to, offset);
     }
 
-    private function messageText(self: &mut Writer, to: u32, message: str): void {
+    function messageText(self: &mut Writer, to: u32, message: str): void {
         const known = self.messageOffsets.get(message);
         if (known != null) { self.textAddress(to, *known!); return; }
         const offset = self.addText(message);
@@ -634,7 +634,7 @@ export struct Writer {
     }
 
     // "file:line:column" of a syntax node.
-    private function written(self: &mut Writer, to: u32, node: u32): void {
+    function written(self: &mut Writer, to: u32, node: u32): void {
         const start = self.compiler.ast.get(node).start;
         const known = self.placeOffsets.get(start);
         if (known != null) { self.textAddress(to, *known!); return; }
@@ -3027,7 +3027,7 @@ export struct Writer {
     }
 }
 
-function conditionOf(operator: Tok, isSigned: bool): Condition {
+export function conditionOf(operator: Tok, isSigned: bool): Condition {
     return match (operator) {
         EqualEqual => Condition.Equal,
         BangEqual => Condition.NotEqual,
@@ -3038,7 +3038,7 @@ function conditionOf(operator: Tok, isSigned: bool): Condition {
     };
 }
 
-function operationOf(operator: Tok, isSigned: bool): Operation {
+export function operationOf(operator: Tok, isSigned: bool): Operation {
     return match (operator) {
         Plus => Operation.Add,
         Minus => Operation.Subtract,
@@ -3051,7 +3051,7 @@ function operationOf(operator: Tok, isSigned: bool): Operation {
     };
 }
 
-function floatOperation(operator: Tok): FloatOperation {
+export function floatOperation(operator: Tok): FloatOperation {
     return match (operator) {
         Plus => FloatOperation.Add,
         Minus => FloatOperation.Subtract,
