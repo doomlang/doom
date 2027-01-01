@@ -26,14 +26,14 @@ extend<T> []T {
     }
 
     // Offset of the first element equal to a value.
-    function indexOf(self: []T, value: &T): usize | null {
+    function indexOf<Q = T>(self: []T, value: &Q): usize | null {
         for (const i of 0..self.length) {
             if (self[i] == *value) { return i; }
         }
         return null;
     }
 
-    function contains(self: []T, value: &T): bool {
+    function contains<Q = T>(self: []T, value: &Q): bool {
         return self.indexOf(value) != null;
     }
 

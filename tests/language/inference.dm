@@ -147,3 +147,49 @@ test "calls decide about parameters of closures" {
     see(false);
     assert(seen.length == 2);
 }
+
+enum Color implements Equal, Hashable { Red, Green, Mixed(share: i32) }
+
+struct Spot implements Equal { x: i32; y: i32; }
+
+test "lists are searched with anything that compares to their items" {
+    const names = Vector.of([`a`, `b`]);
+    const wanted = "b";
+    assert(names.contains(wanted) && names.contains("a") && !names.contains(`c`));
+    assert(names.indexOf("b") == 1 && names.indexOf(&names[0]) == 0);
+    assert(["x", "y"].contains(&`y`));
+}
+
+test "plain values take the type of what is searched" {
+    const bytes: [u8; 3] = [1, 2, 3];
+    assert(bytes.contains(2) && bytes.contains(&3) && !bytes.contains(4));
+    const maybe: [u8 | null; 2] = [1, null];
+    assert(maybe.contains(null) && maybe.contains(1) && !maybe.contains(2));
+    assert([(1 as u8, "a")].contains((1, "a")));
+    const colors = [Color.Red, Color.Mixed(3)];
+    assert(colors.contains(Red) && colors.contains(&Mixed(3)) && !colors.contains(Green));
+    assert([Spot { x: 1, y: 2 }].contains({ x: 1, y: 2 }));
+    let counts = Map<Color, i32>.new();
+    counts.set(Mixed(1), 5);
+    assert(counts.has(Mixed(1)) && !counts.has(Red));
+}
+
+test "numbers take the type of the keys and items they are compared with" {
+    const places = Map<u64, str>.from([(5, "a")]);
+    const id = 5;
+    assert(places.get(id) == &"a");
+    const wanted = 2;
+    const bytes: [u8; 2] = [1, 2];
+    assert(bytes.contains(wanted));
+}
+
+function pair<A, B = A>(left: A, right: B): (A, B) { return (left, right); }
+
+test "two different numbers are fine where nothing compares them" {
+    const small = 1;
+    const price: f64 = 1.5;
+    const other: u8 = 7;
+    assert(pair(small, other) == (1, 7));
+    const narrow: i8 = -1;
+    assert(pair(pair(small, narrow).0, price).1 == 1.5);
+}
