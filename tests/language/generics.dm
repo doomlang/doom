@@ -178,3 +178,24 @@ test "values that are copied anyway count as Clone" {
     const views = Vector.from([&named, &named]);
     assert(views.filter((view) => view.name == "a").length == 2);
 }
+
+function unchanged<T>(value: T): T { return value; }
+function larger<T extends Ordered>(a: T, b: T): T { return a < b ? b : a; }
+function orNothing<T>(value: T, isThere: bool): T | null { return isThere ? Some(value) : null; }
+
+test "the result decides the type of numbers" {
+    const big: u64 = unchanged(5000000000);
+    const list: [u32; 2] = [unchanged(1), unchanged(4000000000)];
+    const price: f64 = larger(1, 2);
+    const small: u8 | null = Some(unchanged(3));
+    let size: usize = 0;
+    size = larger(3, 4);
+    size += unchanged(1);
+    const all: Vector<u16> = Vector.from([unchanged(1)]);
+    const sum: i64 = [1 as i64, 2].iterate().reduce(0, (sum, item) => sum + *item);
+    const maybe: u16 | null = orNothing(7, true);
+    assert(big == 5000000000 && list[1] == 4000000000 && price == 2.0 && small == Some(3) && size == 5 && all[0] == 1 && sum == 3 && maybe == Some(7));
+    // An argument with a type comes first.
+    const wide: i64 = larger(1, 2 as i64);
+    assert(wide == 2 && unchanged(1) == 1);
+}
