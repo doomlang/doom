@@ -90,6 +90,8 @@ export struct Arm64 implements Machine {
 
     // Functions
 
+    function debugNumber(self: &Arm64, register: u32): u32 { return register >= 32 ? register + 32 : register; }
+
     function enter(self: &mut Arm64): usize {
         self.emit(0xA9BF7BFD);
         self.add(FRAME, STACK, 0);

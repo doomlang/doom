@@ -114,6 +114,8 @@ export struct Body implements Clone {
     resumable: bool;
     // How many captures a closure that runs once moves into its locals.
     taken: u32;
+    // Names and types of the captures of a closure, for debuggers.
+    captures: Vector<(u32, u32)>;
 
     function new(result: u32): Body {
         let body = Body {
@@ -128,6 +130,7 @@ export struct Body implements Clone {
             result: result,
             resumable: false,
             taken: 0,
+            captures: Vector.new(),
         };
         body.places.push(Place { local: 0, first: 0, count: 0, type: 0, isGlobal: false });
         body.operands.push(Operand { kind: OperandKind.None, type: 0, value: 0 });

@@ -4,6 +4,7 @@
 // one also explains mistakes such as missing functions.
 import { LinkKind } from "./native.dm";
 import { ObjectFile } from "./assemble.dm";
+import { DebugTables, TABLES, unwindFramed, unwindPlain } from "./dwarf.dm";
 import {
     ADDEND, BRANCH, fillTo, LOADED_PAGE, LOADED_PAGE_OFFSET, PAGE, PAGE_OFFSET, put16, put32, put64, putName, UNSIGNED, VARIABLE_PAGE, VARIABLE_PAGE_OFFSET,
 } from "./macho.dm";
@@ -148,7 +149,17 @@ function partOf(segment: str, section: str, flags: u32): Result<Part | null, Str
     };
 }
 
+// How a C function uses the stack, as its compiler describes it.
+struct Compact {
+    piece: u32;
+    offset: usize;
+    size: u32;
+    encoding: u32;
+}
+
 struct Linker {
+    compacts: Vector<Compact>;
+    debug: &DebugTables;
     pieces: Vector<Piece>;
     names: Vector<Name>;
     uses: Vector<Use>;
@@ -206,6 +217,7 @@ struct Linker {
         // Relocations: a piece, the place in the file, and how many.
         let tables = Vector<(u32, usize, usize)>.new();
         const firstName = self.names.length as u32;
+        let unwinding: ([]u8, usize, usize) = (bytes[0..0], 0, 0);
         let at: usize = 32;
         for (const _ of 0..get32(bytes, 16)) {
             const (command, size) = (get32(bytes, at), get32(bytes, at + 4) as usize);
@@ -218,6 +230,9 @@ struct Linker {
                     const length = get64(header, 40) as usize;
                     const start = get32(header, 48) as usize;
                     places.push((part == null ? NOWHERE : self.pieces.length as u32, get64(header, 32)));
+                    if (section == "__compact_unwind" && !self.debug.isEmpty()) {
+                        unwinding = (bytes[start..start + length], get32(header, 56) as usize, get32(header, 60) as usize);
+                    }
                     if (part == null) { continue; }
                     const isZero = part! == Part.Zero || part! == Part.ThreadZero;
                     tables.push((self.pieces.length as u32, get32(header, 56) as usize, get32(header, 60) as usize));
@@ -249,6 +264,23 @@ struct Linker {
                 }
             }
             at += size;
+        }
+        // Entries start with the address of a function.
+        for (const n of 0..unwinding.2) {
+            const (at, info) = (get32(bytes, unwinding.1 + n * 8) as usize, get32(bytes, unwinding.1 + n * 8 + 4));
+            if (at % 32 != 0) { continue; }
+            const number = info & 0xFFFFFF;
+            const address = get64(unwinding.0, at);
+            let (piece, offset) = (NOWHERE, 0 as usize);
+            if ((info & 1 << 27) != 0) {
+                const name = &self.names[firstName + number];
+                (piece, offset) = (name.piece, name.offset + address as usize);
+            } else {
+                piece = places[number as usize - 1].0;
+                offset = (address - places[number as usize - 1].1) as usize;
+            }
+            if (piece == NOWHERE) { continue; }
+            self.compacts.push(Compact { piece: piece, offset: offset, size: get32(unwinding.0, at + 8), encoding: get32(unwinding.0, at + 12) });
         }
         for (const table of &tables) {
             let addend: i64 = 0;
@@ -445,12 +477,12 @@ struct Linker {
             names.append(source.text.bytes());
             names.push(0);
         }
-        // Four segments, of which only the data has such words.
+        // Four segments or five, of which only the data has such words.
         const segmentSize = 22 + pages * 2;
         const importsAt = roundUp(32 + 24 + segmentSize, 8);
         let out = Vector<u8>.new();
         for (const value of [0, 32, importsAt as u32, (importsAt + imports.length) as u32, self.imports.length as u32, 1, 0, 0] as [u32; 8]) { put32(&mut out, *value); }
-        for (const value of [4, 0, 0, pages == 0 ? 0 : 24, 0, 0] as [u32; 6]) { put32(&mut out, *value); }
+        for (const value of [self.debug.isEmpty() ? 4 : 5, 0, 0, pages == 0 ? 0 : 24, 0, 0] as [u32; 6]) { put32(&mut out, *value); }
         put32(&mut out, segmentSize as u32);
         // Words with 64 bits that hold addresses, in pages of this size.
         put32(&mut out, PAGE_SIZE as u32 | 2 << 16);
@@ -484,7 +516,8 @@ struct Linker {
                 if (name.text.startsWith("l")) { continue; }
                 const piece = &self.pieces[name.piece];
                 const address = BASE + (piece.place + name.offset) as u64;
-                list.add(name.text, group == 1 ? 0x0F : 0x0E, numbers[piece.part as usize], 0, address);
+                // Debuggers should find the function with this name in the source.
+                list.add(!self.debug.isEmpty() && name.text == "_main" ? "_doom_main" : name.text, group == 1 ? 0x0F : 0x0E, numbers[piece.part as usize], 0, address);
                 list.counts[group] += 1;
             }
         }
@@ -519,8 +552,13 @@ struct Linker {
         const dataStart = self.startOf(Part.Addresses);
         const fixups = self.chainFixups();
         fillTo(&mut self.out, PAGE_SIZE);
+        const tablesStart = self.out.length;
+        const tablesAt = roundUp(self.ends[PARTS - 1], PAGE_SIZE).max(tablesStart);
+        // Tables for debuggers have a segment of their own.
+        const tables = self.addTables();
+        const tableCount: u32 = tables.isEmpty() ? 0 : tables.length as u32;
         const notesStart = self.out.length;
-        const memoryEnd = roundUp(self.ends[PARTS - 1], PAGE_SIZE).max(notesStart);
+        const memoryEnd = tablesAt + (notesStart - tablesStart);
 
         const list = self.listSymbols();
         const slots = self.listSlots(list.counts[0] + list.counts[1]);
@@ -533,14 +571,27 @@ struct Linker {
 
         let head = Vector<u8>.new();
         // A program for 64-bit ARM that can be loaded to any address.
-        const headers = 4 * 72 + list.sections * 80;
-        for (const value of [0xFEEDFACF, 0x0100000C, 0, 2, 13, headers + 296, 0x00A00085, 0] as [u32; 8]) { put32(&mut head, *value); }
+        const isDescribed = tableCount > 0;
+        const headers = (isDescribed ? 5 : 4) * 72 + (list.sections + tableCount) * 80;
+        for (const value of [0xFEEDFACF, 0x0100000C, 0, 2, isDescribed ? 14 : 13, headers + 296, 0x00A00085, 0] as [u32; 8]) { put32(&mut head, *value); }
         putSegment(&mut head, "__PAGEZERO", (0, BASE as usize), (0, 0), 0, 0);
         const textCount = self.countSections(0, Part.Addresses as usize);
         putSegment(&mut head, "__TEXT", (BASE as usize, dataStart), (0, dataStart), 5, textCount);
         self.putSections(&mut head, 0, Part.Addresses as usize);
-        putSegment(&mut head, "__DATA", (BASE as usize + dataStart, memoryEnd - dataStart), (dataStart, notesStart - dataStart), 3, list.sections - textCount);
+        putSegment(&mut head, "__DATA", (BASE as usize + dataStart, tablesAt - dataStart), (dataStart, tablesStart - dataStart), 3, list.sections - textCount);
         self.putSections(&mut head, Part.Addresses as usize, PARTS);
+        if (isDescribed) {
+            const size = notesStart - tablesStart;
+            putSegment(&mut head, "__DWARF", (BASE as usize + tablesAt, size), (tablesStart, size), 1, tableCount);
+            for (const (n, (start, length)) of tables.iterate().enumerate()) {
+                putName(&mut head, &`__debug_${TABLES[n]}`);
+                putName(&mut head, "__DWARF");
+                put64(&mut head, BASE + (tablesAt + *start - tablesStart) as u64);
+                put64(&mut head, *length as u64);
+                // Only debuggers need it.
+                for (const value of [*start as u32, 0, 0, 0, 0x02000000, 0, 0, 0] as [u32; 8]) { put32(&mut head, *value); }
+            }
+        }
         const notesSize = signatureAt + signatureSize - notesStart;
         putSegment(&mut head, "__LINKEDIT", (BASE as usize + memoryEnd, roundUp(notesSize, PAGE_SIZE)), (notesStart, notesSize), 1, 0);
         for (const value of [0x80000034, 16, notesStart as u32, fixups.length as u32] as [u32; 4]) { put32(&mut head, *value); }
@@ -570,6 +621,44 @@ struct Linker {
         fillTo(&mut self.out, 16);
         self.sign(name, identityAt, dataStart, signatureSize);
         return Ok(replace(&mut self.out, Vector.new()));
+    }
+
+    // Append the tables for debuggers. Returns where each of them is.
+    private function addTables(self: &mut Linker): Vector<(usize, usize)> {
+        let out = Vector<(usize, usize)>.new();
+        if (self.debug.isEmpty()) { return out; }
+        const [text, data, zeros] = [BASE + self.pieces[0].place as u64, BASE + self.pieces[1].place as u64, BASE + self.pieces[2].place as u64];
+        for (const n of 0..TABLES.length) {
+            let bytes = self.debug.placed(n, text, data, zeros);
+            if (TABLES[n] == "frame") { self.unwindC(&mut bytes); }
+            out.push((self.out.length, bytes.length));
+            self.out.append(&bytes);
+        }
+        fillTo(&mut self.out, PAGE_SIZE);
+        return out;
+    }
+
+    // Translate what the C compiler wrote about its functions to the format of
+    // the tables.
+    private function unwindC(self: &Linker, out: &mut Vector<u8>): void {
+        for (const item of &self.compacts) {
+            const start = BASE + (self.pieces[item.piece].place + item.offset) as u64;
+            const kind = item.encoding >> 24 & 15;
+            if (kind == 2) {
+                // Without a frame, the stack moves by a fixed number of words.
+                unwindPlain(out, start, item.size, (item.encoding >> 12 & 0xFFF) * 16);
+            } else if (kind == 4) {
+                // One bit for each saved pair: general registers from 19 on,
+                // and vector registers from 8 on.
+                let saved = Vector<(u32, u32)>.new();
+                for (const pair of 0..9 as u32) {
+                    if ((item.encoding >> (pair < 5 ? pair : pair + 3) & 1) == 0) { continue; }
+                    const register = pair < 5 ? 19 + pair * 2 : 72 + (pair - 5) * 2;
+                    for (const n of 0..2 as u32) { saved.push((register + n, saved.length as u32 + 3)); }
+                }
+                unwindFramed(out, start, item.size, &saved);
+            }
+        }
     }
 
     private function countSlots(self: &Linker): u32 {
@@ -708,6 +797,7 @@ function pageBits(at: usize, to: usize): u32 {
 export function link(program: &ObjectFile, objects: &Vector<Vector<u8>>, name: str): Result<Vector<u8>, String> {
     const system = Library.open(SYSTEM).mapErr((_) => String.from("a missing library of the system"))?;
     let linker = Linker {
+        debug: &program.debug, compacts: Vector.new(),
         pieces: Vector.new(), names: Vector.new(), uses: Vector.new(), imports: Vector.new(), shared: Map.new(),
         starts: [0; 11], ends: [0; 11], fixups: Vector.new(), out: Vector.new(),
     };

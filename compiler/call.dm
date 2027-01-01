@@ -1123,7 +1123,10 @@ extend Compiler {
 
     function finish(self: &mut Compiler): Frame {
         const current = self.outer.pop()!;
-        return replace(&mut self.frame, current);
+        let frame = replace(&mut self.frame, current);
+        // A closure that runs once has locals with these names.
+        if (!frame.isOnce) { for (const capture of &frame.captures) { frame.body.captures.push((capture.name, capture.type)); } }
+        return frame;
     }
 
     // Lower the body of an instance.

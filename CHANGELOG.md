@@ -18,6 +18,13 @@ listed as `std`.
 - On Linux and on Macs with an Apple processor, these programs are linked without other tools
   as well. After a change of a small program, `doom run` needs 5 ms instead of 37 ms on Linux,
   and 12 ms instead of 340 ms on such a Mac.
+- `doom build` uses it too on Linux and on Macs with an Apple processor. A debug build of the
+  compiler takes 145 ms instead of 2 seconds.
+- gdb and lldb show such programs as you wrote them: `break main` and `break Counter.hit`
+  work, types are called `i64` and `Vector<str>`, two variables with the same name stay
+  apart, and a closure shows what it captured. When a program panics, `bt` lists every
+  function with its arguments.
+- `tools/debugger.py` also shows maps, sets, slices, enums, and optional values.
 - `doom build --backend native` also makes static libraries and, with `--freestanding`,
   programs without an operating system for x86-64 and ARM64. Those can divide 128-bit
   numbers without a library.

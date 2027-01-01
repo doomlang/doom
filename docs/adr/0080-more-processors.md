@@ -33,7 +33,7 @@ static libraries.
 - **No new helpers that need a C library.** The runtime divides and converts numbers with 128
   bits itself, so programs without an operating system can use them.
 
-What a C compiler still does: release builds, `doom build` without `--backend native`, shared
+What a C compiler still does: release builds, `doom build` (until [0081](0081-describe-programs.md)), shared
 libraries, other processors, and functions for graphics cards.
 
 ## How it is tested

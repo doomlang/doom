@@ -2,6 +2,7 @@
 // system does as well but takes longer for. What it cannot do is an error that
 // names the reason, and the caller uses the linker of the system then. That
 // one also explains mistakes such as missing functions.
+import { DebugTables, TABLES } from "./dwarf.dm";
 import { ObjectFile, Section } from "./assemble.dm";
 import { get16, get32, get64, set32, set64, textAt } from "./linker.dm";
 import { fillTo, put16, put32, put64 } from "./macho.dm";
@@ -10,7 +11,8 @@ import { Processor } from "std/os";
 
 // Parts of a program in the order of their addresses. `ThreadZero` and `Zero`
 // take no space in the file.
-enum Part { Code, Constants, Data, ThreadData, ThreadZero, Zero }
+// Unwinding tells debuggers how C functions use the stack.
+enum Part { Code, Constants, Unwinding, Data, ThreadData, ThreadZero, Zero }
 
 struct Piece {
     part: Part;
@@ -177,6 +179,7 @@ extend Library {
 }
 
 struct Linker {
+    debug: &DebugTables;
     isX64: bool;
     pieces: Vector<Piece>;
     names: Vector<Name>;
@@ -255,6 +258,10 @@ struct Linker {
             const (type, flags) = (get32(bytes, header + 4), get64(bytes, header + 8));
             const (start, size) = (get64(bytes, header + 24) as usize, get64(bytes, header + 32) as usize);
             const name = textAt(bytes, texts + get32(bytes, header) as usize, 128);
+            if (name == ".eh_frame" && !self.debug.isEmpty()) {
+                pieces.push(self.addPiece(Part.Unwinding, bytes[start..start + size], size, 8));
+                continue;
+            }
             const isIgnored = name == ".eh_frame" || name.startsWith(".note") || type != 1 && type != 8 && (flags & 2) == 0;
             if ((flags & 2) == 0 || isIgnored) { pieces.push(NOWHERE); continue; }
             if (type != 1 && type != 8) { return Err(`the section '${name}'`); }
@@ -510,6 +517,7 @@ extend Linker {
         const fixupsAt = end;
         end += fixupCount * 24;
         end = self.place(Part.Constants, end);
+        end = self.place(Part.Unwinding, roundUp(end, 8));
         end = self.place(Part.Code, end);
         plan.stubs = roundUp(end, 16);
         const startAt = plan.stubs + self.stubSlots.length * plan.stubSize;
@@ -543,7 +551,7 @@ extend Linker {
         }
         for (const piece of &self.pieces) {
             if (piece.bytes.isEmpty()) { continue; }
-            const isLow = piece.part == Part.Code || piece.part == Part.Constants;
+            const isLow = piece.part <= Part.Unwinding;
             copyTo(&mut out, isLow ? piece.place : piece.place - shift, piece.bytes);
         }
 
@@ -570,7 +578,7 @@ extend Linker {
                 }
                 continue;
             }
-            const isLow = piece.part == Part.Code || piece.part == Part.Constants;
+            const isLow = piece.part <= Part.Unwinding;
             self.complete(&mut out, isLow ? at : at - shift, at, use, target, &plan)?;
         }
         copyTo(&mut out, fixupsAt, &fixups);
@@ -627,6 +635,7 @@ extend Linker {
             &mut out, (lowest, codeEnd), (plan.slots, dataEnd), (zeroStart, zeroEnd), (symbolsAt, symbols.length), (textsAt, texts.length),
             (listAt, listSize), shift,
         );
+        self.writeTables(&mut out);
         return Ok(out);
     }
 
@@ -773,10 +782,11 @@ extend Linker {
         for (const name of &self.names) {
             if (name.piece == NOWHERE || name.text.isEmpty() || name.text.startsWith(".") || name.text.startsWith("$")) { continue; }
             const piece = &self.pieces[name.piece];
-            const section: u32 = match (piece.part) { Code => 1, Constants | ThreadData | ThreadZero => 0, Data => 2, Zero => 3 };
+            const section: u32 = match (piece.part) { Code => 1, Constants | Unwinding | ThreadData | ThreadZero => 0, Data => 2, Zero => 3 };
             if (section == 0) { continue; }
             put32(&mut symbols, texts.length as u32);
-            texts.append(name.text.bytes());
+            // Debuggers should find the function with this name in the source.
+            texts.append((!self.debug.isEmpty() && name.text == "main" ? "doom_main" : name.text).bytes());
             texts.push(0);
             symbols.push(name.isFunction ? 2 : 1);
             symbols.push(0);
@@ -817,6 +827,50 @@ extend Linker {
             put64(out, *entry as u64);
         }
     }
+
+    // Append the tables for debuggers with their headers and names.
+    private function writeTables(self: &Linker, out: &mut Vector<u8>): void {
+        if (self.debug.isEmpty()) { return; }
+        const headersAt = get64(out, 40) as usize;
+        let headers = Vector<u8>.from(out[headersAt..headersAt + SECTION_COUNT as usize * 64]);
+        out.truncate(headersAt);
+        // The names move, because more of them follow.
+        const last = (SECTION_COUNT as usize - 1) * 64;
+        const namesAt = get64(&headers, last + 24) as usize;
+        let names = Vector<u8>.from(out[namesAt..namesAt + get64(&headers, last + 32) as usize]);
+        const [text, data, zeros] = [self.pieces[0].place as u64, self.pieces[1].place as u64, self.pieces[2].place as u64];
+        let first: usize = 0;
+        let end: usize = 0;
+        for (const piece of &self.pieces) {
+            if (piece.part != Part.Unwinding) { continue; }
+            first = end == 0 ? piece.place : first;
+            end = piece.place + piece.size;
+        }
+        let count = SECTION_COUNT as usize + TABLES.length;
+        if (end > 0) {
+            count += 1;
+            put32(&mut headers, names.length as u32);
+            put32(&mut headers, 1);
+            for (const value of [2, first as u64, first as u64, (end - first) as u64, 0, 8, 0]) { put64(&mut headers, *value); }
+            names.append(".eh_frame\0".bytes());
+        }
+        for (const n of 0..TABLES.length) {
+            const bytes = self.debug.placed(n, text, data, zeros);
+            put32(&mut headers, names.length as u32);
+            put32(&mut headers, 1);
+            for (const value of [0, 0, out.length as u64, bytes.length as u64, 0, 1, 0]) { put64(&mut headers, *value); }
+            names.append(`.debug_${TABLES[n]}\0`.bytes());
+            out.append(&bytes);
+        }
+        set64(&mut headers, last + 24, out.length as u64);
+        set64(&mut headers, last + 32, names.length as u64);
+        out.append(&names);
+        fillTo(out, 8);
+        const at = out.length as u64;
+        set64(out, 40, at);
+        out[60] = count as u8;
+        out.append(&headers);
+    }
 }
 
 const SECTION_COUNT: u32 = 10;
@@ -833,7 +887,7 @@ export function linkForLinux(
     let linker = Linker {
         isX64: processor == Processor.X86_64, pieces: Vector.new(), names: Vector.new(), uses: Vector.new(), known: Map.new(),
         targets: Vector.new(), libraries: Vector.new(), imports: Vector.new(), importNames: Map.new(), slots: Map.new(),
-        slotTargets: Vector.new(), stubs: Map.new(), stubSlots: Vector.new(), fixups: 0,
+        slotTargets: Vector.new(), stubs: Map.new(), stubSlots: Vector.new(), fixups: 0, debug: &program.debug,
     };
     for (const library of libraries) { linker.libraries.push(openLibrary(library)?); }
     linker.addProgram(program)?;

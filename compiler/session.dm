@@ -12,7 +12,7 @@ import { describe } from "./report.dm";
 import { describeFile } from "./results.dm";
 import { Severity } from "./source.dm";
 import { clear, counted, isInteractive, printAbove, printProblem, printSuccess, shortTime, show, showCount, Style, styleOf } from "./terminal.dm";
-import { compileProgram, hasShortPointers, headerReader, isNative, objectBytes, programCommand, stem, targetPlatform, targetSystem, temporaryDirectory, Translation } from "./toolchain.dm";
+import { compileProgram, hasShortPointers, headerReader, isNative, isDescribed, objectBytes, programCommand, stem, targetPlatform, targetSystem, temporaryDirectory, Translation } from "./toolchain.dm";
 import { Timings } from "./timings.dm";
 import { Deque } from "std/deque";
 import { canonicalPath, createDirectories, currentDirectory, exists, isDirectory, metadata, readBytes, readDirectory, readText, removeTree, rename, writeBytes, writeText } from "std/fs";
@@ -200,7 +200,7 @@ export struct Session {
         if (!isNative(&self.options, &self.home)) { return compiler.translate(entry, debug, split).map((units) => Translation.Units(units)); }
         const main = compiler.analyze(entry);
         if (compiler.sources.errors > 0) { return null; }
-        const object = compiler.writeMachineCode(targetPlatform(&self.options), main, entry);
+        const object = compiler.writeMachineCode(targetPlatform(&self.options), main, entry, isDescribed(&self.options));
         match (object) {
             Ok(bytes) => { return Translation.Machine(bytes); },
             Err(what) => { if (self.options.timings) { printProblem(`using C because of ${what}`); } },

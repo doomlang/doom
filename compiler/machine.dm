@@ -101,6 +101,9 @@ export struct Roles {
 // Writes the instructions of a processor.
 export interface Machine {
     function roles(self: &Self): Roles;
+    // The number of a register in the tables for debuggers. Registers for
+    // floats count from 32.
+    function debugNumber(self: &Self, register: u32): u32;
     // Bytes that were written so far.
     function position(self: &Self): usize;
     function bytes(self: &Self): Vector<u8>;

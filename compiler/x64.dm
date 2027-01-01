@@ -166,6 +166,13 @@ export struct X64 implements Machine {
 
     // Functions
 
+    function debugNumber(self: &X64, register: u32): u32 {
+        if (register >= 32) { return register - 32 + 17; }
+        const numbers: [u8; 8] = [0, 2, 1, 3, 7, 6, 4, 5];
+        const real = self.general[register];
+        return (real < 8 ? numbers[real] : real) as u32;
+    }
+
     function enter(self: &mut X64): usize {
         self.byte(0x55);
         self.pair(0x89, RSP as u32, RBP as u32, true);

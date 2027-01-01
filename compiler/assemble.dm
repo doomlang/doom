@@ -2,6 +2,7 @@
 // places that refer to others.
 import { globalOrder } from "./cgen.dm";
 import { Compiler, InstanceKind, NO_METHOD } from "./compiler.dm";
+import { DebugTables, Describer, Written, Origin } from "./dwarf.dm";
 import { fillTo } from "./macho.dm";
 import { Platform } from "./machine.dm";
 import { Body, Instruction, Local, Op, OperandKind, Place } from "./mir.dm";
@@ -42,10 +43,13 @@ export struct ObjectFile {
     symbols: Vector<ObjectSymbol>;
     textLinks: Vector<ObjectLink>;
     dataLinks: Vector<ObjectLink>;
+    // What debuggers want to know. Nothing when nobody debugs the program.
+    debug: DebugTables;
 }
 
 // The code of several functions, and the texts behind it.
 struct Chunk {
+    notes: Written;
     code: Vector<u8>;
     texts: Vector<u8>;
     links: Vector<Link>;
@@ -57,9 +61,10 @@ struct Chunk {
 function finished(writer: Writer): Chunk {
     let own = writer;
     own.finish();
+    const size = own.asm.position();
     return Chunk {
-        code: own.asm.bytes(), texts: own.texts.clone(), links: own.links.clone(), routines: own.routines.clone(), wanted: own.wanted.clone(),
-        problem: own.problem.clone(),
+        notes: own.notes.finish(size), code: own.asm.bytes(), texts: own.texts, links: own.links, routines: own.routines, wanted: own.wanted,
+        problem: own.problem,
     };
 }
 
@@ -85,7 +90,7 @@ struct Program {
     blocks: Map<u64, u32>;
     problem: String;
 
-    private function translateAll(self: &mut Program, main: u32 | null, tests: bool): Vector<Chunk> {
+    private function translateAll(self: &mut Program, main: u32 | null, tests: bool, isDescribed: bool): Vector<Chunk> {
         const (compiler, platform) = (self.compiler, self.platform);
         let ranges = Vector<(usize, usize)>.new();
         let (first, work) = (0 as usize, 0 as usize);
@@ -100,7 +105,7 @@ struct Program {
         const (lent, layouts) = (Lent.new(compiler), Lent.new(self.layouts));
         let chunks = parallelMap(&ranges, (range) => {
             const compiler = lent.get();
-            let writer = Writer.new(compiler, layouts.get(), platform);
+            let writer = Writer.new(compiler, layouts.get(), platform, isDescribed);
             for (const id of range.0..range.1) {
                 const instance = &compiler.instances[id];
                 const body = match (&instance.body) { Some(found) => found, None => { continue; } };
@@ -114,7 +119,7 @@ struct Program {
         });
 
         // What the functions asked for can ask for more.
-        let writer = Writer.new(compiler, self.layouts, platform);
+        let writer = Writer.new(compiler, self.layouts, platform, isDescribed);
         self.entry(&mut writer, main, tests);
         for (const chunk of &chunks) { for (const key of &chunk.wanted) { writer.want((*key >> 32) as u32, (*key & 0xFFFFFFFF) as u32); } }
         for (const table of &compiler.tables) {
@@ -198,7 +203,7 @@ struct Program {
         const (kind, id) = (key >> 32, (key & 0xFFFFFFFF) as u32);
         if (kind == Symbol.Function as u64) { return `f${id}_${self.compiler.instances[id].name}`; }
         if (kind == Symbol.Destructor as u64) { return `destroy_${self.compiler.describe(id)}`; }
-        if (kind == Symbol.Entry as u64) { return `doom_entry_${id}`; }
+        if (kind == Symbol.Entry as u64) { return id == GLOBALS ? String.from("doom_globals") : id == RUN ? String.from("doom_run") : `doom_entry_${id}`; }
         return `helper_${kind}_${id}`;
     }
 
@@ -215,7 +220,7 @@ struct Program {
 
     // Code
 
-    private function join(self: &mut Program, chunks: &Vector<Chunk>): void {
+    private function join(self: &mut Program, chunks: &Vector<Chunk>): Vector<usize> {
         let size: usize = 0;
         for (const chunk of chunks) { size += chunk.code.length + chunk.texts.length + 16; }
         self.file.text.reserve(size);
@@ -242,6 +247,19 @@ struct Program {
         for (const n of 0..chunks.length) {
             for (const link of &chunks[n].links) { self.resolve(starts[n] + link.at as usize, link); }
         }
+        return starts;
+    }
+
+    private function describe(self: &mut Program, chunks: &Vector<Chunk>, starts: &Vector<usize>): void {
+        const compiler = self.compiler;
+        let describer = Describer.new(compiler, self.layouts, self.platform.processor == Processor.X86_64);
+        for (const n of 0..chunks.length) { describer.add(&chunks[n].notes, starts[n]); }
+        for (const id of 0..compiler.instances.length as u32) {
+            const target = self.places.get(symbolKey(Symbol.Global, id));
+            if (target == null) { continue; }
+            describer.global(id, target!.section == Section.Data ? Origin.Data : Origin.Zero, target!.offset);
+        }
+        self.file.debug = describer.finish(self.file.text.length);
     }
 
     private function resolve(self: &mut Program, at: usize, link: &Link): void {
@@ -459,14 +477,14 @@ export const TESTS: u32 = 7;
 const WHOLE_DATA: u32 = 8;
 
 // Translate a program to an object file. The error names what only the C
-// compiler can translate.
-export function assemble(compiler: &mut Compiler, platform: Platform, main: u32 | null, tests: bool): Result<ObjectFile, String> {
+// compiler can translate. Debuggers can only follow programs that are described.
+export function assemble(compiler: &mut Compiler, platform: Platform, main: u32 | null, tests: bool, isDescribed: bool): Result<ObjectFile, String> {
     compiler.describeShapes();
     const layouts = compiler.layouts(platform);
     let program = Program {
         compiler: compiler, layouts: &layouts, platform: platform, prefix: platform.system == System.MacOs ? "_" : "", isLibrary: main == null && !tests,
         file: ObjectFile {
-            text: Vector.new(), data: Vector.new(), zeroSize: 0, symbols: Vector.new(), textLinks: Vector.new(), dataLinks: Vector.new(),
+            text: Vector.new(), data: Vector.new(), zeroSize: 0, symbols: Vector.new(), textLinks: Vector.new(), dataLinks: Vector.new(), debug: DebugTables.new(),
         },
         places: Map.new(), foreign: Map.new(), pointers: Vector.new(), blocks: Map.new(), problem: String.new(),
     };
@@ -476,9 +494,10 @@ export function assemble(compiler: &mut Compiler, platform: Platform, main: u32 
     program.globals();
     program.tables();
     if (tests) { program.tests(); }
-    const chunks = program.translateAll(main, tests);
+    const chunks = program.translateAll(main, tests, isDescribed);
     for (const chunk of &chunks) { if (!chunk.problem.isEmpty()) { return Err(chunk.problem.clone()); } }
-    program.join(&chunks);
+    const starts = program.join(&chunks);
+    if (isDescribed) { program.describe(&chunks, &starts); }
     program.resolvePointers();
     if (!program.problem.isEmpty()) { return Err(program.problem.clone()); }
     return Ok(program.file);

@@ -494,8 +494,8 @@ extend Compiler {
 
     // Produce an object file with machine code for a program without errors.
     // The error names what only a C compiler can translate.
-    function writeMachineCode(self: &mut Compiler, platform: Platform, main: u32 | null, entry: Entry): Result<ObjectFile, String> {
-        const object = assemble(self, platform, main, entry == Entry.Tests);
+    function writeMachineCode(self: &mut Compiler, platform: Platform, main: u32 | null, entry: Entry, isDescribed: bool): Result<ObjectFile, String> {
+        const object = assemble(self, platform, main, entry == Entry.Tests, isDescribed);
         self.timings.mark("generate code");
         return object;
     }

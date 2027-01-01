@@ -6,12 +6,13 @@
 // rules of C, so functions of both kinds can call each other.
 import { Arm64 } from "./arm64.dm";
 import {
-    Address, at, Atomic, BitCount, Condition, FloatOperation, FRAME, inStack, Machine, Operation, opposite, Platform, Roles, ZERO,
+    Address, at, Atomic, BitCount, Condition, FloatOperation, FRAME, inStack, Machine, Operation, opposite, Platform, Roles, STACK, ZERO,
 } from "./machine.dm";
 import { Abi, X64 } from "./x64.dm";
 import { TESTS } from "./assemble.dm";
 import { EXTERN_C, Kind, UNION, VARIADIC } from "./ast.dm";
 import { Compiler, InstanceKind } from "./compiler.dm";
+import { Described, Distance, Location, Notes, Step, Unwinding, Variable } from "./dwarf.dm";
 import { operatorOf } from "./cgen.dm";
 import { Tok } from "./lexer.dm";
 import { Body, Instruction, Local, Op, OperandKind, Place, Projection } from "./mir.dm";
@@ -256,6 +257,8 @@ struct Failure {
     // Registers with an index and a length, when it is about them.
     index: u32;
     length: u32;
+    // The instruction that can fail.
+    position: usize;
 }
 
 // Where a local is.
@@ -540,7 +543,17 @@ export struct Writer {
     private isFused: bool;
     private blocks: Vector<Block>;
 
-    function new(compiler: &Compiler, layouts: &Layouts, platform: Platform): Writer {
+    // Whether debuggers should understand the program, and what they need.
+    private isDescribed: bool;
+    notes: Notes;
+    private begun: u32;
+    private steps: Vector<Step>;
+    // Where the code of each instruction starts.
+    private starts: Vector<u32>;
+    // The instruction that each failure belongs to, and where its code starts.
+    private failureStarts: Vector<(u32, u32)>;
+
+    function new(compiler: &Compiler, layouts: &Layouts, platform: Platform, isDescribed: bool): Writer {
         const convention = conventionOf(platform);
         const asm = platform.processor != Processor.X86_64 ? Owned<dyn Machine>.from(Arm64.new())
             : Owned<dyn Machine>.from(X64.new(convention == Convention.Windows ? Abi.Windows : Abi.SystemV));
@@ -553,7 +566,8 @@ export struct Writer {
             signature: Signature { isClosure: false, isTracked: false }, failures: Vector.new(), moved: Vector.new(), flags: 0, movedFlags: 0,
             isAsync: false, state: 0, resumes: Vector.new(), resumed: 0, environment: 0, callerPlace: 0, resultPlace: 0, frameSize: 0,
             temporaries: 0, nextTemporary: 0, borrowed: Vector.new(), uses: Vector.new(), labels: Vector.new(), leave: 0, out: 0,
-            position: 0, isFused: false, blocks: Vector.new(),
+            position: 0, isFused: false, blocks: Vector.new(), isDescribed: isDescribed,
+            notes: Notes.new(compiler, layouts, platform.processor == Processor.X86_64), begun: 0, steps: Vector.new(), starts: Vector.new(), failureStarts: Vector.new(),
         };
     }
 
@@ -652,7 +666,7 @@ export struct Writer {
             if (last.node == node && last.index == NONE && last.message == message) { return last.label; }
         }
         const label = self.asm.label();
-        self.failures.push(Failure { label: label, message: message, node: node, index: NONE, length: 0 });
+        self.failures.push(Failure { label: label, message: message, node: node, index: NONE, length: 0, position: self.position });
         return label;
     }
 
@@ -661,10 +675,14 @@ export struct Writer {
         self.asm.jumpIf(condition, label);
     }
 
-    private function writeFailures(self: &mut Writer): void {
+    private function writeFailures(self: &mut Writer, first: u32): void {
+        self.failureStarts.clear();
         for (const i of 0..self.failures.length) {
             const item = &self.failures[i];
             const (label, message, node, index, length) = (item.label, item.message, item.node, item.index, item.length);
+            const at = self.asm.position() as u32 - first;
+            self.failureStarts.push((item.position as u32, at));
+            self.steps.push(Step { at: at, source: self.compiler.ast.get(node).start });
             self.asm.place(label);
             if (index == NONE) {
                 self.messageText(0, message);
@@ -678,6 +696,108 @@ export struct Writer {
             }
         }
         self.failures.clear();
+    }
+
+    // Debuggers
+
+    private function returnSize(self: &Writer): u32 { return self.roles.isX64 ? 1 : 4; }
+
+    // The position in the source that stands for an instruction. Values that
+    // are destroyed at the end of a block belong to its last line.
+    private function sourceOf(self: &Writer, i: Instruction): u32 {
+        const node = self.compiler.ast.get(i.node);
+        return i.op == Op.Drop && node.kind == Kind.Block ? node.end - 1 : node.start;
+    }
+
+    // Describe the function that was just written. Its instructions stop at
+    // `end`, where the code that returns starts.
+    private function describe(self: &mut Writer, body: &Body, id: u32, first: u32, end: u32): void {
+        const instance = &self.compiler.instances[id];
+        const node = self.compiler.ast.get(instance.node);
+        const content = match (node.kind) {
+            Function => self.compiler.ast.functionInfo(node).body,
+            Closure => node.c,
+            Test => node.b,
+            _ => 0,
+        };
+        const last = (content == 0 ? node : self.compiler.ast.get(content)).end.max(1) - 1;
+        let steps = Vector<Step>.from([Step { at: 0, source: node.start }]);
+        let isEnd = false;
+        for (const step of &self.steps) {
+            if (!isEnd && step.at >= end - first) {
+                steps.push(Step { at: end - first, source: last });
+                isEnd = true;
+            }
+            steps.push(*step);
+        }
+        if (!isEnd) { steps.push(Step { at: end - first, source: last }); }
+        const stop = self.asm.position() as u32;
+        const variables = self.variables(body, stop - first);
+        self.notes.describe(&Described {
+            name: &instance.name, source: node.start, result: self.layouts.size(body.result) == 0 ? 0 : body.result, start: first, end: stop,
+            steps: steps, variables: variables,
+        });
+    }
+
+    private function variables(self: &Writer, body: &Body, size: u32): Vector<Variable> {
+        let out = Vector<Variable>.new();
+        const stack = self.asm.debugNumber(STACK);
+        const environment = Distance { register: stack, offset: self.environment };
+        for (const n of 0..body.captures.length) {
+            const (name, type) = body.captures[n];
+            if (name == EMPTY || self.layouts.size(type) == 0) { continue; }
+            out.push(Variable {
+                name: name, type: type, source: 0, isParameter: false, location: Location.Captured(environment, n), ranges: Vector.new(),
+            });
+        }
+        // Names that several variables share, and the instructions between the
+        // first use of each variable and the end of its scope.
+        let counts = Map<u32, u32>.new();
+        for (const local of &body.locals) { if (local.name != EMPTY) { *counts.getOrSet(local.name, 0) += 1; } }
+        let scopes = Vector<(u32, u32)>.new();
+        if (counts.values().some((count) => *count > 1)) {
+            scopes.resize(body.locals.length, (NONE, 0));
+            for (const n of 0..body.code.length as u32) {
+                const i = body.code[n];
+                const place = body.place(i.dest);
+                if (i.op == Op.End) {
+                    scopes[i.a].1 = n;
+                } else if (i.dest != 0 && !place.isGlobal && scopes[place.local].0 == NONE) {
+                    scopes[place.local] = (n, n);
+                }
+            }
+        }
+        for (const n of 1..body.locals.length) {
+            const local = body.locals[n];
+            const slot = self.slots[n];
+            const isParameter = n <= body.parameters as usize;
+            const place = Distance { register: slot.home == Home.Frame ? self.asm.debugNumber(ASYNC_FRAME) : stack, offset: slot.at as usize };
+            if (local.name == EMPTY || slot.home == Home.Nothing) { continue; }
+            const location = match (slot.home) {
+                Register => Location.Register(self.asm.debugNumber(slot.at)),
+                Vector => Location.Register(self.asm.debugNumber(slot.at + 32)),
+                Far => Location.Behind(place),
+                _ => Location.Memory(place),
+            };
+            let ranges = Vector<(u32, u32)>.new();
+            if (!isParameter && *counts.get(local.name)! > 1) {
+                const (from, to) = scopes[n];
+                if (from == NONE) { continue; }
+                ranges.push((self.starts[from], self.starts[to + 1]));
+                for (const k of 0..self.failureStarts.length) {
+                    const (position, at) = self.failureStarts[k];
+                    if (position < from || position > to) { continue; }
+                    const next = k + 1 < self.failureStarts.length ? self.failureStarts[k + 1].1 : size;
+                    const last = ranges.length - 1;
+                    if (ranges[last].1 == at) { ranges[last].1 = next; } else { ranges.push((at, next)); }
+                }
+            }
+            out.push(Variable {
+                name: local.name, type: local.type, source: self.compiler.ast.get(local.node).start, isParameter: isParameter, location: location,
+                ranges: ranges,
+            });
+        }
+        return out;
     }
 
     // Places
@@ -976,29 +1096,51 @@ export struct Writer {
         self.out = self.asm.label();
         const saved = self.arrange(body, outgoing);
 
-        self.routines.push(Routine { key: key, start: self.asm.position() as u32 });
+        const first = self.asm.position() as u32;
+        self.routines.push(Routine { key: key, start: first });
         const start = self.asm.enter();
         self.saveRegisters(&saved, false);
+        const ready = self.asm.position() as u32;
         self.receive(body);
         if (body.taken > 0) {
             self.asm.load(A, inStack(self.environment), 8, false);
             self.asm.store(ZERO, at(A).plus(body.taken as usize * 8), 8);
         }
         if (self.isAsync) { self.resume(body); }
+        const isDescribed = self.isDescribed && key >> 32 == Symbol.Function as u64;
         self.position = 0;
+        self.steps.clear();
+        self.starts.clear();
         while (self.position < body.code.length) {
             self.nextTemporary = self.temporaries;
             self.isFused = false;
-            self.instruction(body, body.code[self.position]);
+            const before = self.asm.position();
+            const i = body.code[self.position];
+            self.instruction(body, i);
+            if (isDescribed) {
+                self.starts.push(before as u32 - first);
+                if (self.isFused) { self.starts.push(before as u32 - first); }
+                // A jump still belongs to the line before it.
+                if (i.node != 0 && i.op != Op.Jump && self.asm.position() != before) { self.steps.push(Step { at: before as u32 - first, source: self.sourceOf(i) }); }
+            }
             self.position += self.isFused ? 2 : 1;
         }
+        const end = self.asm.position() as u32;
         self.asm.place(self.leave);
         self.giveBack(body);
         self.asm.place(self.out);
         self.saveRegisters(&saved, true);
         self.asm.leave();
-        self.writeFailures();
+        const left = self.asm.position() as u32 - self.returnSize();
+        self.starts.push(end - first);
+        self.writeFailures(first);
         self.asm.finish();
+        if (self.isDescribed) {
+            let registers = Vector<(u32, u32)>.new();
+            for (const n of 0..saved.length) { registers.push((self.asm.debugNumber(saved[n]), n as u32 + 3)); }
+            self.notes.unwinding(&Unwinding { start: first, end: self.asm.position() as u32, ready: ready, left: left, saved: registers, size: 16 });
+        }
+        if (isDescribed) { self.describe(body, (key & 0xFFFFFFFF) as u32, first, end); }
         // Large frames touch every page, so an overflow always meets the page
         // that guards the stack.
         const size = aligned(self.frameSize, 16) + aligned(saved.length * 8, 16);
@@ -1719,7 +1861,7 @@ export struct Writer {
                 const (index, length) = (self.integer(body, i.a, A), self.integer(body, i.b, B));
                 self.asm.compare(index, length);
                 const label = self.asm.label();
-                self.failures.push(Failure { label: label, message: "", node: i.node, index: index, length: length });
+                self.failures.push(Failure { label: label, message: "", node: i.node, index: index, length: length, position: self.position });
                 self.asm.jumpIf(Condition.AboveEqual, label);
             },
             Trap => {
@@ -2038,7 +2180,8 @@ export struct Writer {
 
     private function open(self: &mut Writer, key: u64): void {
         self.signature = Signature { isClosure: false, isTracked: false };
-        self.routines.push(Routine { key: key, start: self.asm.position() as u32 });
+        self.begun = self.asm.position() as u32;
+        self.routines.push(Routine { key: key, start: self.begun });
         self.asm.enterSmall();
         self.asm.move(19, 0);
     }
@@ -2046,6 +2189,13 @@ export struct Writer {
     private function close(self: &mut Writer): void {
         self.asm.leaveSmall();
         self.asm.finish();
+        if (!self.isDescribed) { return; }
+        const saved: [(u32, u32); 2] = self.roles.isX64 ? [(3, 3), (12, 4)] : [(19, 2), (20, 1)];
+        const end = self.asm.position() as u32;
+        const ready = self.begun + (self.roles.isX64 ? 7 : 12);
+        self.notes.unwinding(&Unwinding {
+            start: self.begun, end: end, ready: ready, left: end - self.returnSize(), saved: Vector.from(&saved), size: self.roles.isX64 ? 16 : 32,
+        });
     }
 
     private function destroyAt(self: &mut Writer, offset: usize, type: u32): void {

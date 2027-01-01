@@ -139,14 +139,16 @@ command, `doom update`.
 
 On Linux, macOS, and Windows, `doom run`, `doom test`, and `doom eval` write machine code
 themselves, for x86-64 and ARM64. That takes a small part of the time that a C compiler
-needs. Everything else goes through C: programs from `doom build`, because a debugger can
-read those, optimized ones with `--release`, and programs for other processors. A program
-for graphics cards also takes that way without being asked, and so does one with `--cflag`.
+needs. `doom build` does the same on Linux and on Macs with an Apple processor, and describes
+the program to gdb and lldb as it goes. Everything else goes through C: optimized programs
+with `--release`, `doom build` on Windows and on Macs with an Intel processor, and programs
+for other processors. A program for graphics cards also takes that way without being asked,
+and so does one with `--cflag`, or with libraries or C files on a Mac.
 
 Both ways have to give the same results. If a program behaves differently with
 `--backend c`, please [report it](https://github.com/doomlang/doom/issues). With
-`--backend native`, `doom build` skips the C compiler too, also for static libraries and with
-`--freestanding`. The C compiler is still needed once for the runtime, for programs with C
+`--backend native`, `doom build` skips the C compiler everywhere, also for static libraries and
+with `--freestanding`. The C compiler is still needed once for the runtime, for programs with C
 code or `--link`, and to link on Windows and on Macs with an Intel processor.
 
 On such a Mac, `doom run` and `doom test` load such a program into a process of `doom` instead of

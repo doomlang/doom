@@ -336,17 +336,28 @@ function supportFile(home: str): String {
 
 // Whether the compiler can write the machine code of a program itself.
 export function isNative(options: &Options, home: str): bool {
-    // Programs that someone keeps come from a C compiler, which describes
-    // them to debuggers. Nobody debugs what runs only once.
-    const runsOnce = options.command == "run" || options.command == "test" || options.command == "eval";
-    if (options.backend == "c" || options.backend.isEmpty() && !runsOnce) { return false; }
     const platform = targetPlatform(options);
+    // Programs that someone keeps only come from here if debuggers understand
+    // them. On macOS, that takes the linker of this compiler, which leaves
+    // libraries and C files to the one of the system.
+    const runsOnce = options.command == "run" || options.command == "test" || options.command == "eval";
+    const isKept = options.command == "build" && options.emit == "exe" && !options.freestanding
+        && (platform.system == System.Linux || canStart(options) && options.links.isEmpty() && options.native.isEmpty());
+    if (options.backend == "c" || options.backend.isEmpty() && !runsOnce && !isKept) { return false; }
     const isKnown = (platform.processor == Processor.Arm64 || platform.processor == Processor.X86_64)
         && (options.freestanding || [System.MacOs, System.Linux, System.Windows].contains(&platform.system));
+    // Android has a C library and a loader of its own, and x32 other pointers.
+    if (options.target.contains("android") || options.target.endsWith("x32")) { return false; }
     // Flags for the C compiler can change what a program does. Without a
     // system, they describe the processor.
     return isKnown && (options.flags.isEmpty() || options.freestanding) && !options.release && (options.emit == "exe" || options.emit == "lib")
         && exists(supportFile(home));
+}
+
+// Whether someone can use a debugger on a program with machine code of this
+// compiler. Programs that run only once are ready sooner without it.
+export function isDescribed(options: &Options): bool {
+    return options.command == "build" && targetSystem(options) != System.Windows;
 }
 
 // Whether `doom` loads a program into a process of its own.
@@ -397,7 +408,9 @@ export function compileProgram(options: &Options, home: str, program: &Translati
         Machine(object) => {
             const platform = targetPlatform(options);
             const isKnown = canStart(options) || platform.system == System.Linux && !options.freestanding;
-            if (isKnown && options.links.isEmpty() && options.emit == "exe") {
+            // The linker of the system keeps what debuggers know about C files.
+            const isPlain = options.links.isEmpty() && (options.native.isEmpty() || !isDescribed(options));
+            if (isKnown && isPlain && options.emit == "exe") {
                 const linked = linkProgram(options, object, objects.files[1..], output);
                 if (linked.isOk()) {
                     timings.mark("link");

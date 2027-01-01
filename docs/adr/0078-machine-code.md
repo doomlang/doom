@@ -59,7 +59,8 @@ both as well.
 
 ## Next steps
 
-1. Describe lines and variables to debuggers, and use the machine code for `doom build`.
+1. Describe lines and variables to debuggers, and use the machine code for `doom build`, which
+   [0081](0081-describe-programs.md) does on most systems.
 2. Linux on ARM and x86-64, then Windows.
 3. Link without the linker of the system, which [0079](0079-link-and-start.md) does, with a
    runtime that comes ready with DOOM. Then debug builds need no C compiler at all.

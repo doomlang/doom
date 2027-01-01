@@ -56,7 +56,8 @@ language-servers = ["doom"]
 
 gdb and lldb work with programs that you build without `--release`. You can set
 breakpoints in `.dm` files, step through them, and look at variables by name.
-Load `tools/debugger.py` as well, which makes text and vectors readable:
+Load `tools/debugger.py` as well. It shows text, vectors, maps, sets, enums, and
+optional values the way you would write them:
 
 ```sh
 doom build main.dm -o app
@@ -68,7 +69,14 @@ lldb -o "command script import tools/debugger.py" app
 (gdb) break main.dm:12 if count == 3
 (gdb) run
 (gdb) info locals
+ages = Map of 2 = {["ann"] = 31, ["bob"] = 44}
+shape = Circle = {radius = 1.5}
+name = null
 ```
+
+On Linux and on Macs with an Apple processor, functions have their names from the
+source: `break main`, or `break Counter.hit` for a method. Inside a closure, you also see
+what it captured. To stop where a program panics, use `break doom_rt_panic`.
 
 If you write `unsafe` code or call C, the sanitizers of the C compiler can find
 mistakes. Turn them on with `--cflag -fsanitize=address,undefined` or
