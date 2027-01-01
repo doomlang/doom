@@ -17,7 +17,9 @@ const PART = 100 as u32;
 
 extend Compiler {
     // Lower an expression and convert it to a type.
-    function expr(self: &mut Compiler, node: u32, want: u32): Value {
+    function expr(self: &mut Compiler, given: u32, want: u32): Value {
+        const isFunction = self.types.kind(want) == TypeKind.Function;
+        const node = isFunction ? self.asFunction(given, self.types.argumentList(want).length as u32 - 1) : given;
         const value = self.raw(node, want);
         return self.coerce(node, value, want);
     }

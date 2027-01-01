@@ -191,6 +191,8 @@ export struct Compiler {
     // Variables whose types were not found, and where the one starts that is
     // declared right now.
     unsolved: Vector<Unsolved>;
+    // Functions that build variants, by the expressions that name them.
+    builders: Map<u32, u32>;
     // Structs that stand for type parameters by their names, see `checkGenerics`.
     standIns: Map<u32, u32>;
     // The unfinished word in an editor, see `complete.dm`.
@@ -268,6 +270,7 @@ export struct Compiler {
             openings: Vector.new(),
             openingIds: Map.new(),
             unsolved: Vector.new(),
+            builders: Map.new(),
             standIns: Map.new(),
             probe: Probe.new(),
             declaring: 0,

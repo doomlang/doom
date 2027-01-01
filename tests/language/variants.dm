@@ -56,3 +56,26 @@ test "a jump can end an index" {
     cut("aaa", &mut out);
     assert(out.length == 2);
 }
+
+enum Problem { Broken(reason: String), Range(from: i32, to: i32), Lost }
+struct Forge { make: (f64) => Shape; }
+
+function read(text: str): Result<i32, Problem> {
+    return text.parseInteger<i32>().okOr(text.toString()).mapErr(Broken);
+}
+
+function between(make: (i32, i32) => Problem): Problem { return make(1, 2); }
+
+test "variants are functions that build them" {
+    assert(read("12").ok() == 12);
+    match (read("x")) { Err(Broken(reason)) => assert(reason == "x"), _ => panic("not broken") }
+    const lines = [1.0, 2.0].iterate().map((x) => *x).map(Shape.Line).collect();
+    assert(lines.iterate().map(size).sum() == 3);
+    assert(between(Range) is Range(1, 2));
+    const make: (f64) => Shape = Line;
+    assert(size(&make(4)) == 4);
+    const forge = Forge { make: Shape.Line };
+    assert(size(&(forge.make)(5)) == 5);
+    const some = [1, 2].iterate().map((x) => *x).map(Some).collect();
+    assert(some[1] == 2);
+}

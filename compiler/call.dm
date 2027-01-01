@@ -588,14 +588,19 @@ extend Compiler {
 
         let operands = Vector<u32>.new();
         operands.resize((total as usize).max(items.length + skip as usize), 0);
+        let given = Vector.from(items);
+        for (const i of 0..items.length.min((total - skip) as usize)) {
+            const shape = self.ast.get(self.ast.get(self.ast.item(n.c, i as u32 + skip)).b);
+            if (shape.kind == Kind.TypeFunction) { given[i] = self.asFunction(items[i], self.ast.count(shape.a)); }
+        }
         // Literals and closures wait for types inferred from other arguments.
         for (const round of 0 as u32..3) {
             if (round == 2 && want != ANY && self.isDeclared(want, RESULT)) {
                 // Closures see the errors and values that are expected.
                 self.inferResult(&method, info.result, params, want, &mut env, true);
             }
-            for (const i of 0..items.length) {
-                const item = items[i];
+            for (const i of 0..given.length) {
+                const item = given[i];
                 const kind = self.isLiteral(item) ? 1 as u32 : self.ast.get(item).kind == Kind.Closure ? 2 : 0;
                 if (kind != round) { continue; }
                 if (i >= total as usize) {
@@ -767,6 +772,51 @@ extend Compiler {
         }
         self.leave(saved);
         return ok;
+    }
+
+    // A variant with values is also a function that builds it: `mapErr(Broken)`
+    // means `mapErr((reason) => Broken(reason))`. Returns other expressions as
+    // they are.
+    function asFunction(self: &mut Compiler, node: u32, count: u32): u32 {
+        const n = self.ast.get(node);
+        if (count == 0 || (n.kind != Kind.Name && n.kind != Kind.Member)) { return node; }
+        const known = self.builders.get(&node);
+        if (known != null) { return *known!; }
+        if (!self.isVariantWith(n, count)) { return node; }
+        let params = Vector<u32>.new();
+        let values = Vector<u32>.new();
+        for (const i of 0..count) {
+            const name = self.symbols.add(`value${i}`);
+            params.push(self.ast.add({ ...n, kind: Kind.Param, a: name, b: 0, c: 0, d: 0 }));
+            values.push(self.ast.add({ ...n, kind: Kind.Name, a: name, b: 0, c: 0, d: 0 }));
+        }
+        const body = self.ast.add({ ...n, kind: Kind.Call, a: node, b: self.ast.addList(&values), c: 0, d: 0 });
+        const closure = self.ast.add({ ...n, kind: Kind.Closure, a: self.ast.addList(&params), b: 0, c: body, d: 0 });
+        self.builders.set(node, closure);
+        return closure;
+    }
+
+    // Whether an expression names a variant with this many values.
+    private function isVariantWith(self: &mut Compiler, n: Node, count: u32): bool {
+        if (n.kind == Kind.Member) {
+            const base = self.ast.get(n.a);
+            if (base.kind != Kind.Name || self.findBinding(base.a) != null) { return false; }
+            const entity = self.lookup(base.a);
+            return entity != null && entity!.kind == EntityKind.Type && self.declaresVariant(entity!.id, n.b, count);
+        }
+        if (self.findBinding(n.a) != null) { return false; }
+        const entity = self.lookup(n.a);
+        if (entity != null && entity!.kind != EntityKind.Type) { return false; }
+        return self.modules.iterate().some((module) => module.items.iterate().some((item) => self.declaresVariant(*item, n.a, count)));
+    }
+
+    private function declaresVariant(self: &Compiler, declaration: u32, name: u32, count: u32): bool {
+        const n = self.ast.get(declaration);
+        if (n.kind != Kind.Enum) { return false; }
+        return self.ast.itemsOf(n.c).iterate().some((item) => {
+            const variant = self.ast.get(*item);
+            return variant.a == name && self.ast.count(variant.b) == count;
+        });
     }
 
     // Lower one argument, binding type parameters that its type reveals.
