@@ -6,6 +6,7 @@ import { requestConstants, writeKernels } from "./kernel.dm";
 import { Compiler, Env, Frame, Instance, InstanceKind, Method } from "./compiler.dm";
 import * as interpreter from "./comptime.dm";
 import * as async_ from "./async.dm";
+import * as contents from "./contents.dm";
 import { emitHeader } from "./header.dm";
 import { Platform } from "./machine.dm";
 import { checkOwnership } from "./ownership.dm";
@@ -223,7 +224,7 @@ extend Compiler {
         }
     }
 
-    private function argumentsOf(self: &Compiler, params: u32, env: &Env): Vector<u32> {
+    function argumentsOf(self: &Compiler, params: u32, env: &Env): Vector<u32> {
         return self.ast.itemsOf(params).iterate().map((id) => env.get(self.ast.get(*id).a) ?? ERROR).collect();
     }
 
@@ -240,7 +241,7 @@ extend Compiler {
         return type;
     }
 
-    private function unknownTypes(self: &mut Compiler, params: u32): Env {
+    function unknownTypes(self: &mut Compiler, params: u32): Env {
         let env = Env.new();
         for (const id of self.ast.itemsOf(params)) {
             const param = self.ast.get(id);
@@ -438,7 +439,6 @@ extend Compiler {
         return self.types.add(TypeKind.Function, 0, &types);
     }
 
-    // Find every error and return the main function.
     // Two cases of an enum need different numbers.
     private function checkDiscriminants(self: &mut Compiler): void {
         for (const module of 0..self.modules.length) {
@@ -461,11 +461,14 @@ extend Compiler {
         }
     }
 
+    // Find every error and return the main function.
     function analyze(self: &mut Compiler, entry: Entry): u32 | null {
         self.checkMethods();
         self.checkInterfaces();
         self.checkDiscriminants();
+        const areFinite = self.checkContents();
         self.timings.mark("check declarations");
+        if (!areFinite) { return null; }
         const main = self.lowerProgram(entry);
         self.timings.mark("check types");
         if (self.sources.errors == 0) { checkOwnership(self); }
