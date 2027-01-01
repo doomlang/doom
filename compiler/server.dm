@@ -188,6 +188,7 @@ struct Server {
     function publish(self: &mut Server, path: str): void {
         let compiler = self.analyze(path, null);
         self.headers.known = compiler.headers.known.clone();
+        if (compiler.sources.errors == 0) { compiler.checkGenerics(); }
         if (compiler.sources.errors == 0) { compiler.lint(); }
         let groups = Map<String, Json>.new();
         groups.set(String.from(path), Json.array());
@@ -365,6 +366,7 @@ struct Server {
     function actions(self: &Server, path: str, range: &Json): Json {
         let out = Json.array();
         let compiler = self.analyze(path, null);
+        if (compiler.sources.errors == 0) { compiler.checkGenerics(); }
         if (compiler.sources.errors == 0) { compiler.lint(); }
         const first = compiler.positionIn(path, &find(range, ["start"]));
         const last = compiler.positionIn(path, &find(range, ["end"]));

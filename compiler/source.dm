@@ -53,6 +53,11 @@ export function lineStarts(text: str): Vector<usize> {
     return lines;
 }
 
+// Stands before the name of a type parameter that could be any type. Messages
+// with it are wrong for some types, unless they start with the other mark.
+export const DOUBTFUL = "\u{1}";
+export const CERTAIN = "\u{2}";
+
 export struct Sources {
     files: Vector<SourceFile>;
     diagnostics: Vector<Diagnostic>;
@@ -135,6 +140,8 @@ export struct Sources {
     }
 
     function report(self: &mut Sources, severity: Severity, start: u32, end: u32, message: String): void {
+        const isCertain = message.startsWith(CERTAIN);
+        if (!isCertain && message.contains(DOUBTFUL)) { return; }
         if (severity == Severity.Error) {
             // One mistake often surfaces again at the same place.
             for (const known of &self.diagnostics) {
@@ -142,7 +149,7 @@ export struct Sources {
             }
             self.errors += 1;
         }
-        self.diagnostics.push(Diagnostic { severity: severity, start: start, end: end, message: message, fix: null });
+        self.diagnostics.push(Diagnostic { severity: severity, start: start, end: end, message: isCertain ? message[1..].replace(DOUBTFUL, "") : message, fix: null });
     }
 
     function error(self: &mut Sources, start: u32, end: u32, message: String): void {

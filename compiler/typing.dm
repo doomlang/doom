@@ -4,6 +4,7 @@ import { Kind, MUTABLE, Node, UNION } from "./ast.dm";
 import { Compiler, Entity, EntityKind, Env, Method, plural } from "./compiler.dm";
 import { ADD, CLONE_INTERFACE, COPY, DROP, FLOAT, INTEGER, NEGATE, OPTION, SCALE, SELF_TYPE, SIMD, SIMD_TYPE, THREAD_SAFE, UNDERSCORE } from "./symbols.dm";
 import { Tok } from "./lexer.dm";
+import { DOUBTFUL } from "./source.dm";
 import { ANY, ERROR, I32, NEVER, NULL, OWNED, PRIMITIVES, SHAREABLE, Type, TypeKind, U32, VOID } from "./types.dm";
 
 export struct FieldInfo {
@@ -839,9 +840,15 @@ extend Compiler {
         return self.owner(contract) == self.owner(self.preludeType(COPY));
     }
 
+    // Whether a type stands for any other one, see `checkGenerics`.
+    function isStandIn(self: &Compiler, id: u32): bool {
+        if (self.standIns.isEmpty() || self.types.kind(id) != TypeKind.Struct) { return false; }
+        return self.text(self.ast.get(self.types.get(id).data).a).startsWith(DOUBTFUL);
+    }
+
     function implementsInterface(self: &mut Compiler, id: u32, contract: u32, items: []u32): bool {
         const name = self.ast.get(contract).a;
-        if (self.types.kind(id) == TypeKind.Open) { return true; }
+        if (self.types.kind(id) == TypeKind.Open || self.isStandIn(id)) { return true; }
         if (self.isMarker(contract)) {
             if (name == SIMD) {
                 return self.types.kind(id) == TypeKind.Simd && (items.length == 0 || self.types.argument(id, 0) == items[0]);

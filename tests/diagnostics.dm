@@ -12,6 +12,7 @@ function matches(path: str): bool {
     const text = readText(path).expect("cannot read a test file");
     let compiler = Compiler.new(`${environment("DOOM_HOME") ?? String.from(".")}/std`);
     if (compiler.load(path)) { const _ = compiler.translate(Entry.Library, false, false); }
+    if (compiler.sources.errors == 0) { compiler.checkGenerics(); }
     let good = true;
     let used = Vector<usize>.new();
     let number: u32 = 0;

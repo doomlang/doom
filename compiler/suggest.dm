@@ -7,6 +7,7 @@ import { Tok } from "./lexer.dm";
 import { isWord } from "./names.dm";
 import { AS_STR, GET, RESULT } from "./symbols.dm";
 import { ANY, ERROR, I32, STR, TypeKind, U8 } from "./types.dm";
+import { CERTAIN } from "./source.dm";
 
 // Names that other languages use for members of the standard library.
 const FAMILIAR = [
@@ -355,7 +356,9 @@ extend Compiler {
     function unknownField(self: &mut Compiler, node: u32, type: u32, name: u32): void {
         if (self.isProbe(name)) { return self.notice(Member, type, 0); }
         const word = self.text(name).toString();
-        const message = `${self.describe(type)} has no field '${word}'`;
+        // A struct has the same fields for all types.
+        const isCertain = self.types.kind(type) == TypeKind.Struct && !self.isStandIn(type);
+        const message = `${isCertain ? CERTAIN : ""}${self.describe(type)} has no field '${word}'`;
         if (self.findMethod(type, name) != null) {
             return self.unknown(self.memberStart(node), `${message}, call the method with '()'`, &word, "");
         }

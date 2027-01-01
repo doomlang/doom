@@ -4,6 +4,7 @@ import { Kind, MUTABLE, READONLY } from "./ast.dm";
 import { Binding, Cleanup, CleanupKind, Compiler } from "./compiler.dm";
 import { Body, Instruction, Local, Op, OperandKind, Place, Projection } from "./mir.dm";
 import { AS_MUT_SLICE, AS_SLICE, AS_STR, CLONE, EMPTY, RESULT, STRING } from "./symbols.dm";
+import { CERTAIN } from "./source.dm";
 import { ANY, BOOL, ERROR, NEVER, NULL, OWNED, SHAREABLE, STR, TypeKind, U8, USIZE, VOID } from "./types.dm";
 
 // The result of lowering an expression. A place can be read later, while an
@@ -324,7 +325,7 @@ extend Compiler {
         // Types with a mistake inside were already reported.
         if (!self.types.hasError(found) && !self.types.hasError(want) && !self.orderMismatch(node, found, want)) {
             const hint = self.conversionHint(node, found, want);
-            self.errorAt(node, `expected ${self.describe(want)}, found ${self.describe(found)}${hint.0}`);
+            self.errorAt(node, `${self.neverFits(found, want) ? CERTAIN : ""}expected ${self.describe(want)}, found ${self.describe(found)}${hint.0}`);
             if (hint.1 != "") {
                 const at = self.ast.get(node);
                 const place = hint.1.startsWith(".") ? at.end : at.start;
@@ -332,6 +333,16 @@ extend Compiler {
             }
         }
         return nothing(ERROR);
+    }
+
+    // Whether types differ even if their type parameters are something else.
+    private function neverFits(self: &Compiler, found: u32, want: u32): bool {
+        if (self.standIns.isEmpty()) { return false; }
+        const (left, right) = (self.types.stripReferences(found), self.types.stripReferences(want));
+        if (self.isStandIn(left) || self.isStandIn(right)) { return false; }
+        const (a, b) = (self.types.get(left), self.types.get(right));
+        const isNamed = a.kind == TypeKind.Struct || a.kind == TypeKind.Enum;
+        return a.kind != b.kind || isNamed && a.data != b.data;
     }
 
     // How to convert a value, and text that does it before or after the value.

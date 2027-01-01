@@ -13,10 +13,10 @@ import * as expr from "./expr.dm";
 import * as call from "./call.dm";
 import * as embed from "./embed.dm";
 import * as pattern from "./pattern.dm";
-import { Severity } from "./source.dm";
+import { DOUBTFUL, Severity } from "./source.dm";
 import * as statement from "./statement.dm";
 import * as suggest from "./suggest.dm";
-import { DISPLAY, FINISH_MAIN, MAIN, RESULT, SELF_TYPE } from "./symbols.dm";
+import { DISPLAY, FINISH_MAIN, MAIN, RESULT, SELF_TYPE, UNDERSCORE } from "./symbols.dm";
 import { ERROR, I32, TypeKind, VOID } from "./types.dm";
 
 // What the finished program starts with.
@@ -179,6 +179,81 @@ extend Compiler {
             _ => {},
         }
         return null;
+    }
+
+    // Check generic functions of the program that nothing calls. Empty structs
+    // stand for their type parameters. Messages that mention one are dropped,
+    // so only what is wrong for every type remains. This must come last,
+    // because these functions are no part of the program.
+    function checkGenerics(self: &mut Compiler): void {
+        let seen = Map<u32, bool>.new();
+        for (const instance of &self.instances) { seen.set(instance.node, true); }
+        const first = self.instances.length;
+        for (const module of 1..self.modules.length) {
+            if (!self.modules[module].root) { continue; }
+            for (const item of self.modules[module].items.clone()) {
+                const node = self.ast.get(item);
+                const isGeneric = match (node.kind) { Function | Struct | Enum | Extend => true, _ => false };
+                const env = self.unknownTypes(isGeneric ? node.b : 0);
+                match (node.kind) {
+                    Function => { self.checkGeneric(item, module as u32, env, &seen); },
+                    Struct | Enum => {
+                        let inner = env.clone();
+                        inner.add(SELF_TYPE, self.types.add(node.kind == Kind.Enum ? TypeKind.Enum : TypeKind.Struct, item, self.argumentsOf(node.b, &env)));
+                        for (const method of self.ast.itemsOf(self.ast.typeInfo(node).methods)) { self.checkGeneric(method, module as u32, inner.clone(), &seen); }
+                    },
+                    Extend => {
+                        let inner = env.clone();
+                        // The length in `[T; _]`.
+                        inner.add(UNDERSCORE, self.numberType(16));
+                        const saved = self.enter(module as u32, inner.clone());
+                        const type = self.resolve(node.a);
+                        self.leave(saved);
+                        inner.add(SELF_TYPE, type);
+                        for (const method of self.ast.itemsOf(node.c)) { self.checkGeneric(method, module as u32, inner.clone(), &seen); }
+                    },
+                    _ => {},
+                }
+            }
+        }
+        for (const id of first..self.instances.length) {
+            if (self.instances[id].kind == InstanceKind.Function && self.instances[id].body == null) { self.lowerInstance(id as u32); }
+        }
+    }
+
+    private function argumentsOf(self: &Compiler, params: u32, env: &Env): Vector<u32> {
+        return self.ast.itemsOf(params).iterate().map((id) => env.get(self.ast.get(*id).a) ?? ERROR).collect();
+    }
+
+    // The type that stands for a type parameter.
+    private function standIn(self: &mut Compiler, name: u32): u32 {
+        const symbol = self.symbols.add(`${DOUBTFUL}${self.text(name)}`);
+        const known = self.standIns.get(&symbol);
+        if (known != null) { return *known!; }
+        const record = self.ast.addRecord(0, 0, 0);
+        const node = self.ast.add(Node { kind: Kind.Struct, start: 1, end: 1, a: symbol, b: 0, c: 0, d: record });
+        self.owners.set(node, 0);
+        const type = self.types.add(TypeKind.Struct, node, []);
+        self.standIns.set(symbol, type);
+        return type;
+    }
+
+    private function unknownTypes(self: &mut Compiler, params: u32): Env {
+        let env = Env.new();
+        for (const id of self.ast.itemsOf(params)) {
+            const param = self.ast.get(id);
+            env.add(param.a, param.c != 0 ? self.numberType(16) : self.standIn(param.a));
+        }
+        return env;
+    }
+
+    private function checkGeneric(self: &mut Compiler, node: u32, module: u32, env: Env, seen: &Map<u32, bool>): void {
+        const n = self.ast.get(node);
+        const info = self.ast.functionInfo(n);
+        if (seen.has(&node) || info.body == 0 || (info.flags & (INTRINSIC | EXTERN_C)) != 0) { return; }
+        let all = env;
+        for (const bound of &self.unknownTypes(n.b).items) { all.add(bound.name, bound.type); }
+        self.instance(node, module, all);
     }
 
     // Verify that types provide what their interfaces require. Signatures of

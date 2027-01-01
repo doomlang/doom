@@ -60,6 +60,10 @@ export struct Session {
     // Print or collect diagnostics and return whether there were no errors.
     private function report(self: &mut Session, compiler: &mut Compiler): bool {
         if (compiler.sources.errors == 0) {
+            compiler.checkGenerics();
+            compiler.timings.mark("check generic functions");
+        }
+        if (compiler.sources.errors == 0) {
             compiler.lint();
             compiler.timings.mark("look for warnings");
         }
