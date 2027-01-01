@@ -118,6 +118,7 @@ extend Emitter {
         self.out.routines.push(Routine { key: key, start: self.out.asm.position() as u32 });
         for (const _ of 0..self.graph.blocks.length) { self.labels.push(self.out.asm.label()); }
         self.leave = self.out.asm.label();
+        self.out.asm.joinAccesses(true);
         const startsEarly = self.hasFrame && self.startsEarly(size);
         if (!startsEarly) { self.enter(size); }
         self.receive();
@@ -139,7 +140,11 @@ extend Emitter {
                 if (self.homes.numbers[id] == 0xFFFFFFFF || op == Do.Phi || op == Do.Parameter || op == Do.Result) { continue; }
                 self.number = self.homes.numbers[id];
                 self.load();
+                // An access that is volatile stays one of its own.
+                const isVolatile = self.graph.values[id].isVolatile;
+                if (isVolatile) { self.out.asm.settle(); }
                 self.instruction(id);
+                if (isVolatile) { self.out.asm.settle(); }
                 self.keep(id);
             }
             self.number = self.homes.ends[block];
@@ -152,6 +157,7 @@ extend Emitter {
             self.finish();
         }
         self.writeFailures();
+        self.out.asm.joinAccesses(false);
         self.out.asm.finish();
     }
 

@@ -66,9 +66,13 @@ export struct Arm64 implements Machine {
     private labels: Vector<u32>;
     private jumps: Vector<Jump>;
     private tooFar: bool;
+    // Whether two accesses to memory can become one.
+    private joins: bool;
+    // Instructions before this one have to stay as they are.
+    private settled: usize;
 
     function new(): Arm64 {
-        return Arm64 { code: Vector.new(), labels: Vector.new(), jumps: Vector.new(), tooFar: false };
+        return Arm64 { code: Vector.new(), labels: Vector.new(), jumps: Vector.new(), tooFar: false, joins: false, settled: 0 };
     }
 
     private function emit(self: &mut Arm64, word: u32): void {
@@ -185,6 +189,7 @@ export struct Arm64 implements Machine {
 
     function place(self: &mut Arm64, label: u32): void {
         self.labels[label] = self.code.length as u32;
+        self.settle();
     }
 
     private function jumpTo(self: &mut Arm64, word: u32, label: u32): void {
@@ -391,13 +396,43 @@ export struct Arm64 implements Machine {
         const (distance, unit) = (place.offset, size as i64);
         const rest = place.base << 5 | register;
         if (distance >= 0 && distance % unit == 0 && distance / unit < 4096) {
-            self.emit(word | (distance / unit) as u32 << 10 | rest);
+            const whole = word | (distance / unit) as u32 << 10 | rest;
+            if (!self.joins || self.settled == self.code.length || !self.join(whole)) { self.emit(whole); }
         } else if (distance >= -256 && distance < 256) {
             self.emit(word ^ 0x01000000 | (truncate<u32, i64>(distance) & 0x1FF) << 12 | rest);
         } else {
             self.constant(17, truncate<u64, i64>(distance));
             self.emit(word ^ 0x01000000 | 0x00206800 | 17 << 16 | rest);
         }
+    }
+
+    function joinAccesses(self: &mut Arm64, isOn: bool): void {
+        self.joins = isOn;
+        self.settle();
+    }
+
+    function settle(self: &mut Arm64): void { self.settled = self.code.length; }
+
+    // Make one instruction of the last one and another one if they access
+    // memory next to each other.
+    private function join(self: &mut Arm64, next: u32): bool {
+        const last = self.code[self.code.length - 1];
+        if (((last ^ next) & 0xFFC003E0) != 0) { return false; }
+        const word: u32 = match (next & 0xFFC00000) {
+            0xB9000000 => 0x29000000, 0xB9400000 => 0x29400000, 0xF9000000 => 0xA9000000, 0xF9400000 => 0xA9400000,
+            0xBD000000 => 0x2D000000, 0xBD400000 => 0x2D400000, 0xFD000000 => 0x6D000000, 0xFD400000 => 0x6D400000,
+            0x3D800000 => 0xAD000000, 0x3DC00000 => 0xAD400000, _ => { return false; },
+        };
+        const (first, second) = (last >> 10 & 0xFFF, next >> 10 & 0xFFF);
+        const (low, high) = first < second ? (last, next) : (next, last);
+        if (first.max(second) - first.min(second) != 1 || first.min(second) > 63) { return false; }
+        const isLoad = (word & 0x00400000) != 0;
+        const isInteger = (word & 0x04000000) == 0;
+        // The second load would have used or replaced what the first one loads.
+        if (isLoad && ((last & 31) == (next & 31) || isInteger && (last & 31) == (next >> 5 & 31))) { return false; }
+        self.code[self.code.length - 1] = word | first.min(second) << 15 | (high & 31) << 10 | low & 0x3FF;
+        self.settle();
+        return true;
     }
 
     // Load an integer and extend it to 64 bits.
@@ -441,7 +476,16 @@ export struct Arm64 implements Machine {
             self.copy(at(15), at(14), size % 32);
             return;
         }
-        for (const (start, part) of pieces(size).intoIterator()) {
+        let done: usize = 0;
+        while (self.joins && size - done >= 32) {
+            self.loadFloat(16, from.plus(done), 16);
+            self.loadFloat(17, from.plus(done + 16), 16);
+            self.storeFloat(16, to.plus(done), 16);
+            self.storeFloat(17, to.plus(done + 16), 16);
+            done += 32;
+        }
+        for (const (own, part) of pieces(size - done).intoIterator()) {
+            const start = done + own;
             if (part == 16) {
                 self.loadFloat(16, from.plus(start), 16);
                 self.storeFloat(16, to.plus(start), 16);

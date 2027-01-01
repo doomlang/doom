@@ -268,6 +268,10 @@ export interface Machine {
     function alignCode(self: &mut Self): void;
     // Return from a function that has no frame.
     function leaveDirectly(self: &mut Self): void;
+    // Whether accesses to memory next to each other can become one instruction.
+    function joinAccesses(self: &mut Self, isOn: bool): void;
+    // Nothing may change the instructions so far.
+    function settle(self: &mut Self): void;
     // Load or store two registers of the same kind that are next to each other
     // in memory. Returns false without doing anything if it takes two
     // instructions anyway.

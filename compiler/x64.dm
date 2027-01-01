@@ -1174,6 +1174,10 @@ export struct X64 implements Machine {
 
     function leaveDirectly(self: &mut X64): void { self.byte(0xC3); }
 
+    function joinAccesses(self: &mut X64, isOn: bool): void {}
+
+    function settle(self: &mut X64): void {}
+
     function movePair(self: &mut X64, first: u32, second: u32, place: Address, isLoad: bool): bool { return false; }
 
     function pushPair(self: &mut X64, first: u32, second: u32, size: usize, isLoad: bool): void {}
