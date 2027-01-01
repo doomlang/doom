@@ -43,6 +43,11 @@ registers like everywhere else.
 **Checks stay.** An optimized program stops for the same reasons and with the same message as a
 debug build, as it always did through C.
 
+**It checks itself.** `verify` looks at every finished function: each value has to exist before
+something uses it, whatever way the program takes. If a step got that wrong, the function takes
+the path of debug builds and stays correct. With `DOOM_STRICT=1` the compiler stops instead and
+says where, which is how all tests run.
+
 **Nothing has to be translated.** A function with something the optimizer does not know takes
 the path of debug builds. Both kinds can call each other. So new features of MIR need no
 support here on the first day.
