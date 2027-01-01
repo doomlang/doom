@@ -1,0 +1,147 @@
+// Runs the passes of the optimizer over a program.
+//
+// Every function becomes a graph first. Then each one gets the code of the
+// functions that it calls, and becomes simpler until nothing changes. Both
+// steps look at one function at a time, so they run on all processor cores.
+import { Compiler, InstanceKind } from "./compiler.dm";
+import { clean, compact, rotate, sweep, thread } from "./flow.dm";
+import { Do, Graph, Paths } from "./graph.dm";
+import { inline, Library } from "./inline.dm";
+import { hoist } from "./loops.dm";
+import { Platform, Roles } from "./machine.dm";
+import { Layouts, Signature } from "./native.dm";
+import { promote } from "./promote.dm";
+import { Lent } from "./share.dm";
+import { simplify } from "./simplify.dm";
+import { Translator } from "./translate.dm";
+import { Symbol, symbolKey } from "./units.dm";
+import { parallelMap } from "std/thread";
+
+// Functions that one task works on.
+const TASK: usize = 40;
+const ROUNDS: usize = 4;
+
+// Functions that became graphs, by their symbols.
+export struct Optimized {
+    graphs: Vector<Graph>;
+    places: Map<u64, u32>;
+}
+
+// Translate a program and make it faster. Functions that are missing in the
+// result need the simpler translation.
+export function optimize(compiler: &Compiler, layouts: &Layouts, platform: Platform, roles: Roles): Optimized {
+    const (lent, lentLayouts) = (Lent.new(compiler), Lent.new(layouts));
+    let keys = Vector<u64>.new();
+    for (const id of 0..compiler.instances.length as u32) {
+        if (compiler.instances[id].body != null && !compiler.isComputed(id)) { keys.push(symbolKey(Symbol.Function, id)); }
+    }
+    let graphs = Vector<Graph>.new();
+    let places = Map<u64, u32>.new();
+    let isKnown = Map<u64, bool>.new();
+    // Functions ask for others that destroy values, which can ask for more.
+    while (!keys.isEmpty()) {
+        const found = parallelMap(&tasksOf(keys.length), (task) => {
+            let translator = Translator.new(lent.get(), lentLayouts.get(), platform, roles);
+            let out = Vector<(u64, Graph)>.new();
+            for (const n of task.0..task.1) {
+                const graph = translateOne(lent.get(), &mut translator, keys[n]);
+                if (graph != null) { out.push((keys[n], graph!)); }
+            }
+            return out;
+        });
+        keys = Vector.new();
+        for (const list of found.intoIterator()) {
+            for (const (key, graph) of list.intoIterator()) {
+                for (const block of &graph.blocks) {
+                    for (const id of &block.code) {
+                        const value = graph.values[*id];
+                        if (value.op != Do.Call || value.number >> 32 != Symbol.Destructor as u64) { continue; }
+                        if (isKnown.set(value.number, true) == null) { keys.push(value.number); }
+                    }
+                }
+                places.set(key, graphs.length as u32);
+                graphs.push(graph);
+            }
+        }
+    }
+
+    let library = Library.new(graphs, places.clone());
+    for (const table of &compiler.tables) { for (const method of &table.methods) { library.keep(symbolKey(Symbol.Function, *method)); } }
+    for (const id of 0..compiler.instances.length as u32) {
+        const instance = &compiler.instances[id];
+        if (instance.exported || instance.kind == InstanceKind.Test || instance.kind == InstanceKind.Global) { library.keep(symbolKey(Symbol.Function, id)); }
+    }
+    let owners = Vector.filled(0 as u64, library.graphs.length);
+    for (const (key, place) of &library.places) { owners[*place] = *key; }
+    const shared = Lent.new(&library);
+    const done = parallelMap(&tasksOf(owners.length), (task) => {
+        let out = Vector<Graph>.new();
+        for (const n of task.0..task.1) {
+            let graph = shared.get().graphs[n].clone();
+            improve(&mut graph, owners[n], shared.get(), lent.get());
+            out.push(graph);
+        }
+        return out;
+    });
+    let out = Optimized { graphs: Vector.new(), places: places };
+    for (const list of done.intoIterator()) { for (const graph of list.intoIterator()) { out.graphs.push(graph); } }
+    return out;
+}
+
+function tasksOf(count: usize): Vector<(usize, usize)> {
+    let out = Vector<(usize, usize)>.new();
+    let first: usize = 0;
+    while (first < count) {
+        out.push((first, (first + TASK).min(count)));
+        first += TASK;
+    }
+    return out;
+}
+
+function translateOne(compiler: &Compiler, translator: &mut Translator, key: u64): Graph | null {
+    const id = (key & 0xFFFFFFFF) as u32;
+    let graph = Graph.new();
+    if (key >> 32 == Symbol.Destructor as u64) {
+        graph = translator.destructor(id) ?? return null;
+    } else {
+        const instance = &compiler.instances[id];
+        const body = match (&instance.body) { Some(found) => found, None => { return null; } };
+        graph = translator.translate(body, Signature { isClosure: instance.kind == InstanceKind.Closure, isTracked: compiler.isTracked(id) }) ?? return null;
+    }
+    clean(&mut graph);
+    tidy(&mut graph, compiler);
+    compact(&mut graph);
+    return Some(graph);
+}
+
+// Take variables out of memory and fold what is known.
+function tidy(graph: &mut Graph, compiler: &Compiler): bool {
+    const paths = Paths.new(graph);
+    const isPromoted = promote(graph, &paths);
+    const isSimpler = simplify(graph, &paths, compiler);
+    sweep(graph);
+    return clean(graph) || isPromoted || isSimpler;
+}
+
+function improve(graph: &mut Graph, own: u64, library: &Library, compiler: &Compiler): void {
+    for (const round of 0..ROUNDS) {
+        const isLarger = inline(graph, own, library, &Paths.new(graph));
+        if (!isLarger && round > 0) { break; }
+        clean(graph);
+        for (const _ of 0..3) { if (!tidy(graph, compiler)) { break; } }
+        if (thread(graph)) {
+            clean(graph);
+            tidy(graph, compiler);
+        }
+        compact(graph);
+    }
+    if (rotate(graph)) {
+        clean(graph);
+        for (const _ of 0..3) { if (!tidy(graph, compiler)) { break; } }
+    }
+    if (hoist(graph)) {
+        tidy(graph, compiler);
+        if (hoist(graph)) { tidy(graph, compiler); }
+    }
+    compact(graph);
+}

@@ -200,7 +200,7 @@ export struct Session {
         if (!isNative(&self.options, &self.home)) { return compiler.translate(entry, debug, split).map((units) => Translation.Units(units)); }
         const main = compiler.analyze(entry);
         if (compiler.sources.errors > 0) { return null; }
-        const object = compiler.writeMachineCode(targetPlatform(&self.options), main, entry, isDescribed(&self.options));
+        const object = compiler.writeMachineCode(targetPlatform(&self.options), main, entry, isDescribed(&self.options), self.options.release);
         match (object) {
             Ok(bytes) => { return Translation.Machine(bytes); },
             Err(what) => { if (self.options.timings) { printProblem(`using C because of ${what}`); } },

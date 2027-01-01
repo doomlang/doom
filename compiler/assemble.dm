@@ -3,10 +3,13 @@
 import { globalOrder } from "./cgen.dm";
 import { Compiler, InstanceKind, NO_METHOD } from "./compiler.dm";
 import { DebugTables, Describer, Written, Origin } from "./dwarf.dm";
+import { emit, getReady } from "./emit.dm";
+import { referencesOf } from "./inline.dm";
 import { fillTo } from "./macho.dm";
 import { Platform } from "./machine.dm";
 import { Body, Instruction, Local, Op, OperandKind, Place } from "./mir.dm";
 import { GLOBALS, HELPERS, Layouts, Link, LinkKind, MAIN, PROBE, Routine, RUN, Signature, Writer } from "./native.dm";
+import { optimize } from "./optimize.dm";
 import { Lent } from "./share.dm";
 import { EMPTY } from "./symbols.dm";
 import { I32, NEVER, TypeKind, VOID } from "./types.dm";
@@ -66,6 +69,16 @@ function finished(writer: Writer): Chunk {
         notes: own.notes.finish(size), code: own.asm.bytes(), texts: own.texts, links: own.links, routines: own.routines, wanted: own.wanted,
         problem: own.problem,
     };
+}
+
+// Write a function without the optimizer.
+function compileSimply(writer: &mut Writer, compiler: &Compiler, id: u32): void {
+    const instance = &compiler.instances[id];
+    const body = match (&instance.body) { Some(found) => found, None => { return; } };
+    if (compiler.isComputed(id)) { return; }
+    writer.compile(symbolKey(Symbol.Function, id), body, Signature { isClosure: instance.kind == InstanceKind.Closure, isTracked: compiler.isTracked(id) });
+    if (body.resumable) { writer.dropFrame(body, id); }
+    writer.finishBlocks();
 }
 
 struct Target {
@@ -160,6 +173,81 @@ struct Program {
 
     private function testCount(self: &Program): usize {
         return self.compiler.instances.iterate().filter((item) => item.kind == InstanceKind.Test).count();
+    }
+
+    // The same with the optimizer. It leaves out functions that nobody calls
+    // once their code is somewhere else.
+    private function optimizeAll(self: &mut Program, main: u32 | null, tests: bool): Vector<Chunk> {
+        const (compiler, platform) = (self.compiler, self.platform);
+        let writer = Writer.new(compiler, self.layouts, platform, false);
+        const done = optimize(compiler, self.layouts, platform, writer.asm.get().roles());
+        let chunks = Vector<Chunk>.new();
+        self.entry(&mut writer, main, tests);
+
+        // Everything that the program needs, starting with what the system calls.
+        let open = Vector<u64>.new();
+        let isKnown = Map<u64, bool>.new();
+        let needed = Vector<u32>.new();
+        for (const table of &compiler.tables) {
+            for (const method of &table.methods) {
+                if (*method != NO_METHOD) { open.push(symbolKey(compiler.isTracked(*method) ? Symbol.Receiver : Symbol.Function, *method)); }
+            }
+        }
+        for (const id of 0..compiler.instances.length as u32) {
+            const instance = &compiler.instances[id];
+            if (instance.exported || instance.kind == InstanceKind.Test || self.isLibrary && instance.kind == InstanceKind.Global) { open.push(symbolKey(Symbol.Function, id)); }
+        }
+        let seen: usize = 0;
+        while (true) {
+            while (seen < writer.links.length) {
+                open.push(writer.links[seen].key);
+                seen += 1;
+            }
+            const key = open.pop() ?? break;
+            if (isKnown.set(key, true) != null) { continue; }
+            const (kind, id) = (key >> 32, (key & 0xFFFFFFFF) as u32);
+            const place = done.places.get(&key);
+            if (place != null) {
+                needed.push(*place!);
+                open.append(&referencesOf(&done.graphs[*place!]));
+            } else if (kind == Symbol.Destructor as u64) {
+                writer.destructor(id);
+            } else if (kind == Symbol.Wrapper as u64 || kind == Symbol.Receiver as u64) {
+                writer.forward(key, id, kind == Symbol.Wrapper as u64);
+            } else if (kind == Symbol.Function as u64) {
+                compileSimply(&mut writer, compiler, id);
+            }
+        }
+
+        let owners = Vector.filled(0 as u64, done.graphs.length);
+        for (const (key, place) of &done.places) { owners[*place] = *key; }
+        needed.sort();
+        let ranges = Vector<(usize, usize)>.new();
+        let (first, work) = (0 as usize, 0 as usize);
+        for (const n of 0..needed.length) {
+            work += done.graphs[needed[n]].values.length;
+            if (work < RANGE_SIZE) { continue; }
+            ranges.push((first, n + 1));
+            first = n + 1;
+            work = 0;
+        }
+        ranges.push((first, needed.length));
+        const (lent, layouts, graphs) = (Lent.new(compiler), Lent.new(self.layouts), Lent.new(&done.graphs));
+        const written = parallelMap(&ranges, (range) => {
+            let writer = Writer.new(lent.get(), layouts.get(), platform, false);
+            for (const n of range.0..range.1) {
+                const key = owners[needed[n]];
+                const ready = getReady(graphs.get()[needed[n]].clone(), writer.asm.get());
+                if (ready != null) { writer = emit(ready!, key, writer, platform.system == System.Windows); continue; }
+                const id = (key & 0xFFFFFFFF) as u32;
+                if (key >> 32 == Symbol.Destructor as u64) { writer.destructor(id); } else { compileSimply(&mut writer, lent.get(), id); }
+            }
+            return finished(writer);
+        });
+        for (const chunk of written.intoIterator()) { chunks.push(chunk); }
+        if (chunks.iterate().some((chunk) => chunk.wanted.contains(&symbolKey(Symbol.Entry, PROBE))) || writer.wanted.contains(&symbolKey(Symbol.Entry, PROBE))) { writer.probe(); }
+        chunks.push(finished(writer));
+        return chunks;
     }
 
     // A function that calls `main` and returns the status of the program.
@@ -478,7 +566,7 @@ const WHOLE_DATA: u32 = 8;
 
 // Translate a program to an object file. The error names what only the C
 // compiler can translate. Debuggers can only follow programs that are described.
-export function assemble(compiler: &mut Compiler, platform: Platform, main: u32 | null, tests: bool, isDescribed: bool): Result<ObjectFile, String> {
+export function assemble(compiler: &mut Compiler, platform: Platform, main: u32 | null, tests: bool, isDescribed: bool, isOptimized: bool): Result<ObjectFile, String> {
     compiler.describeShapes();
     const layouts = compiler.layouts(platform);
     let program = Program {
@@ -494,7 +582,7 @@ export function assemble(compiler: &mut Compiler, platform: Platform, main: u32 
     program.globals();
     program.tables();
     if (tests) { program.tests(); }
-    const chunks = program.translateAll(main, tests, isDescribed);
+    const chunks = isOptimized ? program.optimizeAll(main, tests) : program.translateAll(main, tests, isDescribed);
     for (const chunk of &chunks) { if (!chunk.problem.isEmpty()) { return Err(chunk.problem.clone()); } }
     const starts = program.join(&chunks);
     if (isDescribed) { program.describe(&chunks, &starts); }

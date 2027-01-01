@@ -358,7 +358,7 @@ export function isNative(options: &Options, home: str): bool {
     if (options.target.contains("android") || options.target.endsWith("x32")) { return false; }
     // Flags for the C compiler can change what a program does. Without a
     // system, they describe the processor.
-    return isKnown && (options.flags.isEmpty() || options.freestanding) && !options.release && (options.emit == "exe" || options.emit == "lib")
+    return isKnown && (options.flags.isEmpty() || options.freestanding) && (!options.release || options.backend == "native") && (options.emit == "exe" || options.emit == "lib")
         && exists(supportFile(home));
 }
 
