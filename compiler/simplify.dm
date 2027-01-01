@@ -1,0 +1,1026 @@
+// Makes the values of a graph simpler.
+//
+// One walk visits every block after those that dominate it. It computes what
+// is known already, finds equal values, follows values through memory, and
+// remembers what the branches and checks before a place say. Checks that
+// cannot fail disappear this way.
+import { Compiler, NO_METHOD } from "./compiler.dm";
+import { lift } from "./flow.dm";
+import { conditionFrom, Do, End, Graph, isCall, isFixed, isPure, Loops, NOTHING, NOWHERE, Paths, renamed, Type, Value } from "./graph.dm";
+import { Condition, opposite } from "./machine.dm";
+import { Symbol, symbolKey } from "./units.dm";
+import { bitCast, truncate } from "std/core/intrinsics";
+import { replace } from "std/memory";
+
+// What a place in memory holds.
+struct Known {
+    // The value with the address, or the number of a slot with `SLOT`.
+    base: u64;
+    offset: u64;
+    size: u8;
+    isSigned: bool;
+    value: u32;
+}
+
+const SLOT: u64 = 1 << 32;
+// Places that are remembered at once.
+const MOST_KNOWN: usize = 40;
+
+// What holds for a value in some blocks.
+enum Fact {
+    // There is a larger and a smaller number, with and without a sign.
+    Below, Less, Above, Greater,
+    NotZero,
+    // It has no sign, and comparing says so.
+    NotNegative,
+}
+
+struct Simplifier {
+    graph: &mut Graph;
+    paths: &Paths;
+    compiler: &Compiler;
+    map: Vector<u32>;
+    equal: Map<(u64, u64, u64), u32>;
+    // Comparisons with a known answer: the block where it holds from, and the
+    // answer.
+    answers: Map<(u64, u64), Vector<(u32, bool)>>;
+    facts: Map<u64, Vector<u32>>;
+    // Whether the address of a slot can be known elsewhere.
+    isShared: Vector<bool>;
+    memory: Vector<Known>;
+    block: u32;
+    code: Vector<u32>;
+    // Constants, which go to the start of the function.
+    constants: Vector<u32>;
+    isChanged: bool;
+}
+
+// Returns whether anything became simpler.
+export function simplify(graph: &mut Graph, paths: &Paths, compiler: &Compiler): bool {
+    lift(graph);
+    const loops = Loops.new(graph, paths);
+    const isShared = sharedSlots(graph);
+    let work = Simplifier {
+        graph: graph, paths: paths, compiler: compiler, map: Vector.new(), equal: Map.new(), answers: Map.new(), facts: Map.new(), isShared: isShared,
+        memory: Vector.new(), block: 0, code: Vector.new(), constants: Vector.new(), isChanged: false,
+    };
+    work.run(&loops);
+    return work.isChanged;
+}
+
+// Slots whose address is used for more than access.
+export function sharedSlots(graph: &Graph): Vector<bool> {
+    let out = Vector.filled(false, graph.slots.length);
+    let inputs = Vector<u32>.new();
+    const mark = (id: u32, list: &mut Vector<bool>): void => { if (graph.values[id].op == Do.Slot) { list[graph.values[id].a] = true; } };
+    for (const block of &graph.blocks) {
+        for (const id of &block.code) {
+            const value = graph.values[*id];
+            match (value.op) {
+                Load | Copy | Clear => {},
+                Store => { mark(value.b, &mut out); },
+                _ => {
+                    graph.inputs(*id, &mut inputs);
+                    for (const other of &inputs) { mark(*other, &mut out); }
+                },
+            }
+        }
+        if (block.list == 0) { continue; }
+        const list = &graph.lists[block.list];
+        for (let n: usize = 1; n < list.length; n += 2) { mark(list[n], &mut out); }
+    }
+    return out;
+}
+
+// What a loop writes.
+struct Writes {
+    isAnything: bool;
+    isPointer: bool;
+    slots: Vector<u32>;
+}
+
+// The lower bytes of a number, extended to 64 bits.
+function extended(value: u64, size: u64, isSigned: bool): u64 {
+    if (size >= 8) { return value; }
+    const shift = 64 - size * 8;
+    const high = value << shift;
+    return isSigned ? truncate<u64, i64>(truncate<i64, u64>(high) >> shift as i64) : high >> shift;
+}
+
+function bytesOf(type: Type): u64 { return type == Type.Long || type == Type.Double ? 8 : 4; }
+
+function isFloat(type: Type): bool { return type == Type.Single || type == Type.Double; }
+
+// Whether a condition holds between two numbers of a size.
+function holds(condition: Condition, left: u64, right: u64, size: u64): bool {
+    const (a, b) = (extended(left, size, false), extended(right, size, false));
+    const (c, d) = (truncate<i64, u64>(extended(left, size, true)), truncate<i64, u64>(extended(right, size, true)));
+    return match (condition) {
+        Equal => a == b, NotEqual => a != b, Below => a < b, AboveEqual => a >= b, Above => a > b, BelowEqual => a <= b,
+        Less => c < d, GreaterEqual => c >= d, Greater => c > d, _ => c <= d,
+    };
+}
+
+// The condition for exchanged sides.
+function mirrored(condition: Condition): Condition {
+    return match (condition) {
+        Below => Condition.Above, Above => Condition.Below, AboveEqual => Condition.BelowEqual, BelowEqual => Condition.AboveEqual,
+        Less => Condition.Greater, Greater => Condition.Less, GreaterEqual => Condition.LessEqual, LessEqual => Condition.GreaterEqual,
+        _ => condition,
+    };
+}
+
+extend Simplifier {
+    private function run(self: &mut Simplifier, loops: &Loops): void {
+        self.map = Vector.filled(0 as u32, self.graph.values.length);
+        let writes = Vector<Writes>.new();
+        for (const n of 0..loops.list.length) { const own = self.writesOf(&loops.list[n].blocks); writes.push(own); }
+        let states = Vector<Vector<Known>>.new();
+        for (const _ of 0..self.graph.blocks.length) { states.push(Vector.new()); }
+        for (const place of 0..self.paths.order.length) {
+            const block = self.paths.order[place];
+            self.block = block;
+            self.memory = self.enter(block, place, &states, loops, &writes);
+            self.learn(block);
+            const code = replace(&mut self.graph.blocks[block].code, Vector.new());
+            self.code.clear();
+            for (const id of &code) { self.visit(*id); }
+            const test = renamed(&self.map, self.graph.blocks[block].test);
+            self.graph.blocks[block].test = test == 0 ? 0 : self.tested(test);
+            self.graph.blocks[block].code = self.code.clone();
+            states[block] = replace(&mut self.memory, Vector.new());
+        }
+        const map = replace(&mut self.map, Vector.new());
+        self.graph.rename(&map);
+        const code = replace(&mut self.graph.blocks[0].code, Vector.new());
+        self.constants.append(&code);
+        self.graph.blocks[0].code = self.constants.clone();
+    }
+
+    private function writesOf(self: &Simplifier, blocks: &Vector<u32>): Writes {
+        let out = Writes { isAnything: false, isPointer: false, slots: Vector.new() };
+        for (const block of blocks) {
+            for (const id of &self.graph.blocks[*block].code) {
+                const value = self.graph.values[*id];
+                match (value.op) {
+                    Call | CallPointer | Atomic | Fence => { out.isAnything = true; },
+                    Store | Copy | Clear => {
+                        const base = self.graph.values[value.a];
+                        if (base.op == Do.Slot) { out.slots.push(base.a); } else { out.isPointer = true; }
+                    },
+                    _ => {},
+                }
+            }
+        }
+        return out;
+    }
+
+    // What memory holds at the start of a block.
+    private function enter(
+        self: &Simplifier, block: u32, place: usize, states: &Vector<Vector<Known>>, loops: &Loops, writes: &Vector<Writes>,
+    ): Vector<Known> {
+        let befores = Vector<u32>.new();
+        let isLoop = false;
+        for (const before of &self.graph.blocks[block].from) {
+            if (!self.paths.isReached(*before)) { continue; }
+            if (self.paths.index[*before] as usize < place) { befores.push(*before); continue; }
+            // Somebody can enter this loop elsewhere.
+            if (!self.paths.dominates(block, *before)) { return Vector.new(); }
+            isLoop = true;
+        }
+        if (befores.isEmpty()) { return Vector.new(); }
+        let out = states[befores[0]].clone();
+        for (const n of 1..befores.length) {
+            const other = &states[befores[n]];
+            out.retain((item) => other.iterate().some((known) => known.base == item.base && known.offset == item.offset && known.size == item.size && known.value == item.value));
+        }
+        if (isLoop) {
+            if (loops.of[block] == NOWHERE) { return Vector.new(); }
+            const own = &writes[loops.of[block]];
+            const shared = own.isAnything || own.isPointer || own.slots.iterate().some((slot) => self.isShared[*slot]);
+            out.retain((item) => {
+                const isPrivate = (item.base & SLOT) != 0 && !self.isShared[(item.base & 0xFFFFFFFF) as u32];
+                return isPrivate ? !own.slots.contains(&((item.base & 0xFFFFFFFF) as u32)) : !shared;
+            });
+        }
+        return out;
+    }
+
+    // Values
+
+    private function put(self: &mut Simplifier, value: Value): u32 {
+        const known = self.equal.get(&keyOf(&value));
+        if (known != null && self.paths.dominates(self.graph.values[*known!].block, self.block)) { return *known!; }
+        const isConstant = isFixed(value.op);
+        const id = self.graph.create(Value { ...value, block: isConstant ? 0 : self.block });
+        if (isConstant) { self.constants.push(id); } else { self.code.push(id); }
+        self.equal.set(keyOf(&value), id);
+        return id;
+    }
+
+    private function constant(self: &mut Simplifier, type: Type, value: u64): u32 {
+        return self.put(Value { ...NOTHING, op: Do.Constant, type: type, number: type == Type.Short ? value & 0xFFFFFFFF : value });
+    }
+
+    private function constantOf(self: &Simplifier, id: u32): u64 | null {
+        const value = self.graph.values[id];
+        return value.op == Do.Constant ? Some(value.number) : null;
+    }
+
+    private function isConstant(self: &Simplifier, id: u32, number: u64): bool {
+        const value = self.graph.values[id];
+        return value.op == Do.Constant && value.number == (value.type == Type.Short ? number & 0xFFFFFFFF : number);
+    }
+
+    private function visit(self: &mut Simplifier, id: u32): void {
+        self.graph.renameInputs(id, &self.map);
+        // Each step can allow another one.
+        let steps = 0;
+        while (steps < 8) {
+            const before = self.graph.values[id];
+            const other = self.fold(id);
+            if (other != 0) {
+                if (other != id) { self.map[id] = other; }
+                self.isChanged = true;
+                return;
+            }
+            if (self.graph.values[id] == before) { break; }
+            self.isChanged = true;
+            steps += 1;
+        }
+        const value = self.graph.values[id];
+        if (value.op == Do.Nothing) { return; }
+        if (isPure(value.op)) {
+            const known = self.equal.get(&keyOf(&value));
+            if (known != null && self.paths.dominates(self.graph.values[*known!].block, self.block)) {
+                self.map[id] = *known!;
+                self.isChanged = true;
+                return;
+            }
+            self.equal.set(keyOf(&value), id);
+        }
+        self.code.push(id);
+        self.remember(id);
+    }
+
+    // What holds after a value.
+    private function remember(self: &mut Simplifier, id: u32): void {
+        const value = self.graph.values[id];
+        match (value.op) {
+            TrapIf => { self.assume(value.a, false, self.block); },
+            TrapIndex => { self.assumeCompared(Condition.Below, 8, value.a, value.b, true, self.block); },
+            AddChecked | SubtractChecked | MultiplyChecked => {
+                // The same numbers give the same result, also without a check.
+                self.equal.set(keyOf(&value), id);
+                const plain = match (value.op) { AddChecked => Do.Add, SubtractChecked => Do.Subtract, _ => Do.Multiply };
+                self.equal.set(keyOf(&Value { ...NOTHING, op: plain, type: value.type, a: value.a, b: value.b }), id);
+            },
+            Load | Store | Copy | Clear | Call | CallPointer | Atomic | Fence => { self.access(id); },
+            _ => {},
+        }
+    }
+
+    // Conditions
+
+    // Comparisons are stored with one of three conditions.
+    private function answerKey(condition: Condition, size: u8, a: u32, b: u32): ((u64, u64), bool) {
+        const isNegated = condition == Condition.NotEqual || condition == Condition.GreaterEqual || condition == Condition.AboveEqual;
+        const plain = isNegated ? opposite(condition) : condition;
+        return ((plain as u64 << 8 | size as u64, a as u64 << 32 | b as u64), isNegated);
+    }
+
+    private function addFact(self: &mut Simplifier, id: u32, fact: Fact, block: u32): void { self.facts.getOrSet(id as u64 << 8 | fact as u64, Vector.new()).push(block); }
+
+    private function has(self: &Simplifier, id: u32, fact: Fact): bool {
+        const blocks = self.facts.get(&(id as u64 << 8 | fact as u64));
+        return blocks != null && blocks!.iterate().some((block) => self.paths.dominates(*block, self.block));
+    }
+
+    // A condition is known from this block on.
+    private function assume(self: &mut Simplifier, test: u32, truth: bool, block: u32): void {
+        const value = self.graph.values[test];
+        match (value.op) {
+            Compare => { self.assumeCompared(conditionFrom(value.kind), value.size, value.a, value.b, truth, block); },
+            // Both sides of these are known in one case.
+            And if (truth && self.isTruth(value.a, 4) && self.isTruth(value.b, 4)) => {
+                self.assume(value.a, true, block);
+                self.assume(value.b, true, block);
+            },
+            Or if (!truth) => {
+                self.assume(value.a, false, block);
+                self.assume(value.b, false, block);
+            },
+            _ => {},
+        }
+        if (value.op != Do.Constant) { self.answers.getOrSet((ALWAYS, test as u64), Vector.new()).push((block, truth)); }
+    }
+
+    private function assumeCompared(self: &mut Simplifier, condition: Condition, size: u8, a: u32, b: u32, truth: bool, block: u32): void {
+        const actual = truth ? condition : opposite(condition);
+        const (key, isNegated) = Simplifier.answerKey(actual, size, a, b);
+        self.answers.getOrSet(key, Vector.new()).push((block, !isNegated));
+        const (first, second) = (self.graph.values[a].type, self.graph.values[b].type);
+        if (bytesOf(first) != size as u64 || bytesOf(second) != size as u64) { return; }
+        match (actual) {
+            Below => { self.addFact(a, Fact.Below, block); self.addFact(b, Fact.Above, block); self.addFact(b, Fact.NotZero, block); },
+            Less => { self.addFact(a, Fact.Less, block); self.addFact(b, Fact.Greater, block); },
+            NotEqual => {
+                if (self.isConstant(b, 0)) { self.addFact(a, Fact.NotZero, block); self.addFact(a, Fact.Above, block); }
+                if (self.isConstant(b, 0xFFFFFFFFFFFFFFFF)) { self.addFact(a, Fact.Below, block); }
+            },
+            AboveEqual => { if (self.constantOf(b) is Some(number) && number > 0) { self.addFact(a, Fact.Above, block); self.addFact(a, Fact.NotZero, block); } },
+            GreaterEqual => {
+                if (self.constantOf(b) is Some(number)) {
+                    const least = truncate<i64, u64>(extended(number, size as u64, true));
+                    if (least >= 0) { self.addFact(a, Fact.NotNegative, block); }
+                    if (least > 0) { self.addFact(a, Fact.NotZero, block); self.addFact(a, Fact.Above, block); }
+                    self.addFact(a, Fact.Greater, block);
+                }
+            },
+            _ => {},
+        }
+    }
+
+    // The branch before a block says something if no other way leads there.
+    private function learn(self: &mut Simplifier, block: u32): void {
+        if (self.graph.blocks[block].from.length != 1) { return; }
+        const before = self.graph.blocks[block].from[0];
+        const (end, yes, no, test) = (self.graph.blocks[before].end, self.graph.blocks[before].yes, self.graph.blocks[before].no, self.graph.blocks[before].test);
+        if (end != End.Branch || yes == no) { return; }
+        self.assume(test, yes == block, block);
+    }
+
+    private function answer(self: &Simplifier, key: (u64, u64)): bool | null {
+        const list = self.answers.get(&key) ?? return null;
+        for (const (block, truth) of list) { if (self.paths.dominates(*block, self.block)) { return *truth; } }
+        return null;
+    }
+
+    // What a branch or check tests, without what has no influence.
+    private function tested(self: &mut Simplifier, test: u32): u32 {
+        const value = self.graph.values[test];
+        const known = self.answer((ALWAYS, test as u64));
+        if (known != null && value.op != Do.Constant) { self.isChanged = true; return self.constant(Type.Short, known! ? 1 : 0); }
+        // Comparing a truth value with zero changes nothing.
+        if (value.op == Do.Compare && conditionFrom(value.kind) == Condition.NotEqual && value.size == 4 && self.isConstant(value.b, 0)) { self.isChanged = true; return value.a; }
+        return test;
+    }
+
+    // Whether a value is always 0 or 1.
+    private function isTruth(self: &Simplifier, id: u32, depth: u32): bool {
+        const value = self.graph.values[id];
+        return match (value.op) {
+            Compare | CompareFloats => true,
+            Constant => value.number <= 1,
+            And | Or | Xor => depth > 0 && self.isTruth(value.a, depth - 1) && self.isTruth(value.b, depth - 1),
+            Phi => depth > 0 && self.graph.lists[value.list].iterate().every((item) => *item == id || self.isTruth(renamed(&self.map, *item), depth - 1)),
+            _ => false,
+        };
+    }
+
+    // The largest number that a value can be, without a sign.
+    private function limit(self: &Simplifier, id: u32, depth: u32): u64 {
+        const value = self.graph.values[id];
+        const all: u64 = bytesOf(value.type) == 8 ? 0xFFFFFFFFFFFFFFFF : 0xFFFFFFFF;
+        if (depth == 0) { return value.op == Do.Constant ? value.number : all; }
+        return match (value.op) {
+            Constant => value.number,
+            Compare | CompareFloats => 1,
+            And => self.limit(value.a, depth - 1).min(self.limit(value.b, depth - 1)),
+            Load | Extend if (!value.isSigned && value.size < 8) => {
+                const own = 0xFFFFFFFFFFFFFFFF as u64 >> (64 - value.size as u64 * 8);
+                const inner = value.op == Do.Extend ? self.limit(value.a, depth - 1) : own;
+                own.min(inner)
+            },
+            ShiftRightUnsigned => match (self.constantOf(value.b)) { Some(count) => all >> (count & 63), None => all },
+            Divide if (!value.isSigned) => match (self.constantOf(value.b)) { Some(divisor) => self.limit(value.a, depth - 1) / divisor.max(1), None => all },
+            Remainder if (!value.isSigned) => match (self.constantOf(value.b)) { Some(divisor) => divisor.max(1) - 1, None => all },
+            CountBits => 64,
+            Choose => self.limit(value.b, depth - 1).max(self.limit(value.c, depth - 1)),
+            Narrow => self.limit(value.a, depth - 1).min(0xFFFFFFFF),
+            _ => all,
+        };
+    }
+
+    // Whether the sign of a value is never set.
+    private function isNotNegative(self: &Simplifier, id: u32, depth: u32): bool {
+        const value = self.graph.values[id];
+        const largest: u64 = bytesOf(value.type) == 8 ? 0x7FFFFFFFFFFFFFFF : 0x7FFFFFFF;
+        if (self.limit(id, 3) <= largest || self.has(id, Fact.NotNegative)) { return true; }
+        if (depth == 0) { return false; }
+        return match (value.op) {
+            // A sum of such numbers stays positive, unless it wraps.
+            Add | AddChecked | MultiplyChecked if (value.isSigned && (value.op != Do.Add || value.kind == EXACT)) => {
+                self.isNotNegative(value.a, depth - 1) && self.isNotNegative(value.b, depth - 1)
+            },
+            Divide | Remainder if (value.isSigned) => self.isNotNegative(value.a, depth - 1) && self.isNotNegative(value.b, depth - 1),
+            Extend if (value.isSigned) => self.isNotNegative(value.a, depth - 1) && value.size as u64 == bytesOf(self.graph.values[value.a].type),
+            // Loops add to a number that had no sign before.
+            Phi => self.graph.lists[value.list].iterate().every((item) => {
+                const other = renamed(&self.map, *item);
+                if (other == id) { return true; }
+                const inner = self.graph.values[other];
+                const isStep = (inner.op == Do.AddChecked || inner.op == Do.Add && inner.kind == EXACT) && inner.isSigned;
+                if (isStep && renamed(&self.map, inner.a) == id) { return self.isNotNegative(renamed(&self.map, inner.b), 0); }
+                return self.isNotNegative(other, depth - 1);
+            }),
+            _ => false,
+        };
+    }
+
+    // Whether a value is the same after extending its lower bytes.
+    private function isExtended(self: &Simplifier, id: u32, size: u8, isSigned: bool, depth: u32): bool {
+        const value = self.graph.values[id];
+        if (size as u64 >= bytesOf(value.type)) { return true; }
+        if (value.op == Do.Constant) { return extended(value.number, size as u64, isSigned) == extended(value.number, bytesOf(value.type), isSigned); }
+        const bits = size as u64 * 8;
+        if (self.limit(id, 3) < 1 as u64 << (isSigned ? bits - 1 : bits)) { return true; }
+        return match (value.op) {
+            Load | Extend | AddChecked | SubtractChecked | MultiplyChecked => {
+                value.isSigned == isSigned && value.size <= size || !value.isSigned && value.size < size && (value.op == Do.Load || value.op == Do.Extend)
+            },
+            Phi => depth > 0 && self.graph.lists[value.list].iterate().every((item) => *item == id || self.isExtended(renamed(&self.map, *item), size, isSigned, depth - 1)),
+            Choose => depth > 0 && self.isExtended(value.b, size, isSigned, depth - 1) && self.isExtended(value.c, size, isSigned, depth - 1),
+            _ => false,
+        };
+    }
+
+    // Folding
+
+    // Returns another value with the same result, or zero. It can also change
+    // the value itself.
+    private function fold(self: &mut Simplifier, id: u32): u32 {
+        const value = self.graph.values[id];
+        return match (value.op) {
+            Add | Multiply | And | Or | Xor | AddChecked | MultiplyChecked if (self.shouldSwap(value.a, value.b)) => {
+                self.graph.values[id].a = value.b;
+                self.graph.values[id].b = value.a;
+                0
+            },
+            Add | Subtract | Multiply | And | Or | Xor | ShiftLeft | ShiftRight | ShiftRightUnsigned | MultiplyHigh => self.foldInteger(id, value),
+            Divide | Remainder => self.foldDivision(id, value),
+            AddChecked | SubtractChecked | MultiplyChecked => self.foldChecked(id, value),
+            Extend => self.foldExtend(id, value),
+            Narrow => self.foldNarrow(id, value),
+            Compare => self.foldCompare(id, value),
+            CompareFloats => self.answered(id),
+            Choose => self.foldChoose(id, value),
+            Phi => self.foldPhi(id, value),
+            FloatAdd | FloatSubtract | FloatMultiply | FloatDivide | FloatNegate | Convert | FromInteger | FromBits | ToBits => self.foldFloat(id, value),
+            CountBits => 0,
+            TrapIf => {
+                const test = self.tested(value.a);
+                if (self.isConstant(test, 0)) { self.graph.values[id].op = Do.Nothing; } else { self.graph.values[id].a = test; }
+                0
+            },
+            TrapIndex => {
+                const (left, right) = (self.constantOf(value.a), self.constantOf(value.b));
+                const (key, _) = Simplifier.answerKey(Condition.Below, 8, value.a, value.b);
+                const isFine = self.answer(key) == true || left != null && right != null && left! < right! || right != null && self.limit(value.a, 3) < right!;
+                if (isFine) { self.graph.values[id].op = Do.Nothing; }
+                0
+            },
+            CallPointer => {
+                const target = self.graph.values[value.a];
+                if (target.op == Do.Address) { self.graph.values[id] = Value { ...value, op: Do.Call, a: 0, number: target.number }; }
+                0
+            },
+            Load | Store => self.foldAccess(id, value),
+            _ => 0,
+        };
+    }
+
+    // Constants go to the right, and values have one order.
+    private function shouldSwap(self: &Simplifier, a: u32, b: u32): bool {
+        const (left, right) = (self.graph.values[a].op == Do.Constant, self.graph.values[b].op == Do.Constant);
+        if (left != right) { return left; }
+        return a > b && self.graph.values[b].op != Do.Constant;
+    }
+
+    private function foldInteger(self: &mut Simplifier, id: u32, value: Value): u32 {
+        const (type, bits) = (value.type, bytesOf(value.type) * 8);
+        const (left, right) = (self.constantOf(value.a), self.constantOf(value.b));
+        const first = self.graph.values[value.a];
+        if (left != null && right != null) {
+            const (a, b) = (left!, right!);
+            const size = bits / 8;
+            const signed = truncate<i64, u64>(extended(a, size, true));
+            const result: u64 = match (value.op) {
+                Add => a.wrappingAdd(b), Subtract => a.wrappingSub(b), Multiply => a.wrappingMul(b), And => a & b, Or => a | b, Xor => a ^ b,
+                ShiftLeft => a << (b & (bits - 1)), ShiftRightUnsigned => a >> (b & (bits - 1)),
+                ShiftRight => truncate<u64, i64>(signed >> (b & (bits - 1)) as i64),
+                _ => { return 0; },
+            };
+            return self.constant(type, result);
+        }
+        const isSame = value.a == value.b;
+        match (value.op) {
+            Add => {
+                if (right == null) { return 0; }
+                if (right! == 0) { return value.a; }
+                if (first.op == Do.Slot) { self.graph.values[id] = Value { ...first, block: value.block, number: first.number.wrappingAdd(right!) }; return 0; }
+                if (first.op == Do.Add && self.constantOf(first.b) is Some(inner)) {
+                    const sum = self.constant(type, inner.wrappingAdd(right!));
+                    self.graph.values[id].a = first.a;
+                    self.graph.values[id].b = sum;
+                    self.graph.values[id].kind = 0;
+                }
+            },
+            Subtract => {
+                if (isSame) { return self.constant(type, 0); }
+                if (right != null) {
+                    const negative = self.constant(type, (0 as u64).wrappingSub(right!));
+                    self.graph.values[id] = Value { ...value, op: Do.Add, b: negative, kind: 0 };
+                }
+            },
+            Multiply => {
+                if (right == null) { return 0; }
+                if (right! == 0) { return value.b; }
+                if (right! == 1) { return value.a; }
+                if (right!.isPowerOfTwo()) {
+                    const count = self.constant(Type.Short, right!.trailingZeros() as u64);
+                    self.graph.values[id] = Value { ...value, op: Do.ShiftLeft, b: count, kind: 0 };
+                }
+            },
+            And => {
+                if (isSame) { return value.a; }
+                if (right == null) { return 0; }
+                if (right! == 0) { return value.b; }
+                // A mask that keeps every bit that can be set
+                if ((right! & right!.wrappingAdd(1)) == 0 && self.limit(value.a, 3) <= right!) { return value.a; }
+                if (first.op == Do.And && self.constantOf(first.b) is Some(inner)) {
+                    const both = self.constant(type, inner & right!);
+                    self.graph.values[id].a = first.a;
+                    self.graph.values[id].b = both;
+                }
+            },
+            Or | Xor => {
+                if (isSame) { return value.op == Do.Or ? value.a : self.constant(type, 0); }
+                if (right == null) { return 0; }
+                if (right! == 0) { return value.a; }
+                if (value.op == Do.Xor && right! == 1 && first.op == Do.Compare) {
+                    self.graph.values[id] = Value { ...first, block: value.block, kind: opposite(conditionFrom(first.kind)) as u8 };
+                }
+                if (value.op == Do.Xor && first.op == Do.Xor && self.constantOf(first.b) is Some(inner)) {
+                    const both = self.constant(type, inner ^ right!);
+                    self.graph.values[id].a = first.a;
+                    self.graph.values[id].b = both;
+                }
+            },
+            ShiftLeft | ShiftRight | ShiftRightUnsigned => {
+                if (left == Some(0)) { return value.a; }
+                if (right == null) { return 0; }
+                if (right! == 0) { return value.a; }
+                if (first.op == value.op && self.constantOf(first.b) is Some(inner)) {
+                    const sum = inner + right!;
+                    if (sum < bits) {
+                        const count = self.constant(Type.Short, sum);
+                        self.graph.values[id].a = first.a;
+                        self.graph.values[id].b = count;
+                    } else if (value.op != Do.ShiftRight) {
+                        return self.constant(type, 0);
+                    }
+                }
+            },
+            _ => {},
+        }
+        return 0;
+    }
+
+    private function foldDivision(self: &mut Simplifier, id: u32, value: Value): u32 {
+        const type = value.type;
+        const size = bytesOf(type);
+        const isDivision = value.op == Do.Divide;
+        const divisor = self.constantOf(value.b) ?? return 0;
+        if (divisor == 0) { return 0; }
+        if (divisor == 1) { return isDivision ? value.a : self.constant(type, 0); }
+        const given = self.constantOf(value.a);
+        if (given != null) {
+            if (!value.isSigned) { return self.constant(type, isDivision ? given! / divisor : given! % divisor); }
+            const (a, b) = (truncate<i64, u64>(extended(given!, size, true)), truncate<i64, u64>(extended(divisor, size, true)));
+            if (b == -1) { return isDivision ? 0 : self.constant(type, 0); }
+            return self.constant(type, truncate<u64, i64>(isDivision ? a / b : a % b));
+        }
+        if (value.isSigned && self.isNotNegative(value.a, 3) && self.isConstantPositive(divisor, size)) { self.graph.values[id].isSigned = false; return 0; }
+        if (!value.isSigned && divisor.isPowerOfTwo()) {
+            const other = isDivision ? self.constant(Type.Short, divisor.trailingZeros() as u64) : self.constant(type, divisor - 1);
+            self.graph.values[id] = Value { ...value, op: isDivision ? Do.ShiftRightUnsigned : Do.And, b: other };
+        }
+        return 0;
+    }
+
+    private function isConstantPositive(self: &Simplifier, value: u64, size: u64): bool { return truncate<i64, u64>(extended(value, size, true)) > 0; }
+
+    private function foldChecked(self: &mut Simplifier, id: u32, value: Value): u32 {
+        const size = value.size as u64;
+        const (left, right) = (self.constantOf(value.a), self.constantOf(value.b));
+        const plain = match (value.op) { AddChecked => Do.Add, SubtractChecked => Do.Subtract, _ => Do.Multiply };
+        if (right == Some(0) && plain != Do.Multiply) { return value.a; }
+        if (right == Some(0)) { return value.b; }
+        if (right == Some(1) && plain == Do.Multiply) { return value.a; }
+        if (value.a == value.b && plain == Do.Subtract) { return self.constant(value.type, 0); }
+        if (self.fits(value, plain, size, left, right)) {
+            self.graph.values[id] = Value { ...value, op: plain, size: 0, c: 0, number: 0, kind: EXACT };
+            return 0;
+        }
+        const known = self.equal.get(&keyOf(&value));
+        return known != null && self.paths.dominates(self.graph.values[*known!].block, self.block) ? *known! : 0;
+    }
+
+    // Whether a calculation never leaves the range of its type.
+    private function fits(self: &Simplifier, value: Value, op: Do, size: u64, left: u64 | null, right: u64 | null): bool {
+        const all = 0xFFFFFFFFFFFFFFFF as u64 >> (64 - size * 8);
+        const isSmall = value.isSigned ? self.isNotNegative(value.a, 3) && self.isNotNegative(value.b, 3) : true;
+        const largest = value.isSigned ? all >> 1 : all;
+        const (first, second) = (self.limit(value.a, 4), self.limit(value.b, 4));
+        if (value.isSigned && left != null && right != null) {
+            const (a, b) = (truncate<i64, u64>(extended(left!, size, true)), truncate<i64, u64>(extended(right!, size, true)));
+            if (a < -1000000000 || a > 1000000000 || b < -1000000000 || b > 1000000000) { return false; }
+            const result = match (op) { Add => a + b, Subtract => a - b, _ => a * b };
+            return result <= truncate<i64, u64>(largest) && result >= -truncate<i64, u64>(largest);
+        }
+        match (op) {
+            Add => {
+                if (isSmall && first <= largest && second <= largest && first <= largest - second) { return true; }
+                if (size >= 4 && right == Some(1) && self.has(value.a, value.isSigned ? Fact.Less : Fact.Below)) { return true; }
+                // A positive number and a negative one
+                return value.isSigned && right != null && size >= 4 && truncate<i64, u64>(extended(right!, size, true)) < 0 && self.isNotNegative(value.a, 3);
+            },
+            Subtract => {
+                if (value.isSigned) {
+                    if (isSmall) { return true; }
+                    return size >= 4 && right == Some(1) && self.has(value.a, Fact.Greater);
+                }
+                if (right == Some(1) && self.has(value.a, Fact.Above)) { return true; }
+                if (left != null && second <= left!) { return true; }
+                const (key, _) = Simplifier.answerKey(Condition.Below, size.max(4) as u8, value.a, value.b);
+                if (self.answer(key) == false) { return true; }
+                const (other, _) = Simplifier.answerKey(Condition.Below, size.max(4) as u8, value.b, value.a);
+                return self.answer(other) == true;
+            },
+            _ => { return isSmall && first <= largest && second <= largest && (second == 0 || first <= largest / second); },
+        }
+    }
+
+    private function foldExtend(self: &mut Simplifier, id: u32, value: Value): u32 {
+        const inner = self.graph.values[value.a];
+        if (inner.op == Do.Constant) { return self.constant(value.type, extended(inner.number, value.size as u64, value.isSigned)); }
+        if (value.size == 8) { return value.a; }
+        if (inner.type == value.type && self.isExtended(value.a, value.size, value.isSigned, 2)) { return value.a; }
+        if (inner.op == Do.Narrow && value.size <= 4) { self.graph.values[id].a = inner.a; return 0; }
+        if (inner.op != Do.Extend) {
+            // The sign does not matter if it is never set.
+            if (value.type == Type.Long && value.size == 4 && value.isSigned && inner.type == Type.Short && self.isNotNegative(value.a, 3)) {
+                self.graph.values[id].isSigned = false;
+            }
+            return 0;
+        }
+        if (value.size <= inner.size) { self.graph.values[id].a = inner.a; return 0; }
+        if (inner.isSigned == value.isSigned || !inner.isSigned) {
+            self.graph.values[id].a = inner.a;
+            self.graph.values[id].size = inner.size;
+            self.graph.values[id].isSigned = inner.isSigned;
+        }
+        return 0;
+    }
+
+    private function foldNarrow(self: &mut Simplifier, id: u32, value: Value): u32 {
+        const inner = self.graph.values[value.a];
+        match (inner.op) {
+            Constant => { return self.constant(Type.Short, inner.number); },
+            Extend => {
+                const from = self.graph.values[inner.a];
+                if (inner.size == 4) {
+                    if (from.type == Type.Short) { return inner.a; }
+                    self.graph.values[id].a = inner.a;
+                } else {
+                    self.graph.values[id] = Value { ...inner, type: Type.Short, block: value.block };
+                }
+            },
+            _ => {},
+        }
+        return 0;
+    }
+
+    private function answered(self: &mut Simplifier, id: u32): u32 {
+        const known = self.answer((ALWAYS, id as u64)) ?? return 0;
+        return self.constant(Type.Short, known ? 1 : 0);
+    }
+
+    private function exchange(self: &mut Simplifier, id: u32, value: Value): void {
+        self.graph.values[id] = Value { ...value, a: value.b, b: value.a, kind: mirrored(conditionFrom(value.kind)) as u8 };
+    }
+
+    private function foldCompare(self: &mut Simplifier, id: u32, value: Value): u32 {
+        const condition = conditionFrom(value.kind);
+        const size = value.size as u64;
+        const (left, right) = (self.constantOf(value.a), self.constantOf(value.b));
+        const all = 0xFFFFFFFFFFFFFFFF as u64 >> (64 - size * 8);
+        const top = all >> 1;
+        if (left != null && right != null) { return self.constant(Type.Short, holds(condition, left!, right!, size) ? 1 : 0); }
+        if (value.a == value.b) { return self.constant(Type.Short, holds(condition, 0, 0, size) ? 1 : 0); }
+        if (left != null) { self.exchange(id, value); return 0; }
+        if (right == null) {
+            // These have a smaller side first.
+            if (condition == Condition.Above || condition == Condition.Greater || condition == Condition.BelowEqual || condition == Condition.LessEqual) { self.exchange(id, value); return 0; }
+            if ((condition == Condition.Equal || condition == Condition.NotEqual) && value.a > value.b) { self.exchange(id, value); return 0; }
+        } else {
+            const number = extended(right!, size, false);
+            // Only "less" and its opposite are left afterwards.
+            const isLast = match (condition) { Above | BelowEqual => number == all, Greater | LessEqual => number == top, _ => false };
+            const next = match (condition) {
+                Above => Condition.AboveEqual, BelowEqual => Condition.Below, Greater => Condition.GreaterEqual, LessEqual => Condition.Less, _ => condition,
+            };
+            if (next != condition) {
+                if (isLast) { return self.constant(Type.Short, condition == Condition.BelowEqual || condition == Condition.LessEqual ? 1 : 0); }
+                const more = self.constant(self.graph.values[value.b].type, number.wrappingAdd(1));
+                self.graph.values[id].b = more;
+                self.graph.values[id].kind = next as u8;
+                return 0;
+            }
+            const most = self.limit(value.a, 4);
+            const isBelow = condition == Condition.Below || condition == Condition.AboveEqual || (condition == Condition.Less || condition == Condition.GreaterEqual) && number <= top && most <= top;
+            if (isBelow && most < number) { return self.constant(Type.Short, condition == Condition.Below || condition == Condition.Less ? 1 : 0); }
+            if (isBelow && number == 0) { return self.constant(Type.Short, condition == Condition.Below || condition == Condition.Less ? 0 : 1); }
+            if (number == 1 && (condition == Condition.Below || condition == Condition.AboveEqual)) {
+                const zero = self.constant(self.graph.values[value.b].type, 0);
+                self.graph.values[id].b = zero;
+                self.graph.values[id].kind = (condition == Condition.Below ? Condition.Equal : Condition.NotEqual) as u8;
+                return 0;
+            }
+            if (number == 0) {
+                if ((condition == Condition.Less || condition == Condition.GreaterEqual) && self.isNotNegative(value.a, 3)) {
+                    return self.constant(Type.Short, condition == Condition.Less ? 0 : 1);
+                }
+                const isTest = condition == Condition.Equal || condition == Condition.NotEqual;
+                if (isTest && self.has(value.a, Fact.NotZero)) { return self.constant(Type.Short, condition == Condition.Equal ? 0 : 1); }
+                if (isTest && size == 4 && self.isTruth(value.a, 4)) {
+                    if (condition == Condition.NotEqual) { return value.a; }
+                    const inner = self.graph.values[value.a];
+                    if (inner.op == Do.Compare) {
+                        self.graph.values[id] = Value { ...inner, block: value.block, kind: opposite(conditionFrom(inner.kind)) as u8 };
+                        return 0;
+                    }
+                }
+                const inner = self.graph.values[value.a];
+                // References of slots and functions are never null.
+                if (isTest && size == 8 && (inner.op == Do.Slot || inner.op == Do.Address && inner.kind == 0)) { return self.constant(Type.Short, condition == Condition.Equal ? 0 : 1); }
+            }
+            if (number == 1 && size == 4 && (condition == Condition.Equal || condition == Condition.NotEqual) && self.isTruth(value.a, 4)) {
+                const zero = self.constant(Type.Short, 0);
+                self.graph.values[id].b = zero;
+                self.graph.values[id].kind = opposite(condition) as u8;
+                return 0;
+            }
+        }
+        if (self.shorten(id, value, size, right)) { return 0; }
+        const (key, isNegated) = Simplifier.answerKey(condition, value.size, value.a, value.b);
+        const known = self.answer(key);
+        if (known != null) { return self.constant(Type.Short, known! != isNegated ? 1 : 0); }
+        if (condition == Condition.Equal || condition == Condition.NotEqual) {
+            // One side is smaller than the other one.
+            for (const order of [Condition.Below, Condition.Less]) {
+                for (const (a, b) of [(value.a, value.b), (value.b, value.a)]) {
+                    const (other, _) = Simplifier.answerKey(*order, value.size, *a, *b);
+                    if (self.answer(other) == true) { return self.constant(Type.Short, condition == Condition.Equal ? 0 : 1); }
+                }
+            }
+        }
+        return 0;
+    }
+
+    // Compare the shorter numbers that two others come from.
+    private function shorten(self: &mut Simplifier, id: u32, value: Value, size: u64, right: u64 | null): bool {
+        const left = self.graph.values[value.a];
+        if (size != 8 || left.op != Do.Extend || left.size != 4 || self.graph.values[left.a].type != Type.Short) { return false; }
+        const condition = conditionFrom(value.kind);
+        const isSign = condition == Condition.Less || condition == Condition.GreaterEqual;
+        // Numbers without a sign that grew have none either.
+        const shorter = isSign && !left.isSigned ? (condition == Condition.Less ? Condition.Below : Condition.AboveEqual) : condition;
+        let other: u32 = 0;
+        if (right != null) {
+            if (extended(right!, 4, left.isSigned) != right!) { return false; }
+            other = self.constant(Type.Short, right!);
+        } else {
+            const second = self.graph.values[value.b];
+            if (second.op != Do.Extend || second.size != 4 || second.isSigned != left.isSigned || self.graph.values[second.a].type != Type.Short) { return false; }
+            other = second.a;
+        }
+        self.graph.values[id] = Value { ...value, a: left.a, b: other, size: 4, kind: shorter as u8 };
+        return true;
+    }
+
+    private function foldChoose(self: &mut Simplifier, id: u32, value: Value): u32 {
+        const test = self.tested(value.a);
+        if (self.constantOf(test) is Some(number)) { return number == 0 ? value.c : value.b; }
+        if (value.b == value.c) { return value.b; }
+        if (value.type == Type.Short && self.isTruth(test, 4) && self.isConstant(value.b, 1) && self.isConstant(value.c, 0)) { return test; }
+        const inner = self.graph.values[test];
+        // Exchange the sides instead of inverting the test.
+        if (inner.op == Do.Compare && conditionFrom(inner.kind) == Condition.Equal && inner.size == 4 && self.isConstant(inner.b, 0) && self.isTruth(inner.a, 4)) {
+            self.graph.values[id] = Value { ...value, a: inner.a, b: value.c, c: value.b };
+            return 0;
+        }
+        self.graph.values[id].a = test;
+        return 0;
+    }
+
+    private function foldPhi(self: &mut Simplifier, id: u32, value: Value): u32 {
+        let same: u32 = 0;
+        for (const item of &self.graph.lists[value.list]) {
+            const other = renamed(&self.map, *item);
+            if (other == id || other == same) { continue; }
+            if (same != 0) { return self.samePhi(id, value); }
+            same = other;
+        }
+        return same == 0 ? self.constant(value.type, 0) : same;
+    }
+
+    // Another choice in this block between the same values.
+    private function samePhi(self: &Simplifier, id: u32, value: Value): u32 {
+        const list = &self.graph.lists[value.list];
+        for (const other of &self.code) {
+            const item = self.graph.values[*other];
+            if (item.op != Do.Phi) { continue; }
+            if (item.type == value.type && self.graph.lists[item.list].iterate().zip(list.iterate()).every((pair) => {
+                const (a, b) = (renamed(&self.map, *pair.0), renamed(&self.map, *pair.1));
+                return a == b || a == *other && b == id;
+            })) { return *other; }
+        }
+        return 0;
+    }
+
+    private function floatOf(self: &Simplifier, id: u32): f64 | null {
+        const value = self.graph.values[id];
+        if (value.op != Do.Float) { return null; }
+        return value.type == Type.Single ? unsafe { bitCast<u32, f32>(value.number as u32) } as f64 : unsafe { bitCast<u64, f64>(value.number) };
+    }
+
+    private function floatConstant(self: &mut Simplifier, type: Type, value: f64): u32 {
+        const bits = type == Type.Single ? unsafe { bitCast<f32, u32>(value as f32) } as u64 : unsafe { bitCast<f64, u64>(value) };
+        return self.put(Value { ...NOTHING, op: Do.Float, type: type, number: bits });
+    }
+
+    private function foldFloat(self: &mut Simplifier, id: u32, value: Value): u32 {
+        const first = self.graph.values[value.a];
+        match (value.op) {
+            FromBits => {
+                if (first.op == Do.Constant) { return self.put(Value { ...NOTHING, op: Do.Float, type: value.type, number: first.number }); }
+                if (first.op == Do.ToBits && self.graph.values[first.a].type == value.type) { return first.a; }
+            },
+            ToBits => {
+                if (first.op == Do.Float) { return self.constant(value.type, first.number); }
+                if (first.op == Do.FromBits && self.graph.values[first.a].type == value.type) { return first.a; }
+            },
+            FromInteger => {
+                const number = self.constantOf(value.a) ?? return 0;
+                const whole = extended(number, value.size as u64, value.isSigned);
+                // Larger numbers would be rounded twice.
+                if (value.isSigned) {
+                    const signed = truncate<i64, u64>(whole);
+                    if (signed.abs() < 1 << 52) { return self.floatConstant(value.type, signed as f64); }
+                } else if (whole < 1 << 52) {
+                    return self.floatConstant(value.type, whole as f64);
+                }
+            },
+            Convert => {
+                const known = self.floatOf(value.a);
+                if (known != null) { return self.floatConstant(value.type, known!); }
+                // A root of a short float that was only widened for it
+                if (value.type == Type.Single && (first.op == Do.Root || first.op == Do.Absolute)) {
+                    const inner = self.graph.values[first.a];
+                    if (inner.op == Do.Convert && self.graph.values[inner.a].type == Type.Single) {
+                        self.graph.values[id] = Value { ...first, type: Type.Single, a: inner.a, block: value.block };
+                    }
+                }
+            },
+            FloatNegate => { if (self.floatOf(value.a) is Some(known)) { return self.floatConstant(value.type, -known); } },
+            _ => {
+                const (left, right) = (self.floatOf(value.a), self.floatOf(value.b));
+                if (left == null || right == null || value.type != Type.Double) { return 0; }
+                const (a, b) = (left!, right!);
+                return self.floatConstant(Type.Double, match (value.op) { FloatAdd => a + b, FloatSubtract => a - b, FloatMultiply => a * b, _ => a / b });
+            },
+        }
+        return 0;
+    }
+
+    // Memory
+
+    private function baseOf(self: &Simplifier, id: u32): (u64, u64) {
+        const value = self.graph.values[id];
+        return value.op == Do.Slot ? (SLOT | value.a as u64, value.number) : (id as u64, 0);
+    }
+
+    private function foldAccess(self: &mut Simplifier, id: u32, value: Value): u32 {
+        const base = self.graph.values[value.a];
+        if (base.op == Do.Add && self.constantOf(base.b) is Some(distance) && distance < 1 << 20 && value.number < 1 << 20) {
+            self.graph.values[id].a = base.a;
+            self.graph.values[id].number = value.number + distance;
+            return 0;
+        }
+        if (value.isVolatile) { return 0; }
+        const (key, start) = self.baseOf(value.a);
+        const offset = start.wrappingAdd(value.number);
+        if (value.op == Do.Store) {
+            // Writing what is there already changes nothing.
+            if (self.memory.iterate().some((item) => item.base == key && item.offset == offset && item.size == value.size && item.value == value.b)) { self.graph.values[id].op = Do.Nothing; }
+            return 0;
+        }
+        if (base.op == Do.Address && base.number >> 32 == Symbol.Table as u64 && value.size == 8 && value.number % 8 == 0) {
+            const method = self.compiler.tables[(base.number & 0xFFFFFFFF) as u32].methods[value.number as usize / 8];
+            if (method != NO_METHOD) {
+                const kind = self.compiler.isTracked(method) ? Symbol.Receiver : Symbol.Function;
+                return self.put(Value { ...NOTHING, op: Do.Address, type: Type.Long, number: symbolKey(kind, method) });
+            }
+        }
+        for (const n of 0..self.memory.length) {
+            const item = self.memory[n];
+            if (item.base != key || item.offset != offset || item.size != value.size) { continue; }
+            return self.reused(id, value, item.value);
+        }
+        return 0;
+    }
+
+    // Use a value that memory holds in place of loading it.
+    private function reused(self: &mut Simplifier, id: u32, value: Value, known: u32): u32 {
+        const from = self.graph.values[known].type;
+        if (isFloat(from) != isFloat(value.type)) {
+            if (bytesOf(from) != bytesOf(value.type) || value.size as u64 != bytesOf(from)) { return 0; }
+            self.graph.values[id] = Value { ...NOTHING, op: isFloat(value.type) ? Do.FromBits : Do.ToBits, type: value.type, a: known, block: value.block };
+            return 0;
+        }
+        if (isFloat(from)) { return from == value.type ? known : 0; }
+        if (value.size == 8) { return from == Type.Long ? known : 0; }
+        if (value.size == 4 && value.type == Type.Short) {
+            if (from == Type.Short) { return known; }
+            self.graph.values[id] = Value { ...NOTHING, op: Do.Narrow, type: Type.Short, a: known, block: value.block };
+            return 0;
+        }
+        self.graph.values[id] = Value { ...NOTHING, op: Do.Extend, type: value.type, size: value.size, isSigned: value.isSigned, a: known, block: value.block };
+        return 0;
+    }
+
+    private function isPrivate(self: &Simplifier, base: u64): bool { return (base & SLOT) != 0 && !self.isShared[(base & 0xFFFFFFFF) as u32]; }
+
+    // Forget what a write to memory may change.
+    private function forget(self: &mut Simplifier, base: u64, offset: u64, size: u64): void {
+        let kept = Vector<Known>.withCapacity(self.memory.length);
+        for (const item of &self.memory) {
+            const isApart = item.base == base ? item.offset + item.size as u64 <= offset || offset + size <= item.offset
+                : (item.base & SLOT) != 0 && (base & SLOT) != 0 || self.isPrivate(item.base) || self.isPrivate(base);
+            if (isApart) { kept.push(*item); }
+        }
+        self.memory = kept;
+    }
+
+    private function note(self: &mut Simplifier, known: Known): void {
+        if (self.memory.length >= MOST_KNOWN) { self.memory.removeAt(0); }
+        self.memory.push(known);
+    }
+
+    private function access(self: &mut Simplifier, id: u32): void {
+        const value = self.graph.values[id];
+        if (isCall(value.op) || value.op == Do.Atomic || value.op == Do.Fence || value.isVolatile) {
+            const shared = &self.isShared;
+            self.memory.retain((item) => (item.base & SLOT) != 0 && !shared[(item.base & 0xFFFFFFFF) as u32]);
+            return;
+        }
+        const (base, start) = self.baseOf(value.a);
+        match (value.op) {
+            Load => { self.note(Known { base: base, offset: start.wrappingAdd(value.number), size: value.size, isSigned: value.isSigned, value: id }); },
+            Store => {
+                const offset = start.wrappingAdd(value.number);
+                self.forget(base, offset, value.size as u64);
+                self.note(Known { base: base, offset: offset, size: value.size, isSigned: false, value: value.b });
+            },
+            Clear => { self.forget(base, start, value.number); },
+            _ => {
+                // The copy holds what the original holds.
+                const (from, first) = self.baseOf(value.b);
+                let copied = Vector<Known>.new();
+                for (const item of &self.memory) {
+                    if (item.base != from || item.offset < first || item.offset + item.size as u64 > first + value.number) { continue; }
+                    copied.push(Known { ...*item, base: base, offset: item.offset - first + start });
+                }
+                self.forget(base, start, value.number);
+                for (const item of &copied) { self.note(*item); }
+            },
+        }
+    }
+}
+
+// Marks a sum that nobody had to check, because it always fits its type.
+const EXACT: u8 = 1;
+// A key for the answers of values that are no comparison.
+const ALWAYS: u64 = 0xFFFFFFFFFFFFFFFF;
+
+// Equal keys mean equal results.
+function keyOf(value: &Value): (u64, u64, u64) {
+    const kind: u64 = value.op == Do.Add || value.op == Do.Subtract || value.op == Do.Multiply ? 0 : value.kind as u64;
+    const isSigned: u64 = value.isSigned && kind == value.kind as u64 && !(value.op == Do.Add || value.op == Do.Subtract || value.op == Do.Multiply) ? 1 : 0;
+    const size: u64 = value.size as u64;
+    return (
+        value.op as u64 | value.type as u64 << 8 | kind << 16 | size << 24 | isSigned << 31 | value.c as u64 << 32, value.a as u64 | value.b as u64 << 32, value.number,
+    );
+}
