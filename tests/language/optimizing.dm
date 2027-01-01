@@ -358,3 +358,53 @@ test "the sum that does not fit" panics "integer overflow" {
     let out = Vector.filled(0, 50);
     addAll(&mut out, &a, &b);
 }
+
+struct Version implements Ordered { major: i32; minor: i32; }
+
+function isLetter(c: u8): bool { return c >= 'a' && c <= 'z' || 'A' <= c && c <= 'Z'; }
+
+test "two questions that one comparison answers" {
+    const list = [Version { major: 2, minor: 1 }, Version { major: 10, minor: -3 }, Version { major: 10, minor: 4 }, Version { major: -5, minor: 90 }];
+    assert(list.iterate().max()!.minor == 4 && list.iterate().min()!.major == -5);
+    assert(list[1] < list[2] && list[2] >= list[2] && !(list[2] < list[1]) && list[0] > list[3]);
+    let letters = 0;
+    for (const c of (0..256).map((n) => n as u8)) { if (isLetter(c)) { letters += 1; } }
+    assert(letters == 52 && isLetter('a') && isLetter('Z') && !isLetter('{') && !isLetter('@') && !isLetter(255));
+}
+
+function largest<T extends Ordered>(items: []T): (T, T) {
+    let (most, least) = (items[0], items[0]);
+    for (const item of items) {
+        if (*item > most) { most = *item; }
+        if (*item < least) { least = *item; }
+    }
+    return (most, least);
+}
+
+test "iterators over many numbers" {
+    const numbers = (0..100).map((n) => (n * 37 % 101) - 50).collect();
+    assert(numbers.iterate().map((n) => *n as i64 * 3).sum() == numbers.iterate().sum() as i64 * 3);
+    assert(*numbers.iterate().max()! == 50 && *numbers.iterate().min()! == -50);
+    assert(largest(&numbers) == (50, -50));
+    const small = numbers.iterate().map((n) => *n as i8).collect();
+    assert(largest(&small) == (50, -50) && largest(&small[..3]) == (24, -50));
+    const bytes = numbers.iterate().map((n) => (*n + 50) as u8).collect();
+    assert(largest(&bytes) == (100, 0) && bytes.iterate().filter((b) => **b >= 90).count() == 11);
+    assert(numbers.iterate().reverse().enumerate().map((item) => item.0 as i32 * *item.1).sum() == numbers.iterate().enumerate().map((item) => (99 - item.0 as i32) * *item.1).sum());
+}
+
+// The first sum is close to the end, and the other ones are not.
+function totalFrom(start: u64, items: []u32): u64 {
+    let total = start;
+    for (const item of items) { total += *item as u64; }
+    return total;
+}
+
+test "a wide sum close to the end" {
+    const items = Vector.filled(1 as u32, 40);
+    assert(totalFrom(7, &items) == 47 && totalFrom(0xFFFFFFFFFFFFFFFF - 40, &items) == 0xFFFFFFFFFFFFFFFF);
+}
+
+test "a wide sum that does not fit" panics "integer overflow" {
+    println(totalFrom(0xFFFFFFFFFFFFFFFF - 39, &Vector.filled(1 as u32, 40)));
+}
