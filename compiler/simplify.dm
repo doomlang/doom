@@ -634,7 +634,16 @@ extend Simplifier {
             return 0;
         }
         const known = self.equal.get(&keyOf(&value));
-        return known != null && self.paths.dominates(self.graph.values[*known!].block, self.block) ? *known! : 0;
+        if (known != null && self.paths.dominates(self.graph.values[*known!].block, self.block)) { return *known!; }
+        if (plain == Do.Multiply && !value.isSigned && size >= 4 && right != null && right!.countOnes() == 1) {
+            // A comparison is cheaper than the upper half of a product.
+            const shift = right!.trailingZeros() as u64;
+            const most = self.constant(value.type, 0xFFFFFFFFFFFFFFFF as u64 >> (64 - size * 8) >> shift);
+            const isLarge = self.put(Value { ...NOTHING, op: Do.Compare, type: Type.Short, kind: Condition.Above as u8, size: size as u8, a: value.a, b: most, node: value.node });
+            self.put(Value { ...NOTHING, op: Do.TrapIf, a: isLarge, c: value.c, number: self.graph.message("integer overflow"), node: value.node });
+            self.graph.values[id] = Value { ...value, op: Do.Multiply, size: 0, c: 0, number: 0, kind: EXACT };
+        }
+        return 0;
     }
 
     // Whether a calculation never leaves the range of its type.
