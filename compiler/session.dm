@@ -6,7 +6,7 @@ import * as driver from "./driver.dm";
 import { Entry } from "./driver.dm";
 import * as lint from "./lint.dm";
 import { Options } from "./options.dm";
-import { Project } from "./project.dm";
+import { Project, startsProgram } from "./project.dm";
 import { Reuse } from "./reuse.dm";
 import { describe } from "./report.dm";
 import { describeFile } from "./results.dm";
@@ -19,7 +19,7 @@ import { canonicalPath, createDirectories, currentDirectory, exists, isDirectory
 import { printError, writeAll } from "std/io";
 import { Json } from "std/json";
 import { System } from "std/os";
-import { extension, isAbsolute, normalize, relative } from "std/path";
+import { directory, extension, isAbsolute, normalize, relative } from "std/path";
 import { args, Child, Command, executablePath, Stream } from "std/process";
 import { processorCount } from "std/thread";
 import { Duration, Instant } from "std/time";
@@ -685,11 +685,26 @@ export function collectSources(path: str, tests: bool, out: &mut Vector<String>)
 
 // The program of a package that imports one of its files, named so that its
 // imports lead to the same path as the one given.
-function programAround(path: str): String | null {
+export function programAround(path: str): String | null {
     if (path != normalize(path)) { return null; }
     const full = canonicalPath(path).ok()?.replace("\\", "/");
-    const program = Project.around(&full, [], &Map.new())?.programOf(&full)?;
+    if (startsProgram(readText(&full).ok()?)) { return null; }
+    // Without a package, the files of a repository belong together.
+    const folder = repositoryOf(&full);
+    const program = Project.around(&full, folder == null ? [] : &[folder!], &Map.new())?.programOf(&full)?;
     if (isAbsolute(path)) { return path == &full ? Some(program) : null; }
     const near = relative(&currentDirectory().ok()?, &program);
     return near.startsWith("..") || path.startsWith("..") ? null : Some(near);
+}
+
+// The nearest directory above a file that Git keeps.
+function repositoryOf(path: str): String | null {
+    let place = directory(path);
+    while (place.length > 1) {
+        if (exists(`${place}/.git`)) { return place.toString(); }
+        const above = directory(place);
+        if (above.length >= place.length) { break; }
+        place = above;
+    }
+    return null;
 }

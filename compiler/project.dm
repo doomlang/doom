@@ -6,6 +6,8 @@ import { directory, fileName, normalize } from "std/path";
 
 // More files than a person writes.
 const MOST_FILES: usize = 5000;
+// A folder with more entries, such as the home directory, is no project.
+const MOST_ENTRIES: usize = 100000;
 
 export struct ProjectFile {
     path: String;
@@ -28,7 +30,10 @@ export struct Project {
     function read(root: String, open: &Map<String, String>): Project {
         let files = Vector<ProjectFile>.new();
         let walk = walkDirectory(&root);
+        let count: usize = 0;
         while (walk.next() is Some(entry)) {
+            count += 1;
+            if (count > MOST_ENTRIES) { break; }
             const found = entry.ok() ?? continue;
             const name = fileName(&found.path);
             if (found.kind == FileKind.Directory) {
@@ -43,13 +48,15 @@ export struct Project {
         return Project { root: root, files: files };
     }
 
-    // The program or library that a file is a part of: the nearest file with a
-    // `main` that imports it, or else the last one that nothing imports. It is
-    // null for a file that nothing imports, and for a program.
+    // The program or library that a file is a part of. Of the files with a `main`
+    // that import it, this is the one that imports the most, since a test of a few
+    // files does not know what the others add. Without one, it is the last file that
+    // nothing imports. It is null for a file that nothing imports, and for a program.
     function programOf(self: &Project, path: str): String | null {
         let reached = Vector<usize>.new();
         reached.push(self.indexOf(path)?);
         if (startsProgram(&self.files[reached[0]].text)) { return null; }
+        let programs = Vector<usize>.new();
         let last: usize | null = null;
         let at: usize = 0;
         while (at < reached.length) {
@@ -59,13 +66,39 @@ export struct Project {
                 if (!file.imports.iterate().some((import_) => import_ == current)) { continue; }
                 isImported = true;
                 if (reached.contains(&index)) { continue; }
-                if (startsProgram(&file.text)) { return file.path.clone(); }
+                if (startsProgram(&file.text)) { programs.push(index); }
                 reached.push(index);
             }
             if (!isImported && at > 0) { last = reached[at]; }
             at += 1;
         }
+        let most: usize = 0;
+        for (const program of &programs) {
+            const size = programs.length == 1 ? 1 : self.sizeOf(*program);
+            if (size > most) {
+                most = size;
+                last = *program;
+            }
+        }
         return last.map((index) => self.files[index].path.clone());
+    }
+
+    // How many files a file imports, also through others.
+    private function sizeOf(self: &Project, start: usize): usize {
+        let places = Map<str, usize>.new();
+        for (const (index, file) of self.files.iterate().enumerate()) { places.set(&file.path, index); }
+        let reached = Vector.of([start]);
+        let seen = Vector.filled(false, self.files.length);
+        seen[start] = true;
+        while (reached.pop() is Some(index)) {
+            for (const path of &self.files[index].imports) {
+                const next = *(places.get(path.asStr()) ?? continue);
+                if (seen[next]) { continue; }
+                seen[next] = true;
+                reached.push(next);
+            }
+        }
+        return seen.iterate().filter((known) => **known).count();
     }
 
     // Files that contain a word.
@@ -108,7 +141,7 @@ function importsOf(path: str, text: str): Vector<String> {
     return imports;
 }
 
-function startsProgram(text: str): bool {
+export function startsProgram(text: str): bool {
     return text.startsWith("function main(") || text.contains("\nfunction main(") || text.contains("\nexport function main(")
         || text.contains("\nasync function main(");
 }

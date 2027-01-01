@@ -26,7 +26,21 @@ test "one file of a package sees the extensions of its program" {
     space.write("src/main.dm", "import * as half from \"./half.dm\";\nimport { part } from \"./part.dm\";\nfunction main(): void { println(part()); }\n");
     assert(space.doom(".", ["check", "src/part.dm"]) != null, "from the package");
     assert(space.doom("src", ["check", "part.dm"]) != null, "from inside of it");
+    // A test that leaves out a part of the program does not speak for it.
+    space.write("src/atest.dm", "import { part } from \"./part.dm\";\nfunction main(): void { const _ = part(); }\n");
+    assert(space.doom(".", ["check", "src/part.dm"]) != null, "with a smaller program");
+    assert(space.doom(".", ["fix", "src/part.dm"]) == "applied 0 fixes\n", "nothing to fix");
     assert(space.doom(".", ["run"]) == "2\n", "run");
+}
+
+test "fixes of a lone file leave others alone" {
+    if (!supported()) { return; }
+    const space = Workspace.new("lone");
+    const wrong = "export function size(): usize { return \"a\".bytes().size(); }\n";
+    space.write("one.dm", wrong);
+    space.write("two.dm", "import { size } from \"./one.dm\";\nexport function twice(): usize { return size() + \"b\".bytes().size(); }\n");
+    assert(space.doom(".", ["fix", "two.dm"]) != null);
+    assert(space.read("one.dm") == wrong && space.read("two.dm").contains(".length"));
 }
 
 test "path dependencies" {

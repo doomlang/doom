@@ -3,7 +3,8 @@ import { Options, VERSION } from "./options.dm";
 import * as packages from "./package.dm";
 import { placeFrom, userDirectory } from "./paths.dm";
 import * as access from "./access.dm";
-import { collectSources, Session } from "./session.dm";
+import { startsProgram } from "./project.dm";
+import { collectSources, programAround, Session } from "./session.dm";
 import { clear, isInteractive, printProblem, shortTime, show, styleOf } from "./terminal.dm";
 import { headerReader, stem } from "./toolchain.dm";
 import {
@@ -105,6 +106,10 @@ export function watch(arguments: []String): i32 {
 // Apply every fix that comes with an error, until none is left.
 export function fix(options: Options, home: str): Step<void> {
     let count: usize = 0;
+    // Without the program around it, a part of one shows mistakes in other files that
+    // are none.
+    const text = readText(&options.input).ok() ?? String.new();
+    const isAlone = !startsProgram(&text) && programAround(&options.input) == null;
     for (const _ of 0..20) {
         let session = Session.new(options.clone(), home);
         session.quiet = true;
@@ -122,6 +127,7 @@ export function fix(options: Options, home: str): Step<void> {
         const root = packages.findRoot(&options.input);
         let isChanged = false;
         for (const (file, list) of &edits) {
+            if (isAlone && *file != options.input) { continue; }
             if (file.startsWith(home) || root != null && packages.findRoot(file) != root) { continue; }
             const text = readText(file).mapErr((error) => `cannot read '${file}': ${error}`)?;
             const next = applyAll(&text, list);
