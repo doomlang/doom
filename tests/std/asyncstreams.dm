@@ -3,6 +3,7 @@ import { AsyncBufferedReader, AsyncListener, AsyncReader, AsyncStream, every, sl
 import { Cell, Rc } from "std/box";
 import { drop } from "std/memory";
 import { IoError } from "std/os";
+import { IoError, System, system } from "std/os";
 import { boundedChannel, channel, Receiver } from "std/sync";
 import { Thread } from "std/thread";
 import { Duration, Instant } from "std/time";
@@ -64,6 +65,7 @@ test "a canceled read loses nothing" {
 }
 
 test "one task reads and another writes" {
+    if (system() == System.Wasi) { return; }
     let listener = AsyncListener.bind("127.0.0.1", 0).expect("bind");
     const port = listener.port().expect("port");
     await spawn(async move {
@@ -86,6 +88,7 @@ test "one task reads and another writes" {
 }
 
 test "a large answer waits for space while the other half reads" {
+    if (system() == System.Wasi) { return; }
     const listener = AsyncListener.bind("127.0.0.1", 0).expect("bind");
     const port = listener.port().expect("port");
     const size: usize = 4000000;
@@ -112,6 +115,7 @@ async function total(receiver: Receiver<i32>): i32 {
 }
 
 test "channels between tasks and threads" {
+    if (system() == System.Wasi) { return; }
     const (sender, receiver) = boundedChannel<i32>(2);
     const other = sender.share();
     await spawn(async move { for (const i of 0..50) { assert((await sender.sendAsync(i)).isOk()); } });
