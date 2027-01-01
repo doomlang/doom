@@ -112,11 +112,13 @@ export struct Bank {
     spare: u32;
 }
 
-// The right side of an operation: a register, possibly shifted to the left,
-// or a constant.
+export enum Shift implements Equal { Left, RightUnsigned, Right, Rotate }
+
+// The right side of an operation: a register, possibly shifted, or a constant.
 export struct Second {
     register: u32;
     shift: u32;
+    how: Shift;
     isConstant: bool;
     value: u64;
 }
@@ -235,7 +237,7 @@ export interface Machine {
     function canonical(self: &Self, register: u32): u32;
     // What an operation can have on its right side.
     function takesConstant(self: &Self, operation: Operation, value: u64, isLong: bool): bool;
-    function takesShift(self: &Self, operation: Operation, count: u32): bool;
+    function takesShift(self: &Self, operation: Operation, how: Shift, count: u32): bool;
     // Whether an access to some bytes can add an index itself.
     function takesIndex(self: &Self, size: usize, shift: u32, isShort: bool, offset: u64): bool;
     function hasMultiplyAdd(self: &Self): bool;
@@ -257,6 +259,12 @@ export interface Machine {
     function loadIndexed(self: &mut Self, to: u32, from: Indexed, size: usize, isSigned: bool, isFloat: bool): void;
     function storeIndexed(self: &mut Self, from: u32, to: Indexed, size: usize, isFloat: bool): void;
     function countBitsOf(self: &mut Self, what: BitCount, to: u32, from: u32, size: usize): void;
+    // Turn the order of the lower bytes around, and fill the others with zeros.
+    function swapBytes(self: &mut Self, to: u32, from: u32, size: usize): void;
+    function rotateRight(self: &mut Self, to: u32, from: u32, count: u32, isLong: bool): void;
+    // Whether there is an instruction that takes bits out of a number.
+    function takesBits(self: &Self): bool;
+    function takeBits(self: &mut Self, to: u32, from: u32, first: u32, count: u32, isLong: bool): void;
     function changeFloat(self: &mut Self, change: FloatChange, to: u32, from: u32, isSingle: bool): void;
     function setFloat(self: &mut Self, to: u32, bits: u64, isSingle: bool): void;
     function integerToFloat(self: &mut Self, to: u32, from: u32, isSigned: bool, isLong: bool, toSingle: bool): void;

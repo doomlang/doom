@@ -4,7 +4,7 @@
 // file. Addresses that callers pass never use them as a base.
 import {
     Address, at, Atomic, Bank, BitCount, Changes, Condition, FloatChange, FloatOperation, FRAME, Indexed, inStack, LaneWork, Machine, NO_CHANGES, opposite, Operation,
-    pieces, Roles, Second, STACK, Work, ZERO,
+    pieces, Roles, Second, STACK, Work, ZERO, Shift,
 } from "./machine.dm";
 import { sliceFrom, truncate } from "std/core/intrinsics";
 
@@ -33,6 +33,8 @@ const FLOAT_MULTIPLY: u32 = 0x1E600800;
 const FLOAT_DIVIDE: u32 = 0x1E601800;
 // Instructions that compute a register from another one.
 const LEADING_ZEROS: u32 = 0xDAC01000;
+const SWAP_BYTES: u32 = 0xDAC00C00;
+const SWAP_BYTES_32: u32 = 0x5AC00800;
 const REVERSE_BITS: u32 = 0xDAC00000;
 const VECTOR_MOVE: u32 = 0x4EA01C00;
 const FLOAT_NEGATE: u32 = 0x1E614000;
@@ -617,8 +619,8 @@ export struct Arm64 implements Machine {
         };
     }
 
-    function takesShift(self: &Arm64, operation: Operation, count: u32): bool {
-        return match (operation) { Add | Subtract | And | Or | Xor => true, _ => false };
+    function takesShift(self: &Arm64, operation: Operation, how: Shift, count: u32): bool {
+        return match (operation) { Add | Subtract => how != Shift.Rotate, And | Or | Xor => true, _ => false };
     }
 
     function takesIndex(self: &Arm64, size: usize, shift: u32, isShort: bool, offset: u64): bool {
@@ -697,7 +699,8 @@ export struct Arm64 implements Machine {
             Add => ADD, Subtract => SUBTRACT, Multiply => MULTIPLY, MultiplyHigh => MULTIPLY_HIGH_UNSIGNED, And => AND, Or => OR, Xor => XOR,
             ShiftLeft => SHIFT_LEFT, ShiftRight => SHIFT_RIGHT, ShiftRightUnsigned => SHIFT_RIGHT_UNSIGNED,
         };
-        self.computeWord(word & 0x7FFFFFFF | wide | right.shift << 10, to, left, right.register);
+        const how: u32 = match (right.how) { Left => 0, RightUnsigned => 1, Right => 2, Rotate => 3 };
+        self.computeWord(word & 0x7FFFFFFF | wide | how << 22 | right.shift << 10, to, left, right.register);
     }
 
     function calculateChecked(self: &mut Arm64, operation: Operation, to: u32, left: u32, right: Second, size: usize, isSigned: bool): Condition {
@@ -836,6 +839,22 @@ export struct Arm64 implements Machine {
                 self.convert(LEADING_ZEROS & 0x7FFFFFFF, to, to);
             },
         }
+    }
+
+    function swapBytes(self: &mut Arm64, to: u32, from: u32, size: usize): void {
+        self.convert(size == 8 ? SWAP_BYTES : SWAP_BYTES_32, to, from);
+        // The two bytes are in the upper half of 32 bits now.
+        if (size == 2) { self.emit(0x53107C00 | to << 5 | to); }
+    }
+
+    function rotateRight(self: &mut Arm64, to: u32, from: u32, count: u32, isLong: bool): void {
+        self.emit((isLong ? 0x93C00000 as u32 : 0x13800000) | from << 16 | count << 10 | from << 5 | to);
+    }
+
+    function takesBits(self: &Arm64): bool { return true; }
+
+    function takeBits(self: &mut Arm64, to: u32, from: u32, first: u32, count: u32, isLong: bool): void {
+        self.emit((isLong ? 0xD3400000 as u32 : 0x53000000) | first << 16 | (first + count - 1) << 10 | from << 5 | to);
     }
 
     function changeFloat(self: &mut Arm64, change: FloatChange, to: u32, from: u32, isSingle: bool): void {

@@ -1,10 +1,10 @@
 // Writes the instructions of a graph whose values have registers.
 import { Do, End, FLOATS, Graph, isCall, isFixed, NOTHING, ON_STACK, stackOffset, stackSize, conditionFrom, Type, Value } from "./graph.dm";
 import {
-    Address, at, Atomic, BitCount, Condition, FloatChange, FloatOperation, FRAME, Indexed, inStack, LaneWork, Machine, opposite, Roles, Second, STACK, ZERO,
+    Address, at, Atomic, BitCount, Condition, FloatChange, FloatOperation, FRAME, Indexed, inStack, LaneWork, Machine, opposite, Roles, Second, STACK, ZERO, Shift,
 } from "./machine.dm";
 import { aligned, Helper, Link, LinkKind, PROBE, Routine, Writer } from "./native.dm";
-import { operationFor, Plan, prepare } from "./prepare.dm";
+import { operationFor, Plan, prepare, shiftOf } from "./prepare.dm";
 import { assignRegisters, Homes, isFloat, WRITE } from "./registers.dm";
 import { Symbol, symbolKey } from "./units.dm";
 
@@ -448,11 +448,12 @@ extend Emitter {
 
     private function second(self: &mut Emitter, id: u32): Second {
         const value = self.graph.values[id];
-        if (!self.isPlaced(id)) { return Second { register: ZERO, shift: 0, isConstant: true, value: value.number }; }
-        if (self.plan.isFolded[id] && value.op == Do.ShiftLeft) {
-            return Second { register: self.register(value.a), shift: self.graph.values[value.b].number as u32, isConstant: false, value: 0 };
+        if (!self.isPlaced(id)) { return Second { register: ZERO, shift: 0, how: Shift.Left, isConstant: true, value: value.number }; }
+        if (self.plan.isFolded[id] && shiftOf(value.op) is Some(how)) {
+            const count = how == Shift.Rotate ? value.number : self.graph.values[value.b].number;
+            return Second { register: self.register(value.a), shift: count as u32, how: how, isConstant: false, value: 0 };
         }
-        return Second { register: self.register(id), shift: 0, isConstant: false, value: 0 };
+        return Second { register: self.register(id), shift: 0, how: Shift.Left, isConstant: false, value: 0 };
     }
 
     private function addressOf(self: &mut Emitter, id: u32, offset: u64): Indexed {
@@ -493,7 +494,7 @@ extend Emitter {
         const value = self.graph.values[id];
         if (!self.plan.isFolded[id]) {
             self.compared = NOTHING;
-            self.out.asm.compareWith(self.register(id), Second { register: 0, shift: 0, isConstant: true, value: 0 }, value.type == Type.Long);
+            self.out.asm.compareWith(self.register(id), Second { register: 0, shift: 0, how: Shift.Left, isConstant: true, value: 0 }, value.type == Type.Long);
             return Condition.NotEqual;
         }
         return self.compare(value);
@@ -521,7 +522,7 @@ extend Emitter {
             if (known != null) { return *known!; }
         }
         const label = self.out.asm.label();
-        const nothing = Second { register: 0, shift: 0, isConstant: false, value: 0 };
+        const nothing = Second { register: 0, shift: 0, how: Shift.Left, isConstant: false, value: 0 };
         self.failures.push(Failure {
             label: label, message: value.number, node: value.node, isIndex: false, index: nothing, length: nothing, caller: self.callerPlace(value.c),
         });
@@ -636,6 +637,9 @@ extend Emitter {
                 const what = match (value.kind) { 0 => BitCount.Ones, 1 => BitCount.Leading, _ => BitCount.Trailing };
                 self.out.asm.countBitsOf(what, to, from, value.size as usize);
             },
+            SwapBytes => { const (to, from) = (self.target(id), self.register(value.a)); self.out.asm.swapBytes(to, from, value.size as usize); },
+            RotateRight => { const (to, from) = (self.target(id), self.register(value.a)); self.out.asm.rotateRight(to, from, value.number as u32, isLong); },
+            TakeBits => { const (to, from) = (self.target(id), self.register(value.a)); self.out.asm.takeBits(to, from, value.kind as u32, value.number as u32, value.size == 8); },
             Lanes => {
                 const (to, left, right) = (self.target(id), self.register(value.a), self.register(value.b));
                 self.out.asm.calculateLanes(laneWorkFrom(value.kind), to, left, right, value.size as usize);

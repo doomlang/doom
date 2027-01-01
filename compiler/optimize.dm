@@ -7,6 +7,8 @@ import { Kind } from "./ast.dm";
 import { Compiler, InstanceKind } from "./compiler.dm";
 import { clean, compact, rotate, sweep, thread } from "./flow.dm";
 import { Do, Graph, Paths } from "./graph.dm";
+import { combineBits } from "./bits.dm";
+import { gatherLoads } from "./gather.dm";
 import { addIndices } from "./indices.dm";
 import { joinTests } from "./joins.dm";
 import { inline, Library } from "./inline.dm";
@@ -237,6 +239,8 @@ export function complete(graph: &mut Graph, compiler: &Compiler, asm: &dyn Machi
         tidy(graph, compiler);
         clean(graph);
     }
+    if (gatherLoads(graph)) { sweep(graph); }
+    if (combineBits(graph, asm)) { sweep(graph); }
     replaceDivisions(graph);
     mergeStores(graph);
 }

@@ -7,7 +7,7 @@
 import { divideStart } from "./early.dm";
 import { lift } from "./flow.dm";
 import { conditionFrom, Do, End, Graph, hasFirst, isCall, isFixed, Loops, NOWHERE, Paths, Type, Value } from "./graph.dm";
-import { Machine, Operation } from "./machine.dm";
+import { Machine, Operation, Shift } from "./machine.dm";
 import { replace } from "std/memory";
 
 export struct Plan {
@@ -86,6 +86,17 @@ export function operationFor(op: Do): Operation | null {
         ShiftLeft => Some(Operation.ShiftLeft),
         ShiftRight => Some(Operation.ShiftRight),
         ShiftRightUnsigned => Some(Operation.ShiftRightUnsigned),
+        _ => null,
+    };
+}
+
+// How an instruction can shift its right side.
+export function shiftOf(op: Do): Shift | null {
+    return match (op) {
+        ShiftLeft => Some(Shift.Left),
+        ShiftRightUnsigned => Some(Shift.RightUnsigned),
+        ShiftRight => Some(Shift.Right),
+        RotateRight => Some(Shift.Rotate),
         _ => null,
     };
 }
@@ -213,6 +224,13 @@ extend Preparer {
 
     private function isIndex(self: &Preparer, id: u32): bool { return self.shiftOf(id) != 0 || self.isShort(id); }
 
+    private function canShift(self: &Preparer, operation: Operation, part: Value): bool {
+        const how = shiftOf(part.op) ?? return false;
+        if (how == Shift.Rotate) { return self.asm.takesShift(operation, how, part.number as u32); }
+        const count = self.graph.values[part.b];
+        return count.op == Do.Constant && self.asm.takesShift(operation, how, count.number as u32);
+    }
+
     // Shifts and products that a sum can take.
     private function foldShifts(self: &mut Preparer, paths: &Paths): void {
         const uses = self.graph.uses();
@@ -229,7 +247,7 @@ extend Preparer {
                     const other = *isRight ? value.a : value.b;
                     const part = self.graph.values[own];
                     if (uses[own] != 1 || part.block != *block || self.isFolded[own] || part.type != value.type || isFixed(self.graph.values[other].op)) { continue; }
-                    const isShifted = part.op == Do.ShiftLeft && self.graph.values[part.b].op == Do.Constant && self.asm.takesShift(operation, self.graph.values[part.b].number as u32);
+                    const isShifted = self.canShift(operation, part);
                     const isProduct = part.op == Do.Multiply && self.asm.hasMultiplyAdd() && (value.op == Do.Add || value.op == Do.Subtract);
                     if (!isShifted && !isProduct) { continue; }
                     self.graph.values[id].a = other;
@@ -251,6 +269,7 @@ extend Preparer {
                 const from = self.graph.values[value.a];
                 const isClean = match (from.op) {
                     Compare | CompareFloats => true,
+                    RotateRight | TakeBits => !value.isSigned,
                     Load => !from.isSigned && !value.isSigned,
                     Add | Subtract | And | Or | Xor | ShiftLeft | ShiftRightUnsigned => !value.isSigned,
                     _ => false,

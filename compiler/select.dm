@@ -32,7 +32,7 @@ function costOf(graph: &Graph, block: u32): usize | null {
     let cost: usize = 0;
     for (const id of &source.code) {
         cost += match (graph.values[*id].op) {
-            Add | Subtract | And | Or | Xor | ShiftLeft | ShiftRight | ShiftRightUnsigned | Extend | Narrow | Compare | CountBits => 1,
+            Add | Subtract | And | Or | Xor | ShiftLeft | ShiftRight | ShiftRightUnsigned | Extend | Narrow | Compare | CountBits | SwapBytes => 1,
             Multiply | Choose => 2,
             Nothing => 0,
             _ if (isFixed(graph.values[*id].op)) => 0,

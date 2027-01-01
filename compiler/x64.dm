@@ -6,7 +6,7 @@
 // there for the next instruction.
 import {
     Address, at, Atomic, Bank, BitCount, Changes, Condition, FloatChange, FloatOperation, Indexed, LaneWork, Machine, NO_CHANGES, Operation, opposite, pieces, Roles,
-    Second, Work, ZERO,
+    Second, Work, ZERO, Shift,
 } from "./machine.dm";
 import { truncate } from "std/core/intrinsics";
 
@@ -896,7 +896,7 @@ export struct X64 implements Machine {
         };
     }
 
-    function takesShift(self: &X64, operation: Operation, count: u32): bool { return operation == Operation.Add && count <= 3; }
+    function takesShift(self: &X64, operation: Operation, how: Shift, count: u32): bool { return operation == Operation.Add && how == Shift.Left && count <= 3; }
 
     function takesIndex(self: &X64, size: usize, shift: u32, isShort: bool, offset: u64): bool { return shift <= 3 && !isShort && offset < 0x40000000; }
 
@@ -1130,6 +1130,26 @@ export struct X64 implements Machine {
         self.pair(0x89, self.source(from), R11 as u32, false);
         self.countBits(what, to, SCRATCH, size);
     }
+
+    function swapBytes(self: &mut X64, to: u32, from: u32, size: usize): void {
+        self.move(to, from);
+        const real = self.real(to);
+        self.opcode(0x0FC8 | real & 7, size == 8, 0, 0, real, false);
+        if (size > 2) { return; }
+        // The two bytes are in the upper half of 32 bits now.
+        self.pair(0xC1, 5, real, false);
+        self.byte(16);
+    }
+
+    function rotateRight(self: &mut X64, to: u32, from: u32, count: u32, isLong: bool): void {
+        self.move(to, from);
+        self.pair(0xC1, 1, self.real(to), isLong);
+        self.byte(count);
+    }
+
+    function takesBits(self: &X64): bool { return false; }
+
+    function takeBits(self: &mut X64, to: u32, from: u32, first: u32, count: u32, isLong: bool): void {}
 
     function changeFloat(self: &mut X64, change: FloatChange, to: u32, from: u32, isSingle: bool): void {
         if (change == FloatChange.Root) { self.pair(isSingle ? 0xF30F51 : 0xF20F51, self.float(to), self.float(from), false); return; }
