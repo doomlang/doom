@@ -8,9 +8,9 @@ import { Symbol } from "./units.dm";
 
 // Functions up to this weight are smaller than what a call costs, more or less.
 const SMALL: usize = 12;
-const MEDIUM: usize = 30;
+const MEDIUM: usize = 20;
 // Inside of loops, and when an argument is a function that is known.
-const LARGE: usize = 80;
+const LARGE: usize = 50;
 // When nobody else calls it.
 const ONCE: usize = 300;
 // A function stops to grow at this weight.
@@ -141,7 +141,7 @@ export function inline(graph: &mut Graph, own: u64, library: &Library, paths: &P
         if (library.isSeparate[*place]) { continue; }
         let limit = *depth > 0 ? LARGE : MEDIUM;
         if (library.uses[*place] == 1) { limit = ONCE; }
-        if (hasFunction(graph, *id)) { limit = limit.max(LARGE * 2); }
+        if (hasFunction(graph, *id)) { limit = limit.max(LARGE * 3); }
         if (weight > SMALL && (weight > limit || size + weight > LIMIT)) { continue; }
         if (!insert(graph, *id, &library.graphs[*place], &mut map)) { continue; }
         size += weight;
