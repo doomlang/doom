@@ -320,6 +320,11 @@ extend Compiler {
             const id = self.ast.item(p.a, i);
             const name = self.ast.get(id).a;
             const info = self.findField(type, name);
+            if (self.isProbe(name)) {
+                self.notice(Field, type, 0);
+                for (const other of self.ast.itemsOf(p.a)) { self.probe.taken.push(self.ast.get(other).a); }
+                return false;
+            }
             if (info == null) {
                 self.unknownField(id, type, name);
                 isFine = false;
@@ -382,6 +387,7 @@ extend Compiler {
                         return;
                     }
                     if (p.kind == Kind.BindPattern) { return; }
+                    if (self.isProbe(p.b)) { self.notice(Function, type, self.types.get(type).data); }
                     self.errorAt(pattern, `${self.describe(type)} has no variant '${self.text(p.b)}'`);
                     return;
                 }
@@ -691,6 +697,7 @@ extend Compiler {
 
     private function bindName(self: &mut Compiler, node: u32, name: u32, place: u32, mode: u32): void {
         const type = self.frame.body.place(place).type;
+        if (self.isProbe(name)) { self.notice(Pattern, type, 0); }
         let source = self.placeValue(place);
         self.observeName(node, name, mode == BY_VALUE ? type : 0, 0);
         if (mode != BY_VALUE) {

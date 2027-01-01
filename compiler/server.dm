@@ -3,6 +3,7 @@
 import { Kind } from "./ast.dm";
 import { HeaderReader } from "./cimport.dm";
 import { Compiler, EntityKind, Fact } from "./compiler.dm";
+import { declarationText, PROBE, withProbe } from "./complete.dm";
 import * as driver from "./driver.dm";
 import { Entry } from "./driver.dm";
 import { format } from "./format.dm";
@@ -14,10 +15,14 @@ import { parse } from "./parser.dm";
 import { containsWord, Project } from "./project.dm";
 import { Sources } from "./source.dm";
 import { Symbols } from "./symbols.dm";
+import { isDirectory, readDirectory } from "std/fs";
 import { readSome, writeAll } from "std/io";
 import { system } from "std/os";
 import { fileName } from "std/path";
 import { Json } from "std/json";
+import { channel } from "std/sync";
+import { Thread } from "std/thread";
+import { Duration } from "std/time";
 import { decodeComponent, encodeComponent } from "std/uri";
 
 const PARSE_ERROR: i64 = -32700;
@@ -26,12 +31,8 @@ const REQUEST_FAILED: i64 = -32803;
 
 const MOST_SYMBOLS: usize = 500;
 
-const WORDS = [
-    "import", "export", "from", "as", "function", "let", "const", "struct", "enum", "interface", "extend", "implements",
-    "extends", "if", "else", "while", "for", "of", "match", "return", "break", "continue", "defer", "unsafe", "extern",
-    "true", "false", "null", "private", "readonly", "type", "dyn", "mut", "i8", "i16", "i32", "i64", "i128", "u8", "u16",
-    "u32", "u64", "u128", "isize", "usize", "f32", "f64", "bool", "char", "str", "void", "never",
-];
+// How long nobody types before the whole program is checked.
+const PAUSE: Duration = Duration.fromMilliseconds(150);
 
 // Build an object from pairs.
 function object(fields: [](str, Json)): Json {
@@ -121,26 +122,6 @@ function locationOf(sources: &Sources, start: u32, end: u32): Json {
     return object([("uri", Json.Text(uriOf(&file.path))), ("range", rangeOf(sources, start, end))]);
 }
 
-// The text of a declaration and the comment above it.
-function declarationText(sources: &Sources, start: u32, end: u32): (String, String) {
-    const at = sources.locate(start);
-    const file = &sources.files[at.file];
-    const stop = ((end - file.base) as usize).min(file.text.length).max(at.lineStart);
-    let code = file.text[at.lineStart..stop].trim();
-    const block = code.indexOf("{\n");
-    if (block != null) { code = code[..block!].trimEnd(); }
-    let comment = Vector<str>.new();
-    let line = at.line as usize - 1;
-    while (line > 0) {
-        const above = file.text[file.lines[line - 1]..file.lines[line]].trim();
-        if (!above.startsWith("//")) { break; }
-        comment.push(above[2..].trim());
-        line -= 1;
-    }
-    comment.reverse();
-    return (String.from(code), comment.join("\n"));
-}
-
 struct Server {
     home: String;
     documents: Map<String, String>;
@@ -153,6 +134,8 @@ struct Server {
     folders: Vector<String>;
     // Remembers the contents of C headers.
     headers: HeaderReader;
+    // A file that changed since its diagnostics were sent.
+    changed: String | null;
 
     function send(self: &Server, message: Json): void {
         const text = `${message}`;
@@ -168,11 +151,16 @@ struct Server {
     // Analyze the program that starts with a file, in the package of another
     // file, with some texts that differ from those in the editor.
     private function analyzeFrom(self: &Server, path: str, start: str, texts: &Map<String, String>): Compiler {
+        return self.analyzeWith(path, start, texts, null);
+    }
+
+    private function analyzeWith(self: &Server, path: str, start: str, texts: &Map<String, String>, probe: usize | null): Compiler {
         const root = packages.findRoot(path);
         const graph = root == null ? null : packages.resolve(&root!, false, true).ok();
         const own = graph == null ? null : graph!.home().ok() ?? null;
         let compiler = Compiler.new(`${own ?? self.home.clone()}/std`);
-        compiler.observing = true;
+        compiler.observing = probe == null;
+        if (probe != null) { compiler.probe.name = compiler.symbols.add(PROBE); }
         compiler.headers = self.headers.clone();
         for (const (name, text) of &self.documents) { compiler.overlays.set(name.clone(), text.clone()); }
         for (const (name, text) of texts) { compiler.overlays.set(name.clone(), text.clone()); }
@@ -187,7 +175,12 @@ struct Server {
         const loaded = compiler.load(start);
         if (loaded || compiler.modules.length > 1) {
             if (!loaded) { compiler.collectAgain(); }
-            const _ = compiler.analyze(Entry.Tests);
+            if (probe != null) {
+                const base = compiler.sources.files.iterate().find((file) => file.path == path).map((file) => file.base) ?? 0;
+                compiler.analyzeAround(base + probe! as u32);
+            } else {
+                const _ = compiler.analyze(Entry.Tests);
+            }
         }
         return compiler;
     }
@@ -529,29 +522,74 @@ struct Server {
     }
 
     function completion(self: &Server, path: str, position: &Json): Json {
-        const known = self.documents.get(path);
-        if (known == null) { return Json.Null; }
-        const text = known!.asStr();
+        const known = self.documents.get(path) ?? return Json.Null;
+        const text = known.asStr();
         const offset = offsetOf(text, position);
-        let start = offset;
-        while (start > 0 && isWord(text[start - 1])) { start -= 1; }
-        let names = Map<String, i64>.new();
-        if (start > 0 && text[start - 1] == '.') {
-            // Analyze the value before the dot without the unfinished member.
-            const rest = text[offset..];
-            const line = rest[..rest.indexOf("\n") ?? rest.length].trim();
-            const end = line.length == 0 ? ";" : "";
-            let compiler = self.analyze(path, `${text[..start - 1]}${end}${rest}`);
-            const base = compiler.sources.files.length > 1 ? compiler.sources.files[1].base : 0;
-            compiler.members(base + (start - 1) as u32, &mut names);
-        } else {
-            for (const word of WORDS) { names.set(String.from(word), 14); }
-            const compiler = self.analyze(path, null);
-            compiler.visibleNames(&mut names);
+        const line = text[text[..offset].lastIndexOf("\n").map((at) => at + 1) ?? 0..offset];
+        const isImport = line.trimStart().startsWith("import ") || line.trimStart().startsWith("export ") || line.startsWith("} from ");
+        const quote = line.indexOf("from \"");
+        if (isImport && quote != null) {
+            const start = quote! + 6;
+            return line[start..].contains("\"") ? Json.array() : self.importPaths(path, text, offset - (line.length - start), offset);
         }
+        let start = offset;
+        let end = offset;
+        while (start > 0 && isWord(text[start - 1])) { start -= 1; }
+        while (end < text.length && isWord(text[end])) { end += 1; }
+        const word = text[start..offset];
+        // New names and numbers are not in any list.
+        const before = line[..line.length - word.length].trimEnd().words().last() ?? "";
+        const isNew = ["let", "const", "function", "struct", "enum", "interface"].contains(&before);
+        if (isNew || word.bytes().first().map((byte) => *byte >= '0' && *byte <= '9') == true) { return Json.array(); }
+        const changed = withProbe(text, start, end) ?? return Json.array();
+        let compiler = self.analyzeWith(path, path, &Map.from([(path.toString(), changed)]), start);
+        const at = compiler.positionIn(path, &positionOf(text, 0));
         let items = Json.array();
-        for (const (name, kind) of &names) {
-            items.push(object([("label", Json.from(name)), ("kind", Json.Int(*kind))]));
+        for (const item of compiler.completions(word, text[..start].endsWith("."))) {
+            let fields = Vector<(str, Json)>.from([
+                ("label", Json.from(&item.label)), ("kind", Json.Int(item.kind)),
+                ("sortText", Json.Text(`${item.rank}${item.label}`)),
+            ]);
+            if (!item.detail.isEmpty()) { fields.push(("detail", Json.from(&item.detail))); }
+            if (!item.comment.isEmpty()) {
+                fields.push(("documentation", object([("kind", Json.from("markdown")), ("value", Json.from(&item.comment))])));
+            }
+            if (!item.module.isEmpty()) {
+                const (place, added) = compiler.importEdit(at, &item.module, &item.label);
+                const point = positionOf(text, (place - at) as usize);
+                const range = object([("start", point.clone()), ("end", point)]);
+                fields.push(("additionalTextEdits", listOf([object([("range", range), ("newText", Json.Text(added))])])));
+            }
+            items.push(object(&fields));
+        }
+        // More letters can add names that need an import.
+        return object([("isIncomplete", Json.Bool(word.length < 2)), ("items", items)]);
+    }
+
+    // The modules that an import could name.
+    private function importPaths(self: &Server, path: str, text: str, start: usize, end: usize): Json {
+        const given = text[start..end];
+        let names = Vector<String>.new();
+        if (given.startsWith(".")) {
+            const inner = given[..given.lastIndexOf("/").map((at) => at + 1) ?? 0];
+            const folder = `${path[..path.lastIndexOf("/") ?? 0]}/${inner}`;
+            for (const name of readDirectory(&folder).ok() ?? Vector.new()) {
+                const isHidden = name.startsWith(".") || `${folder}${name}` == path;
+                if (!isHidden && (name.endsWith(".dm") || isDirectory(`${folder}${name}`))) { names.push(`${inner}${name}`); }
+            }
+        } else {
+            let compiler = self.analyze(path, null);
+            for (const modules of compiler.standardNames().values()) {
+                for (const module of modules) { if (!names.contains(module)) { names.push(module.clone()); } }
+            }
+            for (const package of &compiler.packages.packages) { if (!package.name.isEmpty()) { names.push(`pkg/${package.name}`); } }
+        }
+        names.sort();
+        const range = object([("start", positionOf(text, start)), ("end", positionOf(text, end))]);
+        let items = Json.array();
+        for (const name of names) {
+            const edit = object([("range", range.clone()), ("newText", Json.from(&name))]);
+            items.push(object([("label", Json.from(&name)), ("kind", Json.Int(9)), ("filterText", Json.from(&name)), ("textEdit", edit)]));
         }
         return items;
     }
@@ -560,7 +598,7 @@ struct Server {
         const yes = Json.Bool(true);
         let triggers = Json.array();
         triggers.push(Json.from("."));
-        const completion = object([("triggerCharacters", triggers)]);
+        const completion = object([("triggerCharacters", listOf([Json.from("."), Json.from("\""), Json.from("/")]))]);
         let openers = Json.array();
         openers.push(Json.from("("));
         openers.push(Json.from(","));
@@ -630,6 +668,7 @@ struct Server {
             },
             "textDocument/didSave" => {
                 // Imports of other files can have changed.
+                self.changed = null;
                 self.findProgram(&path);
                 self.publish(&path);
             },
@@ -638,7 +677,9 @@ struct Server {
                 const last = changes.asArray().last();
                 if (last == null) { return; }
                 self.documents.set(path.clone(), textOf(&find(last!, ["text"])));
-                self.publish(&path);
+                // Diagnostics of another file do not wait for this one.
+                if (self.changed.take() is Some(other) && other != path) { self.publish(&other); }
+                self.changed = path;
             },
             "textDocument/didClose" => { self.documents.remove(path.asStr()); },
             _ => {},
@@ -766,41 +807,6 @@ extend Compiler {
         }
         return 0;
     }
-
-    // Fields and methods of the value that ends at a position.
-    function members(self: &mut Compiler, end: u32, out: &mut Map<String, i64>): void {
-        let type: u32 = 0;
-        let size: u32 = 0;
-        for (const fact of &self.facts) {
-            if (fact.end == end && fact.type != 0 && fact.end - fact.start >= size) {
-                type = fact.type;
-                size = fact.end - fact.start;
-            }
-        }
-        if (type == 0) { return; }
-        type = self.types.stripReferences(type);
-        while (type != 0) {
-            for (const name of self.fieldNames(type).intoIterator()) { out.set(name, 5); }
-            for (const name of self.methodNames(type).intoIterator()) { out.set(name, 2); }
-            type = self.heldBy(type);
-        }
-    }
-
-    // Names of declarations and of local variables in the main file.
-    function visibleNames(self: &Compiler, out: &mut Map<String, i64>): void {
-        for (const name of self.modules[0].exports.keys()) { out.set(self.text(*name).toString(), 7); }
-        if (self.modules.length < 2) { return; }
-        for (const (name, entity) of &self.modules[1].scope) {
-            const kind: i64 = match (entity.kind) { Function => 3, Type => 22, Global => 21, Module => 9 };
-            out.set(self.text(*name).toString(), kind);
-        }
-        const low = self.sources.files[1].base;
-        const high = low + self.sources.files[1].text.length as u32;
-        for (const node of &self.ast.nodes) {
-            if (node.start < low || node.start > high) { continue; }
-            if (node.kind == Kind.BindPattern || node.kind == Kind.Param) { out.set(self.text(node.a).toString(), 6); }
-        }
-    }
 }
 
 // Read one message, or null at the end of the input.
@@ -830,10 +836,21 @@ function receive(input: &mut Vector<u8>): String | null {
 }
 
 export function serve(home: str): i32 {
-    let server = Server { home: String.from(home), documents: Map.new(), shown: Map.new(), stopping: false, programs: Map.new(), folders: Vector.new(), headers: HeaderReader.new() };
-    let input = Vector<u8>.new();
+    let server = Server { home: String.from(home), documents: Map.new(), shown: Map.new(), stopping: false, programs: Map.new(), folders: Vector.new(), headers: HeaderReader.new(), changed: null };
+    // Another thread reads, so that this one knows when nobody is typing.
+    const (sender, messages) = channel<String>();
+    const _ = Thread.start(move () => {
+        let input = Vector<u8>.new();
+        while (receive(&mut input) is Some(text)) { if (sender.send(text).isErr()) { break; } }
+    });
     while (true) {
-        const text = receive(&mut input);
+        const text = match (messages.receiveWithin(server.changed == null ? Duration.fromSeconds(3600) : PAUSE)) {
+            Ok(text) => text,
+            Err(_) => {
+                if (server.changed.take() is Some(path)) { server.publish(&path); }
+                continue;
+            },
+        };
         if (text == null) { return server.stopping ? 0 : 1; }
         match (Json.parse(&text!)) {
             Ok(message) => {

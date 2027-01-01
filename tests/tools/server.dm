@@ -114,6 +114,67 @@ const USER = "import { origin, Point, Shape } from \"./library.dm\";\n// The x o
 
 const PART = "import { origin } from \"./library.dm\";\nexport function part(): i32 { return origin().half(); }\n";
 
+const SHAPES = "import { Map } from \"std/map\";\nstruct Point { x: i32; y: i32; }\nenum Shape { Dot(at: Point), Empty }\nextend Point {\n    // Twice as far.\n    function twice(self: &Point, by: i32): i32 { return self.x * by; }\n}\nfunction draw(shape: &Shape, big: bool): void { const _ = big; }\n";
+
+// The labels that an editor shows at the `|` in some code, best first, and
+// the whole answer.
+function offers(client: &mut Client, code: str): (String, String) {
+    const text = `${SHAPES}${code}`;
+    const at = text.indexOf("|")!;
+    const line = text[..at].split("\n").count() - 1;
+    const character = at - (text[..at].lastIndexOf("\n")! + 1);
+    const uri = "file:///tmp/doom-offers.dm";
+    const open = `{"uri":"${uri}","languageId":"doom","version":1,"text":${quoted(text.replace("|", ""))}}`;
+    client.send(`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":${open}}}`);
+    const place = `{"line":${line},"character":${character}}`;
+    const answer = client.request("textDocument/completion", `{"textDocument":{"uri":"${uri}"},"position":${place}}`);
+    const json = Json.parse(&answer).expect("json");
+    const list = json.get("items") ?? &json;
+    let labels = Vector<(String, String)>.new();
+    for (const i of 0..list.count()) {
+        const item = &list[i];
+        labels.push((`${item.get("sortText") ?? item.get("label")!}`, `${item.get("label")!}`));
+    }
+    labels.sort();
+    return (labels.iterate().map((pair) => pair.1.replace("\"", "")).collect().join(" "), answer);
+}
+
+test "editors offer what fits" {
+    if (system() != System.MacOs && system() != System.Linux) { return; }
+    let client = start("");
+    const starts = [
+        // Members, also in unfinished code.
+        ("function main(): void { const p = Point { x: 1, y: 2 }; p.|; }", "x y twice"),
+        ("function main(): void {\n    const p = Point { x: 1, y: 2 };\n    p.tw|\n    println(1);\n}", "x y twice"),
+        ("function main(): void { const p = Point { x: 1, y: 2 }; if (p.|\n}", "x y twice"),
+        // What is expected comes first.
+        ("function main(): void { draw(|); }", "Dot Empty "),
+        ("function pick(): Shape {\n    const big = 1;\n    return |\n}", "Dot Empty big "),
+        ("function main(): void { const ready = 1 == 1; const other = 2; draw(&Empty, |); }", "ready false other true "),
+        // Patterns, and the fields that are missing.
+        ("function main(): void {\n    match (Shape.Empty) {\n        |\n    }\n}", "Dot Empty"),
+        ("function main(): void {\n    const p = Point {\n        x: 1,\n        |\n    };\n}", "y"),
+        ("function main(): void { const { x, | } = Point { x: 1, y: 2 }; }", "y"),
+        ("function main(): void { const shape = Shape.|; }", "Dot Empty"),
+        ("import { file| } from \"std/path\";", "directory extension fileName "),
+        // Places without names.
+        ("function main(): void { let na| = 1; }", ""), ("// about p|", ""), ("const TEXT = \"te|\";", ""),
+    ];
+    for (const (code, expected) of &starts) {
+        const (labels, _) = offers(&mut client, *code);
+        assert(labels.startsWith(*expected) && (!expected.isEmpty() || labels.isEmpty()), `${*code}\n  gives ${labels}`);
+    }
+    const (_, members) = offers(&mut client, "function main(): void { const p = Point { x: 1, y: 2 }; p.|; }");
+    assert(members.contains("function twice(self: &Point, by: i32): i32") && members.contains("Twice as far."), &members);
+    const (_, imports) = offers(&mut client, "function main(): void { const text = readTex|; }");
+    assert(imports.contains("import { readText } from \\\"std/fs\\\";"), &imports);
+    // A module that is imported already gets another name.
+    const (_, more) = offers(&mut client, "function main(): void { const names: SortedM|\n}");
+    assert(more.contains("std/sortedmap"), &more);
+    const (paths, _) = offers(&mut client, "import { join } from \"std/|\";");
+    assert(paths.contains("std/fs") && paths.contains("std/path"), &paths);
+}
+
 test "editor requests across files" {
     if (system() != System.MacOs && system() != System.Linux) { return; }
     const folder = canonicalPath(&createTemporaryDirectory("server").expect("directory")).expect("path");

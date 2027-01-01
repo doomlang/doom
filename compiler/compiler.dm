@@ -1,6 +1,7 @@
 // Shared state of one compilation, module loading, and name collection.
 import { ASYNC, Ast, CALLER, EXPORTED, Kind } from "./ast.dm";
 import { HeaderReader } from "./cimport.dm";
+import { Probe } from "./complete.dm";
 import { Machine } from "./comptime.dm";
 import { KernelText } from "./kernel.dm";
 import { Opening } from "./infer.dm";
@@ -190,6 +191,8 @@ export struct Compiler {
     // Variables whose types were not found, and where the one starts that is
     // declared right now.
     unsolved: Vector<Unsolved>;
+    // The unfinished word in an editor, see `complete.dm`.
+    probe: Probe;
     declaring: u32;
     // How many of them are known in any case, and whether these are all.
     certain: usize;
@@ -263,6 +266,7 @@ export struct Compiler {
             openings: Vector.new(),
             openingIds: Map.new(),
             unsolved: Vector.new(),
+            probe: Probe.new(),
             declaring: 0,
             certain: 0,
             loans: 0,
@@ -402,8 +406,8 @@ export struct Compiler {
         if (module == null) { return false; }
         self.errorAt(node, `unknown ${what} '${name}', import it from "${module!}"`);
         const at = self.ast.get(node).start;
-        const place = self.importPlace(at);
-        self.sources.suggest(at, place, place, `import { ${name} } from "${module!}";\n`);
+        const (place, text) = self.importEdit(at, &module!, name);
+        self.sources.suggest(at, place, place, text);
         return true;
     }
 
@@ -445,6 +449,21 @@ export struct Compiler {
         const modules = self.standardNames().get(name) ?? return null;
         const best = modules.iterate().find((module) => !isUnlikely(module));
         return (best ?? &modules[0]).clone();
+    }
+
+    // The text that imports a name into the file around a position, and where it
+    // belongs.
+    function importEdit(self: &Compiler, position: u32, module: str, name: str): (u32, String) {
+        const file = &self.sources.files[self.sources.fileOf(position)];
+        const end = file.text.indexOf(`from "${module}"`) ?? 0;
+        const before = file.text[..end].trimEnd();
+        const open = before.lastIndexOf("{") ?? 0;
+        if (before.endsWith("}") && before[..open].trimEnd().endsWith("import")) {
+            const inside = before[..before.length - 1].trimEnd();
+            const text = inside.endsWith(",") ? ` ${name},` : inside.length == open + 1 ? ` ${name}` : `, ${name}`;
+            return (file.base + inside.length as u32, text);
+        }
+        return (self.importPlace(position), `import { ${name} } from "${module}";\n`);
     }
 
     // Where a new import belongs in the file around a position.

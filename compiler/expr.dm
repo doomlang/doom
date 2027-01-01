@@ -226,6 +226,10 @@ extend Compiler {
     // Names
 
     private function name(self: &mut Compiler, node: u32, n: Node, want: u32): Value {
+        if (self.isProbe(n.a)) {
+            self.notice(Value, want, 0);
+            return nothing(ERROR);
+        }
         const bound = self.findBinding(n.a);
         if (bound != null) {
             if (bound! == 0) { return nothing(VOID); }
@@ -1213,6 +1217,10 @@ extend Compiler {
             if (entity != null && entity!.kind == EntityKind.Function) {
                 return self.functionValue(node, entity!.id, want);
             }
+            if (self.isProbe(n.b)) {
+                self.notice(Import, ANY, 0);
+                self.probe.module = space!;
+            }
             const module = self.text(self.ast.get(n.a).a);
             self.errorAt(node, `module '${module}' does not export a value named '${self.text(n.b)}'`);
             return nothing(ERROR);
@@ -1415,6 +1423,11 @@ extend Compiler {
             const id = self.ast.item(n.b, i);
             const init = self.ast.get(id);
             const field = self.findField(type, init.a);
+            if (self.isProbe(init.a)) {
+                self.notice(Field, type, 0);
+                for (const other of self.ast.itemsOf(n.b)) { self.probe.taken.push(self.ast.get(other).a); }
+                continue;
+            }
             if (field == null) {
                 self.errorAt(id, `${self.describe(type)} has no field '${self.text(init.a)}'`);
                 continue;

@@ -1,11 +1,12 @@
 // Finds what was probably meant when a name does not exist.
 import { Kind, Node, PRIVATE } from "./ast.dm";
+import { PROBE } from "./complete.dm";
 import { editDistance } from "./distance.dm";
 import { Compiler, EntityKind, Env } from "./compiler.dm";
 import { Tok } from "./lexer.dm";
 import { isWord } from "./names.dm";
 import { AS_STR, GET, RESULT } from "./symbols.dm";
-import { ERROR, I32, STR, TypeKind, U8 } from "./types.dm";
+import { ANY, ERROR, I32, STR, TypeKind, U8 } from "./types.dm";
 
 // Names that other languages use for members of the standard library.
 const FAMILIAR = [
@@ -62,6 +63,7 @@ struct Nearest {
 extend Compiler {
     // Report a name that is not in scope.
     function unknownName(self: &mut Compiler, node: u32, name: u32): void {
+        if (self.isProbe(name)) { return self.notice(Value, ANY, 0); }
         const word = self.text(name).toString();
         let nearest = Nearest.new(&word);
         for (const binding of &self.frame.bindings) { nearest.consider(self.text(binding.name)); }
@@ -183,6 +185,11 @@ extend Compiler {
 
     // Report a name in an import that its module does not have.
     function notExported(self: &mut Compiler, start: u32, path: u32, module: u32, name: u32): void {
+        if (self.isProbe(name)) {
+            self.notice(Import, ANY, 0);
+            self.probe.module = module;
+            return;
+        }
         const word = self.text(name).toString();
         const message = `'${self.text(path)}' does not export '${word}'`;
         const isStandard = self.text(path).startsWith("std/");
@@ -197,6 +204,7 @@ extend Compiler {
     }
 
     function unknownType(self: &mut Compiler, node: u32, word: str): void {
+        if (word == PROBE) { self.notice(Type, ANY, 0); }
         const start = self.ast.get(node).start;
         if (!self.explainName(start, "type", word)) { self.errorAt(node, `unknown type '${word}'`); }
     }
@@ -235,6 +243,7 @@ extend Compiler {
     // Report a function or variant that a type does not have. The type can be
     // ERROR while the arguments of its declaration are open.
     function unknownFunction(self: &mut Compiler, node: u32, type: u32, declaration: u32, name: u32, what: str): void {
+        if (self.isProbe(name)) { return self.notice(Function, type, declaration); }
         const word = self.text(name).toString();
         const names = self.functionNames(type, declaration);
         let near = String.new();
@@ -256,23 +265,33 @@ extend Compiler {
 
     // The variants of a type and its functions without a receiver.
     private function functionNames(self: &mut Compiler, type: u32, declaration: u32): Vector<String> {
+        const n = self.ast.get(declaration);
         let names = Vector<String>.new();
+        if (n.kind == Kind.Enum) {
+            for (const id of self.ast.itemsOf(n.c)) { names.push(self.text(self.ast.get(id).a).toString()); }
+        }
+        names.append(&self.namesOf(&self.functionNodes(type, declaration)));
+        return names;
+    }
+
+    function functionNodes(self: &mut Compiler, type: u32, declaration: u32): Vector<u32> {
         let lists = Vector<u32>.new();
         const n = self.ast.get(declaration);
-        if (n.kind == Kind.Enum) {
-            for (const i of 0..self.ast.count(n.c)) { names.push(self.text(self.ast.get(self.ast.item(n.c, i)).a).toString()); }
-        }
         if (n.kind == Kind.Enum || n.kind == Kind.Struct) { lists.push(self.ast.typeInfo(n).methods); }
         for (const i of 0..self.extensions.length) {
             const extension = self.extensions[i];
             const applies = type == ERROR ? self.extends(extension, declaration) : self.matchExtend(extension, type) != null;
             if (applies) { lists.push(self.ast.get(extension).c); }
         }
-        self.visibleFunctions(&lists, false, &mut names);
-        return names;
+        return self.visibleFunctions(&lists, false);
+    }
+
+    private function namesOf(self: &Compiler, nodes: &Vector<u32>): Vector<String> {
+        return nodes.iterate().map((id) => self.text(self.ast.get(*id).a).toString()).collect();
     }
 
     function unknownMethod(self: &mut Compiler, node: u32, type: u32, name: u32): void {
+        if (self.isProbe(name)) { return self.notice(Member, type, 0); }
         const word = self.text(name).toString();
         const message = `${self.describe(type)} has no method '${word}'`;
         if (word == "length" && !self.memberNamed(type, "length").isEmpty()) {
@@ -334,6 +353,7 @@ extend Compiler {
     }
 
     function unknownField(self: &mut Compiler, node: u32, type: u32, name: u32): void {
+        if (self.isProbe(name)) { return self.notice(Member, type, 0); }
         const word = self.text(name).toString();
         const message = `${self.describe(type)} has no field '${word}'`;
         if (self.findMethod(type, name) != null) {
@@ -482,7 +502,9 @@ extend Compiler {
     }
 
     // Methods with a receiver that belong to a type.
-    function methodNames(self: &mut Compiler, type: u32): Vector<String> {
+    private function methodNames(self: &mut Compiler, type: u32): Vector<String> { return self.namesOf(&self.methodNodes(type)); }
+
+    function methodNodes(self: &mut Compiler, type: u32): Vector<u32> {
         const ty = self.types.get(type);
         let lists = Vector<u32>.new();
         if (ty.kind == TypeKind.Struct || ty.kind == TypeKind.Enum) {
@@ -496,24 +518,25 @@ extend Compiler {
             lists.push(self.ast.get(extension).c);
             self.inherited(self.ast.get(extension).d, self.owner(extension), &mut lists);
         }
-        let names = Vector<String>.new();
-        self.visibleFunctions(&lists, true, &mut names);
-        return names;
+        return self.visibleFunctions(&lists, true);
     }
 
-    // The names of functions that can be called here, with or without a receiver.
-    private function visibleFunctions(self: &Compiler, lists: &Vector<u32>, receiver: bool, names: &mut Vector<String>): void {
+    // The functions that can be called here, with or without a receiver.
+    private function visibleFunctions(self: &Compiler, lists: &Vector<u32>, receiver: bool): Vector<u32> {
+        let found = Vector<u32>.new();
+        let names = Map<u32, bool>.new();
         for (const list of lists) {
-            for (const i of 0..self.ast.count(*list)) {
-                const id = self.ast.item(*list, i);
+            for (const id of self.ast.itemsOf(*list)) {
                 const method = self.ast.get(id);
                 const hidden = (self.ast.functionInfo(method).flags & PRIVATE) != 0;
                 if (hidden && self.owner(id) != self.frame.module) { continue; }
                 const first = self.ast.count(method.c) > 0 ? self.text(self.ast.get(self.ast.item(method.c, 0)).a) : "";
-                const name = self.text(method.a).toString();
-                if ((first == "self") == receiver && !names.contains(&name)) { names.push(name); }
+                if ((first == "self") != receiver || names.has(&method.a)) { continue; }
+                names.set(method.a, true);
+                found.push(id);
             }
         }
+        return found;
     }
 
     // Methods that interfaces provide.

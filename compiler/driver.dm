@@ -55,6 +55,32 @@ extend Compiler {
         return main;
     }
 
+    // Lower only the code around a position, where an editor put the probe. The
+    // rest of a program could only tell about generic functions.
+    function analyzeAround(self: &mut Compiler, position: u32): void {
+        self.checkMethods();
+        self.checkInterfaces();
+        for (const module of 0..self.modules.length) {
+            if (!self.modules[module].root) { continue; }
+            for (const item of self.modules[module].items.clone()) {
+                if (self.covers(item, position)) { const _ = self.rootItem(item, module as u32, Entry.Tests); }
+            }
+        }
+        for (const id of 0..self.instances.length) {
+            const (node, kind) = (self.instances[id].node, self.instances[id].kind);
+            const isCode = kind == InstanceKind.Function || kind == InstanceKind.Test;
+            if (isCode && self.covers(node, position) && self.instances[id].body == null) { self.lowerInstance(id as u32); }
+        }
+        if (self.probe.spot == Unknown) { const _ = self.lowerProgram(Entry.Tests); }
+    }
+
+    private function covers(self: &Compiler, node: u32, position: u32): bool {
+        const at = self.ast.get(node);
+        // A function ends with its signature for messages.
+        const body = at.kind == Kind.Function ? self.ast.functionInfo(at).body : 0;
+        return at.start <= position && position <= (body == 0 ? at : self.ast.get(body)).end;
+    }
+
     // Lower functions until no new ones are needed.
     private function lowerInstances(self: &mut Compiler): void {
         while (self.lowered < self.instances.length) {

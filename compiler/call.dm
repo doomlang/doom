@@ -572,6 +572,7 @@ extend Compiler {
         const isFilled = items.length + skip as usize >= required as usize && items.length + (skip as usize) < total as usize;
         if ((total - skip) as usize != items.length && !isShort && !extra && !isFilled) {
             if (receiver != null && self.ast.get(self.ast.item(n.c, 0)).a != SELF) { return self.staticOnValue(node, n.a, receiver!.type); }
+            if (self.probe.name != EMPTY) { self.noticeArguments(&method, items, skip); }
             const least = required.max(skip) - skip;
             const count = plural(total - skip, "argument");
             self.errorAt(node, `'${self.text(n.a)}' expects ${required < total ? `${least} to ` : String.new()}${count}, found ${items.length}${self.argumentHint(n.a)}`);
