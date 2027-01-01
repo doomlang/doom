@@ -899,10 +899,11 @@ extend Simplifier {
             const isBelow = condition == Condition.Below || condition == Condition.AboveEqual || (condition == Condition.Less || condition == Condition.GreaterEqual) && number <= top && most <= top;
             if (isBelow && most < number) { return self.constant(Type.Short, condition == Condition.Below || condition == Condition.Less ? 1 : 0); }
             if (isBelow && number == 0) { return self.constant(Type.Short, condition == Condition.Below || condition == Condition.Less ? 0 : 1); }
-            if (number == 1 && (condition == Condition.Below || condition == Condition.AboveEqual)) {
+            const isOrder = condition == Condition.Less || condition == Condition.GreaterEqual;
+            if (number == 1 && (condition == Condition.Below || condition == Condition.AboveEqual || isOrder && self.isNotNegative(value.a, 3))) {
                 const zero = self.constant(self.graph.values[value.b].type, 0);
                 self.graph.values[id].b = zero;
-                self.graph.values[id].kind = (condition == Condition.Below ? Condition.Equal : Condition.NotEqual) as u8;
+                self.graph.values[id].kind = (condition == Condition.Below || condition == Condition.Less ? Condition.Equal : Condition.NotEqual) as u8;
                 return 0;
             }
             if (number == 0) {
@@ -1236,9 +1237,9 @@ extend Simplifier {
 
 // Marks a sum that nobody had to check, because it always fits its type.
 export const EXACT: u8 = 1;
-// A key for the answers of values that are no comparison.
 
 const ANYTHING: u64 = 0xFFFFFFFFFFFFFFFF;
+// A key for the answers of values that are no comparison.
 const ALWAYS: u64 = 0xFFFFFFFFFFFFFFFF;
 
 // Whether a call only reads two texts and compares them.

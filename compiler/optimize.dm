@@ -7,6 +7,7 @@ import { Kind } from "./ast.dm";
 import { Compiler, InstanceKind } from "./compiler.dm";
 import { clean, compact, rotate, sweep, thread } from "./flow.dm";
 import { Do, Graph, Paths } from "./graph.dm";
+import { joinTests } from "./joins.dm";
 import { inline, Library } from "./inline.dm";
 import { hoist } from "./loops.dm";
 import { Machine, Platform, Roles } from "./machine.dm";
@@ -181,6 +182,10 @@ function improve(graph: &mut Graph, own: u64, library: &Library, compiler: &Comp
         }
         compact(graph);
     }
+    if (joinTests(graph, false)) {
+        clean(graph);
+        tidy(graph, compiler);
+    }
     if (freeCounters(graph)) { tidy(graph, compiler); }
     if (select(graph)) {
         clean(graph);
@@ -219,6 +224,7 @@ export function complete(graph: &mut Graph, compiler: &Compiler, asm: &dyn Machi
         sweep(graph);
         compact(graph);
     }
+    if (joinTests(graph, true)) { clean(graph); }
     replaceDivisions(graph);
     mergeStores(graph);
 }
