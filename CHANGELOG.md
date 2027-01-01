@@ -15,8 +15,9 @@ listed as `std`.
   macOS, and Windows, for x86-64 and ARM64. Translating the compiler itself this way takes
   7 ms, and Clang takes 1.8 seconds. `--backend native` and `--backend c` choose one for any
   command.
-- On Macs with an Apple processor, these programs are linked and started without other tools
-  as well. After a change of a small program, `doom run` needs 12 ms instead of 340 ms.
+- On Linux and on Macs with an Apple processor, these programs are linked without other tools
+  as well. After a change of a small program, `doom run` needs 5 ms instead of 37 ms on Linux,
+  and 12 ms instead of 340 ms on such a Mac.
 - `doom build --backend native` also makes static libraries and, with `--freestanding`,
   programs without an operating system for x86-64 and ARM64. Those can divide 128-bit
   numbers without a library.

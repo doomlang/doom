@@ -23,8 +23,13 @@ static libraries.
   its address. ARM has three variants. `Assignment` in `compiler/native.dm` knows all five.
   An own convention would have been faster in places, but every function that C can see would
   have needed an adapter.
-- **One file format for each system**: `macho`, `elf`, and `coff`. Outside macOS on ARM, the
-  linker of the system does the rest.
+- **One file format for each system**: `macho`, `elf`, and `coff`, for the linker that is
+  installed.
+- **An own linker for Linux.** `elflink` adds the runtime and looks up functions in the C
+  library, glibc or musl, which it finds by asking the C compiler for its place. Programs ask
+  for the same versions of these functions as with any other linker. As on macOS, everything
+  unusual goes to the linker of the system, and `--timings` tells why. Linux starts new files
+  without a delay, so they need no help from `doom`.
 - **No new helpers that need a C library.** The runtime divides and converts numbers with 128
   bits itself, so programs without an operating system can use them.
 
@@ -49,7 +54,10 @@ virtual machine on an Apple M5):
 |---|---|---|
 | translate MIR | 33 ms | 9 ms |
 | C compiler | 2148 ms | once for the runtime |
-| link | 71 ms | 27 ms |
+| link with the linker of the system | 71 ms | 27 ms |
+| link ourselves | | 8 ms |
+| `doom run` after a change of a small program | 37 ms | 5 ms |
+| debug build that checks the compiler | 1.6 s | 1.1 s |
 
 ## Consequences
 

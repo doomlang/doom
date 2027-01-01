@@ -6,6 +6,7 @@ import { HeaderReader } from "./cimport.dm";
 import { writeCoff } from "./coff.dm";
 import { linkCacheFlag } from "./crossfile.dm";
 import { writeElf } from "./elf.dm";
+import { linkForLinux, SharedLibrary } from "./elflink.dm";
 import { link as linkObjects } from "./linker.dm";
 import { Platform } from "./machine.dm";
 import { writeMachO } from "./macho.dm";
@@ -161,7 +162,7 @@ export function headerReader(options: &Options): HeaderReader {
 
 export function programCommand(options: &Options, home: str, program: str): Command {
     if (options.runner.length == 0) {
-        const own = canLink(options) && isNative(options, home) ? executablePath().ok() : null;
+        const own = canStart(options) && isNative(options, home) ? executablePath().ok() : null;
         if (own == null) { return Command.new(program); }
         let command = Command.new(&own!);
         command.arg(START);
@@ -181,6 +182,11 @@ function compileFlags(options: &Options, home: str): Vector<String> {
     // Columns would refer to the generated C.
     const mode: []str = options.release ? ["-O2"] : ["-O0", "-g", "-gno-column-info"];
     for (const flag of mode) { flags.push(String.from(*flag)); }
+    const platform = targetPlatform(options);
+    if (platform.system == System.Linux && platform.processor == Processor.Arm64 && isNative(options, home)) {
+        // Otherwise atomic operations call a library that our linker does not read.
+        flags.push(String.from("-mno-outline-atomics"));
+    }
     if (options.emit == "shared" && targetSystem(options) != System.Windows) { flags.push(String.from("-fPIC")); }
     if (options.emit == "shared") { flags.push(String.from("-DDOOM_SHARED")); }
     for (const list of [&options.crossFile, &options.flags]) { for (const flag of *list) { flags.push(flag.clone()); } }
@@ -343,8 +349,8 @@ export function isNative(options: &Options, home: str): bool {
         && exists(supportFile(home));
 }
 
-// Whether the linker of this compiler knows the system.
-function canLink(options: &Options): bool {
+// Whether `doom` loads a program into a process of its own.
+function canStart(options: &Options): bool {
     return options.target.isEmpty() && options.runner.isEmpty() && system() == System.MacOs && processor() == Processor.Arm64;
 }
 
@@ -389,8 +395,10 @@ export function compileProgram(options: &Options, home: str, program: &Translati
 
     match (program) {
         Machine(object) => {
-            if (canLink(options) && options.links.isEmpty() && options.emit == "exe") {
-                const linked = linkProgram(object, objects.files[1..], output);
+            const platform = targetPlatform(options);
+            const isKnown = canStart(options) || platform.system == System.Linux && !options.freestanding;
+            if (isKnown && options.links.isEmpty() && options.emit == "exe") {
+                const linked = linkProgram(options, object, objects.files[1..], output);
                 if (linked.isOk()) {
                     timings.mark("link");
                     return Ok();
@@ -398,7 +406,7 @@ export function compileProgram(options: &Options, home: str, program: &Translati
                 const reason = linked.err()!;
                 if (options.timings) { printProblem(`using the linker of the system because of ${reason}`); }
             }
-            writeBytes(&objects.files[0], &objectBytes(object, targetPlatform(options))).mapErr((_) => `cannot write '${objects.files[0]}'`)?;
+            writeBytes(&objects.files[0], &objectBytes(object, platform)).mapErr((_) => `cannot write '${objects.files[0]}'`)?;
         },
         Units(_) => {},
     }
@@ -460,14 +468,37 @@ export function compileProgram(options: &Options, home: str, program: &Translati
 }
 
 // Link a program without other tools, unless it needs them.
-function linkProgram(program: &ObjectFile, files: []String, output: str): Result<void, String> {
+function linkProgram(options: &Options, program: &ObjectFile, files: []String, output: str): Result<void, String> {
     let objects = Vector<Vector<u8>>.new();
     for (const file of files) { objects.push(readBytes(file).mapErr((_) => `the unreadable file '${file}'`)?); }
-    const bytes = linkObjects(program, &objects, path.fileName(output))?;
+    const bytes = targetSystem(options) == System.MacOs ? linkObjects(program, &objects, path.fileName(output))?
+        : linkWithLibraries(options, program, &objects)?;
     // The system remembers the signature of a file that it ran before.
     const _ = removeFile(output);
     writeBytes(output, &bytes).mapErr((_) => `the unwritable file '${output}'`)?;
     return setMode(output, 0o755).mapErr((_) => `the permissions of '${output}'`);
+}
+
+// Programs for Linux need the C library, and the loader that belongs to it.
+function linkWithLibraries(options: &Options, program: &ObjectFile, objects: &Vector<Vector<u8>>): Result<Vector<u8>, String> {
+    const platform = targetPlatform(options);
+    const isArm = platform.processor == Processor.Arm64;
+    const isMusl = options.cc.contains("musl") || options.target.contains("musl") || compilerAnswer(options, "-dumpmachine").contains("musl");
+    // Everything of musl is in one file. Older versions of glibc have more.
+    const names: []str = isMusl ? ["libc.so"]
+        : isArm ? ["libc.so.6", "libm.so.6", "ld-linux-aarch64.so.1", "libpthread.so.0", "libdl.so.2"]
+        : ["libc.so.6", "libm.so.6", "libpthread.so.0", "libdl.so.2"];
+    let libraries = Vector<SharedLibrary>.new();
+    for (const name of names) {
+        const place = compilerAnswer(options, `-print-file-name=${*name}`);
+        if (!place.contains("/")) { continue; }
+        libraries.push(SharedLibrary { bytes: readBytes(&place).mapErr((_) => `the unreadable file '${place}'`)?, path: place });
+    }
+    if (libraries.isEmpty()) { return Err(String.from("a C library in an unknown place")); }
+    const loader = isMusl ? (isArm ? "/lib/ld-musl-aarch64.so.1" : "/lib/ld-musl-x86_64.so.1")
+        : isArm ? "/lib/ld-linux-aarch64.so.1" : "/lib64/ld-linux-x86-64.so.2";
+    if (options.target.isEmpty() && !exists(loader)) { return Err(String.from("a loader in an unknown place")); }
+    return linkForLinux(program, objects, &libraries, loader, platform.processor);
 }
 
 export function temporaryDirectory(): String {

@@ -92,8 +92,8 @@ A source file passes through these steps, which are also the names of files in
 6. `cgen` writes C, and `toolchain` starts the C compiler. For `doom run` and
    `doom test`, `native` writes machine code with the instructions in `arm64` or `x64`, and
    `assemble` puts the program together. `macho`, `elf`, and `coff` write an object file for
-   the linker of the system. On Macs with an Apple processor, `linker` adds the runtime
-   instead, and `start` runs the result.
+   the linker of the system. `linker` for Macs with an Apple processor and `elflink` for
+   Linux add the runtime without it, and `start` runs the result on such a Mac.
 
 ### Changing the language
 

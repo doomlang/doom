@@ -147,7 +147,7 @@ Both ways have to give the same results. If a program behaves differently with
 `--backend c`, please [report it](https://github.com/doomlang/doom/issues). With
 `--backend native`, `doom build` skips the C compiler too, also for static libraries and with
 `--freestanding`. The C compiler is still needed once for the runtime, for programs with C
-code or `--link`, and to link outside macOS on ARM.
+code or `--link`, and to link on Windows and on Macs with an Intel processor.
 
 On such a Mac, `doom run` and `doom test` load such a program into a process of `doom` instead of
 starting its file, because macOS takes a moment to check every new file. In a list of

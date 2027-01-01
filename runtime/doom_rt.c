@@ -883,6 +883,9 @@ static struct termios first_mode;
 #endif
 static bool changed_mode;
 static void restore_terminal(void) { doom_rt_terminal_mode(0); }
+#if defined(__linux__)
+static void restore_terminal_at_exit(void *unused) { (void)unused, restore_terminal(); }
+#endif
 #endif
 // Modes of the input: 0 as it was, 1 for single keys, 2 for lines that are not
 // shown. Only one thread may do this at a time.
@@ -927,7 +930,13 @@ int64_t doom_rt_terminal_mode(uint32_t mode) {
     if (tcsetattr(0, TCSADRAIN, &wanted) < 0) return status_of(errno);
 #endif
     changed_mode = true;
+#if defined(__linux__)
+    // `atexit` is in a library of its own there, which our linker does not read.
+    extern int __cxa_atexit(void (*function)(void *), void *argument, void *library);
+    if (!ready) __cxa_atexit(restore_terminal_at_exit, NULL, NULL);
+#else
     if (!ready) atexit(restore_terminal);
+#endif
     ready = true;
     return 0;
 #endif

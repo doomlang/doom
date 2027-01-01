@@ -36,12 +36,28 @@ void doom_rtn_destroy_closure(doom_closure *closure) { doom_rt_destroy_closure(*
 typedef __int128 wide;
 typedef unsigned __int128 uwide;
 
-// C compilers call a library for these, which programs without a system may
-// not have.
-#if defined(DOOM_FREESTANDING)
+// C compilers call a library for the division, which programs without a system
+// may not have, and which our own linkers do not read.
 static uwide divide(uwide left, uwide right, uwide *rest) {
+    if (!(left >> 64) && !(right >> 64)) {
+        *rest = (uint64_t)left % (uint64_t)right;
+        return (uint64_t)left / (uint64_t)right;
+    }
     uwide quotient = 0, part = 0;
-    for (int n = 127; n >= 0; n--) {
+    int first = 127;
+    if (!(right >> 32)) {
+        // Like on paper, with digits of 32 bits.
+        for (int n = 96; n >= 0; n -= 32) {
+            uint64_t step = (uint64_t)part << 32 | (uint32_t)(left >> n);
+            quotient = quotient << 32 | step / (uint64_t)right;
+            part = step % (uint64_t)right;
+        }
+        *rest = part;
+        return quotient;
+    }
+    if (left >> 64) first = 127 - __builtin_clzll((uint64_t)(left >> 64));
+    else first = 63 - __builtin_clzll((uint64_t)left | 1);
+    for (int n = first; n >= 0; n--) {
         bool carry = part >> 127;
         part = part << 1 | (left >> n & 1);
         if (carry || part >= right) {
@@ -52,13 +68,6 @@ static uwide divide(uwide left, uwide right, uwide *rest) {
     *rest = part;
     return quotient;
 }
-#else
-static uwide divide(uwide left, uwide right, uwide *rest) {
-    uwide quotient = left / right;
-    *rest = left - quotient * right;
-    return quotient;
-}
-#endif
 
 static uwide size_of(uwide value, bool is_signed) { return is_signed && value >> 127 ? -value : value; }
 
