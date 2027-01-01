@@ -128,11 +128,7 @@ jobs:
 
   # Clang from llvm.org, which uses the libraries of Visual Studio.
   windows-llvm:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2022, windows-11-arm]
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-2022
     timeout-minutes: 45
     defaults:
       run:
@@ -150,6 +146,22 @@ jobs:
           python tools/calls.py 1 60
       - run: build/doom test tests/tools
         if: ${{ !cancelled() }}
+
+  windows-arm:
+    runs-on: windows-11-arm
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - run: sh tools/bootstrap.sh
+      - run: build/doom test tests/std tests/language
+      - name: Compare machine code with C
+        if: ${{ !cancelled() }}
+        run: |
+          python tools/backends.py 1 60
+          python tools/calls.py 1 60
 
   installers:
     runs-on: windows-2022
