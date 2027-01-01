@@ -1,5 +1,5 @@
 import { Clone, Display, Equal, Hashable, Iterator, Ordered } from "./interfaces.dm";
-import { bitCast, pointerRead, sliceFrom } from "./intrinsics.dm";
+import { bitCast, pointerRead, sliceFrom, wrappingSub } from "./intrinsics.dm";
 import { hashWords } from "./numbers.dm";
 import { String } from "../string.dm";
 
@@ -38,6 +38,15 @@ function halfAt(bytes: []u8, at: usize): u64 {
 export function wordAt(bytes: []u8, at: usize): u64 {
     const part = &bytes[at..at + 8];
     return unsafe { bitCast<[u8; 8], u64>(pointerRead(part.pointer as *const [u8; 8])) };
+}
+
+// Turn 26 letters into those of the other case. Characters outside of ASCII
+// consist of bytes above 127, so this never touches them.
+function otherCase(text: str, first: u8): String {
+    const out = String.from(text);
+    const bytes = out.asStr().pointer as *mut u8;
+    for (const i of 0..out.length) { unsafe { bytes[i] ^= wrappingSub(bytes[i], first) < 26 ? 32 : 0; } }
+    return out;
 }
 
 function continuation(bytes: []u8, index: usize): bool {
@@ -256,21 +265,9 @@ extend str implements Clone, Display, Equal, Ordered, Hashable {
         return out;
     }
 
-    function toUpperAscii(self: str): String {
-        let out = String.withCapacity(self.length);
-        for (const scalar of self.chars()) {
-            out.pushChar(scalar >= 'a' && scalar <= 'z' ? scalar - 32 : scalar);
-        }
-        return out;
-    }
+    function toUpperAscii(self: str): String { return otherCase(self, 'a'); }
 
-    function toLowerAscii(self: str): String {
-        let out = String.withCapacity(self.length);
-        for (const scalar of self.chars()) {
-            out.pushChar(scalar >= 'A' && scalar <= 'Z' ? scalar + 32 : scalar);
-        }
-        return out;
-    }
+    function toLowerAscii(self: str): String { return otherCase(self, 'A'); }
 
     // Fill up to a width counted in Unicode scalar values.
     function padStart(self: str, width: usize, fill: str = " "): String {
