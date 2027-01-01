@@ -111,7 +111,12 @@ class Program:
             if change < 0.3:
                 return f"({deeper(kind)} {pick.choice(['<<', '>>'])} {pick.randrange(bits(kind))})"
             if change < 0.45:
-                divisor = deeper(kind) if pick.random() < 0.1 else f"(({deeper(kind)} & same<{kind}>(63)) | same<{kind}>(1))"
+                low, high = bounds(kind)
+                # The optimizer replaces constants, and some need more steps than others.
+                constant = pick.choice([2, 3, 7, 10, 100, high, low or 5, pick.randint(2, high) >> pick.randrange(bits(kind) - 2) or 9])
+                constant = max(-(1 << 63) + 1, min((1 << 63) - 1, constant))
+                masked = f"(({deeper(kind)} & same<{kind}>(63)) | same<{kind}>(1))"
+                divisor = pick.choices([deeper(kind), masked, f"same<{kind}>({constant})"], [1, 5, 5])[0]
                 return f"({deeper(kind)} {pick.choice(['/', '%'])} {divisor})"
             if change < 0.6:
                 return f"({deeper(kind)} {pick.choice(['&', '|', '^'])} {deeper(kind)})"
