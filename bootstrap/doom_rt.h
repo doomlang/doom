@@ -240,6 +240,9 @@ void doom_rt_dispatch(doom_kernel *kernel, uintptr_t count, const doom_kernel_ar
 typedef struct {
     const char *name;
     void (*run)(void);
+    // A part of the message of the panic that the test expects, or null.
+    const char *panics;
+    const char *place;
 } doom_test;
 
 int32_t doom_rt_run_tests(const doom_test *tests, uintptr_t count);
