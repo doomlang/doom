@@ -45,6 +45,7 @@ extend Compiler {
                 return self.memberCall(node, callee, &items, &types, want);
             }
         }
+        if (callee.kind == Kind.Name && self.isMethodCall(node, callee, items)) { return nothing(ERROR); }
         self.takesByte = callee.kind == Kind.Name && items.length == 1 && self.findBinding(callee.a) == null && self.lookup(callee.a) == null
             && self.types.stripReferences(self.typeOf(items[0], ANY)) == U8;
         const value = self.raw(n.a, ANY);

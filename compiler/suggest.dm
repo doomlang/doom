@@ -40,7 +40,7 @@ const FOREIGN = [
     ("HashSet", "'Set'"), ("BTreeMap", "'SortedMap'"), ("BigInteger", "'BigInt'"), ("RegExp", "'Regex'"), ("setTimeout", "'sleep' of std/time or std/async"),
     ("require", "'import'"), ("fetch", "'Client' of std/http"), ("process", "the functions of std/process"),
     ("unreachable", "'panic(...)' with a reason"), ("todo", "'panic(...)' with a reason"), ("unimplemented", "'panic(...)' with a reason"),
-    ("assert_eq", "'assertEqual' of std/testing"),
+    ("len", "'value.length'"), ("assert_eq", "'assertEqual' of std/testing"),
 ];
 
 // Functions of other languages, and those of the standard library that do the same.
@@ -56,7 +56,7 @@ const ELSEWHERE = [
     ("isAlphaNumeric", "isLetterOrDigit", "std/ascii"), ("isAlphanumeric", "isLetterOrDigit", "std/ascii"), ("isAlnum", "isLetterOrDigit", "std/ascii"),
     ("isWhitespace", "isSpace", "std/ascii"), ("isLowerCase", "isLower", "std/ascii"), ("isUpperCase", "isUpper", "std/ascii"), ("exec", "Command", "std/process"),
     ("Process", "Command", "std/process"), ("availableParallelism", "processorCount", "std/thread"), ("available_parallelism", "processorCount", "std/thread"), ("Rand", "Random", "std/random"), ("Date", "DateTime", "std/time"),
-    ("Regexp", "Regex", "std/regex"), ("input", "readLine", "std/io"), ("readline", "readLine", "std/io"), ("prompt", "readLine", "std/io"),
+    ("Regexp", "Regex", "std/regex"), ("eprintln", "printError", "std/io"), ("eprint", "printError", "std/io"), ("input", "readLine", "std/io"), ("readline", "readLine", "std/io"), ("prompt", "readLine", "std/io"),
 ];
 
 // The most similar name that is close enough to be a typo.
@@ -104,7 +104,7 @@ extend Compiler {
             }
         }
         if (nearest.distance > 0 && self.missingImport(node, &word, "name")) { return; }
-        if (nearest.distance > 1 && (self.explainName(start, "name", &word) || self.explainElsewhere(start, `unknown name '${word}'`, &word))) { return; }
+        if ((nearest.distance > 1 || nearest.name == "println") && (self.explainName(start, "name", &word) || self.explainElsewhere(start, `unknown name '${word}'`, &word))) { return; }
         const owner = nearest.distance > 0 ? self.variantOwner(name) : String.new();
         if (!owner.isEmpty()) {
             self.sources.error(start, start + word.length as u32, `unknown name '${word}', write '${owner}.${word}'`);
@@ -112,6 +112,26 @@ extend Compiler {
             return;
         }
         self.unknown(start, `unknown name '${word}'`, &word, &nearest.name);
+    }
+
+    // Report `toJson(value)` when `value.toJson()` is meant.
+    function isMethodCall(self: &mut Compiler, node: u32, callee: Node, items: []u32): bool {
+        if (items.isEmpty() || self.isProbe(callee.a) || self.findBinding(callee.a) != null || self.lookup(callee.a) != null) { return false; }
+        let value = items[0];
+        let n = self.ast.get(value);
+        if (n.kind == Kind.Borrow) {
+            value = n.a;
+            n = self.ast.get(value);
+        }
+        if (n.kind != Kind.Name && n.kind != Kind.Member && n.kind != Kind.Index && n.kind != Kind.Call) { return false; }
+        const word = self.text(callee.a).toString();
+        const type = self.types.stripReferences(self.typeOf(value, ANY));
+        if (type == ERROR || !self.methodNames(type).contains(&word)) { return false; }
+        const others = items[1..].iterate().map((item) => self.sourceText(*item).toString()).collect().join(", ");
+        const text = `${self.sourceText(value)}.${word}(${others})`;
+        self.sources.error(callee.start, callee.start + word.length as u32, `unknown name '${word}', write '${text}'`);
+        self.sources.suggest(callee.start, self.ast.get(node).start, self.ast.get(node).end, text);
+        return true;
     }
 
     // Report a type that misses an interface. The compiler can write the methods
