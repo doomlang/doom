@@ -373,7 +373,7 @@ export struct Session {
         const program = self.buildOnce(Entry.Main, &directory);
         let status: i32 = 1;
         if (program != null) {
-            let command = programCommand(&self.options, &program!);
+            let command = programCommand(&self.options, &self.home, &program!);
             for (const item of &self.options.rest) { command.arg(item); }
             status = match (command.run()) {
                 Ok(status) => status,
@@ -407,7 +407,7 @@ export struct Session {
         if (program == null) {
             out.set("ok", Json.Bool(false));
         } else {
-            let command = programCommand(&self.options, &program!);
+            let command = programCommand(&self.options, &self.home, &program!);
             for (const item of &self.options.rest) { command.arg(item); }
             const start = Instant.now();
             match (command.capture(input, limit)) {
@@ -448,7 +448,7 @@ export struct Session {
             let start: usize = 0;
             while (true) {
                 const progress = `${directory}/progress-${start}`;
-                let command = programCommand(&self.options, &program!);
+                let command = programCommand(&self.options, &self.home, &program!);
                 command.arg(`${start}`);
                 command.arg(&progress);
                 let status: i32 | null = 1;

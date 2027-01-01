@@ -62,6 +62,21 @@ test "sizes of pointers on other targets" {
     assert(space.doom(".", ["check", "main.dm", "--target", "wasm32-wasi"]) == null);
 }
 
+const AGAIN: str = `import { args, Command, executablePath, programName } from "std/process";
+import { Thread } from "std/thread";
+function main(): void {
+    const list = args();
+    if (list.length == 1) { println("child 1"); return; }
+    const own = executablePath()!;
+    println(\`\${own == programName()} \${list.length}\`);
+    let again = Command.new(&own);
+    again.arg("child");
+    assert(again.run()! == 0);
+    let sum = Thread.start(() => 40 + 2)!;
+    println(\`sum \${sum.join()}\`);
+}
+`;
+
 test "programs do the same with and without a C compiler" {
     if (!supported()) { return; }
     const space = Workspace.new("backends");
@@ -70,6 +85,12 @@ test "programs do the same with and without a C compiler" {
     for (const backend of ["native", "c"] as [str; 2]) {
         assert(space.doom(".", ["run", "--backend", *backend, "main.dm"]) == "21333602\n");
         assert(space.doom(".", ["run", "--backend", *backend, "broken.dm"]) == null);
+    }
+    // This program is loaded by `doom` and still has to know its own file,
+    // which also runs without `doom`.
+    space.write("again.dm", AGAIN);
+    for (const backend of ["native", "c"] as [str; 2]) {
+        assert(space.doom(".", ["run", "--backend", *backend, "again.dm", "a", "b"]) == "true 2\nchild 1\nsum 42\n");
     }
     // A flag for the linker needs the one of the system.
     assert(space.doom(".", ["run", "--backend", "native", "--link", "-lm", "main.dm"]) == "21333602\n");

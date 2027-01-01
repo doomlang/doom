@@ -1,4 +1,5 @@
 // The `doom` command.
+import { START, startProgram } from "./start.dm";
 import * as commands from "./commands.dm";
 import { placeFrom } from "./paths.dm";
 import { document } from "./document.dm";
@@ -379,6 +380,7 @@ function work(options: Options, home: str): i32 {
 }
 
 function main(): i32 {
+    if (args().get(0).isSome() && args()[0] == START) { startProgram(&args()); }
     let options = match (parseOptions(&args())) {
         Ok(options) => options,
         Err(message) => {

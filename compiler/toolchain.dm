@@ -6,6 +6,7 @@ import { HeaderReader } from "./cimport.dm";
 import { linkCacheFlag } from "./crossfile.dm";
 import { link as linkObjects } from "./linker.dm";
 import { writeMachO } from "./macho.dm";
+import { START } from "./start.dm";
 import { Options } from "./options.dm";
 import * as packages from "./package.dm";
 import { commandWords, findProgram, placeFrom, withSlashes } from "./paths.dm";
@@ -16,7 +17,7 @@ import { Fingerprint } from "std/hash";
 import { writeAll } from "std/io";
 import { IoError, Processor, processor, System, system } from "std/os";
 import * as path from "std/path";
-import { Child, Command, environment, id, Stream } from "std/process";
+import { Child, Command, environment, executablePath, id, Stream } from "std/process";
 import { processorCount } from "std/thread";
 import { unixNanoseconds } from "std/time";
 
@@ -144,8 +145,15 @@ export function headerReader(options: &Options): HeaderReader {
     return reader;
 }
 
-export function programCommand(options: &Options, program: str): Command {
-    if (options.runner.length == 0) { return Command.new(program); }
+export function programCommand(options: &Options, home: str, program: str): Command {
+    if (options.runner.length == 0) {
+        const own = isNative(options, home) ? executablePath().ok() : null;
+        if (own == null) { return Command.new(program); }
+        let command = Command.new(&own!);
+        command.arg(START);
+        command.arg(program);
+        return command;
+    }
     let command = splitCommand(&options.runner);
     command.arg(program);
     return command;

@@ -7,7 +7,7 @@ import { ObjectFile } from "./assemble.dm";
 import {
     ADDEND, BRANCH, fillTo, LOADED_PAGE, LOADED_PAGE_OFFSET, PAGE, PAGE_OFFSET, put32, put64, putName, UNSIGNED, VARIABLE_PAGE, VARIABLE_PAGE_OFFSET,
 } from "./macho.dm";
-import { bitCast, truncate } from "std/core/intrinsics";
+import { strFrom, truncate } from "std/core/intrinsics";
 import { isUtf8 } from "std/core/text";
 import { Sha256 } from "std/hash";
 import { Library } from "std/library";
@@ -15,17 +15,17 @@ import { replace } from "std/memory";
 import { parallelMap } from "std/thread";
 
 // Programs start here. Everything else is counted from this address.
-const BASE: u64 = 0x100000000;
+export const BASE: u64 = 0x100000000;
 // Segments start at pages of the processor, signatures use smaller ones.
-const PAGE_SIZE: usize = 16384;
-const SIGNED_SIZE: usize = 4096;
+export const PAGE_SIZE: usize = 16384;
+export const SIGNED_SIZE: usize = 4096;
 // Pages that one task hashes.
 const GROUP: usize = 64;
 // The first names of a program stand for its sections.
 const FIRST_NAME: usize = 3;
 // Everything in a signature before the name.
 const SIGNATURE_HEADER: usize = 20 + 88;
-const SYSTEM: str = "/usr/lib/libSystem.B.dylib";
+export const SYSTEM: str = "/usr/lib/libSystem.B.dylib";
 const LOADER: str = "/usr/lib/dyld";
 
 // Sections of a program in the order of their addresses. Those since
@@ -101,29 +101,29 @@ struct Fixup {
     source: u32;
 }
 
-function get16(bytes: []u8, at: usize): u32 {
+export function get16(bytes: []u8, at: usize): u32 {
     return bytes[at] as u32 | bytes[at + 1] as u32 << 8;
 }
 
-function get32(bytes: []u8, at: usize): u32 {
+export function get32(bytes: []u8, at: usize): u32 {
     return get16(bytes, at) | get16(bytes, at + 2) << 16;
 }
 
-function get64(bytes: []u8, at: usize): u64 {
+export function get64(bytes: []u8, at: usize): u64 {
     return get32(bytes, at) as u64 | get32(bytes, at + 4) as u64 << 32;
 }
 
-function textAt(bytes: []u8, at: usize, limit: usize): str {
+export function textAt(bytes: []u8, at: usize, limit: usize): str {
     let end = at;
     while (end < at + limit && bytes[end] != 0) { end += 1; }
-    return isUtf8(bytes[at..end]) ? unsafe { bitCast<[]u8, str>(bytes[at..end]) } : "";
+    return isUtf8(bytes[at..end]) ? unsafe { strFrom(bytes[at..].pointer, end - at) } : "";
 }
 
-function set32(out: &mut Vector<u8>, at: usize, value: u32): void {
+export function set32(out: []mut u8, at: usize, value: u32): void {
     for (const n of 0..4 as usize) { out[at + n] = (value >> (n * 8) as u32 & 255) as u8; }
 }
 
-function set64(out: &mut Vector<u8>, at: usize, value: u64): void {
+export function set64(out: []mut u8, at: usize, value: u64): void {
     set32(out, at, (value & 0xFFFFFFFF) as u32);
     set32(out, at + 4, (value >> 32) as u32);
 }
