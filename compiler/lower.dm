@@ -361,6 +361,13 @@ extend Compiler {
         const n = self.ast.get(node);
         const isSimple = match (n.kind == Kind.Position ? self.ast.get(n.a).kind : n.kind) { Name | Member | Call | Index | Str | Template => true, _ => false };
         const hint = (text: String, change: str) => (text, String.from(isSimple ? change : ""));
+        if (self.types.kind(found) == TypeKind.Enum && self.types.get(found).data == self.types.get(want).data && self.types.kind(want) == TypeKind.Enum) {
+            // An optional reference, or a Result with one, where the value is expected.
+            const (from, to) = (self.types.argumentList(found), self.types.argumentList(want));
+            const isLent = from.length > 0 && self.types.kind(from[0]) == TypeKind.Reference && self.types.argument(from[0], 0) == to[0];
+            const fits = isLent && from[1..] == to[1..] && self.findMethod(found, self.symbols.add("cloned")) != null;
+            if (fits) { return hint(`, copy the value with 'cloned()'`, ".cloned()"); }
+        }
         if (self.types.kind(want) == TypeKind.Reference && self.types.argument(want, 0) == found) {
             const sign = self.types.isMutable(want) ? "&mut " : "&";
             return hint(`, borrow it with '${sign.trim()}'`, sign);
@@ -506,6 +513,8 @@ extend Compiler {
         }
         if (self.isOption(want)) {
             const inner = self.types.argument(want, 0);
+            // Two optional types with different values are compared as a whole.
+            if (self.isOption(from) && !self.isOption(inner)) { return self.mismatch(node, from, want); }
             const before = self.sources.errors;
             const converted = self.coerce(node, value, inner);
             if (self.sources.errors != before || converted.type == ERROR) { return nothing(ERROR); }

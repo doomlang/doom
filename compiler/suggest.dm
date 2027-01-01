@@ -431,6 +431,9 @@ extend Compiler {
         if (near.isEmpty() && isPart && (self.elementOf(type) != ERROR || plain == STR || self.describe(plain) == "String")) {
             return self.unknown(start, `${message}, write 'value[from..to]'`, &word, "");
         }
+        if (word == "parse" && (plain == STR || self.describe(plain) == "String")) {
+            return self.unknown(start, `${message}, it has 'parseF64()', 'parseI64()', and 'parseInteger<T>()'`, &word, "");
+        }
         // Bytes and other plain values have functions instead.
         const own = self.types.isInteger(type) ? byteFunction(&word) : word.asStr();
         const module = near.isEmpty() ? self.standardModule(own, type == U8) : null;
