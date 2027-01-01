@@ -156,9 +156,12 @@ class Loops:
             f"count += {source}.filter({test}).count();", f"total += {source}.map((v) => *v as {wide}).sum();", f"for (const v of {source}) {{ if (*v > x) {{ total += *v as {wide}; }} }}",
             f"count += {source}.zip(b.iterate()).filter((p) => *p.0 > x).count();", f"for (const (at, v) of {source}.enumerate()) {{ if (*v == x) {{ count += at; }} }}",
             f"count += {source}.map((v) => *v).findIndex((v) => v > x) ?? 7;",
+            f"total += {source}.filter({test}).map((v) => *v as {wide}).sum();",
+            f"count += {source}.filter({test}).filter((v) => **v != b.length as {kind}).skip({pick.randint(0, 2)}).count();",
+            f"total += {source}.filter((v) => **v <= x).reduce(total, (all, v) => all + *v as {wide});",
         ]
         if kind[0] != "f":
-            lines += [f"sum = *({source}.{pick.choice(['max', 'min'])}() ?? &x);", f"for (const v of a.iterateMut()) {{ *v = (*v).{pick.choice(['wrappingAdd', 'max', 'min'])}(x); }}",
+            lines += [f"sum = {source}.filter({test}).map((v) => *v).sum();", f"for (const v of {source}) {{ if (*v <= x) {{ sum -= *v; }} }}", f"sum = *({source}.{pick.choice(['max', 'min'])}() ?? &x);", f"for (const v of a.iterateMut()) {{ *v = (*v).{pick.choice(['wrappingAdd', 'max', 'min'])}(x); }}",
                       f"if ({source}.some((v) => *v > x && *v <= sum)) {{ count += 1; }}"]
         return "    " + pick.choice(lines)
 
