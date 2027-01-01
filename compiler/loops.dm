@@ -12,16 +12,16 @@ struct Written {
 // whether anything moved. The graph can have more blocks afterwards.
 export function hoist(graph: &mut Graph): bool {
     const paths = Paths.new(graph);
-    const loops = Loops.new(graph, &paths);
+    let loops = Loops.new(graph, &paths);
     if (loops.list.isEmpty()) { return false; }
     const isShared = sharedSlots(graph);
     let isChanged = false;
     // Inner loops first, so that values can leave several of them.
-    for (let n = loops.list.length; n > 0; n -= 1) { if (hoistFrom(graph, &paths, &loops, n as u32 - 1, &isShared)) { isChanged = true; } }
+    for (let n = loops.list.length; n > 0; n -= 1) { if (hoistFrom(graph, &paths, &mut loops, n as u32 - 1, &isShared)) { isChanged = true; } }
     return isChanged;
 }
 
-function hoistFrom(graph: &mut Graph, paths: &Paths, loops: &Loops, own: u32, isShared: &Vector<bool>): bool {
+function hoistFrom(graph: &mut Graph, paths: &Paths, loops: &mut Loops, own: u32, isShared: &Vector<bool>): bool {
     const header = loops.list[own].header;
     const isInside = (block: u32): bool => (block as usize) < loops.of.length && loops.contains(own, block);
     let blocks = Vector<u32>.new();
@@ -57,6 +57,8 @@ function hoistFrom(graph: &mut Graph, paths: &Paths, loops: &Loops, own: u32, is
     }
     if (moved.isEmpty()) { return false; }
     const before = entrance(graph, header, isInside);
+    // A new block is inside of the loops around this one, which come next.
+    while (loops.of.length <= before as usize) { loops.of.push(loops.list[own].parent); }
     for (const id of &moved) {
         graph.values[*id].block = before;
         // This was only true inside of the loop.
