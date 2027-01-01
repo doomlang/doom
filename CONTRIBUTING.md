@@ -112,14 +112,18 @@ sh tools/bootstrap.sh
 Commit the update of `bootstrap/` separately. It is large, and nobody can review it
 together with other changes.
 
-`python3 tools/fuzz.py` feeds damaged programs to the compiler for a minute and reports
-crashes. It is a good idea after changes to the parser. `python3 tools/backends.py`
-compares machine code with what comes out of C, for changes to `native` or `cgen`.
-`python3 tools/calls.py` does the same for calls between DOOM and C, `python3
-tools/loops.py` for loops over lists, `python3 tools/scans.py` for indexes that move
-through them, `python3 tools/waits.py` for async functions and closures, and `python3
-tools/vectors.py` for `std/simd`. Set `DOOM_TEST_FLAGS=--release` to test the optimizer
-with them.
+Some tools write random programs for about a minute and report what goes wrong:
+
+- `tools/fuzz.py` feeds damaged programs to the compiler. It is a good idea after changes
+  to the parser.
+- `tools/backends.py` compares machine code with what comes out of C, for changes to
+  `native` or `cgen`. `tools/calls.py` does the same for calls between DOOM and C.
+- `tools/loops.py` is for loops over lists, `tools/waits.py` for async functions and
+  closures, and `tools/vectors.py` for `std/simd`.
+- `tools/scans.py` compares release builds with debug builds, for indexes that move
+  through a list.
+
+Set `DOOM_TEST_FLAGS=--release` to test the optimizer with those that compare with C.
 
 ## Pull requests
 
