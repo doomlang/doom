@@ -1685,14 +1685,15 @@ export function checkOwnership(compiler: &mut Compiler): void {
     findGuards(compiler);
     const before = compiler.sources.diagnostics.length;
     const groups = callGroups(compiler);
+    const order = longestFirst(compiler, &groups);
     let escapes = Vector<Escape>.new();
-    let (summaries, found) = checkAll(compiler, &groups, &escapes);
+    let (summaries, found) = checkAll(compiler, &groups, &order, &escapes);
     while (true) {
         // Most programs have no function values with such parameters.
         const more = escapesOf(compiler, &summaries);
         if (more.length == escapes.length && more.iterate().zip(escapes.iterate()).every((pair) => pair.0.symbols == pair.1.symbols)) { break; }
         escapes = more;
-        (summaries, found) = checkAll(compiler, &groups, &escapes);
+        (summaries, found) = checkAll(compiler, &groups, &order, &escapes);
     }
     found.sortBy((a, b) => a.position.compare(&b.position));
     for (const item of found.intoIterator()) {
@@ -1709,7 +1710,7 @@ export function checkOwnership(compiler: &mut Compiler): void {
     compiler.sources.sortFrom(before);
 }
 
-function checkAll(compiler: &mut Compiler, groups: &Vector<Vector<u32>>, escapes: &Vector<Escape>): (Vector<Summary>, Vector<Found>) {
+function checkAll(compiler: &mut Compiler, groups: &Vector<Vector<u32>>, order: &Vector<usize>, escapes: &Vector<Escape>): (Vector<Summary>, Vector<Found>) {
     let summaries = Vector<Summary>.new();
     let finished = Vector<Atomic<bool>>.new();
     let work: usize = 0;
@@ -1726,8 +1727,9 @@ function checkAll(compiler: &mut Compiler, groups: &Vector<Vector<u32>>, escapes
         const shared = lent.get();
         let checker = Checker.new(shared, address as *mut Summary, escapes);
         while (true) {
-            const position = next.add(1);
-            if (position >= groups.length) { break; }
+            const turn = next.add(1);
+            if (turn >= order.length) { break; }
+            const position = order[turn];
             const group = &groups[position];
             for (const id of group) { waitForCalls(shared, group, *id, &finished); }
             checker.position = position;
@@ -1904,6 +1906,34 @@ function keeps(body: &Body, summaries: &Vector<Summary>, local: u32, depth: u32)
         }
     }
     return !isKnown;
+}
+
+// The order in which threads take groups. A group with many callers above it
+// holds up the most work, so it comes early. That also puts every group behind
+// those that it calls.
+function longestFirst(compiler: &Compiler, groups: &Vector<Vector<u32>>): Vector<usize> {
+    let home = Vector.filled(0 as usize, compiler.instances.length);
+    for (const n of 0..groups.length) { for (const id of &groups[n]) { home[*id] = n; } }
+    // The work from a group up to the end of the program. Callers are behind
+    // the groups that they call.
+    let above = Vector.filled(0 as usize, groups.length);
+    for (let n = groups.length; n > 0; n -= 1) {
+        const own = n - 1;
+        for (const id of &groups[own]) { above[own] += 1 + match (&compiler.instances[*id].body) { Some(body) => body.code.length, None => 0 }; }
+        for (const id of &groups[own]) {
+            const body = &compiler.instances[*id].body;
+            if (body == null) { continue; }
+            for (const i of &body!.code) {
+                for (const k of 0..compiler.calleeCount(*i)) {
+                    const callee = home[compiler.calleeOf(&body!, *i, k) ?? continue];
+                    if (callee != own) { above[callee] = above[callee].max(above[own]); }
+                }
+            }
+        }
+    }
+    let order = (0..groups.length).collect();
+    order.asMutSlice().sortBy((a, b) => above[*b].compare(&above[*a]));
+    return order;
 }
 
 function waitForCalls(compiler: &Compiler, group: &Vector<u32>, id: u32, finished: &Vector<Atomic<bool>>): void {
