@@ -323,5 +323,7 @@ extend Compiler {
         return self.types.add(ty.kind, ty.data, &items);
     }
 }
+        // A number such as `1.5` never becomes an integer.
+        if (known.isWeak && known.found == F64 && self.types.isInteger(type)) { return; }
 
 function isNothing(type: u32): bool { return type == ERROR || type == NULL || type == NEVER || type == VOID; }
