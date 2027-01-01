@@ -878,7 +878,7 @@ extend Simplifier {
                 // Larger numbers would be rounded twice.
                 if (value.isSigned) {
                     const signed = truncate<i64, u64>(whole);
-                    if (signed.abs() < 1 << 52) { return self.floatConstant(value.type, signed as f64); }
+                    if (signed > -(1 << 52) && signed < 1 << 52) { return self.floatConstant(value.type, signed as f64); }
                 } else if (whole < 1 << 52) {
                     return self.floatConstant(value.type, whole as f64);
                 }
