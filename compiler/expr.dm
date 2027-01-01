@@ -184,9 +184,19 @@ extend Compiler {
         }
     }
 
+    // For `const sorted = list.sort();`, which changes the list.
+    private function changeHint(self: &mut Compiler, node: u32): String {
+        const n = self.ast.get(node);
+        const callee = self.ast.get(n.kind == Kind.Call ? n.a : 0);
+        if (n.kind != Kind.Call || callee.kind != Kind.Member || !self.modules[self.frame.module].root) { return String.new(); }
+        const name = self.text(callee.b).toString();
+        const changes = ["sort", "sortBy", "sortByKey", "reverse", "push", "append", "insert", "fill", "swap", "retain", "dedup", "clear", "shuffle", "set"];
+        return changes.contains(&name.asStr()) ? `, '${name}' changes what it is called on` : String.new();
+    }
+
     // Reject expressions without a value where one is stored.
     function requireValue(self: &mut Compiler, node: u32, type: u32): bool {
-        if (type == VOID) { self.errorAt(node, "this expression has no value"); }
+        if (type == VOID) { self.errorAt(node, `this expression has no value${self.changeHint(node)}`); }
         if (type == NULL) { self.errorAt(node, "the type of 'null' cannot be inferred here"); }
         return type != VOID && type != NULL && type != ERROR;
     }
@@ -1673,7 +1683,7 @@ extend Compiler {
             const list = self.frame.body.addList([operands[index!.index as usize]]);
             return self.compute(Op.Aggregate, UNION, type, list, index!.index, 0, node);
         }
-        let missing = String.new();
+        let (missing, isClosed) = (String.new(), false);
         const fields = self.ast.get(self.types.get(type).data).c;
         for (const i of 0..count) {
             if (operands[i as usize] != 0) { continue; }
@@ -1686,6 +1696,12 @@ extend Compiler {
             }
             if (missing.length > 0) { missing.push(", "); }
             missing.push(self.text(field.a));
+            isClosed = isClosed || (field.c & PRIVATE) != 0 && self.owner(self.types.get(type).data) != self.frame.module;
+        }
+        if (isClosed && self.findMethod(type, NEW) != null) {
+            const name = self.text(self.ast.get(self.types.get(type).data).a).toString();
+            self.errorAt(node, `the fields of '${name}' are private, call '${name}.new(...)'`);
+            return nothing(ERROR);
         }
         if (missing.length > 0) {
             self.errorAt(node, `missing fields: ${missing}`);

@@ -435,7 +435,12 @@ extend Compiler {
         if (value.type == ERROR || value.type == NEVER) { return value; }
         const kind = self.types.kind(value.type);
         if (kind != TypeKind.Function && kind != TypeKind.ForeignFunction) {
-            self.errorAt(node, `${self.describe(value.type)} is not callable`);
+            const n = self.ast.get(node);
+            const called = self.ast.get(n.kind == Kind.Call ? n.a : 0);
+            const isField = n.kind == Kind.Call && called.kind == Kind.Member;
+            const hint = isField ? `, '${self.text(called.b)}' is a field` : "";
+            self.errorAt(node, `${self.describe(value.type)} is not callable${hint}`);
+            if (isField && items.isEmpty()) { self.sources.suggest(n.start, called.end, n.end, String.new()); }
             return nothing(ERROR);
         }
         if (kind == TypeKind.ForeignFunction) { self.requireUnsafe(node, "calling a C function pointer"); }

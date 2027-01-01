@@ -24,7 +24,7 @@ const FAMILIAR = [
     ("sort_by", "sortBy"), ("any", "some"), ("all", "every"), ("fold", "reduce"), ("recv", "receive"), ("parseInt", "parseI64"), ("parseU32", "parseInteger"), ("parseU8", "parseInteger"), ("parseUsize", "parseInteger"),
     ("parseFloat", "parseF64"), ("peek", "last"), ("collect", "toVector"),
     ("copied", "cloned"), ("position", "findIndex"), ("isMatch", "matches"), ("is_match", "matches"), ("test", "matches"), ("getOrDefault", "getOrSet"), ("getOrInsert", "getOrSet"), ("rev", "reverse"),
-    ("create", "new"), ("splitWhitespace", "words"), ("split_whitespace", "words"), ("compile", "parse"), ("spawn", "start"), ("unique", "dedup"),
+    ("toVector", "collect"), ("toArray", "collect"), ("toArray", "toVector"), ("toList", "collect"), ("to_vec", "toVector"), ("create", "new"), ("splitWhitespace", "words"), ("split_whitespace", "words"), ("compile", "parse"), ("spawn", "start"), ("unique", "dedup"),
 ];
 
 // Types and values of other languages, and what to use instead.
@@ -56,10 +56,11 @@ const ELSEWHERE = [
     ("isAlphaNumeric", "isLetterOrDigit", "std/ascii"), ("isAlphanumeric", "isLetterOrDigit", "std/ascii"), ("isAlnum", "isLetterOrDigit", "std/ascii"),
     ("isWhitespace", "isSpace", "std/ascii"), ("isLowerCase", "isLower", "std/ascii"), ("isUpperCase", "isUpper", "std/ascii"), ("exec", "Command", "std/process"),
     ("Process", "Command", "std/process"), ("availableParallelism", "processorCount", "std/thread"), ("available_parallelism", "processorCount", "std/thread"), ("Rand", "Random", "std/random"), ("Date", "DateTime", "std/time"),
+    ("Server", "serve", "std/http"), ("createServer", "serve", "std/http"), ("HttpServer", "serve", "std/http"),
     ("sha256", "Sha256.digest", "std/hash"), ("sha512", "Sha512.digest", "std/hash"), ("hex", "encode", "std/hex"), ("toHex", "encode", "std/hex"), ("createHash", "Sha256.new", "std/hash"),
     ("malloc", "allocate", "std/memory"), ("free", "release", "std/memory"), ("dealloc", "release", "std/memory"), ("deallocate", "release", "std/memory"),
     ("realloc", "reallocate", "std/memory"), ("memcpy", "moveElements", "std/memory"), ("memmove", "moveElements", "std/memory"),
-    ("Regexp", "Regex", "std/regex"), ("eprintln", "printError", "std/io"), ("eprint", "printError", "std/io"), ("input", "readLine", "std/io"), ("readline", "readLine", "std/io"), ("prompt", "readLine", "std/io"),
+    ("Regexp", "Regex", "std/regex"), ("eprintln", "printError", "std/io"), ("eprint", "printError", "std/io"), ("input", "readLine", "std/io"), ("readline", "readLine", "std/io"), ("prompt", "readLine", "std/io"), ("stdin", "readInput", "std/io"),
 ];
 
 // Whether a name such as `to_le_bytes` is about the bytes of a number.
@@ -638,27 +639,36 @@ extend Compiler {
             }
             return String.new();
         }
-        if (["unwrapOr", "unwrap_or", "getOrElse", "orElse", "valueOr"].iterate().some((name) => word == *name)) {
+        if (["unwrapOr", "unwrap_or", "orElse", "valueOr"].iterate().some((name) => word == *name)) {
             return String.from(isResult ? "write 'result.ok() ?? other'" : "write 'value ?? other'");
+        }
+        if (isResult && ["unwrapOrElse", "unwrap_or_else", "catch", "getOrElse"].iterate().some((name) => word == *name)) {
+            return "write 'match (result) { Ok(value) => value, Err(error) => ... }'".toString();
         }
         let inner = self.types.stripReferences(self.types.argument(type, 0));
         if (self.types.kind(inner) == TypeKind.Pointer) { inner = self.types.argument(inner, 0); }
-        if (self.memberNamed(inner, word).isEmpty()) { return String.new(); }
+        if (self.memberNamed(inner, word).isEmpty() && self.translated(inner, word).isEmpty()) { return String.new(); }
         return String.from(isResult ? "pass the error on with '?' first, or stop with 'expect(\"...\")'"
             : "check it for null first, or use '!' to stop when it is null");
     }
 
     // The member that a wrong name stands for, or an empty text.
     private function familiar(self: &mut Compiler, type: u32, word: str): String {
-        for (const (other, name) of &FAMILIAR) {
-            if (*other == word) {
-                const found = self.memberNamed(type, *name);
-                if (!found.isEmpty()) { return found; }
-            }
-        }
+        const known = self.translated(type, word);
+        if (!known.isEmpty()) { return known; }
         let nearest = Nearest.new(word);
         for (const name of self.memberNames(type).intoIterator()) { nearest.consider(&name); }
         return nearest.name;
+    }
+
+    // The member that other languages call `word`, or an empty text.
+    private function translated(self: &mut Compiler, type: u32, word: str): String {
+        for (const (other, name) of &FAMILIAR) {
+            if (*other != word) { continue; }
+            const found = self.memberNamed(type, *name);
+            if (!found.isEmpty()) { return found; }
+        }
+        return String.new();
     }
 
     private function memberNamed(self: &mut Compiler, type: u32, name: str): String {

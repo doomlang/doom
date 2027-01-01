@@ -96,7 +96,7 @@ extend Compiler {
     // Report results that must not be ignored.
     private function checkUsed(self: &mut Compiler, node: u32, value: Value): void {
         if (value.type != ERROR && value.type != VOID && self.isDeclared(value.type, RESULT)) {
-            self.errorAt(node, "this Result is not used, handle it or assign it to '_'");
+            self.errorAt(node, "this Result is not used, handle it or write 'const _ = ...'");
         }
         if (self.types.kind(value.type) == TypeKind.Struct && self.types.get(value.type).data == self.preludeType(FUTURE)) {
             self.errorAt(node, "this Future never runs, write 'await' before it");
@@ -517,6 +517,13 @@ extend Compiler {
     private function assign(self: &mut Compiler, node: u32, n: Node): void {
         if (n.c == 0 && self.ast.get(n.a).kind == Kind.Tuple) {
             self.assignTuple(node, n);
+            return;
+        }
+        const first = self.ast.get(n.a);
+        if (first.kind == Kind.Name && self.text(first.a) == "_" && self.findBinding(first.a) == null) {
+            self.errorAt(n.a, "write 'const _ = ...' to ignore a value");
+            self.sources.suggest(first.start, first.start, first.start, "const ".toString());
+            self.raw(n.b, ANY);
             return;
         }
         if (n.c == 0 && self.setItem(node, n)) { return; }

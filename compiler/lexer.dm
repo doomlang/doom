@@ -222,6 +222,9 @@ struct Lexer {
             self.push(Tok.Notation, 0, 0, start);
             return Ok();
         }
+        if (first == '\\' && self.tokens.last() is Some(before) && before.kind == Tok.Slash) {
+            return self.fail(start, "a regular expression is written as text, as in 'Regex.parse(\"\\\\s+\")?'");
+        }
         return self.fail(start, first == '#' ? wrongHash(self.text[start + 1..]) : "unexpected character");
     }
 

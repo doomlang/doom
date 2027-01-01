@@ -23,7 +23,7 @@ function optional(x: i32 | null): i32 {
 }
 function fails(): Result<i32, String> { return Ok(1); }
 function ignored(): void {
-    fails(); //! this Result is not used, handle it or assign it to '_'
+    fails(); //! this Result is not used, handle it or write 'const _ = ...'
 }
 function wrongPropagate(): i32 {
     return fails()?; //! operator '?' requires a function that returns a Result
