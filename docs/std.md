@@ -3932,6 +3932,14 @@ export unsafe function reallocate<T>(place: *mut T, oldCount: usize, count: usiz
 Resize storage from `allocate` and move its elements.
 
 ```doom
+export unsafe function grow<T>(place: *mut T, capacity: usize, needed: usize): (*mut T, usize)
+```
+
+Make room for a growing list, at least twice as much as before, so that
+adding many elements one by one stays fast. Returns the storage and how many
+elements fit. It knows nothing about the list, which can stay in registers.
+
+```doom
 export unsafe function release<T>(place: *mut T, count: usize): void
 ```
 

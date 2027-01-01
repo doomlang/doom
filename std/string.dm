@@ -1,6 +1,6 @@
 // Owned text.
 import { panic, pointerAdd, pointerWrite, strFrom } from "./core/intrinsics.dm";
-import { moveElements, reallocate, release } from "./memory.dm";
+import { grow, moveElements, release } from "./memory.dm";
 import { Display, Equal, Hashable, Ordered } from "./core/interfaces.dm";
 import { appendFixed } from "./core/numbers.dm";
 import { invalidUtf8Offset, isUtf8 } from "./core/text.dm";
@@ -55,10 +55,9 @@ export struct String implements Clone {
     function reserve(self: &mut String, additional: usize): void {
         const needed = self.length + additional;
         if (needed <= self.capacity) { return; }
-        let capacity = self.capacity * 2;
-        if (capacity < needed) { capacity = needed; }
-        if (capacity < 16) { capacity = 16; }
-        unsafe { self.data = reallocate(self.data, self.capacity, capacity); }
+        const least: usize = needed < 16 ? 16 : needed;
+        const (data, capacity) = unsafe { grow(self.data, self.capacity, least) };
+        self.data = data;
         self.capacity = capacity;
     }
 

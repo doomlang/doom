@@ -17,7 +17,7 @@ extern "C" {
 export function tryAllocate<T>(count: usize): (*mut T) | null {
     const size = sizeOf<T>();
     if (size != 0 && count > 9223372036854775807 / size) { return null; }
-    const place = unsafe { doom_rt_allocate(count * size, alignOf<T>()) };
+    const place = unsafe { doom_rt_allocate(count.wrappingMul(size), alignOf<T>()) };
     if (place as usize == 0) { return null; }
     return place as *mut T;
 }
@@ -30,14 +30,26 @@ export function allocate<T>(count: usize): *mut T {
 export unsafe function reallocate<T>(place: *mut T, oldCount: usize, count: usize): *mut T {
     const size = sizeOf<T>();
     if (size != 0 && count > 9223372036854775807 / size) { panic("allocation size overflow"); }
-    const grown = doom_rt_reallocate(place as *mut void, oldCount * size, count * size, alignOf<T>());
+    // Both sizes fit, as the check above shows.
+    const grown = doom_rt_reallocate(place as *mut void, oldCount.wrappingMul(size), count.wrappingMul(size), alignOf<T>());
     if (grown as usize == 0) { panic("out of memory"); }
     return grown as *mut T;
 }
 
+// Make room for a growing list, at least twice as much as before, so that
+// adding many elements one by one stays fast. Returns the storage and how many
+// elements fit. It knows nothing about the list, which can stay in registers.
+export unsafe function grow<T>(place: *mut T, capacity: usize, needed: usize): (*mut T, usize) {
+    let count = capacity * 2;
+    if (count < needed) { count = needed; }
+    if (count < 4) { count = 4; }
+    return (reallocate(place, capacity, count), count);
+}
+
 // The count must match the allocation. Elements are not destroyed.
 export unsafe function release<T>(place: *mut T, count: usize): void {
-    doom_rt_release(place as *mut void, count * sizeOf<T>(), alignOf<T>());
+    // The size did not overflow when the storage was allocated.
+    doom_rt_release(place as *mut void, count.wrappingMul(sizeOf<T>()), alignOf<T>());
 }
 
 // Move possibly overlapping elements without destroying the destination.

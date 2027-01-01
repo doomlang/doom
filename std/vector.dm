@@ -2,7 +2,7 @@
 import {
     alignOf, copyOf, dropInPlace, mutSliceFrom, needsDrop, panic, pointerAdd, pointerRead, pointerWrite, sliceFrom,
 } from "./core/intrinsics.dm";
-import { moveElements, reallocate, release } from "./memory.dm";
+import { grow, moveElements, release } from "./memory.dm";
 import { Clone, Display, Equal, Hashable, Iterator, Ordered } from "./core/interfaces.dm";
 import { String } from "./string.dm";
 
@@ -65,10 +65,8 @@ export struct Vector<T> implements Clone {
     function reserve(self: &mut Vector<T>, additional: usize): void {
         const needed = self.length + additional;
         if (needed <= self.capacity) { return; }
-        let capacity = self.capacity * 2;
-        if (capacity < needed) { capacity = needed; }
-        if (capacity < 4) { capacity = 4; }
-        unsafe { self.data = reallocate(self.data, self.capacity, capacity); }
+        const (data, capacity) = unsafe { grow(self.data, self.capacity, needed) };
+        self.data = data;
         self.capacity = capacity;
     }
 
