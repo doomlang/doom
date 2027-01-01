@@ -22,7 +22,7 @@ WORKERS = max(1, (os.cpu_count() or 2) // 2)
 DOOM = os.environ.get("DOOM_TEST_BINARY", "build/doom")
 FLAGS = os.environ.get("DOOM_TEST_FLAGS", "").split()
 RUNNER = os.environ.get("DOOM_TEST_RUNNER", "").split()
-OUT = "target/backends"
+OUT = f"target/backends/{sys.argv[1] if len(sys.argv) > 1 else 0}"
 os.makedirs(OUT, exist_ok=True)
 
 INTEGERS = ["i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize", "i128", "u128"]
