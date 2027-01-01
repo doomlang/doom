@@ -211,7 +211,7 @@ export struct Compiler {
     // Line numbers of the root file start over after this many lines.
     period: u32;
     // Modules of the standard library by the names that they export.
-    exported: Map<String, String>;
+    exported: Map<String, Vector<String>>;
     facts: Vector<Fact>;
     // Text for graphics cards by instance.
     kernels: Map<u32, KernelText>;
@@ -407,26 +407,44 @@ export struct Compiler {
         return true;
     }
 
-    // The module of the standard library that exports a name.
-    function standardModule(self: &mut Compiler, name: str): String | null {
-        if (self.exported.isEmpty()) {
-            self.exported.set(String.new(), String.new());
-            for (const file of (readDirectory(&self.standard).ok() ?? Vector<String>.new()).iterate()) {
-                const module = file.stripSuffix(".dm");
-                if (module == null || module! == "prelude") { continue; }
-                const text = readText(`${self.standard}/${file}`).ok() ?? String.new();
-                for (const line of text.lines()) {
-                    if (line.startsWith("export { ")) {
-                        for (const word of line[9..].split(" ").takeWhile((word) => *word != "}")) {
-                            self.exported.set((word.stripSuffix(",") ?? word).toString(), `std/${module!}`);
-                        }
-                    }
-                    const export_ = exportedName(line);
-                    if (export_ != null) { self.exported.set(export_!.toString(), `std/${module!}`); }
+    // The modules of the standard library by the names that they export.
+    function standardNames(self: &mut Compiler): &Map<String, Vector<String>> {
+        if (!self.exported.isEmpty()) { return &self.exported; }
+        let files = readDirectory(&self.standard).ok() ?? Vector.new();
+        // Systems list files in different orders.
+        files.sort();
+        for (const file of &files) {
+            const module = file.stripSuffix(".dm") ?? continue;
+            if (module == "prelude") { continue; }
+            const text = readText(`${self.standard}/${file}`).ok() ?? String.new();
+            const add = (name: str): void => {
+                self.exported.getOrSet(name.toString(), Vector.new()).push(`std/${module}`);
+            };
+            for (const line of text.lines()) {
+                if (line.startsWith("export { ")) {
+                    for (const word of line[9..].split(" ").takeWhile((word) => *word != "}")) { add(word.stripSuffix(",") ?? word); }
                 }
+                const name = exportedName(line);
+                if (name != null) { add(name!); }
             }
         }
-        return self.exported.get(name).map((module) => module.clone());
+        return &self.exported;
+    }
+
+    // The module of the standard library that exports a name. Some names exist
+    // for threads and for async code, or for bytes and for characters.
+    function standardModule(self: &mut Compiler, name: str, isByte: bool = false): String | null {
+        const waits = self.frame.context != 0;
+        const isUnlikely = (module: str): bool => match (module) {
+            "std/async" => !waits,
+            "std/thread" | "std/time" => waits,
+            "std/unicode" => isByte,
+            "std/ascii" => !isByte,
+            _ => false,
+        };
+        const modules = self.standardNames().get(name) ?? return null;
+        const best = modules.iterate().find((module) => !isUnlikely(module));
+        return (best ?? &modules[0]).clone();
     }
 
     // Where a new import belongs in the file around a position.

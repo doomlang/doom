@@ -5,7 +5,7 @@ import { Compiler, EntityKind, Env } from "./compiler.dm";
 import { Tok } from "./lexer.dm";
 import { isWord } from "./names.dm";
 import { AS_STR, GET, RESULT } from "./symbols.dm";
-import { ERROR, I32, STR, TypeKind } from "./types.dm";
+import { ERROR, I32, STR, TypeKind, U8 } from "./types.dm";
 
 // Names that other languages use for members of the standard library.
 const FAMILIAR = [
@@ -175,9 +175,8 @@ extend Compiler {
             self.sources.suggest(node.start, node.start, node.end, `"${module}"`);
             return;
         }
-        const _ = self.standardModule("");
         let nearest = Nearest.new(specifier);
-        for (const module of self.exported.values()) { nearest.consider(module); }
+        for (const modules of self.standardNames().values()) { for (const module of modules) { nearest.consider(module); } }
         const hint = nearest.name.isEmpty() ? String.new() : `, did you mean '${nearest.name}'?`;
         self.sources.error(node.start, node.end, `${message}${hint}`);
     }
@@ -300,7 +299,7 @@ extend Compiler {
         }
         // Bytes and other plain values have functions instead.
         const own = self.types.isInteger(type) ? byteFunction(&word) : word.asStr();
-        const module = near.isEmpty() ? self.standardModule(own) : null;
+        const module = near.isEmpty() ? self.standardModule(own, type == U8) : null;
         if (module != null && own.bytes()[0] >= 'a') {
             return self.unknown(start, `${message}, call '${own}(...)' of ${module!}`, &word, "");
         }
