@@ -89,3 +89,9 @@ test "operators of the library" {
     const second = Duration.fromSeconds(1);
     assert(second * 2 + second == Duration.fromSeconds(3) && -second < second - second);
 }
+
+test "comparisons that look like type arguments" {
+    const (a, b, c) = (3, 5, 1);
+    const list = [9, 2];
+    assert(((a) < (b > (c) ? 4 : 2)) && (a) < (list[0] > (c) ? 4 : 2) && !(a < (list[1] > (4) ? 4 : 2)));
+}

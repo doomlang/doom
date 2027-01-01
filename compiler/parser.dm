@@ -1515,7 +1515,12 @@ struct Parser {
                     parens -= 1;
                     if (parens < 0) { return 0; }
                 },
-                Ident | Int | LeftBracket | RightBracket | Comma | Dot | Amp | AmpAmp | Star | Pipe | Arrow | Semicolon
+                LeftBracket => {
+                    // That takes something out of a list, as in `a < (b[c] > (d))`.
+                    const before = ahead == 0 ? Tok.None : self.ahead(ahead - 1);
+                    if (before == Tok.Ident || before == Tok.RightParen || before == Tok.RightBracket) { return 0; }
+                },
+                Ident | Int | RightBracket | Comma | Dot | Amp | AmpAmp | Star | Pipe | Arrow | Semicolon
                     | Mut | Const | Null | Dyn | Colon | Extern => {},
                 // As in `extern "C" (i32) => i32`.
                 Str => { if (ahead == 0 || self.ahead(ahead - 1) != Tok.Extern) { return 0; } },
@@ -1549,7 +1554,9 @@ struct Parser {
                     node = self.add(Kind.Call, start, node, arguments, 0, 0);
                 },
                 Less => {
-                    if (base.kind != Kind.Name && base.kind != Kind.Member) { break; }
+                    // A value in parentheses has none, as in `(a) < (b > (c))`.
+                    const isOpen = self.tokens[self.at - 1].kind != Tok.RightParen;
+                    if (!isOpen || base.kind != Kind.Name && base.kind != Kind.Member) { break; }
                     const end = self.genericEnd();
                     const after = end == 0 ? Tok.None : self.ahead(end);
                     if (after == Tok.LeftParen) {
