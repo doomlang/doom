@@ -155,3 +155,43 @@ test "conditions that decide each other" {
     const both = (a: bool, b: bool): i32 => (a && b ? 1 : 0) + (a || b ? 2 : 0) + (a && !b ? 4 : 0);
     assert(both(hide(true), hide(true)) == 3 && both(hide(true), hide(false)) == 6 && both(hide(false), hide(true)) == 2 && both(hide(false), hide(false)) == 0);
 }
+
+// Returns before the first call, in several ways.
+function early(n: i32, scale: f64, text: str, last: u64): f64 {
+    if (n < 0) { return scale; }
+    if (n == 0 || text.isEmpty()) { return last as f64 + scale; }
+    const before = early(n - 1, scale * 2.0, text, last + 1);
+    return before + early(-1, scale, text, last) + text.length as f64 + n as f64;
+}
+
+function clearAll(list: &mut Vector<i32>, depth: i32): void {
+    if (depth == 0) { return; }
+    if (list.isEmpty()) { return; }
+    list.pop();
+    clearAll(list, depth - 1);
+    list.push(depth);
+}
+
+function firstLong(words: []str, from: usize): usize {
+    let at = from;
+    while (at < words.length) {
+        if (words[at].length > 3) { return at; }
+        at += 1;
+    }
+    return from == 0 ? words.length : firstLong(words, 0) + 100;
+}
+
+test "functions that return before their first call" {
+    assert(early(-5, 1.5, "ab", 3) == 1.5);
+    assert(early(0, 1.5, "ab", 3) == 4.5);
+    assert(early(3, 1.5, "", 3) == 4.5);
+    assert(early(3, 1.0, "ab", 3) == 33.0);
+    let list = [1, 2, 3, 4].toVector();
+    clearAll(&mut list, 2);
+    assert(list == [1, 2, 1, 2].toVector());
+    clearAll(&mut list, 9);
+    assert(list == [6, 7, 8, 9].toVector());
+    assert(firstLong(&["a", "long", "b"], 0) == 1);
+    assert(firstLong(&["a", "long", "b"], 2) == 101);
+    assert(firstLong(&["a"], 0) == 1);
+}
