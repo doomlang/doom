@@ -1,4 +1,5 @@
 // Code that is easy to get wrong when a compiler makes it faster.
+import { volatileRead } from "std/core/intrinsics";
 
 function hide<T>(value: T): T {
     let values = Vector.of([value]);
@@ -69,4 +70,9 @@ test "shifts by constants" {
     assert(value << 60 == 0);
     assert(value >> 60 == 1);
     assert((value & 0xFFFF) as u32 << 16 == 0xDEF00000);
+}
+
+test "a volatile read sees the value of a variable" {
+    const seen = (value: i64): i64 => unsafe { volatileRead(&value as *const i64) };
+    assert(seen(7) == 7 && seen(-3) == -3);
 }

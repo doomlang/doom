@@ -80,7 +80,11 @@ extend Remover {
         for (let n = self.graph.blocks[block].code.length; n > 0; n -= 1) {
             const id = self.graph.blocks[block].code[n - 1];
             const value = self.graph.values[id];
-            if (value.isVolatile || isCall(value.op) || value.op == Do.Atomic || value.op == Do.Fence) { self.keepPrivate(); continue; }
+            if (value.isVolatile || isCall(value.op) || value.op == Do.Atomic || value.op == Do.Fence) {
+                self.keepPrivate();
+                if (value.op == Do.Load) { self.read(value.a, value.number, value.size as u64); }
+                continue;
+            }
             match (value.op) {
                 Store | Copy | Clear => {
                     const (base, first, size) = self.target(value);
