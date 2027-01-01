@@ -128,7 +128,9 @@ extend Compiler {
         if (!self.frame.trial) { return; }
         self.lookAhead(n, next, want, state, names);
         self.frame.decided = true;
+        self.declaring = self.ast.get(self.ast.get(node).a).start;
         self.statement(node);
+        self.declaring = 0;
         self.frame.decided = false;
     }
 

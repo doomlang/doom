@@ -187,6 +187,10 @@ export struct Compiler {
     outer: Vector<Frame>;
     openings: Vector<Opening>;
     openingIds: Map<u64, u32>;
+    // Variables whose types were not found, and where the one starts that is
+    // declared right now.
+    unsolved: Vector<Unsolved>;
+    declaring: u32;
     // How many of them are known in any case, and whether these are all.
     certain: usize;
     // How often a holder such as `Box` lent its value for a field or an item.
@@ -258,6 +262,8 @@ export struct Compiler {
             outer: Vector.new(),
             openings: Vector.new(),
             openingIds: Map.new(),
+            unsolved: Vector.new(),
+            declaring: 0,
             certain: 0,
             loans: 0,
             isSettled: false,
@@ -898,6 +904,15 @@ export struct Capture {
     name: u32;
     // Whether the closure changes the variable.
     changed: bool;
+}
+
+// A variable whose type no use decides.
+export struct Unsolved {
+    variable: u32;
+    // Where the message about it is.
+    start: u32;
+    // Another mistake is the reason.
+    isExcused: bool;
 }
 
 // Lowering state of the function being compiled.

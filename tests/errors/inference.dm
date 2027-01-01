@@ -10,9 +10,17 @@ function main(): void {
     let mixed = Vector.new();
     mixed.push("a");
     mixed.push(1); //! expected str, found i32
-    let broken = Vector.new(); //! the type arguments of 'Vector' cannot be inferred here, write them as in 'Vector<...>'
+    // A mistake in the value that decides is the only message.
+    let broken = Vector.new();
     broken.push(missing); //! unknown name 'missing'
+    let wrong = Vector.new();
+    wrong.push(half("4")); //! expected i32, found str
+    let later = Vector.new();
+    const part = half(2, 3); //! 'half' expects 1 argument, found 2
+    later.push(part);
     let sizes = Vector.new();
     sizes.push(sizes.length);
     const size: u8 = sizes[0]; //! expected u8, found usize, convert it with 'as u8'
 }
+
+function half(number: i32): i32 { return number / 2; }

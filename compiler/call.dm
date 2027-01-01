@@ -1,9 +1,10 @@
 // Lowering of calls, closures, and dynamic dispatch.
 import { ASYNC, EXTERN_C, INTRINSIC, KERNEL, Kind, Node, PRIVATE, UNSAFE, VARIADIC } from "./ast.dm";
 import {
-    Binding, Compiler, Entity, EntityKind, Env, Frame, Instance, InstanceKind, Method, MethodTable, NO_METHOD, plural,
+    Binding, Compiler, Entity, EntityKind, Env, Frame, Instance, InstanceKind, Method, MethodTable, NO_METHOD, Unsolved, plural,
 } from "./compiler.dm";
 import { Value, nothing } from "./lower.dm";
+import { Diagnostic } from "./source.dm";
 import { Tok } from "./lexer.dm";
 import { Op, OperandKind, Projection } from "./mir.dm";
 import { AS_MUT_SLICE, AS_SLICE, CLONE, DISPLAY, EMPTY, FIELD, FORMAT, GET, GET_MUT, HOLDER, OK, RESULT, SELF, SELF_TYPE } from "./symbols.dm";
@@ -127,6 +128,7 @@ extend Compiler {
         const base = self.placeOf(callee.a, false, ANY);
         if (base.type == ERROR) {
             // The arguments can have mistakes of their own.
+            if (self.blameArguments(callee.a, items)) { return base; }
             for (const item of items) {
                 const kind = self.ast.get(*item).kind;
                 const needsNothing = kind == Kind.Name || kind == Kind.Template || kind == Kind.Binary || kind == Kind.Index;
@@ -221,6 +223,37 @@ extend Compiler {
         if (lent != null) { return self.methodCall(node, lent!, name, items, types, want); }
         self.unknownMethod(node, value.type, name);
         return nothing(ERROR);
+    }
+
+    // A mistake in an argument can be the reason why the type of a variable was
+    // not found, as in `list.push(missing)`. Then only the mistake counts.
+    private function blameArguments(self: &mut Compiler, base: u32, items: []u32): bool {
+        const n = self.ast.get(base);
+        if (self.unsolved.isEmpty() || self.frame.trial || n.kind != Kind.Name) { return false; }
+        const start = self.ast.get(self.declarationOf(n.a)).start;
+        const index = self.unsolved.findIndex((item) => item.variable == start) ?? return false;
+        for (const item of items) {
+            const kind = self.ast.get(*item).kind;
+            if (kind == Kind.Closure || kind == Kind.Null || kind == Kind.Array) { continue; }
+            if (self.raw(*item, ANY).type == ERROR) { self.unsolved[index].isExcused = true; }
+        }
+        return true;
+    }
+
+    // Remove the messages about types that were not found because of another
+    // mistake.
+    private function dropExcused(self: &mut Compiler, first: usize): void {
+        let kept = Vector<Diagnostic>.new();
+        while (self.sources.diagnostics.length > first) {
+            const item = self.sources.diagnostics.pop()!;
+            if (self.unsolved.some((it) => it.isExcused && it.start == item.start) && item.message.contains("cannot be inferred here")) {
+                self.sources.errors -= 1;
+            } else {
+                kept.push(item);
+            }
+        }
+        while (kept.pop() is Some(item)) { self.sources.diagnostics.push(item); }
+        self.unsolved.clear();
     }
 
     // The type of the value that a holder such as `Box` lends, or ERROR.
@@ -468,6 +501,7 @@ extend Compiler {
                 }
                 const name = self.text(self.ast.get(declaration).a);
                 self.errorAt(node, `the type arguments of '${name}' cannot be inferred here, write them as in '${name}<...>'`);
+                if (self.declaring != 0) { self.unsolved.push(Unsolved { variable: self.declaring, start: self.ast.get(node).start, isExcused: false }); }
                 return nothing(ERROR);
             }
             arguments.push(bound!);
@@ -980,6 +1014,7 @@ extend Compiler {
         const outer = replace(&mut self.current, index);
         self.lowerNumbers(index);
         self.current = outer;
+        if (!self.unsolved.isEmpty()) { self.dropExcused(first); }
         if (self.sources.errors != errors && !self.blameCaller(index, first)) { self.explainUse(index); }
     }
 
