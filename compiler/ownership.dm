@@ -525,7 +525,16 @@ extend Checker {
             self.note(*origin!, "this takes the whole iterator, write '&mut' before it to go on with the other items later, or copy it with 'clone()'");
             return;
         }
-        if (origin != null) { self.note(*origin!, *origin! == node ? "it was moved here in an earlier loop iteration" : "it was moved here"); }
+        if (origin == null) { return; }
+        const place = *origin! == node ? "it was moved here in an earlier loop iteration" : "it was moved here";
+        self.note(*origin!, &`${place}${self.lookHint(*origin!)}`);
+    }
+
+    // `match (value)` and `value is Some(part)` take the value apart.
+    private function lookHint(self: &Checker, node: u32): String {
+        const ast = &self.compiler.ast;
+        const isTaken = ast.nodes.iterate().some((n) => (n.kind == Kind.Match || n.kind == Kind.Is) && n.a == node);
+        return isTaken ? `, write '&${self.compiler.sourceText(node)}' to only look at it` : String.new();
     }
 
     private function note(self: &mut Checker, node: u32, message: str): void {
