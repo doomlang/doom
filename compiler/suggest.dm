@@ -446,6 +446,10 @@ extend Compiler {
             self.unknown(start, `${message}, write 'iterate().enumerate()'`, &word, "");
             return self.sources.suggest(start, start, start + word.length as u32, `iterate().enumerate`);
         }
+        if (self.types.kind(type) == TypeKind.Pointer && ["add", "sub", "offset", "plus", "read", "write"].iterate().some((name) => word == *name)) {
+            const hint = word == "read" || word == "write" ? "its value is '*pointer'" : "the value 'n' places behind it is 'pointer[n]'";
+            return self.unknown(start, `${message}, ${hint}`, &word, "");
+        }
         const near = self.familiar(type, &word);
         const grows = ["push", "pop", "append", "insert", "remove", "shift", "unshift", "splice", "add", "clear"];
         if (near.isEmpty() && self.types.kind(type) == TypeKind.Array && grows.iterate().some((name) => word == *name)) {
