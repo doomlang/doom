@@ -238,8 +238,6 @@ struct Program {
             let writer = Writer.new(lent.get(), layouts.get(), platform, false);
             for (const n of range.0..range.1) {
                 const key = owners[needed[n]];
-                if (environment("DOOM_LIMIT") is Some(limit) && n >= limit.parseU64()! as usize && key >> 32 == Symbol.Function as u64) { compileSimply(&mut writer, lent.get(), (key & 0xFFFFFFFF) as u32, key); continue; }
-                if (environment("DOOM_LIMIT") is Some(limit) && n + 1 == limit.parseU64()! as usize) { println(`last ${n} ${lent.get().instances[(key & 0xFFFFFFFF) as u32].name} ${key >> 32} ${key & 0xFFFFFFFF}`); }
                 const ready = getReady(graphs.get()[needed[n]].clone(), writer.asm.get());
                 if (ready != null) { writer = emit(ready!, key, writer, platform.system == System.Windows); continue; }
                 const id = (key & 0xFFFFFFFF) as u32;
