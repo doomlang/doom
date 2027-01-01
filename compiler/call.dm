@@ -580,7 +580,11 @@ extend Compiler {
             if (self.probe.name != EMPTY) { self.noticeArguments(&method, items, skip); }
             const least = required.max(skip) - skip;
             const count = plural(total - skip, "argument");
-            self.errorAt(node, `'${self.text(n.a)}' expects ${required < total ? `${least} to ` : String.new()}${count}, found ${items.length}${self.argumentHint(n.a)}`);
+            const hint = self.argumentHint(n.a);
+            // The parameters, unless there are none or too many to read.
+            const shown = (skip..total).map((i) => self.sourceText(self.ast.item(n.c, i))).collect();
+            const takes = hint.isEmpty() && shown.length > 0 && shown.length <= 5 ? `, it takes (${shown.join(", ")})` : hint.toString();
+            self.errorAt(node, `'${self.text(n.a)}' expects ${required < total ? `${least} to ` : String.new()}${count}, found ${items.length}${takes}`);
             return nothing(ERROR);
         }
         if (want != ANY && items.length == 0 && !self.allBound(params, &env)) {

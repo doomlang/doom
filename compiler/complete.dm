@@ -201,7 +201,10 @@ extend Compiler {
         const type = self.probe.type;
         match (self.probe.spot) {
             Member => { self.offerMembers(self.types.stripReferences(type), 0, &mut out); },
-            Function => { self.offerFunctions(type, self.probe.declaration, &mut out); },
+            Function => {
+                if (self.types.isInteger(type) || self.types.isFloat(type)) { for (const name of ["MAX", "MIN"]) { out.add(name, CONSTANT, 0); } }
+                self.offerFunctions(type, self.probe.declaration, &mut out);
+            },
             Field => { self.offerFields(type, &mut out); },
             Pattern => {
                 self.offerVariants(type, &mut out);

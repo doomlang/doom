@@ -1264,6 +1264,7 @@ extend Compiler {
                 self.errorAt(node, "the type arguments cannot be inferred here");
                 return nothing(ERROR);
             }
+            if (self.types.isInteger(owner!) || self.types.isFloat(owner!)) { return self.numberLimit(node, owner!, n.b); }
             return self.construct(node, owner!, n.b, 0);
         }
         const base = self.placeOf(n.a, exclusive, ANY);
@@ -1271,6 +1272,22 @@ extend Compiler {
         if (!self.isNarrowedPath(node) || !self.isOption(value.type)) { return value; }
         const place = self.materialize(value, node);
         return self.placeValue(self.project(place, Projection.Payload, 0, 1, self.types.argument(value.type, 0)));
+    }
+
+    // The largest and the smallest number of a type, `i32.MAX` and `i32.MIN`.
+    private function numberLimit(self: &mut Compiler, node: u32, type: u32, name: u32): Value {
+        if (self.isProbe(name)) {
+            self.notice(Function, type, 0);
+            return nothing(ERROR);
+        }
+        const word = self.text(name).toString();
+        if (word != "MAX" && word != "MIN") {
+            self.errorAt(node, `${self.describe(type)} has no constant '${word}', it has 'MAX' and 'MIN'`);
+            return nothing(ERROR);
+        }
+        const symbol = self.symbols.add(word == "MAX" ? "maxValue" : "minValue");
+        const types = self.frame.body.addList([type]);
+        return self.compute(Op.Intrinsic, 0, type, symbol, self.frame.body.addList([]), types, node);
     }
 
     // A field of a struct, tuple, slice, string, or array.

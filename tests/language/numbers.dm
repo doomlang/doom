@@ -80,3 +80,20 @@ test "numbers in tuples, lists, and branches" {
     prices[1] += 2.5;
     assertEqual(prices[1], 2.5);
 }
+
+const HIGHEST = u32.MAX;
+
+function span<T extends Integer & Display>(): String { return `${T.MIN}..${T.MAX}`; }
+
+test "the limits of numbers" {
+    assert(i32.MAX == 2147483647 && i32.MIN == -2147483648);
+    assert(HIGHEST == 4294967295 && u8.MIN == 0);
+    assert(i64.MAX as u64 == u64.MAX / 2);
+    assert(usize.MAX == ~(0 as usize));
+    assert(f64.MAX > 1e308 && f64.MIN == -f64.MAX);
+    assert(f32.MAX as f64 < f64.MAX);
+    assert(span<i8>() == "-128..127");
+    let least = i32.MAX;
+    for (const value of [4, 2, 8]) { least = least.min(*value); }
+    assert(least == 2);
+}
