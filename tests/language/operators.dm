@@ -95,4 +95,5 @@ test "comparisons that look like type arguments" {
     const list = [9, 2];
     assert(((a) < (b > (c) ? 4 : 2)) && (a) < (list[0] > (c) ? 4 : 2) && !(a < (list[1] > (4) ? 4 : 2)));
     assert(a < b && b > (c) && a < b * c && b > (c) && !(a < c && b > (c)));
+    assert(a < (((b) > (c as i32) ? b : c)) && !(a < (((b) > (9 as i32) ? b : c))));
 }

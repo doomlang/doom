@@ -1533,7 +1533,8 @@ struct Parser {
                 _ => { return 0; },
             }
             ahead += 1;
-            if (angles <= 0) { return angles == 0 ? ahead : 0; }
+            // As in `a < ((b) > (c) ? d : e)`, where it ends inside of parentheses.
+            if (angles <= 0) { return angles == 0 && parens == 0 ? ahead : 0; }
         }
         return 0;
     }
