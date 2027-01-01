@@ -20,6 +20,7 @@ import { replaceDivisions } from "./divide.dm";
 import { freeCounters } from "./counters.dm";
 import { mergeStores } from "./merge.dm";
 import { loopBack } from "./recursion.dm";
+import { dropOrderChecks } from "./orders.dm";
 import { keepLoads } from "./reload.dm";
 import { removeStores } from "./stores.dm";
 import { tidy } from "./simplify.dm";
@@ -183,6 +184,10 @@ function improve(graph: &mut Graph, own: u64, library: &Library, compiler: &Comp
             tidy(graph, compiler);
         }
         compact(graph);
+    }
+    if (dropOrderChecks(graph)) {
+        for (const _ of 0..2) { if (!tidy(graph, compiler)) { break; } }
+        clean(graph);
     }
     if (joinTests(graph, false)) {
         clean(graph);
