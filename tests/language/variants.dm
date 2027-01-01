@@ -79,3 +79,37 @@ test "variants are functions that build them" {
     const some = [1, 2].iterate().map((x) => *x).map(Some).collect();
     assert(some[1] == 2);
 }
+
+enum Piece implements Equal { Sign(char: u32), Word(text: String), Stop }
+
+enum Trouble implements Equal { Missing(name: String), Empty }
+
+function firstOf(list: &Vector<Piece>, name: str): Result<Piece | null, Trouble> {
+    const first = list.first().okOr(Missing(name.toString()))?;
+    return Ok(*first == Stop ? null : Some(Sign(1)));
+}
+
+function sizeOf(sizes: &Map<str, i32>, name: str): Result<i32, Trouble> { return sizes.get(name).cloned().okOr(Empty); }
+
+function valueOf(value: i32 | null): Result<i32, Trouble> { return value.okOr(Empty); }
+
+test "optional references compare with plain values" {
+    const pieces = Vector.of([Piece.Sign('('), Word(`a`), Piece.Stop]);
+    assert(pieces.first() == Sign('(') && pieces.first() != Stop);
+    assert(pieces.get(1) == Some(Word(`a`)) && pieces.get(9) != Some(Stop));
+    assert(pieces.get(2) == Some(&Piece.Stop) && pieces.get(2) == Piece.Stop);
+    const none: Piece | null = null;
+    const some: Piece | null = Stop;
+    assert(pieces.get(9) == none && pieces.get(0) != none && pieces.get(2) == some && some != pieces.get(0));
+    const numbers = [1 as u8, 2];
+    assert(numbers.get(0) == 1 && numbers.get(1) != 1 && numbers.get(2) != 1 && numbers.get(0) == Some(1));
+    const names = [`x`];
+    assert(names.first() == "x" && names.first() == Some(`x`));
+}
+
+test "errors without the name of their enum" {
+    assert(firstOf(&Vector.new(), "list") == Err(Missing(`list`)));
+    assert(firstOf(&Vector.of([Piece.Stop]), "list") == Ok(null));
+    assert(sizeOf(&Map.from([("a", 1)]), "a") == Ok(1) && sizeOf(&Map.new(), "a") == Err(Empty));
+    assert(valueOf(null) == Err(Empty) && valueOf(3) == Ok(3));
+}

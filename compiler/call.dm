@@ -7,7 +7,7 @@ import { Value, nothing } from "./lower.dm";
 import { Diagnostic } from "./source.dm";
 import { Tok } from "./lexer.dm";
 import { Op, OperandKind, Projection } from "./mir.dm";
-import { AS_MUT_SLICE, AS_SLICE, CLONE, DISPLAY, EMPTY, FIELD, FORMAT, GET, GET_MUT, HOLDER, OK, RESULT, SELF, SELF_TYPE } from "./symbols.dm";
+import { AS_MUT_SLICE, AS_SLICE, CLONE, DISPLAY, EMPTY, ERR, FIELD, FORMAT, GET, GET_MUT, HOLDER, NONE, OK, RESULT, SELF, SELF_TYPE, SOME } from "./symbols.dm";
 import { ANY, BOOL, ERROR, I64, NEVER, NULL, ONCE, OWNED, SHAREABLE, STR, TypeKind, U8, USIZE, VOID } from "./types.dm";
 import { bitCast } from "std/core/intrinsics";
 import { replace } from "std/memory";
@@ -614,7 +614,8 @@ extend Compiler {
             const shape = self.ast.get(self.ast.get(self.ast.item(n.c, i as u32 + skip)).b);
             if (shape.kind == Kind.TypeFunction) { given[i] = self.asFunction(items[i], self.ast.count(shape.a)); }
         }
-        // Literals and closures wait for types inferred from other arguments.
+        // Literals, closures, and variants without the name of their enum wait for
+        // types inferred from other arguments.
         for (const round of 0 as u32..3) {
             if (round == 2 && want != ANY && self.isDeclared(want, RESULT)) {
                 // Closures see the errors and values that are expected.
@@ -622,7 +623,8 @@ extend Compiler {
             }
             for (const i of 0..given.length) {
                 const item = given[i];
-                const kind = self.isLiteral(item) ? 1 as u32 : self.ast.get(item).kind == Kind.Closure ? 2 : 0;
+                const isLate = self.ast.get(item).kind == Kind.Closure || self.isBareVariant(item);
+                const kind = self.isLiteral(item) ? 1 as u32 : isLate ? 2 : 0;
                 if (kind != round) { continue; }
                 if (i >= total as usize) {
                     const operand = self.variadicArgument(item);
@@ -919,9 +921,7 @@ extend Compiler {
             return element == ERROR ? ANY : self.types.add(TypeKind.Array, self.ast.count(n.a), [element]);
         }
         const isNumber = kind != Kind.Null && self.isLiteral(item);
-        // Only a name can be a variant, with or without values.
-        const name = kind == Kind.Name ? n.a : kind == Kind.Call && self.ast.get(n.a).kind == Kind.Name ? self.ast.get(n.a).a : EMPTY;
-        const isVariant = name != EMPTY && self.findBinding(name) == null && self.lookup(name) == null;
+        const isVariant = self.isBareVariant(item);
         const isFields = kind == Kind.StructLiteral && n.a == 0;
         const isPlain = isNumber || isVariant || isFields || kind == Kind.Array || kind == Kind.Tuple || kind == Kind.Null;
         if (!isPlain || !self.isParamName(type, params)) { return ANY; }
@@ -941,6 +941,14 @@ extend Compiler {
             _ => isNumber && (self.types.isInteger(found) || self.types.isFloat(found)),
         };
         return fits ? found : ANY;
+    }
+
+    // Whether an expression can only be a variant without the name of its enum.
+    function isBareVariant(self: &mut Compiler, item: u32): bool {
+        const n = self.ast.get(item);
+        const named = n.kind == Kind.Call ? self.ast.get(n.a) : n;
+        if (named.kind != Kind.Name || named.a == SOME || named.a == NONE || named.a == OK || named.a == ERR) { return false; }
+        return self.findBinding(named.a) == null && self.lookup(named.a) == null;
     }
 
     private function isParamName(self: &Compiler, type: u32, params: u32): bool {

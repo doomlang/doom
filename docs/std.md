@@ -1847,6 +1847,11 @@ export enum Option<T> implements Clone {
 - `function take(self: &mut Option<T>): T | null`  
   Move the value out and leave null behind.
 
+### `extend<T extends Clone, E> Result<&T, E>`
+
+- `function cloned(self: Result<&T, E>): Result<T, E>`  
+  The same for a value or an error, as in `prices.get("tea").okOr(Missing).cloned()`.
+
 ### `extend<T extends Clone> Option<&T>`
 
 - `function cloned(self: Option<&T>): T | null`  

@@ -73,6 +73,16 @@ export enum Option<T> implements Clone {
     }
 }
 
+extend<T extends Clone, E> Result<&T, E> {
+    // The same for a value or an error, as in `prices.get("tea").okOr(Missing).cloned()`.
+    function cloned(self: Result<&T, E>): Result<T, E> {
+        return match (self) {
+            Ok(value) => Ok(copyOf(value)),
+            Err(error) => Err(error),
+        };
+    }
+}
+
 extend<T extends Clone> Option<&T> {
     // A copy of the value that a reference points to, as in
     // `names.first().cloned()`.

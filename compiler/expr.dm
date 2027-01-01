@@ -632,7 +632,7 @@ extend Compiler {
         // Text compares as `str`, so an owned string sets no expectation.
         const inner = self.hint(first.type);
         const open = first.type == NULL || first.type == NEVER || self.types.kind(inner) == TypeKind.Struct;
-        const guide = open ? ANY : first.type;
+        const guide = open ? ANY : self.guideFor(first.type, right);
         if (self.isLiteral(right)) {
             const second = self.expr(right, guide);
             return (first, second);
@@ -643,6 +643,18 @@ extend Compiler {
             return self.pairOpen(left, right, first, second);
         }
         return (first, second);
+    }
+
+    // What is expected to the right of a value. An optional reference, such as
+    // `tokens.peek()`, compares with plain values, which need no `&`.
+    private function guideFor(self: &mut Compiler, type: u32, right: u32): u32 {
+        const inner = self.isOption(type) ? self.types.argument(type, 0) : type;
+        if (inner == type || self.types.kind(inner) != TypeKind.Reference) { return type; }
+        const value = self.types.argument(inner, 0);
+        const n = self.ast.get(right);
+        const isSome = n.kind == Kind.Call && self.ast.get(n.a).kind == Kind.Name && self.ast.get(n.a).a == SOME;
+        if (isSome && self.ast.count(n.b) == 1 && self.ast.get(self.ast.item(n.b, 0)).kind != Kind.Borrow) { return self.optionOf(value); }
+        return self.isLiteral(right) || self.isBareVariant(right) ? value : type;
     }
 
     private function binary(self: &mut Compiler, node: u32, n: Node, want: u32): Value {
@@ -958,6 +970,7 @@ extend Compiler {
         if (left.type == ERROR || right.type == ERROR) { return nothing(ERROR); }
         if (left.type == NEVER || right.type == NEVER) { return nothing(NEVER); }
         if (left.type != right.type) {
+            if (self.isOption(left.type) && self.isOption(right.type)) { return self.equalOptions(node, left, right); }
             if (self.isOption(left.type) && !self.isOption(right.type)) { return self.equalPayload(node, left, right); }
             if (self.isOption(right.type) && !self.isOption(left.type)) { return self.equalPayload(node, right, left); }
             const element = self.elementOf(left.type);
@@ -1021,6 +1034,25 @@ extend Compiler {
         const inner = self.types.argument(optional.type, 0);
         const payload = self.placeValue(self.project(holder, Projection.Payload, 0, 1, inner));
         const same = self.equal(node, self.follow(payload, node), plain);
+        if (same.type == ERROR) { return same; }
+        self.emit(Op.Assign, 0, dest, self.use(same, node), 0, 0, node);
+        self.place(end, node);
+        return self.placeValue(dest);
+    }
+
+    // Compare optional values of different types, such as a reference to an item
+    // with an item. Two that are null are equal.
+    private function equalOptions(self: &mut Compiler, node: u32, left: Value, right: Value): Value {
+        const (a, b) = (self.materialize(left, node), self.materialize(right, node));
+        const dest = self.local(EMPTY, BOOL, true, node);
+        const both = self.compute(Op.Binary, Tok.EqualEqual as u32, BOOL, self.isPresent(a, node), self.isPresent(b, node), 0, node);
+        self.emit(Op.Assign, 0, dest, self.use(both, node), 0, 0, node);
+        const end = self.label();
+        self.branch(self.isPresent(a, node), end, node);
+        self.branch(self.isPresent(b, node), end, node);
+        const first = self.placeValue(self.project(a, Projection.Payload, 0, 1, self.types.argument(left.type, 0)));
+        const second = self.placeValue(self.project(b, Projection.Payload, 0, 1, self.types.argument(right.type, 0)));
+        const same = self.equal(node, self.follow(first, node), self.follow(second, node));
         if (same.type == ERROR) { return same; }
         self.emit(Op.Assign, 0, dest, self.use(same, node), 0, 0, node);
         self.place(end, node);
