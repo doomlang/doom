@@ -92,7 +92,9 @@ struct Held {
 
 // Effect of a call on loans. Parameter i is symbol 2i for its own reference
 // and 2i + 1 for the references behind it. The captured variables of a closure
-// follow its parameters, as if it received a mutable reference to each one.
+// follow its parameters, as if it received a mutable reference to each one. Each
+// has two more symbols. If it is a reference itself, they stand for what it
+// refers to and for the references behind that.
 struct Summary {
     parameters: usize;
     outer: Vector<u32>;
@@ -549,7 +551,12 @@ extend Checker {
     // Loans
 
     private function symbols(self: &Checker): u32 {
-        return (self.parameters + self.captures.length as u32) * 2;
+        return (self.parameters + self.captures.length as u32 * 2) * 2;
+    }
+
+    // The first of the four symbols of a captured variable.
+    private function symbolOf(self: &Checker, capture: usize): u32 {
+        return (self.parameters + capture as u32 * 2) * 2;
     }
 
     // The type of a local, or of a captured variable.
@@ -652,10 +659,22 @@ extend Checker {
         const root = &self.held[path.root as usize];
         if (path.count == 0) { return self.fit(type, Held { outer: root.outer.clone(), inner: root.inner.clone() }); }
         let inner = root.inner.clone();
+        // A captured reference does not refer to itself, unless the closure did that.
+        const locals = self.held.length - self.captures.length;
+        const capture = path.root as usize - locals.min(path.root as usize);
+        const isApart = path.root as usize >= locals && self.isReference(self.captures[capture]) && !self.knotted[path.root];
+        const symbol = isApart ? self.symbolOf(capture) : 0;
+        if (isApart && path.count == 1) {
+            let outer = root.inner.clone();
+            outer.retain((id) => *id != symbol + 3);
+            inner.retain((id) => *id != symbol + 2);
+            return self.fit(type, Held { outer, inner });
+        }
         for (const index of 1..path.count) {
             // A reference inside of the value leads on, as if it was copied first.
             const kind = self.element(path, index).kind;
             if (kind != Part.Shared && kind != Part.Exclusive) { continue; }
+            if (isApart && index == 1) { inner.retain((id) => *id != symbol + 2); }
             inner = self.separate(Held { outer: inner.clone(), inner: inner }).inner;
         }
         return self.fit(type, Held { outer: inner.clone(), inner: inner });
@@ -731,11 +750,13 @@ extend Checker {
             if (*target < self.symbols()) {
                 // Nobody can store anything behind a `str`, for example.
                 const isCapture = *target / 2 >= self.parameters;
-                const type = isCapture ? self.captures[*target / 2 - self.parameters] : body.locals[*target / 2 + 1].type;
-                const isOwn = isCapture && *target % 2 == 0;
+                const type = isCapture ? self.captures[(*target / 2 - self.parameters) / 2] : body.locals[*target / 2 + 1].type;
+                // The captured variable itself, and not what it refers to.
+                const isVariable = isCapture && (*target / 2 - self.parameters) % 2 == 0;
+                const isOwn = isVariable && *target % 2 == 0;
                 if (isOwn && !self.compiler.shapes.holdsBorrow(type)) { continue; }
                 // Nor behind a reference to a value that holds no references.
-                const isPointed = !isCapture && self.compiler.types.kind(type) == TypeKind.Reference;
+                const isPointed = !isVariable && self.compiler.types.kind(type) == TypeKind.Reference;
                 if (isPointed && !self.compiler.shapes.holdsBorrow(self.compiler.types.argument(type, 0))) { continue; }
                 if (!isShared && !isOwn && !self.compiler.shapes.canChange(type) && !self.compiler.shapes.opens(type)) { continue; }
                 self.outlive(loans);
@@ -1239,16 +1260,21 @@ extend Checker {
         const isOwned = i.kind == 1;
         let values = Vector<Held>.new();
         for (const _ of 0..parameters) { values.push(Held.empty()); }
-        for (const value of captured) { values.push(isOwned ? Held { outer: Vector.new(), inner: value.all() } : value.clone()); }
+        for (const value of captured) {
+            values.push(isOwned ? Held { outer: Vector.new(), inner: value.all() } : value.clone());
+            values.push(isOwned ? value.clone() : self.separate(Held { outer: value.inner.clone(), inner: value.inner.clone() }));
+        }
         for (const symbol of parameters * 2..count) {
             const flow = translated(&self.summary(i.a).flows[symbol], &values);
             if (flow.isEmpty()) { continue; }
             const value = &values[symbol / 2];
             const isInner = symbol % 2 == 1;
+            const isVariable = (symbol / 2 - parameters) % 2 == 0;
             // What stays in a closure that owns its variables is a part of it.
-            if (isOwned && !isInner) { continue; }
-            const type = body.operand(body.item(i.c, (symbol / 2 - parameters) as u32)).type;
-            const targets = isInner ? value.all() : self.targetsOf(value, type);
+            if (isOwned && isVariable && !isInner) { continue; }
+            const given = body.operand(body.item(i.c, ((symbol / 2 - parameters) / 2) as u32)).type;
+            const type = isVariable || isOwned ? given : self.compiler.types.argument(given, 0);
+            const targets = isInner ? value.all() : isVariable ? self.targetsOf(value, type) : value.outer.clone();
             const isShared = self.compiler.types.kind(type) == TypeKind.Reference && !self.compiler.types.isMutable(type);
             self.storeBehind(body, &targets, &flow, isShared && !isOwned);
             if (isShared) { self.storeShared(body, isInner ? &value.inner : &value.outer, &flow); }
@@ -1260,7 +1286,7 @@ extend Checker {
     // that result must not refer to something that the closure changes.
     private function checkReturned(self: &mut Checker, outer: &Vector<u32>, inner: &Vector<u32>, node: u32): void {
         for (const k of 0..self.captures.length) {
-            const symbol = (self.parameters + k as u32) * 2;
+            const symbol = self.symbolOf(k);
             if (!self.changed[k] || !outer.contains(&symbol) && !inner.contains(&symbol)) { continue; }
             self.fail(node, String.from("a closure cannot return a reference to a captured variable that it changes"));
             return;
@@ -1388,7 +1414,7 @@ extend Checker {
         self.loanIds.clear();
         self.escaped.clear();
         const total = body.locals.length + self.captures.length;
-        self.result = emptySummary(body.parameters as usize + self.captures.length);
+        self.result = emptySummary(body.parameters as usize + self.captures.length * 2);
         self.result.parameters = body.parameters as usize;
         self.tracked.clear();
         self.knotted.clear();
@@ -1420,8 +1446,13 @@ extend Checker {
             if (!held.isEmpty()) { entry[0].push((i + 1, held)); }
         }
         for (const k of 0..self.captures.length) {
-            const symbol = (self.parameters + k as u32) * 2;
-            const inner = self.compiler.shapes.holdsBorrow(self.captures[k]) ? Vector.from([symbol + 1]) : Vector.new();
+            const symbol = self.symbolOf(k);
+            let inner = Vector<u32>.new();
+            if (self.isReference(self.captures[k])) {
+                inner.append(&[symbol + 2, symbol + 3]);
+            } else if (self.compiler.shapes.holdsBorrow(self.captures[k])) {
+                inner.push(symbol + 1);
+            }
             entry[0].push(((body.locals.length + k) as u32, Held { outer: Vector.from([symbol]), inner: inner }));
         }
         self.report = false;
