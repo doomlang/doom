@@ -6,7 +6,7 @@
 import { Options } from "./options.dm";
 import { cacheDirectory } from "./package.dm";
 import { commandWords } from "./paths.dm";
-import { compilerCommand, describeFile, isMicrosoft, targetSystem, temporaryDirectory } from "./toolchain.dm";
+import { compilerCommand, describeFile, isMicrosoft, safeFlags, safeLinkFlag, targetSystem, temporaryDirectory } from "./toolchain.dm";
 import { createDirectories, readText, removeTree, writeText } from "std/fs";
 import { Fingerprint } from "std/hash";
 import { System } from "std/os";
@@ -24,7 +24,7 @@ export function crossFileFlags(options: &Options): Vector<String> {
     let key = Fingerprint.new();
     key.update(`${options.cc}\0${describeFile(&commandWords(&options.cc)[0])}`.bytes());
     const digest = key.finish();
-    const marker = `${cache!}/lto-${digest[0].toBase(16)}`;
+    const marker = `${cache!}/thin-${digest[0].toBase(16)}`;
     let known = readText(&marker).ok();
     if (known == null) {
         known = probe(options);
@@ -37,7 +37,9 @@ export function crossFileFlags(options: &Options): Vector<String> {
 export function linkCacheFlag(options: &Options): String | null {
     const cache = cacheDirectory().ok();
     if (cache == null) { return null; }
-    const directory = `${cache!}/lto`;
+    // Linkers do not notice flags like those of `safeLinkFlag`, so they need
+    // another directory when one changes.
+    const directory = `${cache!}/linked`;
     if (targetSystem(options) == System.MacOs) { return `-Wl,-cache_path_lto,${directory}`; }
     return isMicrosoft(options) ? `-Wl,/lldltocache:${directory}` : `-Wl,--thinlto-cache-dir=${directory}`;
 }
@@ -53,6 +55,8 @@ function probe(options: &Options): String {
         for (const flags of ["-flto=thin", "-flto=thin -fuse-ld=lld"]) {
             let command = compilerCommand(options);
             for (const word of flags.split(" ")) { command.arg(word); }
+            for (const flag of &safeFlags(options)) { command.arg(flag); }
+            command.arg(safeLinkFlag(options));
             for (const word of ["-O2", "-o", &program, &first, &second]) { command.arg(*word); }
             const cache = linkCacheFlag(options);
             if (cache != null) { command.arg(&cache!); }

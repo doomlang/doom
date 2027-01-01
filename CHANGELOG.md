@@ -169,6 +169,10 @@ listed as `std`.
 
 ### Fixed
 
+- Release builds with Clang 21, which comes with Xcode, could take a wrong turn: in a loop
+  up to `n + k`, a condition such as `i > n` was never true. This is a mistake of Clang, and
+  DOOM now turns off the step that makes it. Programs that you built with
+  `doom build --release` on a Mac are worth building again.
 - `let cache = Cache.new(2);` also gets its type arguments from later lines when `new` is in
   an `extend` block.
 - `pointer[1] = 3` works when the variable that holds the pointer is a `const`.

@@ -173,6 +173,22 @@ export function programCommand(options: &Options, home: str, program: str): Comm
     return command;
 }
 
+// Flags against mistakes of C compilers. Clang 21 on macOS believes that `i > n`
+// never holds in a loop up to `n + k`, and removes what depends on it. This turns
+// off the step that does so, which made none of our programs slower.
+export function safeFlags(options: &Options): Vector<String> {
+    const isClang = compilerAnswer(options, "--version").contains("clang");
+    return isClang ? ["-mllvm", SAFE].map((flag) => flag.toString()) : Vector.new();
+}
+
+const SAFE: str = "-enable-constraint-elimination=false";
+
+// The same for a linker that optimizes, which the C compiler does not tell.
+export function safeLinkFlag(options: &Options): String {
+    if (targetSystem(options) == System.MacOs) { return `-Wl,-mllvm,${SAFE}`; }
+    return isMicrosoft(options) ? `-Wl,/mllvm:${SAFE}` : `-Wl,-plugin-opt=${SAFE}`;
+}
+
 // Flags for generated C and the runtime.
 function compileFlags(options: &Options, home: str): Vector<String> {
     let flags = Vector<String>.new();
@@ -209,6 +225,8 @@ export struct Objects {
     directory: String;
     cache: String;
     flags: Vector<String>;
+    // Only for what is optimized.
+    safe: Vector<String>;
     // Everything that affects an object apart from its source.
     context: Fingerprint;
     pending: Vector<Unit>;
@@ -220,13 +238,15 @@ export struct Objects {
         let context = Fingerprint.new();
         context.update(`${options.cc}\0${options.target}\0${options.freestanding}\0${describeFile(&commandWords(&options.cc)[0])}\0`.bytes());
         for (const flag of &flags) { context.update(`${flag}\0`.bytes()); }
+        const safe = safeFlags(options);
+        for (const flag of &safe) { context.update(`${flag}\0`.bytes()); }
         const header = readBytes(`${home}/runtime/doom_rt.h`).ok() ?? Vector<u8>.new();
         context.update(&header);
         const cache = packages.cacheDirectory().ok() ?? String.new();
         let objects = `${cache}/objects`;
         if (cache.isEmpty() || createDirectories(&objects).isErr()) { objects = String.new(); }
         return Objects {
-            options: options, home: String.from(home), directory: String.from(directory), cache: objects, flags: flags, context: context,
+            options: options, home: String.from(home), directory: String.from(directory), cache: objects, flags: flags, safe: safe, context: context,
             pending: Vector.new(), files: Vector.new(),
         };
     }
@@ -270,6 +290,7 @@ export struct Objects {
                 let command = compilerCommand(self.options);
                 for (const flag of &self.flags) { command.arg(flag); }
                 if (unit.optimize) { command.arg("-O2"); }
+                if (unit.optimize || self.options.release) { for (const flag of &self.safe) { command.arg(flag); } }
                 for (const argument of ["-c", "-o", unit.object.asStr(), unit.source.asStr()]) { command.arg(*argument); }
                 running.push(spawnTool(&mut command).mapErr((error) => `cannot run the C compiler '${self.options.cc}': ${error}`)?);
                 next += 1;
@@ -471,6 +492,7 @@ export function linkFiles(options: &Options, files: &Vector<String>, output: str
     if (!options.crossFile.isEmpty()) {
         link.arg("-O2");
         for (const flag of &options.crossFile) { link.arg(flag); }
+        link.arg(safeLinkFlag(options));
         const cache = linkCacheFlag(options);
         if (cache != null) { link.arg(&cache!); }
     }

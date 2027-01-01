@@ -316,3 +316,17 @@ test "optional values in one register" {
     assert(firstAbove(&[], 0) == null && (firstAbove(&items, 0xFFFFFFFF) ?? 5) == 5);
     assert(kinds("") == (0, 0, 0) && kinds("aZb") == (2, 0, 98) && kinds("zß€😀") == (1, 3, 0x1F600));
 }
+
+function countAbove(n: usize, k: usize): usize {
+    let (i, above) = (0 as usize, 0 as usize);
+    while (i != n + k) {
+        if (i > n) { above += hide(1); }
+        i += 1;
+    }
+    return above;
+}
+
+// Clang 21 drops the condition.
+test "a loop that goes further than the number in its condition" {
+    assert(countAbove(3, 1) == 0 && countAbove(66, 3) == 2);
+}
