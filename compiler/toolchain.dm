@@ -14,7 +14,7 @@ import { Options } from "./options.dm";
 import * as packages from "./package.dm";
 import { commandWords, findProgram, placeFrom, withSlashes } from "./paths.dm";
 import {
-    copyFile, createDirectories, exists, metadata, readBytes, readDirectory, readText, removeFile, rename, setMode, writeAtomic, writeBytes, writeText,
+    copyFile, createDirectories, exists, hardLink, metadata, readBytes, readDirectory, readText, removeFile, rename, setMode, writeAtomic, writeBytes, writeText,
 } from "std/fs";
 import { Fingerprint } from "std/hash";
 import { writeAll } from "std/io";
@@ -275,10 +275,13 @@ struct Objects {
         }
         for (const unit of &self.pending) {
             if (unit.target.isEmpty()) { continue; }
-            // Other processes may have stored the same object.
-            const moved = ok && rename(&unit.object, &unit.target).isOk() || exists(&unit.target);
+            // Another process may have stored the same object, and may be
+            // linking it now. Windows cannot open a file that is replaced at
+            // that moment, so only disks without links get a real move.
+            const stored = exists(&unit.target) || ok && (hardLink(&unit.object, &unit.target).isOk() || exists(&unit.target)
+                || rename(&unit.object, &unit.target).isOk());
             const _ = removeFile(&unit.object);
-            ok = ok && moved;
+            ok = ok && stored;
         }
         if (ok && self.pending.length > 0 && !self.cache.isEmpty()) { prune(&self.cache); }
         return ok ? Ok() : Err(String.from("the C compiler failed"));
