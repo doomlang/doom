@@ -169,6 +169,8 @@ listed as `std`.
 
 ### Fixed
 
+- `doom test` could count tests as passed without running them, if an earlier run was killed
+  and the system gave its process number to the new one.
 - Release builds with Clang 21, which comes with Xcode, could take a wrong turn: in a loop
   up to `n + k`, a condition such as `i > n` was never true. This is a mistake of Clang, and
   DOOM now turns off the step that makes it. Programs that you built with

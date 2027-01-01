@@ -17,10 +17,12 @@ import {
     copyFile, createDirectories, exists, hardLink, metadata, readBytes, readDirectory, readText, removeFile, rename, writeAtomic, writeBytes, writeText,
 } from "std/fs";
 import { Fingerprint } from "std/hash";
+import { encode } from "std/hex";
 import { writeAll } from "std/io";
 import { IoError, Processor, processor, System, system } from "std/os";
 import * as path from "std/path";
 import { Child, Command, environment, executablePath, id, Stream } from "std/process";
+import { secureBytes } from "std/random";
 import { processorCount } from "std/thread";
 import { unixNanoseconds } from "std/time";
 
@@ -531,7 +533,11 @@ export function linkFiles(options: &Options, files: &Vector<String>, output: str
     return runCommand(&mut link, &options.cc);
 }
 
+// A new name in the place for temporary files. Processes that were killed leave
+// theirs behind, and the system uses their numbers again.
 export function temporaryDirectory(): String {
+    let random: [u8; 8] = [0; 8];
+    const isRandom = secureBytes(&mut random).isOk();
     const base = placeFrom("TMPDIR") ?? placeFrom("TEMP") ?? String.from("/tmp");
-    return `${base.stripSuffix("/") ?? base.asStr()}/doom-${id()}`;
+    return `${base.stripSuffix("/") ?? base.asStr()}/doom-${isRandom ? encode(&random) : `${id()}`}`;
 }
