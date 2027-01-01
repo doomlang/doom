@@ -140,7 +140,7 @@ test "programs without a C compiler" {
         function main(): void {
             let ages = Map.from([("Ada", 36)]);
             ages.set("Alan", 41);
-            println(\`\${ages.length} \${7.5 % 2}\`);
+            println(\`\${ages.length} \${7.5 % 2} \${(2.0).pow(3.0).sqrt().round()}\`);
         }
         test "sums" { assert(1 + 1 == 2); }`);
     const (missing, _) = alone(&space, ["run", "main.dm"], "nowhere");
@@ -148,12 +148,12 @@ test "programs without a C compiler" {
     const (ready, problem) = alone(&space, ["@prepare"], null);
     assert(ready == 0, &problem);
     const (_, output) = alone(&space, ["run", "main.dm"], "nowhere");
-    assert(output == "2 1.5\n", &output);
+    assert(output == "2 1.5 3.0\n", &output);
     const (tested, report) = alone(&space, ["test", "main.dm"], "nowhere");
     assert(tested == 0, &report);
     const (built, complaint) = alone(&space, ["build", "main.dm", "-o", "main"], "nowhere");
     assert(built == 0, &complaint);
-    assert(space.run(".", `${space.root}/${programName("main")}`, []) == "2 1.5\n");
+    assert(space.run(".", `${space.root}/${programName("main")}`, []) == "2 1.5 3.0\n");
     const (fast, hint) = alone(&space, ["build", "--release", "main.dm"], "nowhere");
     assert(fast != 0 && hint.contains("without '--release'"));
 }
