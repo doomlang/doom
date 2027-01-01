@@ -18,7 +18,7 @@ const FAMILIAR = [
     ("pushBack", "push"), ("add", "push"), ("push_str", "push"), ("insert", "set"), ("insert", "add"), ("put", "set"),
     ("delete", "remove"), ("shift", "popFront"), ("unshift", "pushFront"), ("pop", "popBack"), ("concat", "append"),
     ("to_string", "toString"), ("to_owned", "toString"), ("as_str", "asStr"), ("iter", "iterate"),
-    ("into_iter", "intoIterator"), ("entries", "iterate"), ("find", "indexOf"), ("unwrap", "expect"),
+    ("into_iter", "intoIterator"), ("entries", "iterate"), ("json", "decode"), ("status", "new"), ("find", "indexOf"), ("unwrap", "expect"),
     ("is_empty", "isEmpty"), ("empty", "isEmpty"), ("toUpperCase", "toUpperAscii"), ("toUpper", "toUpperAscii"),
     ("toLowerCase", "toLowerAscii"), ("toLower", "toLowerAscii"), ("splice", "removeRange"), ("remove", "removeAt"),
     ("sort_by", "sortBy"), ("any", "some"), ("all", "every"), ("fold", "reduce"), ("recv", "receive"), ("parseInt", "parseI64"), ("parseU32", "parseInteger"), ("parseU8", "parseInteger"), ("parseUsize", "parseInteger"),
@@ -75,26 +75,6 @@ struct Nearest {
         self.distance = distance;
         self.name = String.from(name);
     }
-}
-
-// Whether text ends inside of the braces of a struct literal.
-function isInFields(before: str): bool {
-    let depth = 0;
-    for (const i of (0..before.length).reverse()) {
-        match (before.bytes()[i]) {
-            ')' | ']' | '}' => { depth += 1; },
-            '(' | '[' => { if (depth == 0) { return false; } depth -= 1; },
-            '{' => {
-                if (depth == 0) {
-                    const around = before[..i].trimEnd();
-                    return !["=>", ")", "else", "async", "move", "unsafe"].iterate().some((word) => around.endsWith(word));
-                }
-                depth -= 1;
-            },
-            _ => {},
-        }
-    }
-    return false;
 }
 
 extend Compiler {
@@ -242,6 +222,10 @@ extend Compiler {
         const word = self.text(name).toString();
         const message = `'${self.text(path)}' does not export '${word}'`;
         const isStandard = self.text(path).startsWith("std/");
+        // Others call it `parse` what is `parseJson` here.
+        const longer = self.modules[module].exports.keys().map((known) => self.text(*known)).filter((known) => word.length > 3 && known.startsWith(word)).map((known) => known.toString()).collect();
+        if (longer.length == 1) { return self.renamed(start, &message, &word, &longer[0]); }
+        if (isStandard && word == "stringify") { return self.unknown(start, `${message}, call 'toJson()' on a value that implements ToJson`, &word, ""); }
         const place = isStandard ? self.standardModule(&word) : null;
         if (place != null) {
             self.sources.error(start, start + word.length as u32, `${message}, import it from "${place}"`);
@@ -253,7 +237,16 @@ extend Compiler {
         let names = self.modules[module as usize].exports.keys().map((known) => `'${self.text(*known)}'`).collect();
         names.sort();
         const all = nearest.name.isEmpty() && names.length > 0 && names.length <= 8 ? `, it has ${names.join(", ")}` : String.new();
-        self.unknown(start, `${message}${all}`, &word, &nearest.name);
+        self.renamed(start, `${message}${all}`, &word, &nearest.name);
+    }
+
+    // Report the wrong name of an import. Code that uses it keeps working with
+    // the suggestion.
+    private function renamed(self: &mut Compiler, start: u32, message: str, word: str, near: str): void {
+        self.unknown(start, message, word, near);
+        const file = &self.sources.files[self.sources.fileOf(start)];
+        const isUsed = file.text[(start - file.base) as usize + word.length..].contains(word);
+        if (!near.isEmpty() && isUsed) { self.sources.suggest(start, start, start + word.length as u32, `${near} as ${word}`); }
     }
 
     function unknownType(self: &mut Compiler, node: u32, word: str): void {
@@ -303,13 +296,7 @@ extend Compiler {
         let n = self.ast.get(node);
         if (n.kind == Kind.Position) { n = self.ast.get(n.a); }
         if (n.kind != Kind.Name && n.kind != Kind.Member && n.kind != Kind.Index && n.kind != Kind.Call) { return; }
-        const file = &self.sources.files[self.sources.fileOf(n.start)];
-        const before = file.text[..(n.start - file.base) as usize].trimEnd();
-        const after = file.text[(n.end - file.base) as usize..].trimStart();
-        // `{ name }` becomes `{ name: name.clone() }`.
-        const isShort = n.kind == Kind.Name && (before.endsWith("{") || before.endsWith(",")) && (after.startsWith("}") || after.startsWith(",")) && isInFields(before);
-        const text = isShort ? `: ${self.text(n.a)}.clone()` : ".clone()".toString();
-        self.sources.suggest(n.start, n.end, n.end, text);
+        self.suggestChange(node, n.end, n.end, `.clone()`);
     }
 
     // Explain `value ?? Err(...)`, where the right side is no value but the
@@ -440,6 +427,10 @@ extend Compiler {
         for (const (method, interface_) of [("clone", "Clone"), ("compare", "Ordered"), ("equals", "Equal"), ("hash", "Hashable"), ("toString", "Display")]) {
             if (*method == word && self.isOwnType(self.types.stripReferences(type))) { return self.lacks(node, type, *interface_); }
         }
+        if (word == "entries" && self.elementOf(type) != ERROR) {
+            self.unknown(start, `${message}, write 'iterate().enumerate()'`, &word, "");
+            return self.sources.suggest(start, start, start + word.length as u32, `iterate().enumerate`);
+        }
         const near = self.familiar(type, &word);
         const grows = ["push", "pop", "append", "insert", "remove", "shift", "unshift", "splice", "add", "clear"];
         if (near.isEmpty() && self.types.kind(type) == TypeKind.Array && grows.iterate().some((name) => word == *name)) {
@@ -509,7 +500,9 @@ extend Compiler {
         const isCertain = self.types.kind(type) == TypeKind.Struct && !self.isStandIn(type);
         const message = `${isCertain ? CERTAIN : ""}${self.describe(type)} has no field '${word}'`;
         if (self.findMethod(type, name) != null) {
-            return self.unknown(self.memberStart(node), `${message}, call the method with '()'`, &word, "");
+            const (start, end) = (self.memberStart(node), self.ast.get(node).end);
+            self.unknown(start, `${message}, call the method with '()'`, &word, "");
+            return self.sources.suggest(start, end, end, `()`);
         }
         const closed = self.closedHint(type, &word);
         if (!closed.isEmpty()) { return self.unknown(self.memberStart(node), `${message}, ${closed}`, &word, ""); }

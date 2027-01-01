@@ -103,6 +103,34 @@ function main(): void {
 }
 `;
 
+// A program in the habits of other languages, which needs nothing but `fix`.
+const FOREIGN = `
+import { parse, FromJson } from "std/json";
+struct Store { path: String, sizes: Vector<u32> }
+struct Size implements FromJson { value: u32 }
+extend Store {
+    function open(path: str): Store { return { path, sizes: [] }; }
+    function total(&self): u32 {
+        let sum: u32 = 0;
+        for (const [i, size] of self.sizes.entries()) { sum += size * (i as u32 + 1); }
+        return sum;
+    }
+}
+function largest<T: Ordered + Copy>(items: []T): T { return items.max()!; }
+function main(): void {
+    let store = Store.open("a");
+    store.sizes.push(parse<Size>(\`{"value": 4}\`).expect("size").value);
+    store.sizes.push(3);
+    let words = [];
+    for (const letter of "ab") { words.push(letter as u32); }
+    while (const word = words.pop()) { store.sizes.push(word); }
+    let text = "";
+    text += \`\${store.total()}\`;
+    if (1 == store.sizes.get(9) ?? 1) { text.push("!"); }
+    println(\`\${text} \${largest(&store.sizes)}\`);
+}
+`;
+
 test "fixes" {
     if (!supported()) { return; }
     const space = Workspace.new("fix");
@@ -120,6 +148,9 @@ test "fixes" {
     space.write("c.dm", HABITS);
     assert(space.doom(".", ["fix", "c.dm"]) != null);
     assert(space.doom(".", ["run", "c.dm"]) == "anna 1.0\n", space.read("c.dm").asStr());
+    space.write("d.dm", FOREIGN);
+    for (const _ of 0..4) { assert(space.doom(".", ["fix", "d.dm"]) != null); }
+    assert(space.doom(".", ["run", "d.dm"]) == "692! 98\n", space.doom(".", ["run", "d.dm"]) ?? space.read("d.dm"));
 }
 
 test "documentation" {

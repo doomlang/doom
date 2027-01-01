@@ -325,6 +325,16 @@ extend Compiler {
         return out;
     }
 
+    // Report a pattern in brackets for something else than a list.
+    function listMismatch(self: &mut Compiler, pattern: u32, p: Node, type: u32): void {
+        const plain = self.types.get(self.types.stripReferences(type));
+        const isTuple = plain.kind == TypeKind.Tuple && plain.count == self.ast.count(p.a);
+        self.errorAt(pattern, `this pattern does not match ${self.describe(type)}${isTuple ? ", the parts of a tuple stand in parentheses" : ""}`);
+        if (!isTuple) { return; }
+        const text = self.sources.textOf(p.start, p.end);
+        self.sources.suggest(p.start, p.start, p.end, `(${text[1..text.length - 1]})`);
+    }
+
     // Report the fields of a pattern that cannot be used.
     function checkFields(self: &mut Compiler, pattern: u32, p: Node, type: u32): bool {
         if (self.types.kind(type) != TypeKind.Struct || self.isUnion(type)) {
@@ -459,7 +469,7 @@ extend Compiler {
                 const element = self.elementType(type);
                 const list = element == null ? null : self.sliceOf(value, false, pattern);
                 if (list == null) {
-                    self.errorAt(pattern, `this pattern does not match ${self.describe(type)}`);
+                    self.listMismatch(pattern, p, type);
                     return;
                 }
                 const (before, after, isOpen) = self.listShape(p);

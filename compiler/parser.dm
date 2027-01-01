@@ -1623,7 +1623,7 @@ struct Parser {
             }
             const name = self.ident()?;
             // `{ name }` is short for `{ name: name }`.
-            const value = self.take(Tok.Colon) ? self.expression()? : self.add(Kind.Name, start, name, 0, 0, 0);
+            const value = self.take(Tok.Colon) ? self.expression()? : self.add(Kind.Name, start, name, 0, 0, 1);
             items.push(self.add(Kind.FieldInit, start, name, value, 0, 0));
             if (!self.take(Tok.Comma)) { break; }
         }

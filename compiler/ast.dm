@@ -52,7 +52,7 @@ export enum Kind {
     CStr,       // text symbol
     Bool,       // value
     Null,
-    Name,       // symbol
+    Name,       // symbol, -, -, 1 for `name` instead of `name: name` in a struct
     Unary,      // operand, operator token
     Borrow,     // operand, 1 for mut
     Deref,      // operand

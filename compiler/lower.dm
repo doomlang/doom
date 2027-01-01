@@ -375,10 +375,21 @@ extend Compiler {
                 const at = self.ast.get(node);
                 const isWhole = hint.1.endsWith(")") && !hint.1.startsWith(".");
                 const place = hint.1.startsWith(".") ? at.end : at.start;
-                self.sources.suggest(at.start, place, isWhole ? at.end : place, hint.1);
+                self.suggestChange(node, place, isWhole ? at.end : place, hint.1);
             }
         }
         return nothing(ERROR);
+    }
+
+    // Suggest a change of an expression that was just reported. `{ name }` in a
+    // struct needs the name of the field then.
+    function suggestChange(self: &mut Compiler, node: u32, start: u32, end: u32, text: String): void {
+        const given = self.ast.get(node);
+        const at = given.kind == Kind.Position ? self.ast.get(given.a) : given;
+        if (at.kind != Kind.Name || at.d == 0) { return self.sources.suggest(at.start, start, end, text); }
+        const name = self.text(at.a).toString();
+        const isAfter = start == at.end && start == end;
+        self.sources.suggest(at.start, start, end, isAfter ? `: ${name}${text}` : `${name}: ${text}`);
     }
 
     // Whether types differ even if their type parameters are something else.
@@ -407,6 +418,9 @@ extend Compiler {
             const sign = self.types.isMutable(want) ? "&mut " : "&";
             return hint(`, borrow it with '${sign.trim()}'`, sign);
         }
+        if (self.isDeclared(found, RESULT) && self.isDeclared(want, RESULT) && self.types.argument(found, 0) == self.types.argument(want, 0)) {
+            return (`, change the error with 'mapErr(...)', or pass it on with '?'`, String.new());
+        }
         const isNumber = (type: u32): bool => self.types.isInteger(type) || self.types.isFloat(type);
         if (isNumber(found) && isNumber(want)) { return (`, convert it with 'as ${self.describe(want)}'`, String.new()); }
         const inner = self.types.stripReferences(found);
@@ -421,6 +435,10 @@ extend Compiler {
             return (String.from(", pass the error on with '?', or stop with 'expect(\"...\")'"), String.new());
         }
         const target = self.types.get(want);
+        if (want == STR && self.findMethod(inner, self.symbols.add("toString")) != null) { return hint(`, call 'toString()'`, ".toString()"); }
+        if (found == STR && target.kind == TypeKind.Struct && self.text(self.ast.get(target.data).a).endsWith("Listener")) {
+            return (`, write '${self.describe(want)}.bind(host, port)?'`, String.new());
+        }
         if (target.kind == TypeKind.Slice && self.types.argument(want, 0) == U8 && target.data == 0 && (inner == STR || self.isDeclared(inner, STRING))) {
             return hint(String.from(", call 'bytes()'"), ".bytes()");
         }
