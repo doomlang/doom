@@ -1,7 +1,9 @@
 // Builds programs in several C files and reuses compiled objects.
 import { sizeOf } from "std/core/intrinsics";
-import { readDirectory } from "std/fs";
-import { System, system } from "std/os";
+import { copyFile, createDirectories, FileKind, readDirectory, walkDirectory } from "std/fs";
+import { Processor, processor, System, system } from "std/os";
+import { Command } from "std/process";
+import { Duration } from "std/time";
 import { programName, supported, Workspace } from "./workspace.dm";
 
 // Names of the cached objects.
@@ -108,4 +110,50 @@ test "a build compares contents, not times" {
         assert(space.doom(".", ["build", "main.dm", "-o", "app"]) != null);
         assert(space.run(".", `${space.root}/app`, []) == Some(`${*word}\n`));
     }
+}
+
+// Run the tool with a library of its own, and with no other program around.
+function alone(space: &Workspace, arguments: []str, path: str | null): (i32, String) {
+    let command = Command.new(&space.tool);
+    command.variable("DOOM_HOME", `${space.root}/home`);
+    command.variable("DOOM_CACHE", `${space.root}/alone`);
+    if (path != null) { command.variable("PATH", path!); }
+    for (const argument of arguments) { command.arg(*argument); }
+    command.workingDirectory(&space.root);
+    const result = command.capture([], Duration.fromSeconds(60)).expect("start");
+    return (result.status ?? -1, `${String.fromUtf8Lossy(&result.stdout)}${String.fromUtf8Lossy(&result.stderr)}`);
+}
+
+test "programs without a C compiler" {
+    if (!supported() || processor() != Processor.Arm64 && processor() != Processor.X86_64) { return; }
+    const space = Workspace.new("alone");
+    for (const part of ["std", "runtime"]) {
+        for (const found of walkDirectory(*part)) {
+            const entry = found.expect("library");
+            const target = `${space.root}/home/${entry.path}`;
+            if (entry.kind == FileKind.Directory) { createDirectories(&target).expect("directory"); continue; }
+            createDirectories(`${space.root}/home/${part}`).expect("directory");
+            copyFile(&entry.path, &target).expect("copy");
+        }
+    }
+    space.write("main.dm", `import { Map } from "std/map";
+        function main(): void {
+            let ages = Map.from([("Ada", 36)]);
+            ages.set("Alan", 41);
+            println(\`\${ages.length} \${7.5 % 2}\`);
+        }
+        test "sums" { assert(1 + 1 == 2); }`);
+    const (missing, _) = alone(&space, ["run", "main.dm"], "nowhere");
+    assert(missing != 0);
+    const (ready, problem) = alone(&space, ["@prepare"], null);
+    assert(ready == 0, &problem);
+    const (_, output) = alone(&space, ["run", "main.dm"], "nowhere");
+    assert(output == "2 1.5\n", &output);
+    const (tested, report) = alone(&space, ["test", "main.dm"], "nowhere");
+    assert(tested == 0, &report);
+    const (built, complaint) = alone(&space, ["build", "main.dm", "-o", "main"], "nowhere");
+    assert(built == 0, &complaint);
+    assert(space.run(".", `${space.root}/${programName("main")}`, []) == "2 1.5\n");
+    const (fast, hint) = alone(&space, ["build", "--release", "main.dm"], "nowhere");
+    assert(fast != 0 && hint.contains("without '--release'"));
 }
