@@ -1,14 +1,15 @@
 // Finds out whether a program is up to date, so that building it again takes
 // no work.
 //
-// The cache has a list of files for every program and set of options, with the
-// size and time of each file. The program is up to date while they all match.
+// The cache has a list of files for every program and set of options, with a
+// hash of each file. The program is up to date while they all match. Times are
+// not enough, because copies and backups can bring an old one back.
 import { Entry } from "./driver.dm";
 import { Options } from "./options.dm";
 import { cacheDirectory } from "./package.dm";
 import { commandWords } from "./paths.dm";
 import { describeFile, prune } from "./toolchain.dm";
-import { createDirectories, currentDirectory, exists, metadata, readText, writeAtomic } from "std/fs";
+import { createDirectories, currentDirectory, exists, metadata, readBytes, readText, writeAtomic } from "std/fs";
 import { Fingerprint } from "std/hash";
 import { environment, executablePath } from "std/process";
 import { unixNanoseconds } from "std/time";
@@ -60,7 +61,7 @@ export struct Reuse {
         if (list == null) { return false; }
         for (const line of list!.lines()) {
             const separator = line.indexOf("\t");
-            if (separator == null || line[..separator!] != stamp(line[separator! + 1..])) { return false; }
+            if (separator == null || line[..separator!] != stamp(line[separator! + 1..], output)) { return false; }
         }
         return exists(output);
     }
@@ -77,17 +78,27 @@ export struct Reuse {
             const info = metadata(path);
             // A file that changed during the build may have been read before.
             if (info.isErr() || info!.modified >= self.started || path.contains("\n")) { return; }
-            text.push(`${stamp(path)}\t${path}\n`);
+            text.push(`${stamp(path, output)}\t${path}\n`);
         }
-        text.push(`${stamp(output)}\t${output}\n`);
+        text.push(`${stamp(output, output)}\t${output}\n`);
         const _ = writeAtomic(`${self.base}.txt`, text.bytes());
         prune(self.base[..self.base.lastIndexOf("/") ?? 0]);
     }
 }
 
-function stamp(path: str): String {
-    return match (metadata(path)) {
-        Ok(info) => `${info.size} ${info.modified}`,
-        Err(_) => String.new(),
-    };
+// What changes when a file does. Programs are large and come from here, so
+// their size and time have to do.
+function stamp(path: str, output: str): String {
+    if (path == output) {
+        return match (metadata(path)) {
+            Ok(info) => `${info.size} ${info.modified}`,
+            Err(_) => String.new(),
+        };
+    }
+    const contents = readBytes(path).ok();
+    if (contents == null) { return String.new(); }
+    let state = Fingerprint.new();
+    state.update(&contents!);
+    const digest = state.finish();
+    return `${digest[0].toBase(16)}-${digest[1].toBase(16)}`;
 }

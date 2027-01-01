@@ -1,6 +1,7 @@
 // Builds programs in several C files and reuses compiled objects.
 import { sizeOf } from "std/core/intrinsics";
 import { readDirectory } from "std/fs";
+import { System, system } from "std/os";
 import { programName, supported, Workspace } from "./workspace.dm";
 
 // Names of the cached objects.
@@ -94,4 +95,17 @@ test "programs do the same with and without a C compiler" {
     }
     // A flag for the linker needs the one of the system.
     assert(space.doom(".", ["run", "--backend", "native", "--link", "-lm", "main.dm"]) == "21333602\n");
+}
+
+test "a build compares contents, not times" {
+    if (!supported() || system() == System.Windows) { return; }
+    const space = Workspace.new("contents");
+    const main = `${space.root}/main.dm`;
+    for (const word of ["A1", "B1"] as [str; 2]) {
+        space.write("main.dm", `function main(): void { println("${*word}"); }\n`);
+        // Both versions have the same size and time, as with `cp -p`.
+        assert(space.run(".", "touch", ["-t", "202601010000", &main]) != null);
+        assert(space.doom(".", ["build", "main.dm", "-o", "app"]) != null);
+        assert(space.run(".", `${space.root}/app`, []) == Some(`${*word}\n`));
+    }
 }
