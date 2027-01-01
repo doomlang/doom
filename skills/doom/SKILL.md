@@ -217,6 +217,7 @@ test "no first number" panics "index" { const _ = [1, 2][2..][0]; }
   `Map.from([(key, value)])` works the same way for pairs.
 - Lists match by their elements: `match (args) { [] => ..., ["add", name] => ...,
   [first, ..rest] => ... }`. The names are references.
+- Alternatives share names: `Square(side) | Cube(side) => side * side`.
 - `match` must cover every case. A name of a constant compares with its value,
   other names are new variables. Its arms are expressions or blocks, guards
   need parentheses: `n if (n < 0) => ...`.

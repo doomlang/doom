@@ -417,6 +417,23 @@ arm with a guard does not count toward that.
 A name in a pattern is a new variable, unless a constant or variant has that
 name. Then it is compared.
 
+`|` separates alternatives, at the top or inside of a pattern. Alternatives can name parts
+of the value if each of them has the same names with the same types:
+
+```typescript
+enum Shape { Square(side: f64), Cube(side: f64), Circle(radius: f64) }
+
+function width(shape: &Shape): f64 {
+    return match (shape) { Square(side) | Cube(side) => *side, Circle(radius) => radius * 2.0 };
+}
+
+function main(): void { println(width(&Shape.Cube(2.0))); }
+```
+
+The first alternative that matches gives the names. If the guard is not true then, the arm
+does not fit, and the other alternatives are not tried. Behind a guard, alternatives cannot
+take a part out that is not copied. Match a reference for that.
+
 `[a, b]` matches arrays, slices, and types with an `asSlice` method that have two
 elements. One `..` stands for any number of others, and `..rest` names them as a
 slice: `[first, ..rest]`, `[.., last]`. The names are references to the elements, as in
