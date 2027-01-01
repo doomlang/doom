@@ -7,6 +7,7 @@ import { Kind } from "./ast.dm";
 import { Compiler, InstanceKind } from "./compiler.dm";
 import { clean, compact, rotate, sweep, thread } from "./flow.dm";
 import { Do, Graph, Paths } from "./graph.dm";
+import { addIndices } from "./indices.dm";
 import { joinTests } from "./joins.dm";
 import { inline, Library } from "./inline.dm";
 import { hoist } from "./loops.dm";
@@ -191,6 +192,7 @@ function improve(graph: &mut Graph, own: u64, library: &Library, compiler: &Comp
         clean(graph);
         for (const _ of 0..3) { if (!tidy(graph, compiler)) { break; } }
     }
+    if (addIndices(graph)) { tidy(graph, compiler); }
     if (rotate(graph)) {
         clean(graph);
         for (const _ of 0..3) { if (!tidy(graph, compiler)) { break; } }
