@@ -2,7 +2,6 @@
 import { AsyncBufferedReader, AsyncListener, AsyncReader, AsyncStream, every, sleep, spawn, timeout } from "std/async";
 import { Cell, Rc } from "std/box";
 import { drop } from "std/memory";
-import { IoError } from "std/os";
 import { IoError, System, system } from "std/os";
 import { boundedChannel, channel, Receiver } from "std/sync";
 import { Thread } from "std/thread";
