@@ -78,7 +78,7 @@ const COMMANDS: [CommandHelp; 32] = [
     CommandHelp { group: "help and tools", name: "help", arguments: "[COMMAND]", summary: "print this help, or that of a command", options: "", examples: "doom help build" },
 ];
 
-const OPTIONS: [OptionHelp; 27] = [
+const OPTIONS: [OptionHelp; 28] = [
     OptionHelp { name: "-o", value: "PATH", summary: "output path" },
     OptionHelp { name: "--release", value: "", summary: "optimize" },
     OptionHelp { name: "--json", value: "", summary: "print results and diagnostics as JSON" },
@@ -86,6 +86,7 @@ const OPTIONS: [OptionHelp; 27] = [
     OptionHelp { name: "--emit", value: "KIND", summary: "exe, obj, lib, shared, c, or header" },
     OptionHelp { name: "--target", value: "TRIPLE", summary: "build for another system, such as x86_64-linux-gnu" },
     OptionHelp { name: "--cc", value: "COMMAND", summary: "C compiler, clang by default. Try \"zig cc\" for other systems" },
+    OptionHelp { name: "--backend", value: "NAME", summary: "write machine code with \"native\" or through \"c\"" },
     OptionHelp { name: "--runner", value: "COMMAND", summary: "start built programs with a command, such as an emulator" },
     OptionHelp { name: "--cflag", value: "FLAG", summary: "pass a flag to the C compiler" },
     OptionHelp { name: "--link", value: "FILE", summary: "add an object file, library, or linker flag" },

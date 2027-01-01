@@ -7,11 +7,11 @@ import { Options } from "./options.dm";
 import * as packages from "./package.dm";
 import { commandWords, findProgram, placeFrom, withSlashes } from "./paths.dm";
 import {
-    copyFile, createDirectories, exists, metadata, readBytes, readDirectory, readText, removeFile, rename, writeAtomic, writeText,
+    copyFile, createDirectories, exists, metadata, readBytes, readDirectory, readText, removeFile, rename, writeAtomic, writeBytes, writeText,
 } from "std/fs";
 import { Fingerprint } from "std/hash";
 import { writeAll } from "std/io";
-import { IoError, System, system } from "std/os";
+import { IoError, Processor, processor, System, system } from "std/os";
 import * as path from "std/path";
 import { Child, Command, environment, id, Stream } from "std/process";
 import { processorCount } from "std/thread";
@@ -289,13 +289,47 @@ export function prune(cache: str): void {
     }
 }
 
-// Compile generated C into the requested artifact.
-export function compileC(options: &Options, home: str, units: []String, directory: str, output: str): Result<void, String> {
+// A translated program: C files, or an object file with machine code.
+export enum Translation {
+    Units(files: Vector<String>),
+    Machine(object: Vector<u8>),
+}
+
+// What programs with machine code of this compiler call.
+function supportFile(home: str): String {
+    return `${home}/runtime/doom_rt_native.c`;
+}
+
+// Whether the compiler can write the machine code of a program itself.
+export function isNative(options: &Options, home: str): bool {
+    // Programs that someone keeps come from a C compiler, which describes
+    // them to debuggers. Nobody debugs what runs only once.
+    const runsOnce = options.command == "run" || options.command == "test" || options.command == "eval";
+    if (options.backend == "c" || options.backend.isEmpty() && !runsOnce) { return false; }
+    const isHere = options.target.isEmpty() && options.runner.isEmpty() && system() == System.MacOs && processor() == Processor.Arm64;
+    // Flags for the C compiler can change what a program does.
+    return isHere && options.flags.isEmpty() && !options.release && options.emit == "exe" && !options.freestanding
+        && exists(supportFile(home));
+}
+
+// Turn a translated program into the requested artifact.
+export function compileProgram(options: &Options, home: str, program: &Translation, directory: str, output: str): Result<void, String> {
     let timings = Timings.new(options.timings);
     let objects = Objects.new(options, home, directory);
     const name = stem(&options.input);
-    for (const i of 0..units.length) {
-        objects.addText(units.length == 1 ? name.clone() : `${name}-${i}`, &units[i], options.release)?;
+    match (program) {
+        Units(units) => {
+            for (const i of 0..units.length) {
+                objects.addText(units.length == 1 ? name.clone() : `${name}-${i}`, &units[i], options.release)?;
+            }
+        },
+        Machine(object) => {
+            const path = `${directory}/${name}.o`;
+            writeBytes(&path, object).mapErr((_) => `cannot write '${path}'`)?;
+            objects.files.push(path);
+            const support = supportFile(home);
+            objects.addText("support", &readText(&support).mapErr((_) => `cannot read '${support}'`)?, true)?;
+        },
     }
     if (options.emit == "obj") {
         objects.compile()?;

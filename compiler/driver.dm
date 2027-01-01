@@ -1,5 +1,6 @@
 // Compile a program from its root file to C.
 import { EXTERN_C, INTRINSIC, Kind, Node, UNION } from "./ast.dm";
+import { assemble } from "./assemble.dm";
 import { emitC } from "./cgen.dm";
 import { requestConstants, writeKernels } from "./kernel.dm";
 import { Compiler, Env, Frame, Instance, InstanceKind, Method } from "./compiler.dm";
@@ -490,13 +491,23 @@ extend Compiler {
         return self.sources.errors > 0 ? null : Some(text);
     }
 
+    // Produce an object file with machine code for a program without errors.
+    // The error names what only a C compiler can translate.
+    function writeMachineCode(self: &mut Compiler, main: u32 | null, entry: Entry): Result<Vector<u8>, String> {
+        const object = assemble(self, main, entry == Entry.Tests);
+        self.timings.mark("generate code");
+        return object;
+    }
+
     // Produce C files, or null when there are errors.
     function translate(self: &mut Compiler, entry: Entry, debug: bool, split: bool): Vector<String> | null {
         const main = self.analyze(entry);
-        if (self.sources.errors > 0) { return null; }
+        return self.sources.errors > 0 ? null : self.writeC(main, entry, debug, split);
+    }
+
+    function writeC(self: &mut Compiler, main: u32 | null, entry: Entry, debug: bool, split: bool): Vector<String> | null {
         const text = emitC(self, main, entry == Entry.Tests, debug, split);
         self.timings.mark("generate C");
-        if (self.sources.errors > 0) { return null; }
-        return text;
+        return self.sources.errors > 0 ? null : Some(text);
     }
 }

@@ -33,7 +33,7 @@ export struct Reuse {
         if (createDirectories(&programs).isErr()) { return reuse; }
         let key = Fingerprint.new();
         for (const text of [
-            directory!.asStr(), home, output, text, options.input.asStr(), options.emit.asStr(), options.target.asStr(), options.cc.asStr(),
+            directory!.asStr(), home, output, text, options.input.asStr(), options.emit.asStr(), options.target.asStr(), options.cc.asStr(), options.backend.asStr(),
         ]) { key.update(text.bytes()); }
         key.update(&[entry as u8, options.release as u8, options.freestanding as u8, options.console as u8]);
         for (const list of [&options.flags, &options.links]) {
@@ -48,7 +48,7 @@ export struct Reuse {
         key.update(describeFile(&commandWords(&options.cc)[0]).bytes());
         const digest = key.finish();
         reuse.base = `${programs}/${digest[0].toBase(16)}-${digest[1].toBase(16)}`;
-        for (const name of ["doom_rt.c", "doom_rt_bare.c", "doom_rt.h"]) { reuse.files.push(`${home}/runtime/${*name}`); }
+        for (const name of ["doom_rt.c", "doom_rt_bare.c", "doom_rt_native.c", "doom_rt.h"]) { reuse.files.push(`${home}/runtime/${*name}`); }
         for (const item of &options.links) { if (exists(item)) { reuse.files.push(item.clone()); } }
         return reuse;
     }

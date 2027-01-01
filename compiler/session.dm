@@ -12,10 +12,10 @@ import { describe } from "./report.dm";
 import { describeFile } from "./results.dm";
 import { Severity } from "./source.dm";
 import { clear, counted, isInteractive, printAbove, printProblem, printSuccess, shortTime, show, showCount, Style, styleOf } from "./terminal.dm";
-import { compileC, hasShortPointers, headerReader, programCommand, stem, targetSystem, temporaryDirectory } from "./toolchain.dm";
+import { compileProgram, hasShortPointers, headerReader, isNative, programCommand, stem, targetSystem, temporaryDirectory, Translation } from "./toolchain.dm";
 import { Timings } from "./timings.dm";
 import { Deque } from "std/deque";
-import { canonicalPath, createDirectories, currentDirectory, exists, isDirectory, metadata, readBytes, readDirectory, readText, removeTree, rename, writeText } from "std/fs";
+import { canonicalPath, createDirectories, currentDirectory, exists, isDirectory, metadata, readBytes, readDirectory, readText, removeTree, rename, writeBytes, writeText } from "std/fs";
 import { printError, writeAll } from "std/io";
 import { Json } from "std/json";
 import { System } from "std/os";
@@ -175,14 +175,14 @@ export struct Session {
         return passed;
     }
 
-    private function translate(self: &mut Session, entry: Entry, reuse: &mut Reuse): Vector<String> | null {
+    private function translate(self: &mut Session, entry: Entry, reuse: &mut Reuse): Translation | null {
         show("checking");
         let compiler = self.prepare();
         const debug = !self.options.release && self.options.emit != "c";
         self.options.crossFile = crossFileFlags(&self.options);
         const isProgram = self.options.emit == "exe" || self.options.emit == "shared";
         const split = isProgram && (debug || !self.options.crossFile.isEmpty());
-        const units = compiler.load(&self.options.input) ? compiler.translate(entry, debug, split) : null;
+        const program = compiler.load(&self.options.input) ? self.write(&mut compiler, entry, debug, split) : null;
         const _ = self.report(&mut compiler);
         // Warnings must appear again, and headers depend on other files.
         if (!compiler.sources.diagnostics.isEmpty() || compiler.modules.iterate().some((item) => item.path.endsWith(".h"))) {
@@ -192,7 +192,20 @@ export struct Session {
             if (self.text == null || module.path != self.options.input) { reuse.add(&module.path); }
         }
         for (const path of &compiler.embedded) { reuse.add(path); }
-        return units;
+        return program;
+    }
+
+    // Machine code if this compiler can write it, and C otherwise.
+    private function write(self: &mut Session, compiler: &mut Compiler, entry: Entry, debug: bool, split: bool): Translation | null {
+        if (!isNative(&self.options, &self.home)) { return compiler.translate(entry, debug, split).map((units) => Translation.Units(units)); }
+        const main = compiler.analyze(entry);
+        if (compiler.sources.errors > 0) { return null; }
+        const object = compiler.writeMachineCode(main, entry);
+        match (object) {
+            Ok(bytes) => { return Translation.Machine(bytes); },
+            Err(what) => { if (self.options.timings) { printProblem(`using C because of ${what}`); } },
+        }
+        return compiler.writeC(main, entry, debug, split).map((units) => Translation.Units(units));
     }
 
     private function outputPath(self: &Session): String {
@@ -268,19 +281,19 @@ export struct Session {
     }
 
     private function buildAnew(self: &mut Session, entry: Entry, output: str, reuse: &mut Reuse): bool {
-        const units = self.translate(entry, reuse);
-        if (units == null) {
+        const program = self.translate(entry, reuse);
+        if (program == null) {
             clear();
             return false;
         }
         if (self.options.emit == "c") {
-            const written = writeText(output, &units![0]);
+            const written = match (&program!) { Units(units) => writeText(output, &units[0]), Machine(object) => writeBytes(output, object) };
             if (written.isErr()) { self.fail(`cannot write '${output}'`); }
             return written.isOk();
         }
         const directory = temporaryDirectory();
         const _ = createDirectories(&directory);
-        const result = compileC(&self.options, &self.home, &units!, &directory, output);
+        const result = compileProgram(&self.options, &self.home, &program!, &directory, output);
         const _ = removeTree(&directory);
         clear();
         match (result) {

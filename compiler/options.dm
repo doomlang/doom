@@ -14,6 +14,8 @@ export struct Options implements Clone {
     emit: String;
     target: String;
     cc: String;
+    // Who writes the machine code: "native", "c", or empty for the best one.
+    backend: String;
     runner: String;
     flags: Vector<String>;
     // Flags that optimize across the C files of a release build.
@@ -55,9 +57,9 @@ export struct Options implements Clone {
     graph: Graph;
 }
 
-const WITH_VALUE: [str; 16] = [
+const WITH_VALUE: [str; 17] = [
     "-o", "--emit", "--jobs", "--timeout", "--target", "--cc", "--runner", "--cflag", "--link", "--path", "--git", "--tag",
-    "--branch", "--commit", "--version", "--rendered",
+    "--branch", "--commit", "--version", "--rendered", "--backend",
 ];
 
 export function parseOptions(all: []String): Result<Options, String> {
@@ -68,6 +70,7 @@ export function parseOptions(all: []String): Result<Options, String> {
         emit: String.from("exe"),
         target: String.new(),
         cc: environment("DOOM_CC") ?? String.from("clang"),
+        backend: environment("DOOM_BACKEND") ?? String.new(),
         runner: String.new(),
         flags: Vector.new(),
         crossFile: Vector.new(),
@@ -191,6 +194,10 @@ export function parseOptions(all: []String): Result<Options, String> {
             "--rendered" => { options.rendered = value; },
             "--target" => { options.target = value; },
             "--cc" => { options.cc = value; },
+            "--backend" => {
+                if (value != "native" && value != "c") { return Err(String.from("'--backend' needs 'native' or 'c'")); }
+                options.backend = value;
+            },
             "--runner" => { options.runner = value; },
             "--cflag" => { options.flags.push(value); },
             "--link" => { options.links.push(value); },
