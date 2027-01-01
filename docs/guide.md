@@ -262,6 +262,22 @@ borrows them, so it cannot live longer than they do. Write `move` to give the
 variables to the function. Then you can return or store it, and its type is
 `move (i32) => i32`.
 
+Such a function can be called many times, so it has to keep what it owns. If yours only
+needs one call, take a `once () => void` instead. Then the closure can pass its values on:
+
+```typescript
+function measure(name: str, work: once () => usize): void {
+    println(`${name}: ${work()}`);
+}
+
+function store(text: String): usize { return text.length; }
+
+function main(): void {
+    const text = "hello".toString();
+    measure("bytes", move () => store(text));
+}
+```
+
 ## Structs and enums
 
 A struct groups fields. An enum is one of several cases, and each case can carry

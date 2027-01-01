@@ -202,6 +202,8 @@ test "no first number" panics "index" { const _ = [1, 2][2..][0]; }
 - `match` must cover every case. A name of a constant compares with its value,
   other names are new variables. Its arms are expressions or blocks, guards
   need parentheses: `n if (n < 0) => ...`.
+- A closure can give away what it owns only where a `once () => T` is expected, as in
+  `Thread.start(move () => handle(stream))`. `move () => T` can be called many times.
 - Values that own memory move when they are assigned or passed. Pass `&x` to
   read, `&mut x` to change, and `x.clone()` to copy. A method that changes
   its receiver needs a `let` variable.

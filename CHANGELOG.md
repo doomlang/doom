@@ -76,6 +76,9 @@ listed as `std`.
 - `async function main()` works, and tests and `doom eval` can use `await`.
 - A variant with values works as a function: `read(path).mapErr(Broken)` and
   `sizes.map(Shape.Circle)`.
+- `once () => T` is the type of a function that is called at most once. A closure for it can
+  give away what it owns: `Thread.start(move () => handle(stream))`. `Thread.start`,
+  `inThread`, `Workers.run`, `Response.upgrade`, and `upgradeWebSocket` take such functions.
 - `i32.MAX` and `i32.MIN` are the limits of a type of numbers.
 - `BufferedReader` of `std/io` reads lines and exact counts of bytes from files,
   connections, and programs, also from files that do not fit into the memory:
@@ -89,6 +92,9 @@ listed as `std`.
 
 ### Fixed
 
+- `doom check FILE`, `doom fix FILE`, and editors find the program around a file also in a
+  repository without `doom.toml`, and prefer the program that uses the most files. Before,
+  they could report correct code, and `doom fix` could change it, also in other files.
 - Mistakes in generic functions are reported even if nothing calls them, for example an
   unknown name or a missing field.
 - Arms of `match` can give a view of something that they create, like the branches of `?:`.
@@ -100,6 +106,12 @@ listed as `std`.
 - Chains such as `items.iterate().map((i) => self.name(*i)).collect()` no longer keep `self`
   borrowed when their result does not refer to it.
 - A declared function can be passed where a generic function takes a `move` function.
+
+### Changed
+
+- A variable with a `move` function whose result can hold references, such as a future, no
+  longer fits for `Response.upgrade` and `upgradeWebSocket`. Pass a closure or the name of
+  a function, which work as before.
 
 ## std 0.5.0 (2027-01-01)
 

@@ -264,7 +264,7 @@ Lets tasks of one executor tell each other that something happened.
 - `function notifyAll(self: &Signal): void`
 
 ```doom
-export function inThread<R>(work: (move () => R) & ThreadSafe): Future<Result<R, IoError>>
+export function inThread<R>(work: (once () => R) & ThreadSafe): Future<Result<R, IoError>>
 ```
 
 Do work that waits, such as reading a file, on a thread of its own while
@@ -283,7 +283,7 @@ such as long calculations. They end after the value was destroyed.
 - `function start(count: usize): Result<Workers, IoError>`
 - `function share(self: &Workers): Workers`  
   Use the same threads from another thread.
-- `function run<R>(self: &Workers, work: (move () => R) & ThreadSafe): Future<R>`  
+- `function run<R>(self: &Workers, work: (once () => R) & ThreadSafe): Future<R>`  
   Do work on one of the threads. It starts now, and still runs to its
   end when the future is dropped.
 
@@ -2910,7 +2910,7 @@ export struct Response implements Clone {
   download or events that happen later. The function gives one part after
   the other, and null at the end. After an error, the client notices that
   the rest is missing. Set the header "Content-Length" if you know it.
-- `function upgrade(run: (move (Upgraded) => Future<void>) & ThreadSafe): Response`  
+- `function upgrade(run: (once (Upgraded) => Future<void>) & ThreadSafe): Response`  
   Leave HTTP and give the connection to a function, as WebSockets do. The
   response has the status 101, and its headers "Upgrade" and "Connection"
   tell the client what comes next. Servers refuse this for HTTP/2.
@@ -5121,7 +5121,7 @@ export struct Thread<R> {}
 A running thread. Without a call to `join` it finishes on its own, and it
 stops when the program ends.
 
-- `function start(run: (move () => R) & ThreadSafe): Result<Thread<R>, IoError>`  
+- `function start(run: (once () => R) & ThreadSafe): Result<Thread<R>, IoError>`  
   Fails when the system has no threads or cannot start another one.
 - `function join(self: &mut Thread<R>): R`  
   Wait for the thread and return its result.
@@ -6036,7 +6036,7 @@ is not a browser. Browsers let every website connect to any server with the
 cookies of the user, but they tell from where in the header "Origin".
 
 ```doom
-export function upgradeWebSocket(request: &Request, handle: (move (AsyncWebSocket) => Future<void>) & ThreadSafe): Response
+export function upgradeWebSocket(request: &Request, handle: (once (AsyncWebSocket) => Future<void>) & ThreadSafe): Response
 ```
 
 Answer a request with a WebSocket, and run a function with it.
@@ -6054,7 +6054,7 @@ Refuses pages of other websites. If those may connect, check the header
 "Origin" yourself and call `upgradeWebSocketFromAnywhere`.
 
 ```doom
-export function upgradeWebSocketFromAnywhere(request: &Request, handle: (move (AsyncWebSocket) => Future<void>) & ThreadSafe): Response
+export function upgradeWebSocketFromAnywhere(request: &Request, handle: (once (AsyncWebSocket) => Future<void>) & ThreadSafe): Response
 ```
 
 The same without a look at the website that wants to connect.

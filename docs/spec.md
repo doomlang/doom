@@ -122,7 +122,7 @@ primaryType  = [ name "." ] name [ "<" typeArg { "," typeArg } ">" ]
              | "[" type ";" expression "]"
              | "[" "]" [ "mut" ] primaryType
              | "(" type "," type { "," type } ")"
-             | [ "move" ] [ "extern" "\"C\"" ] "(" [ type { "," type } ] ")" "=>" type
+             | [ "move" | "once" ] [ "extern" "\"C\"" ] "(" [ type { "," type } ] ")" "=>" type
              | "dyn" primaryType ;
 typeArg      = type | integer | "{" expression "}" ;
 
@@ -483,6 +483,13 @@ cannot outlive what it borrows. `move (x) => x + offset` owns what it uses, in
 one heap allocation, and can be returned or stored. `(A) => B & ThreadSafe`
 also requires that other threads may call it.
 
+`once (A) => B` is the type of a function that is called at most once. The call uses it
+up, like a move. So a closure for it can give away what it owns, for example a connection
+that it passes to another function: `run(move () => answer(stream))`. A `move` function
+fits where a `once` function is expected, unless its result could refer to what the
+function owns. A `once` function never fits for a `move` function. `once` is only
+special before the parentheses of a function type.
+
 A type parameter that stands for `void` passes nothing: `(T) => U` is then the type
 `() => U`.
 
@@ -648,7 +655,8 @@ it owns those as well. An `async move` closure can be called many times, and eve
 needs values of its own. So each call copies what is `Copy`, and calls `share()` on values
 whose type has a method `share(self: &Self): Self`, such as `Rc`, `Arc`, and `Sender`.
 Other values are an error, and no async closure can change the variables around it, because
-its calls can overlap. An async block only runs once, so it can own and change anything.
+its calls can overlap. An async block only runs once, so it can own and change anything,
+and so can an async closure for a `once` function.
 
 The language does not come with an executor. The one in `std/async` runs tasks
 on one thread. An async `main` and tests that await use it.
