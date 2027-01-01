@@ -94,6 +94,8 @@ A source file passes through these steps, which are also the names of files in
    `assemble` puts the program together. `macho`, `elf`, and `coff` write an object file for
    the linker of the system. `linker` for Macs with an Apple processor and `elflink` for
    Linux add the runtime without it, and `start` runs the result on such a Mac.
+   With `--release`, the passes that `optimize` lists improve the program first.
+   [0083](docs/adr/0083-optimizer.md) describes them.
 
 ### Changing the language
 
@@ -113,7 +115,9 @@ together with other changes.
 `python3 tools/fuzz.py` feeds damaged programs to the compiler for a minute and
 reports crashes. It is a good idea after changes to the parser.
 `python3 tools/backends.py` compares machine code with what comes out of C, for changes
-to `native` or `cgen`. `python3 tools/calls.py` does the same for calls between DOOM and C.
+to `native` or `cgen`. `python3 tools/calls.py` does the same for calls between DOOM and C,
+and `python3 tools/loops.py` for loops over lists. Set `DOOM_TEST_FLAGS=--release` to test the
+optimizer with them.
 
 ## Pull requests
 

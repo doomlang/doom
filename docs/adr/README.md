@@ -61,3 +61,4 @@ recent record and take the next number.
 - [0080 Machine code for every desktop system](0080-more-processors.md)
 - [0081 Describe programs to debuggers](0081-describe-programs.md)
 - [0082 Programs without a C compiler](0082-programs-without-tools.md)
+- [0083 An optimizer of our own](0083-optimizer.md)

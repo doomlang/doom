@@ -1,0 +1,90 @@
+# 0083 An optimizer of our own
+
+Extends [0078](0078-machine-code.md) and [0082](0082-programs-without-tools.md).
+
+## Context
+
+Programs that only run once no longer went through a C compiler, as long as nobody asked for
+speed. With `--release`, everybody waited for Clang again. Most of that time does not depend on
+the program: optimizing a program of one line took as long as starting Clang, reading the
+headers, and linking. And without a C compiler, `--release` did not work at all.
+
+## Decision
+
+With `--release`, machine code comes from an optimizer between MIR and the instructions.
+
+**A second form, only for optimized code.** 0078 left one out, because a debug build gains
+nothing from it. An optimizer does. In `graph.dm`, every value is computed in one place and never
+changes, and a choice at the start of a block picks between values from the blocks before it.
+Debug builds still go straight from MIR to instructions.
+
+**The steps**, each in a file of its own:
+
+1. `translate` turns MIR into graphs. `simplify` and `flow` remove what has no effect, compute
+   what is known, and drop checks that a condition before them covers.
+2. `specialize` copies functions for the functions they receive, so that sorting with a
+   comparison does not call it through a pointer.
+3. `inline` puts small functions in the place of their calls, beginning with those that call
+   nobody else.
+4. `select` turns short branches into choices, `loops` moves work out of loops, `unroll`
+   replaces short loops by their rounds, and `stores` removes writes that nobody reads.
+5. `ranges` compares once before a loop instead of in every round. If all checks will pass, a copy
+   of the loop without them runs. If not, the original runs and stops at the same element with the
+   same message as always.
+6. `vectorize` lets simple loops work on 16 bytes at a time. Whether two lists overlap is tested
+   when the program runs.
+7. `registers` finds a register for every value, and the writers for `arm64` and `x64` do the rest.
+
+**Checks stay.** An optimized program stops for the same reasons and with the same message as a
+debug build, as it always did through C.
+
+**Nothing has to be translated.** A function with something the optimizer does not know takes
+the path of debug builds. Both kinds can call each other. So new features of MIR need no
+support here on the first day.
+
+**Who uses it.** `doom run`, `doom test`, and `doom eval` do with `--release`. `doom build
+--release` and `doom bench` keep using C if there is a C compiler, because people build such a
+program once and use it often, and Clang is still better. `--backend` overrides both.
+
+## Alternatives
+
+- **LLVM as a library** would give the speed of Clang without its start. It is many times larger
+  than all of DOOM, it takes most of the time that we want to save, and its interface changes
+  with every version.
+- **Cranelift or QBE** are small and fast to compile with. They would be a dependency in another
+  language, and they do not know what DOOM knows, such as which references are the only one.
+- **Improving the code of debug builds bit by bit.** Without a form that separates values from
+  variables, every improvement has to prove again that nothing changed in between.
+
+## Measurements
+
+On an Apple M5. The programs are in `bench/`, and the times are those of the processor.
+
+| | Clang, `-O2` | Ourselves |
+|---|---|---|
+| calls | 91 ms | 111 ms |
+| fannkuch | 99 ms | 125 ms |
+| mandelbrot | 88 ms | 93 ms |
+| matrix | 57 ms | 65 ms |
+| nbody | 54 ms | 84 ms |
+| sieve | 83 ms | 98 ms |
+| sorting | 55 ms | 69 ms |
+| trees | 41 ms | 50 ms |
+| words | 61 ms | 80 ms |
+| the compiler checks itself | 0.44 to 0.5 s | 0.52 s |
+| code for the compiler | 5.5 to 7 s | 0.7 s |
+| size of that code | 2.9 MB | 4.5 MB |
+
+## How it is tested
+
+`tools/backends.py`, `tools/calls.py`, and `tools/loops.py` write random programs and compare them
+with what comes out of C, including where they stop. `loops.py` is for steps 5 and 6: lists that
+overlap, sizes around those of vectors, and indexes that are wrong in the last round. CI also
+builds the compiler with the optimizer and runs all tests of the language with the result.
+
+## What is missing
+
+Async functions, closures that own what they capture, functions for C with a variable number of
+arguments, and the vector types of `std/simd` are not optimized. Inside of loops, values that do
+not fit into registers cost more than they should, and independent statements are never combined
+into vectors, which is most of what `nbody` lacks.

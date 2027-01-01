@@ -18,8 +18,12 @@ listed as `std`.
 - These programs are linked without other tools as well. After a change of a small program,
   `doom run` needs 5 ms instead of 37 ms on Linux, 12 ms instead of 340 ms on a Mac with an
   Apple processor, and about 60 ms instead of 200 ms on Windows.
-- You no longer need a C compiler to run, test, and build programs. Only `--release`, C code,
-  and other targets still need one. `doom doctor` says what works without it.
+- `--release` has an optimizer of its own. `doom run --release` and `doom test --release` use
+  it. `doom build --release` does when there is no C compiler, or with `--backend native`.
+  The compiler itself takes 0.7 seconds that way, and about 6 with Clang. Programs are
+  about as fast as with Clang or up to 1.6 times slower, depending on what they do.
+- You no longer need a C compiler to run, test, and build programs. Only C code and other
+  targets still need one. `doom doctor` says what works without it.
 - `doom build` writes machine code too on Linux and macOS. A debug build of the
   compiler takes 145 ms instead of 2 seconds.
 - gdb and lldb show such programs as you wrote them: `break main` and `break Counter.hit`

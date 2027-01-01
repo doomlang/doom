@@ -140,7 +140,7 @@ command, `doom update`.
 On Linux, macOS, and Windows, `doom run`, `doom test`, and `doom eval` write machine code
 themselves, for x86-64 and ARM64. That takes a small part of the time that a C compiler
 needs. `doom build` does the same on Linux and macOS, and describes the program to gdb and
-lldb as it goes. Everything else goes through C: optimized programs with `--release`,
+lldb as it goes. Everything else goes through C: `doom build --release`, `doom bench`,
 `doom build` on Windows, and programs for other processors. A program for graphics cards also
 takes that way without being asked, and so does one with `--cflag`, or `doom build` with
 libraries or C files on a Mac.
@@ -150,13 +150,28 @@ Both ways have to give the same results. If a program behaves differently with
 `--backend native`, `doom build` skips the C compiler everywhere, also for static libraries and
 with `--freestanding`.
 
+### Optimized programs
+
+With `--release`, DOOM has an optimizer of its own. `doom run --release` and
+`doom test --release` use it, so an optimized program starts almost as soon as an ordinary
+one. `doom build --release` leaves the work to your C compiler, because Clang still makes
+most programs a bit faster and smaller. If you would rather not wait for it:
+
+```sh
+doom build --release --backend native main.dm
+```
+
+Measure your own program with both if its speed matters to you. Async functions and
+closures that own what they capture are not optimized by DOOM yet, and neither are the
+vector types of `std/simd`. Programs that spend their time there want Clang.
+
 ### Without a C compiler
 
 An installed DOOM brings its runtime ready-made, so `doom run`, `doom test`, `doom eval`, and
-`doom build` work on a computer that has no C compiler. On Windows, such a build has no
+`doom build` work on a computer that has no C compiler, also with `--release`. On Windows, such a build has no
 information for debuggers. You need a C compiler for
 
-- `--release`, `--cflag`, and `--target`,
+- `--backend c`, `--cflag`, and `--target`,
 - packages with C files, `--link`, and imported C headers,
 - programs for Windows that declare functions of the C library themselves,
 - a DOOM that you built yourself, which compiles the runtime once.
