@@ -402,6 +402,21 @@ extend<I extends Iterator<T>, T> I {
         while (source.next() is Some(item)) { out.getOrSet(key(&item), Vector.new()).push(item); }
         return out;
     }
+
+    // All items in the order of a function that returns a negative number if the
+    // first of two items comes before the second.
+    function sortedBy(self: I, compare: (&T, &T) => i32): Vector<T> {
+        let items = self.collect();
+        items.sortBy(compare);
+        return items;
+    }
+
+    // All items in the order of a part of them, such as their name.
+    function sortedByKey<K extends Ordered>(self: I, key: (&T) => K): Vector<T> {
+        let items = self.collect();
+        items.sortByKey(key);
+        return items;
+    }
 }
 
 extend<I extends Iterator<T>, T extends Display> I {

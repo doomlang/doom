@@ -1610,6 +1610,11 @@ export struct Peekable<I, T> {
 
 - `function groupBy<K extends Hashable>(self: I, key: (&T) => K): Map<K, Vector<T>>`  
   The items by the key that a function returns, each group in order.
+- `function sortedBy(self: I, compare: (&T, &T) => i32): Vector<T>`  
+  All items in the order of a function that returns a negative number if the
+  first of two items comes before the second.
+- `function sortedByKey<K extends Ordered>(self: I, key: (&T) => K): Vector<T>`  
+  All items in the order of a part of them, such as their name.
 
 ### `extend<I extends Iterator<T>, T extends Display> I`
 
@@ -2091,6 +2096,9 @@ export function isUtf8(bytes: []u8): bool
 - `function stripSuffix(self: str, suffix: str): str | null`
 - `function split(self: str, separator: str): Split`  
   Iterate over the pieces between separators. Empty pieces are kept.
+- `function splitWhere(self: str, test: (u32) => bool): SplitWhere`  
+  Iterate over the pieces between all characters that pass a test, such as
+  `text.splitWhere((c) => c == ',' || c == ';')`. Empty pieces are kept.
 - `function splitOnce(self: str, separator: str): (str, str) | null`  
   The parts before and after the first separator, or null without one.
 - `function words(self: str): Words`  
@@ -2138,6 +2146,14 @@ export struct Split implements Iterator<str> {}
 ```
 
 - `function next(self: &mut Split): str | null`
+
+### SplitWhere
+
+```doom
+export struct SplitWhere implements Iterator<str> {}
+```
+
+- `function next(self: &mut SplitWhere): str | null`
 
 ### Lines
 

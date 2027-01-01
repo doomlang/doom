@@ -110,3 +110,11 @@ test "functions read through references" {
     const change: (&str) => String = tag;
     assertEqual(change(&"d"), "<d>");
 }
+
+test "orders and pieces" {
+    assertEqual([3, 1, 2].iterate().map((n) => *n * 10).sortedBy((a, b) => *b - *a), [30, 20, 10]);
+    assertEqual(["pear", "fig", "apple"].iterate().sortedByKey((word) => word.length), ["fig", "pear", "apple"]);
+    const isBreak = (c: u32): bool => c == ',' || c == 'ü';
+    assertEqual("a,büc,".splitWhere(isBreak).collect(), ["a", "b", "c", ""]);
+    assertEqual("".splitWhere(isBreak).collect(), [""]);
+}

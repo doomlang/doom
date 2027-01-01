@@ -192,6 +192,12 @@ extend str implements Clone, Display, Equal, Ordered, Hashable {
         return Split { text: self, separator: separator, done: false };
     }
 
+    // Iterate over the pieces between all characters that pass a test, such as
+    // `text.splitWhere((c) => c == ',' || c == ';')`. Empty pieces are kept.
+    function splitWhere(self: str, test: (u32) => bool): SplitWhere {
+        return SplitWhere { text: self, test: test, done: false };
+    }
+
     // The parts before and after the first separator, or null without one.
     function splitOnce(self: str, separator: str): (str, str) | null {
         const at = self.indexOf(separator);
@@ -421,6 +427,29 @@ export struct Split implements Iterator<str> {
         }
         self.text = text[at! + self.separator.length..];
         return text[..at!];
+    }
+}
+
+export struct SplitWhere implements Iterator<str> {
+    private text: str;
+    private test: (u32) => bool;
+    private done: bool;
+
+    function next(self: &mut SplitWhere): str | null {
+        if (self.done) { return null; }
+        const text = self.text;
+        let rest = text.chars();
+        let end: usize = 0;
+        while (rest.next() is Some(character)) {
+            const after = rest.offset;
+            if ((self.test)(character)) {
+                self.text = text[after..];
+                return text[..end];
+            }
+            end = after;
+        }
+        self.done = true;
+        return text;
     }
 }
 
