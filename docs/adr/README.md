@@ -54,3 +54,4 @@ recent record and take the next number.
 - [0073 Read references in `??` and branches](0073-reading-fallbacks.md)
 - [0074 Check generic code that nothing calls](0074-uncalled-generics.md)
 - [0075 Functions that run once](0075-once-functions.md)
+- [0076 Loops that wait](0076-await-loops.md)

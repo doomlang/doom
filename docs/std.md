@@ -201,13 +201,78 @@ export function timeout<T>(future: Future<T>, limit: Duration): Future<T | null>
 
 Cancel a future that takes too long and return null.
 
+### AsyncReader
+
+Something that bytes come from while other tasks run.
+
+- `function read(self: &mut Self, limit: usize, out: &mut Vector<u8>): Future<Result<usize, IoError>>`  
+  Append up to `limit` bytes and return the count. Zero means the end.
+
+### AsyncWriter
+
+Something that takes bytes while other tasks run.
+
+- `function write(self: &mut Self, bytes: []u8): Future<Result<void, IoError>>`  
+  Write every byte.
+- `function writeText(self: &mut Self, text: str): Future<Result<void, IoError>>`
+
+### AsyncBufferedReader
+
+```doom
+export struct AsyncBufferedReader<R extends AsyncReader> {}
+```
+
+Reads lines or exact counts of bytes like `BufferedReader` of `std/io`:
+`for await (const line of AsyncBufferedReader.new(stream)) { ... }`. Each line is
+a `Result`.
+
+- `function new(source: R): AsyncBufferedReader<R>`
+- `function withLimit(source: R, limit: usize): AsyncBufferedReader<R>`  
+  A longer line is an `InvalidData` error. Use this for senders that you do not
+  trust, who could fill the memory with a line that never ends.
+- `function inner(self: &mut AsyncBufferedReader<R>): &mut R`  
+  What it reads from, for example to answer on the same connection. Bytes that
+  are in the buffer are no longer there.
+- `async function readLine(self: &mut AsyncBufferedReader<R>): Result<String | null, IoError>`  
+  The next line without its ending, or null at the end. Nothing is lost when
+  the future is canceled, for example by `timeout`.
+- `async function readExactly(self: &mut AsyncBufferedReader<R>, count: usize): Result<Vector<u8> | null, IoError>`  
+  Exactly `count` bytes, or null at the end. An end in the middle of them is an
+  `InvalidData` error.
+
+### `extend<R extends AsyncReader> AsyncBufferedReader<R> implements AsyncReader`
+
+- `async function read(self: &mut AsyncBufferedReader<R>, limit: usize, out: &mut Vector<u8>): Result<usize, IoError>`
+
+### `extend<R extends AsyncReader> AsyncBufferedReader<R> implements AsyncIterator<Result<String, IoError>>`
+
+- `async function nextAsync(self: &mut AsyncBufferedReader<R>): Result<String, IoError> | null`
+
+### Ticks
+
+```doom
+export struct Ticks implements AsyncIterator<Instant> {}
+```
+
+Gives the time at a steady pace, see `every`.
+
+- `async function nextAsync(self: &mut Ticks): Instant | null`
+
+```doom
+export function every(pace: Duration): Ticks
+```
+
+Do something again and again: `for await (const _ of every(Duration.fromSeconds(1)))`.
+The first time is after one duration. Slow work does not move the later times.
+
 ### AsyncListener
 
 ```doom
-export struct AsyncListener {}
+export struct AsyncListener implements AsyncIterator<Result<AsyncStream, IoError>> {}
 ```
 
-A listener whose `accept` lets other tasks run.
+A listener whose `accept` lets other tasks run. `for await` loops over the
+connections, each of which is a `Result`.
 
 - `function bind(host: str, port: u16): Result<AsyncListener, IoError>`
 - `function from(listener: TcpListener): Result<AsyncListener, IoError>`
@@ -215,13 +280,14 @@ A listener whose `accept` lets other tasks run.
   Accept connections of the same address in another task or thread.
 - `function port(self: &AsyncListener): Result<u16, IoError>`
 - `async function accept(self: &AsyncListener): Result<AsyncStream, IoError>`
+- `async function nextAsync(self: &mut AsyncListener): Result<AsyncStream, IoError> | null`
 - `function ready(self: &AsyncListener): Future<void>`  
   Wait until somebody connects, unless another task is faster.
 
 ### AsyncStream
 
 ```doom
-export struct AsyncStream {}
+export struct AsyncStream implements AsyncReader, AsyncWriter {}
 ```
 
 A connection whose reads and writes let other tasks run.
@@ -247,6 +313,31 @@ A connection whose reads and writes let other tasks run.
   Write every byte.
 - `function finish(self: &mut AsyncStream): Result<void, IoError>`  
   Tell the peer that no more data follows.
+- `function split(self: AsyncStream): (ReadHalf, WriteHalf)`  
+  Read in one task and write in another. The connection closes when both
+  parts are gone.
+
+### ReadHalf
+
+```doom
+export struct ReadHalf implements AsyncReader {}
+```
+
+The part of an `AsyncStream` that reads.
+
+- `async function read(self: &mut ReadHalf, limit: usize, out: &mut Vector<u8>): Result<usize, IoError>`
+
+### WriteHalf
+
+```doom
+export struct WriteHalf implements AsyncWriter {}
+```
+
+The part of an `AsyncStream` that writes. Without it, the peer learns that no
+more data follows.
+
+- `async function write(self: &mut WriteHalf, bytes: []u8): Result<void, IoError>`
+- `function drop(self: &mut WriteHalf): void`
 
 ### Signal
 
@@ -264,7 +355,7 @@ Lets tasks of one executor tell each other that something happened.
 - `function notifyAll(self: &Signal): void`
 
 ```doom
-export function inThread<R>(work: (once () => R) & ThreadSafe): Future<Result<R, IoError>>
+export function inThread<R>(work: (move once () => R) & ThreadSafe): Future<Result<R, IoError>>
 ```
 
 Do work that waits, such as reading a file, on a thread of its own while
@@ -283,7 +374,7 @@ such as long calculations. They end after the value was destroyed.
 - `function start(count: usize): Result<Workers, IoError>`
 - `function share(self: &Workers): Workers`  
   Use the same threads from another thread.
-- `function run<R>(self: &Workers, work: (once () => R) & ThreadSafe): Future<R>`  
+- `function run<R>(self: &Workers, work: (move once () => R) & ThreadSafe): Future<R>`  
   Do work on one of the threads. It starts now, and still runs to its
   end when the future is dropped.
 
@@ -590,7 +681,7 @@ access stops the program.
   Store a value and return the old one.
 - `function set(self: &Cell<T>, value: T): void`  
   Store a value and destroy the old one.
-- `function update<R>(self: &Cell<T>, change: (&mut T) => R): R`  
+- `function update<R>(self: &Cell<T>, change: once (&mut T) => R): R`  
   Visit the value with exclusive access.
 - `function drop(self: &mut Cell<T>): void`
 
@@ -747,7 +838,16 @@ time. Any thread can use it.
 
 - `function wake(self: &Waker): void`  
   The task is polled again. It may already be finished, which is no error.
+- `function isSame(self: &Waker, other: &Waker): bool`  
+  Whether both wake the same task.
 - `function drop(self: &mut Waker): void`
+
+### AsyncIterator
+
+Gives items that take a while to arrive. `for await` loops over them, and the
+result is null after the last one.
+
+- `function nextAsync(self: &mut Self): Future<T | null>`
 
 ### FutureContext
 
@@ -1542,6 +1642,33 @@ export struct Peekable<I, T> {
 - `function product(self: I): T`  
   Multiply numbers. The product of nothing is one.
 
+## std/core/lines
+
+The bytes that a buffered reader has, and the lines in them.
+
+### LineBuffer
+
+```doom
+export struct LineBuffer {
+    bytes: Vector<u8>;
+    start: usize;
+    isTooLong: bool;
+}
+```
+
+- `function new(limit: usize): LineBuffer`
+- `function rest(self: &LineBuffer): []u8`  
+  What nobody took yet.
+- `function compact(self: &mut LineBuffer): void`  
+  Forget what was taken, to have space for another piece.
+- `function takeLine(self: &mut LineBuffer, ended: bool): Result<String | null, IoError>`  
+  Take the next line without its ending. Null means that more bytes are
+  needed, and at the end that there are no more lines.
+- `function takeExactly(self: &mut LineBuffer, count: usize): Vector<u8> | null`  
+  Take exactly `count` bytes, or null if more are needed.
+- `function takeSome(self: &mut LineBuffer, limit: usize, out: &mut Vector<u8>): usize`  
+  Move up to `limit` bytes to another list and return their number.
+
 ## std/core/numbers
 
 ```doom
@@ -1708,10 +1835,10 @@ export enum Option<T> implements Clone {
 - `function expect(self: Option<T>, message: str): T`  
   Return the value or stop the program with a message.
 - `function okOr<E>(self: Option<T>, error: E): Result<T, E>`
-- `function map<U>(self: Option<T>, change: (T) => U): U | null`
-- `function andThen<U>(self: Option<T>, change: (T) => U | null): U | null`  
+- `function map<U>(self: Option<T>, change: once (T) => U): U | null`
+- `function andThen<U>(self: Option<T>, change: once (T) => U | null): U | null`  
   Continue with another operation that can have no result.
-- `function filter(self: Option<T>, test: (&T) => bool): T | null`  
+- `function filter(self: Option<T>, test: once (&T) => bool): T | null`  
   The value when it passes a test.
 - `function asRef(self: &Option<T>): (&T) | null`  
   A reference to the value inside, as in `node.next.asRef().map((next) => next.value)`.
@@ -1743,11 +1870,11 @@ export enum Result<T, E> implements Clone, Equal {
 - `function isErr(self: &Result<T, E>): bool`
 - `function ok(self: Result<T, E>): T | null`
 - `function err(self: Result<T, E>): E | null`
-- `function andThen<U>(self: Result<T, E>, change: (T) => Result<U, E>): Result<U, E>`  
+- `function andThen<U>(self: Result<T, E>, change: once (T) => Result<U, E>): Result<U, E>`  
   Continue with another operation that can fail.
 - `function expect(self: Result<T, E>, message: str): T`
-- `function map<U>(self: Result<T, E>, change: (T) => U): Result<U, E>`
-- `function mapErr<F>(self: Result<T, E>, change: (E) => F): Result<T, F>`
+- `function map<U>(self: Result<T, E>, change: once (T) => U): Result<U, E>`
+- `function mapErr<F>(self: Result<T, E>, change: once (E) => F): Result<T, F>`
 
 ### `extend<T, E extends Display> Result<T, E>`
 
@@ -2943,7 +3070,7 @@ export struct Response implements Clone {
   download or events that happen later. The function gives one part after
   the other, and null at the end. After an error, the client notices that
   the rest is missing. Set the header "Content-Length" if you know it.
-- `function upgrade(run: (once (Upgraded) => Future<void>) & ThreadSafe): Response`  
+- `function upgrade(run: (move once (Upgraded) => Future<void>) & ThreadSafe): Response`  
   Leave HTTP and give the connection to a function, as WebSockets do. The
   response has the status 101, and its headers "Upgrade" and "Connection"
   tell the client what comes next. Servers refuse this for HTTP/2.
@@ -4793,7 +4920,7 @@ before the first guard ends would wait for itself, which is a panic.
 - `function lock(self: &Mutex<T>): MutexGuard<T>`  
   Wait for access, which lasts until the guard is destroyed. A variable
   for a reference from the guard keeps it until the variable ends.
-- `function with<R>(self: &Mutex<T>, change: (&mut T) => R): R`  
+- `function with<R>(self: &Mutex<T>, change: once (&mut T) => R): R`  
   Run a function with access.
 - `function drop(self: &mut Mutex<T>): void`
 
@@ -4838,9 +4965,9 @@ for a change go first. A function that runs with access must not ask for
 access to the same value again.
 
 - `function new(value: T): ReadWriteLock<T>`
-- `function read<R>(self: &ReadWriteLock<T>, use: (&T) => R): R`  
+- `function read<R>(self: &ReadWriteLock<T>, use: once (&T) => R): R`  
   Run a function that reads the value.
-- `function write<R>(self: &ReadWriteLock<T>, change: (&mut T) => R): R`  
+- `function write<R>(self: &ReadWriteLock<T>, change: once (&mut T) => R): R`  
   Run a function that can change the value.
 - `function drop(self: &mut ReadWriteLock<T>): void`
 
@@ -4854,7 +4981,7 @@ A value that the first thread that needs it creates, such as a table or a
 parsed file.
 
 - `function new(): Once<T>`
-- `function get(self: &Once<T>, create: () => T): &T`  
+- `function get(self: &Once<T>, create: once () => T): &T`  
   The value, created by the function if nobody did before. Other threads
   wait meanwhile. The function must not ask for the same value.
 - `function drop(self: &mut Once<T>): void`
@@ -4863,7 +4990,8 @@ parsed file.
 export function channel<T>(): (Sender<T>, Receiver<T>)
 ```
 
-Create a queue that moves values between threads.
+Create a queue that moves values between threads, and between tasks with
+`sendAsync`, `receiveAsync`, and `for await`.
 
 ```doom
 export function boundedChannel<T>(limit: usize): (Sender<T>, Receiver<T>)
@@ -4879,6 +5007,8 @@ export struct Sender<T> {}
 
 - `function send(self: &Sender<T>, value: T): Result<void, T>`  
   Returns the value when the receiver is gone.
+- `function sendAsync(self: &Sender<T>, value: T): Future<Result<void, T>>`  
+  Like `send`, but other tasks run while the queue is full.
 - `function share(self: &Sender<T>): Sender<T>`  
   Create another sender for the same receiver.
 - `function drop(self: &mut Sender<T>): void`
@@ -4886,7 +5016,7 @@ export struct Sender<T> {}
 ### Receiver
 
 ```doom
-export struct Receiver<T> implements Iterator<T> {}
+export struct Receiver<T> implements Iterator<T>, AsyncIterator<T> {}
 ```
 
 - `function receive(self: &Receiver<T>): T | null`  
@@ -4896,7 +5026,10 @@ export struct Receiver<T> implements Iterator<T> {}
   Like `receive`, but fails with `TimedOut` when no value arrives in time.
 - `function tryReceive(self: &Receiver<T>): T | null`  
   Return null at once when no value is ready.
+- `function receiveAsync(self: &Receiver<T>): Future<T | null>`  
+  Like `receive`, but other tasks run meanwhile.
 - `function next(self: &mut Receiver<T>): T | null`
+- `function nextAsync(self: &mut Receiver<T>): Future<T | null>`
 - `function drop(self: &mut Receiver<T>): void`
 
 ## std/tar
@@ -5171,7 +5304,7 @@ export struct Thread<R> {}
 A running thread. Without a call to `join` it finishes on its own, and it
 stops when the program ends.
 
-- `function start(run: (once () => R) & ThreadSafe): Result<Thread<R>, IoError>`  
+- `function start(run: (move once () => R) & ThreadSafe): Result<Thread<R>, IoError>`  
   Fails when the system has no threads or cannot start another one.
 - `function join(self: &mut Thread<R>): R`  
   Wait for the thread and return its result.
@@ -6086,7 +6219,7 @@ is not a browser. Browsers let every website connect to any server with the
 cookies of the user, but they tell from where in the header "Origin".
 
 ```doom
-export function upgradeWebSocket(request: &Request, handle: (once (AsyncWebSocket) => Future<void>) & ThreadSafe): Response
+export function upgradeWebSocket(request: &Request, handle: (move once (AsyncWebSocket) => Future<void>) & ThreadSafe): Response
 ```
 
 Answer a request with a WebSocket, and run a function with it.
@@ -6104,7 +6237,7 @@ Refuses pages of other websites. If those may connect, check the header
 "Origin" yourself and call `upgradeWebSocketFromAnywhere`.
 
 ```doom
-export function upgradeWebSocketFromAnywhere(request: &Request, handle: (once (AsyncWebSocket) => Future<void>) & ThreadSafe): Response
+export function upgradeWebSocketFromAnywhere(request: &Request, handle: (move once (AsyncWebSocket) => Future<void>) & ThreadSafe): Response
 ```
 
 The same without a look at the website that wants to connect.

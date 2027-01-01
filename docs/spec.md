@@ -122,7 +122,7 @@ primaryType  = [ name "." ] name [ "<" typeArg { "," typeArg } ">" ]
              | "[" type ";" expression "]"
              | "[" "]" [ "mut" ] primaryType
              | "(" type "," type { "," type } ")"
-             | [ "move" | "once" ] [ "extern" "\"C\"" ] "(" [ type { "," type } ] ")" "=>" type
+             | [ "move" ] [ "once" ] [ "extern" "\"C\"" ] "(" [ type { "," type } ] ")" "=>" type
              | "dyn" primaryType ;
 typeArg      = type | integer | "{" expression "}" ;
 
@@ -134,7 +134,7 @@ statement    = binding ";" | assignment ";" | expression ";" | block | "unsafe" 
              | ( "break" | "continue" ) [ name ] ";"
              | "defer" statement ;
 while        = "while" condition block ;
-for          = "for" "(" ( "const" | "let" ) target "of" expression ")" block
+for          = "for" [ "await" ] "(" ( "const" | "let" ) target "of" expression ")" block
              | "for" "(" [ simple ] ";" [ expression ] ";" [ simple ] ")" block ;
 simple       = binding | assignment | expression ;
 binding      = [ "comptime" ] ( "let" | "const" ) target [ ":" type ] "=" expression
@@ -388,6 +388,9 @@ values, and raw pointers can also be constants.
 `iterate` method. For a slice, `x` is a reference to the element. `a..b`
 counts from `a` up to but not including `b`.
 
+`for await (const x of source)` is for async code. It calls `nextAsync` of the source
+before each round, waits for the future, and ends when the result is null.
+
 `defer` runs a statement when its block ends, for any reason except a panic.
 Several run in reverse order.
 
@@ -484,11 +487,14 @@ one heap allocation, and can be returned or stored. `(A) => B & ThreadSafe`
 also requires that other threads may call it.
 
 `once (A) => B` is the type of a function that is called at most once. The call uses it
-up, like a move. So a closure for it can give away what it owns, for example a connection
-that it passes to another function: `run(move () => answer(stream))`. A `move` function
-fits where a `once` function is expected, unless its result could refer to what the
-function owns. A `once` function never fits for a `move` function. `once` is only
-special before the parentheses of a function type.
+up, like a move. So a `move` closure for it can give away what it owns, for example a
+connection that it passes to another function: `run(move () => answer(stream))`. Every
+function with the same parameters and result fits, also one that borrows.
+
+`move once (A) => B` also owns what it uses, so it can be returned, stored, and run by
+another thread. A `move` function fits there, unless its result could refer to what the
+function owns. A `once` function never fits where the function can be called again. `once`
+is only special before the parentheses of a function type.
 
 A type parameter that stands for `void` passes nothing: `(T) => U` is then the type
 `() => U`.
@@ -650,7 +656,7 @@ destroys its variables. A finished one is destroyed before the value of `await` 
 so it borrows nothing any more.
 
 `async { ... }` is a future on the spot, with the type of the value that the block
-returns or ends with. Inside, `return` and `?` leave the block and not the function around
+returns or ends with, as in `async { await load() }`. Inside, `return` and `?` leave the block and not the function around
 it. A closure can be async too: `async (id) => await load(id)` is a function that returns
 a `Future<T>`, and a type after its parameters is the one of the value: `async (id): Page =>`.
 

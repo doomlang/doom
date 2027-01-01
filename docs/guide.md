@@ -263,7 +263,8 @@ variables to the function. Then you can return or store it, and its type is
 `move (i32) => i32`.
 
 Such a function can be called many times, so it has to keep what it owns. If yours only
-needs one call, take a `once () => void` instead. Then the closure can pass its values on:
+needs one call, take a `once () => void` instead. Then a closure with `move` can pass its
+values on, and one without still borrows:
 
 ```typescript
 function measure(name: str, work: once () => usize): void {
@@ -274,9 +275,13 @@ function store(text: String): usize { return text.length; }
 
 function main(): void {
     const text = "hello".toString();
+    measure("length", () => text.length);
     measure("bytes", move () => store(text));
 }
 ```
+
+`option.map`, `cell.update`, and `mutex.with` take such functions, too. To keep one for
+later or to send it to a thread, write `move once () => void`.
 
 ## Structs and enums
 
@@ -997,6 +1002,34 @@ async function main(): Result<void, IoError> {
 ```
 
 Every request gets its own share of `visits`, without a call of `share`.
+
+`for await` is a loop over things that take a while to arrive, such as the connections of
+a listener, the lines of a connection, or the values of a channel. Other tasks run while it
+waits. This server sends every line back:
+
+```typescript
+import { AsyncBufferedReader, AsyncListener, AsyncStream, spawn } from "std/async";
+import { IoError } from "std/os";
+
+async function echo(stream: AsyncStream): Result<void, IoError> {
+    let (reader, writer) = stream.split();
+    for await (const line of AsyncBufferedReader.new(reader)) {
+        (await writer.writeText(`${line?}\n`))?;
+    }
+}
+
+async function main(): Result<void, IoError> {
+    for await (const stream of AsyncListener.bind("127.0.0.1", 7000)?) { await spawn(echo(stream?)); }
+}
+```
+
+`split` lets one task read while another one writes. Between tasks, and from threads to
+tasks, `channel` of `std/sync` passes values: `receiver.receiveAsync()` and
+`sender.sendAsync(value)` wait without stopping the others. `every` gives a steady tick:
+`for await (const _ of every(Duration.fromSeconds(1))) { ... }`.
+
+Your own types work with `for await` if they have a method `nextAsync` that returns a
+future of the next item, or of null at the end.
 
 ## Web applications
 

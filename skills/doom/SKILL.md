@@ -217,8 +217,9 @@ test "no first number" panics "index" { const _ = [1, 2][2..][0]; }
 - `match` must cover every case. A name of a constant compares with its value,
   other names are new variables. Its arms are expressions or blocks, guards
   need parentheses: `n if (n < 0) => ...`.
-- A closure can give away what it owns only where a `once () => T` is expected, as in
-  `Thread.start(move () => handle(stream))`. `move () => T` can be called many times.
+- A `move` closure can give away what it owns only where a `once () => T` is expected, as in
+  `Thread.start(move () => handle(stream))` or `option.map(move (x) => (name, x))`. Fields
+  and results need `move once () => T`. `move () => T` can be called many times.
 - Values that own memory move when they are assigned or passed. Pass `&x` to
   read, `&mut x` to change, and `x.clone()` to copy. A method that changes
   its receiver needs a `let` variable.
@@ -251,7 +252,7 @@ test "no first number" panics "index" { const _ = [1, 2][2..][0]; }
 | regular expressions | `std/regex` |
 | log lines | `std/log` |
 | threads, locks, channels | `std/thread`, `std/sync` |
-| `async` and `await` | `std/async`. `main` can be async, and tests can await. `const task = await spawn(work());` starts a task, `await task.join()` gives its result, `task.cancel()` stops it. `async { ... }` is a future, `async (x) => ...` a closure that can await, and `async move` owns what it uses, for `spawn` and `serve`. Share values with `Arc` or `Rc` there |
+| `async` and `await` | `std/async`. `main` can be async, and tests can await. `const task = await spawn(work());` starts a task, `await task.join()` gives its result, `task.cancel()` stops it. `async { ... }` is a future, `async (x) => ...` a closure that can await, and `async move` owns what it uses, for `spawn` and `serve`. Share values with `Arc` or `Rc` there. `for await (const line of AsyncBufferedReader.new(stream))` reads lines, `stream.split()` gives a reader and a writer, `every(duration)` ticks, and `receiver.receiveAsync()` waits for a `channel` |
 | time, random numbers, hashes | `std/time`, `std/random`, `std/hash` |
 | windows for macOS, Windows, and Linux | the package `gui` (`doom add gui`): pages in HTML, CSS, and JavaScript, also with React or Vue, that call functions of the program. `doom install gui` gives you `gui new`, `gui dev`, and `gui build` for installers. `doom docs pkg/gui` has the details |
 | graphics cards | `kernel` functions, see the guide, and `std/gpu` |

@@ -76,9 +76,20 @@ listed as `std`.
 - `async function main()` works, and tests and `doom eval` can use `await`.
 - A variant with values works as a function: `read(path).mapErr(Broken)` and
   `sizes.map(Shape.Circle)`.
-- `once () => T` is the type of a function that is called at most once. A closure for it can
-  give away what it owns: `Thread.start(move () => handle(stream))`. `Thread.start`,
-  `inThread`, `Workers.run`, `Response.upgrade`, and `upgradeWebSocket` take such functions.
+- `once () => T` is the type of a function that is called at most once. A `move` closure for
+  it can give away what it owns: `option.map(move (size) => (name, size))`. The functions of
+  `Option`, `Result`, `Cell`, `Mutex`, `ReadWriteLock`, and `Once` that call yours once take
+  it. `move once () => T` also owns what it uses, for `Thread.start`, `inThread`,
+  `Workers.run`, `Response.upgrade`, and `upgradeWebSocket`.
+- `for await (const line of lines) { ... }` loops over things that take a while to arrive.
+  It works with everything that has a method `nextAsync`.
+- `AsyncBufferedReader` reads lines and exact counts of bytes from an `AsyncStream`, and
+  `split` makes a part for reading and one for writing, for two tasks.
+- `sendAsync` and `receiveAsync` wait for a `channel` while other tasks run, and
+  `for await` loops over a `Receiver` or the connections of an `AsyncListener`.
+- `every(duration)` gives a steady tick for `for await`.
+- `async { await load() }` ends with the value of its last expression, as the
+  specification always said.
 - `i32.MAX` and `i32.MIN` are the limits of a type of numbers.
 - `BufferedReader` of `std/io` reads lines and exact counts of bytes from files,
   connections, and programs, also from files that do not fit into the memory:
@@ -106,6 +117,10 @@ listed as `std`.
   they could report correct code, and `doom fix` could change it, also in other files.
 - Mistakes in generic functions are reported even if nothing calls them, for example an
   unknown name or a missing field.
+- An async method can be awaited again after it changed a field that is a `str` or another
+  reference. Before, the value counted as borrowed from then on.
+- `Result<void, E>` can be compared, copied, and hashed, like every generic type with `void`.
+- A task or thread that borrows a variable is one error and not two.
 - Arms of `match` can give a view of something that they create, like the branches of `?:`.
 - A closure inside another closure can change and read the same variable.
 - A mistake in `list.push(...)` is reported itself, and not the missing type of `list`.
