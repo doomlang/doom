@@ -344,6 +344,20 @@ export function all<T>(futures: Vector<Future<T>>): Future<Vector<T>> {
     };
 }
 
+// Run futures without a value at the same time until all of them are done.
+export function allDone(futures: Vector<Future<void>>): Future<void> {
+    let items = futures;
+    return unsafe {
+        Future.fromStep(move (context) => {
+            let at = 0;
+            while (at < items.length) {
+                if (items[at].poll(context).isSome()) { const _ = items.swapRemove(at); } else { at += 1; }
+            }
+            return items.isEmpty() ? Some() : null;
+        })
+    };
+}
+
 // The result of the future that finishes first. The others are canceled.
 export function race<T>(futures: Vector<Future<T>>): Future<T> {
     let items = futures;

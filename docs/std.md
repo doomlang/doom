@@ -184,6 +184,12 @@ export function all<T>(futures: Vector<Future<T>>): Future<Vector<T>>
 Run futures at the same time and collect their results in order.
 
 ```doom
+export function allDone(futures: Vector<Future<void>>): Future<void>
+```
+
+Run futures without a value at the same time until all of them are done.
+
+```doom
 export function race<T>(futures: Vector<Future<T>>): Future<T>
 ```
 
