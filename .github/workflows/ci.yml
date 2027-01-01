@@ -32,8 +32,10 @@ jobs:
       - name: Test optimized programs
         run: build/doom test tests/std tests/language --release
       - name: Compare machine code with C
-        if: matrix.os == 'macos-15'
-        run: python3 tools/backends.py 1 60
+        if: ${{ !cancelled() }}
+        run: |
+          python3 tools/backends.py 1 60
+          python3 tools/calls.py 1 60
 
   gcc:
     runs-on: ubuntu-24.04
