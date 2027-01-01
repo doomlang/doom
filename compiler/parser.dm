@@ -537,11 +537,21 @@ struct Parser {
                 self.at += 1;
                 flags |= ASYNC;
             } else {
+                self.visibility()?;
                 if ((flags & CALLER) != 0 && self.kind() != Tok.Function) { return Err(self.fail("'@caller' describes functions only")); }
                 return Ok(flags);
             }
         }
         return Ok(flags);
+    }
+
+    // Explain words that other languages put before methods.
+    private function visibility(self: &mut Parser): Result<void, Failure> {
+        const isMethod = self.kind() == Tok.Ident && (self.ahead(1) == Tok.Function || self.ahead(1) == Tok.Async);
+        if (!isMethod) { return; }
+        const word = self.symbols.text(self.tokens[self.at].symbol).toString();
+        if (word == "static") { return Err(self.fail("remove 'static', a function without 'self' is called on the type")); }
+        if (word == "public") { return Err(self.fail("remove 'public', only 'private' limits who can call a method")); }
     }
 
     function implements(self: &mut Parser): Parsed {
@@ -1649,7 +1659,7 @@ struct Parser {
         let node: u32 = 0;
         if (self.take(Tok.Return)) {
             const next = self.kind();
-            const none = next == Tok.Comma || next == Tok.RightBrace || next == Tok.Semicolon || next == Tok.RightParen;
+            const none = next == Tok.Comma || next == Tok.RightBrace || next == Tok.Semicolon || next == Tok.RightParen || next == Tok.RightBracket;
             const value = none ? 0 : self.expression()?;
             node = self.add(Kind.Return, start, value, 0, 0, 0);
         } else if (self.take(Tok.Break)) {
