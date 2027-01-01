@@ -33,7 +33,10 @@ Debug builds still go straight from MIR to instructions.
    same message as always.
 6. `vectorize` lets simple loops work on 16 bytes at a time. Whether two lists overlap is tested
    when the program runs.
-7. `registers` finds a register for every value, and the writers for `arm64` and `x64` do the rest.
+7. `merge` writes small constants that are next to each other at once.
+8. `early` finds returns before the first call. They need no frame, which helps most functions
+   that call themselves.
+9. `registers` finds a register for every value, and the writers for `arm64` and `x64` do the rest.
 
 **Async functions keep little.** A debug build has all variables of an async function on the heap,
 because its stack is gone while it waits. `waiting` finds those that are needed afterwards. Only
@@ -72,20 +75,20 @@ On an Apple M5. The programs are in `bench/`, and the times are those of the pro
 
 | | Clang, `-O2` | Ourselves |
 |---|---|---|
-| async | 130 ms | 48 ms |
-| calls | 91 ms | 111 ms |
-| fannkuch | 99 ms | 125 ms |
-| mandelbrot | 88 ms | 93 ms |
-| matrix | 57 ms | 65 ms |
-| nbody | 54 ms | 84 ms |
-| sieve | 83 ms | 96 ms |
+| async | 130 ms | 50 ms |
+| calls | 91 ms | 89 ms |
+| fannkuch | 118 ms | 127 ms |
+| mandelbrot | 88 ms | 94 ms |
+| matrix | 57 ms | 57 ms |
+| nbody | 54 ms | 83 ms |
+| sieve | 83 ms | 97 ms |
 | sorting | 55 ms | 69 ms |
-| trees | 41 ms | 50 ms |
+| trees | 41 ms | 47 ms |
 | vectors | 22 ms | 23 ms |
 | words | 61 ms | 70 ms |
-| the compiler checks itself | 0.44 s | 0.50 s |
-| code for the compiler | 5.5 to 7 s | 0.7 s |
-| size of that code | 2.9 MB | 4.5 MB |
+| the compiler checks itself | 0.31 s | 0.35 s |
+| code for the compiler | 5.5 to 7 s | 0.6 s |
+| size of that code | 2.8 MB | 3.2 MB |
 
 ## How it is tested
 
