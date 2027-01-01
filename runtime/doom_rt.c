@@ -1404,9 +1404,86 @@ int64_t doom_rt_time(bool monotonic) {
     return (int64_t)now.tv_sec * 1000000000 + now.tv_nsec;
 #endif
 }
+#if defined(DOOM_RT_SEPARATE)
+// Programs with machine code of our own call this. In a program from C, its
+// compiler puts the function from doom_rt.h in place of the call, and knows
+// what the program looks for.
+
+// Whether some bytes are equal. Most are few, and a call would take longer.
+static bool doom_rt_same(const uint8_t *left, const uint8_t *right, uintptr_t count) {
+    if (count >= 8) return __builtin_memcmp(left, right, count) == 0;
+    if (count >= 4) {
+        uint32_t a, b, c, d;
+        __builtin_memcpy(&a, left, 4);
+        __builtin_memcpy(&b, right, 4);
+        // The last part may overlap the first one.
+        __builtin_memcpy(&c, left + count - 4, 4);
+        __builtin_memcpy(&d, right + count - 4, 4);
+        return a == b && c == d;
+    }
+    return count == 0 || (left[0] == right[0] && left[count / 2] == right[count / 2] && left[count - 1] == right[count - 1]);
+}
+
+#if defined(__GNUC__) && defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+#define DOOM_FINDS_BLOCKS 1
+typedef uint8_t bytes16 __attribute__((vector_size(16)));
+typedef uint64_t words2 __attribute__((vector_size(16)));
+#endif
+
+// Offset of the first byte with a value, or the length without one.
+static uintptr_t doom_rt_find_byte(const uint8_t *text, uintptr_t length, uint8_t wanted) {
+    uintptr_t at = 0;
+#if defined(DOOM_FINDS_BLOCKS)
+    bytes16 all = (bytes16){0} + wanted;
+    for (; length - at >= 16; at += 16) {
+        bytes16 part;
+        __builtin_memcpy(&part, text + at, 16);
+        words2 same = (words2)(part == all);
+        if (same[0]) return at + (uintptr_t)__builtin_ctzll(same[0]) / 8;
+        if (same[1]) return at + 8 + (uintptr_t)__builtin_ctzll(same[1]) / 8;
+    }
+#endif
+    for (; at < length; at++) {
+        if (text[at] == wanted) return at;
+    }
+    return length;
+}
+
+// Offset of the first occurrence of some bytes, or the length without one.
+// Sixteen places are compared at once by their first and last wanted byte.
+uintptr_t doom_rt_find(const uint8_t *text, uintptr_t length, const uint8_t *wanted, uintptr_t count) {
+    if (count == 0) return 0;
+    if (count > length) return length;
+    if (count == 1) return doom_rt_find_byte(text, length, wanted[0]);
+    uintptr_t at = 0, end = length - count + 1;
+    uint8_t head = wanted[0], tail = wanted[count - 1];
+#if defined(DOOM_FINDS_BLOCKS)
+    bytes16 heads = (bytes16){0} + head, tails = (bytes16){0} + tail;
+    for (; end - at >= 16; at += 16) {
+        bytes16 left, right;
+        __builtin_memcpy(&left, text + at, 16);
+        __builtin_memcpy(&right, text + at + count - 1, 16);
+        words2 same = (words2)((left == heads) & (right == tails));
+        for (uintptr_t half = 0; half < 2; half++) {
+            for (uint64_t bits = same[half]; bits;) {
+                unsigned first = (unsigned)__builtin_ctzll(bits) / 8;
+                uintptr_t place = at + half * 8 + first;
+                if (doom_rt_same(text + place + 1, wanted + 1, count - 2)) return place;
+                bits &= ~((uint64_t)0xFF << (first * 8));
+            }
+        }
+    }
+#endif
+    for (; at < end; at++) {
+        if (text[at] == head && text[at + count - 1] == tail && doom_rt_same(text + at + 1, wanted + 1, count - 2)) return at;
+    }
+    return length;
+}
+#else
 uintptr_t doom_rt_find(const uint8_t *text, uintptr_t length, const uint8_t *wanted, uintptr_t count) {
     return doom_rt_find_bytes(text, length, wanted, count);
 }
+#endif
 
 void doom_rt_sleep(int64_t nanoseconds) {
     if (nanoseconds <= 0) return;

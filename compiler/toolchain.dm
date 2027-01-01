@@ -352,6 +352,9 @@ export enum Translation {
     Machine(object: ObjectFile),
 }
 
+// Tells the runtime that no C compiler puts its functions in place of calls.
+const SEPARATE: str = "-DDOOM_RT_SEPARATE";
+
 // What programs with machine code of this compiler call.
 export function supportFile(home: str): String {
     return `${home}/runtime/doom_rt_native.c`;
@@ -405,8 +408,10 @@ export function objectBytes(program: &ObjectFile, platform: Platform): Vector<u8
 export function compileRuntime(options: &Options, home: str, directory: str): Result<Vector<String>, String> {
     let objects = Objects.new(options, home, directory);
     // No linker of ours keeps what debuggers could know about it.
-    objects.flags.push(String.from("-g0"));
-    objects.context.update("-g0".bytes());
+    for (const flag of ["-g0", SEPARATE]) {
+        objects.flags.push(String.from(*flag));
+        objects.context.update((*flag).bytes());
+    }
     for (const (name, file) of [("support", supportFile(home)), ("runtime", `${home}/runtime/doom_rt.c`)]) {
         objects.addText(*name, &readText(file).mapErr((_) => `cannot read '${file}'`)?, true)?;
     }
@@ -435,6 +440,8 @@ export function compileProgram(options: &Options, home: str, program: &Translati
             }
         },
         Machine(object) => {
+            objects.flags.push(String.from(SEPARATE));
+            objects.context.update(SEPARATE.bytes());
             // The first file is only written for the linker of the system.
             objects.files.push(`${directory}/${name}.o`);
             const support = supportFile(home);
