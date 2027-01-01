@@ -938,6 +938,9 @@ extend Checker {
         if (path.count == 0 && self.compiler.types.isOwnedFunction(type)) {
             self.note(node, "the type of a function that owns its captures is written `move (A) => B`");
         }
+        const n = self.compiler.ast.get(node);
+        if (n.kind == Kind.Async && n.c == 0) { self.note(node, "'async move' makes a future that owns what it uses"); }
+        if (n.kind == Kind.Closure && n.d == 0 && path.count == 0) { self.note(node, "'move' before the parameters makes a function that owns what it uses"); }
     }
 
     // A local goes out of scope.

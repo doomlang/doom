@@ -1224,6 +1224,33 @@ struct Parser {
         return after == Tok.Arrow || self.ahead(1) == Tok.RightParen && after == Tok.Colon;
     }
 
+    // Whether `async` starts a future or a closure, and is no name.
+    private function atAsync(self: &mut Parser): bool {
+        if (self.kind() != Tok.Async) { return false; }
+        self.at += 1;
+        const isMove = self.kind() == Tok.Ident && self.tokens[self.at].symbol == MOVE && self.ahead(1) == Tok.LeftBrace;
+        const found = self.kind() == Tok.LeftBrace || isMove || self.atClosure() || self.hasResultType();
+        self.at -= 1;
+        return found;
+    }
+
+    // `async { }` is a future, and `async (x) => f(x)` a function that returns one.
+    private function asyncValue(self: &mut Parser, start: u32): Parsed {
+        self.at += 1;
+        const isMove = self.kind() == Tok.Ident && self.ahead(1) == Tok.LeftBrace;
+        if (isMove || self.kind() == Tok.LeftBrace) {
+            if (isMove) { self.at += 1; }
+            const body = self.block()?;
+            return Ok(self.add(Kind.Async, start, body, 0, isMove ? 1 : 0, 0));
+        }
+        const closure = self.closure(start)?;
+        const n = self.ast.get(closure);
+        const body = self.add(Kind.Async, self.ast.get(n.c).start, n.c, 1, n.d, 0);
+        const result = n.b == 0 ? 0 : self.futureOf(n.b, self.ast.get(n.b).start);
+        self.ast.nodes[closure] = { ...n, b: result, c: body };
+        return Ok(closure);
+    }
+
     // Whether names in parentheses are followed by a type and an arrow, as in
     // `(x): i32 => x + 1`.
     private function hasResultType(self: &Parser): bool {
@@ -1540,6 +1567,7 @@ struct Parser {
     function primary(self: &mut Parser): Parsed {
         const token = self.tokens[self.at];
         const start = token.start;
+        if (self.atAsync()) { return self.asyncValue(start); }
         match (token.kind) {
             Int | Char => {
                 self.at += 1;

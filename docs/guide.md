@@ -920,6 +920,41 @@ async function main(): void {
 }
 ```
 
+Code that is too short for a function of its own goes into an `async` block, which is a
+future, or into an async closure. Both borrow the variables around them. What outlives the
+function needs `async move` instead, and shares values through an `Arc`:
+
+```typescript
+import { AsyncListener, both, sleep } from "std/async";
+import { Response, serve } from "std/http";
+import { IoError } from "std/os";
+import { Arc, Mutex } from "std/sync";
+import { Duration } from "std/time";
+
+async function main(): Result<void, IoError> {
+    const limit = 3;
+    const countdown = async {
+        for (const i of 0..limit) {
+            println(`${limit - i}`);
+            await sleep(Duration.fromMilliseconds(200));
+        }
+        return "liftoff";
+    };
+    const double = async (value: i32) => value * 2;
+    const (last, result) = await both(countdown, double(21));
+    println(`${last} ${result}`);
+
+    const visits = Arc.new(Mutex.new(0));
+    await serve(AsyncListener.bind("127.0.0.1", 8080)?, async move (request) => {
+        await sleep(Duration.fromMilliseconds(5));
+        *visits.lock() += 1;
+        return Response.text(200, `${request.path()} is visit ${*visits.lock()}`);
+    })?;
+}
+```
+
+Every request gets its own share of `visits`, without a call of `share`.
+
 ## Web applications
 
 `std/http` has a client and a server, and `std/web` adds what a web application
@@ -954,7 +989,7 @@ function main(): Result<void, IoError> {
 `fileResponse` only sends files below its directory, and lets browsers continue a
 download or skip a file that they already have. `std/web` also reads forms, uploaded
 files, and cookies. When an answer waits for something, such as a database, give `serve`
-an async function. The [example server](../examples/server.dm) keeps notes as JSON.
+an async function or closure. The [example server](../examples/server.dm) keeps notes as JSON.
 
 A WebSocket stays open and carries messages in both directions. Any thread can send
 through a `sender`, so a chat only needs a list of them:

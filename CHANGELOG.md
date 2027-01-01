@@ -36,6 +36,9 @@ listed as `std`.
   `return;` means success.
 - `spawn` takes futures with a value. Its handle has `join` for the result and `cancel`:
   `const task = await spawn(load());`.
+- Closures and blocks can wait: `serve(listener, async move (request) => { ... })` and
+  `await spawn(async { ... })`. `async move` gives every call its own share of an `Arc` or `Rc`.
+- `allDone` waits for a list of futures without values.
 - `serve` also takes async functions, and options as its last argument.
 - `test "empty list" panics "index" { ... }` passes when the code panics with that message.
 - Templates can format values: `` `${name:12} ${price:>8.2} ${id:05}` `` sets the side, the
@@ -64,11 +67,11 @@ listed as `std`.
 
 ### Fixed
 
+- A closure inside another closure can change and read the same variable.
+- A mistake in `list.push(...)` is reported itself, and not the missing type of `list`.
 - A reference that a method with `unsafe` code makes from a pointer inside of `self` also
   borrows from what `self` borrows. Before, a list could change while an iterator of your
   own had given away one of its items.
-- A closure inside another closure can change and read the same variable.
-- A mistake in `list.push(...)` is reported itself, and not the missing type of `list`.
 - Chains such as `items.iterate().map((i) => self.name(*i)).collect()` no longer keep `self`
   borrowed when their result does not refer to it.
 - A declared function can be passed where a generic function takes a `move` function.

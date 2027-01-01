@@ -108,7 +108,7 @@ extend Compiler {
     }
 
     // Nothing calls the closures of the first attempt any more.
-    private function dropClosures(self: &mut Compiler, start: usize, end: usize): void {
+    function dropClosures(self: &mut Compiler, start: usize, end: usize): void {
         for (const i of start..end) {
             if (self.instances[i].kind != InstanceKind.Closure) { continue; }
             let body = Body.new(VOID);

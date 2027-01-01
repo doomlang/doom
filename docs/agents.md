@@ -231,7 +231,7 @@ test "no first number" panics "index" { const _ = [1, 2][2..][0]; }
 | regular expressions | `std/regex` |
 | log lines | `std/log` |
 | threads, locks, channels | `std/thread`, `std/sync` |
-| `async` and `await` | `std/async`. `main` can be async, and tests can await. `const task = await spawn(work());` starts a task, `await task.join()` gives its result, `task.cancel()` stops it |
+| `async` and `await` | `std/async`. `main` can be async, and tests can await. `const task = await spawn(work());` starts a task, `await task.join()` gives its result, `task.cancel()` stops it. `async { ... }` is a future, `async (x) => ...` a closure that can await, and `async move` owns what it uses, for `spawn` and `serve`. Share values with `Arc` or `Rc` there |
 | time, random numbers, hashes | `std/time`, `std/random`, `std/hash` |
 | windows for macOS, Windows, and Linux | the package `gui` (`doom add gui`): pages in HTML, CSS, and JavaScript, also with React or Vue, that call functions of the program. `doom install gui` gives you `gui new`, `gui dev`, and `gui build` for installers. `doom docs pkg/gui` has the details |
 | graphics cards | `kernel` functions, see the guide, and `std/gpu` |

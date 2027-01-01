@@ -154,6 +154,7 @@ extend Compiler {
                 const constant = self.comptimeExpression(node, want);
                 return constant == null ? nothing(ERROR) : self.constantValue(constant!, 0, node);
             },
+            Async => { return self.asyncValue(node, n, want); },
             Await => {
                 return self.awaitFuture(node, n.a);
             },

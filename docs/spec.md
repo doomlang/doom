@@ -157,7 +157,8 @@ single       = "_" | name | literal | literal ( ".." | "..=" ) literal
              | "[" [ element { "," element } [ "," ] ] "]"
              | "{" [ name [ ":" pattern ] { "," name [ ":" pattern ] } [ "," ] ] "}" ;
 element      = pattern | ".." [ name ] ;
-closure      = [ "move" ] ( name | "(" [ closureParams ] ")" [ ":" type ] ) "=>" ( block | expression ) ;
+closure      = [ "async" ] [ "move" ] ( name | "(" [ closureParams ] ")" [ ":" type ] ) "=>" ( block | expression ) ;
+asyncBlock   = "async" [ "move" ] block ;
 ```
 
 Function declarations in an `extern "C"` block can end their
@@ -616,9 +617,21 @@ operations are sequentially consistent.
 
 Calling an `async` function gives a `Future<T>` and runs nothing. `await` runs
 a future to its end and lets other tasks run while it waits. It is only
-allowed in `async` functions and in tests. Destroying an unfinished future cancels it and
+allowed in `async` functions, closures, and blocks, and in tests. Destroying an unfinished future cancels it and
 destroys its variables. A finished one is destroyed before the value of `await` is used,
 so it borrows nothing any more.
+
+`async { ... }` is a future on the spot, with the type of the value that the block
+returns or ends with. Inside, `return` and `?` leave the block and not the function around
+it. A closure can be async too: `async (id) => await load(id)` is a function that returns
+a `Future<T>`, and a type after its parameters is the one of the value: `async (id): Page =>`.
+
+Such a future owns its parameters and borrows the variables around it. With `async move`,
+it owns those as well. An `async move` closure can be called many times, and every future
+needs values of its own. So each call copies what is `Copy`, and calls `share()` on values
+whose type has a method `share(self: &Self): Self`, such as `Rc`, `Arc`, and `Sender`.
+Other values are an error, and no async closure can change the variables around it, because
+its calls can overlap. An async block only runs once, so it can own and change anything.
 
 The language does not come with an executor. The one in `std/async` runs tasks
 on one thread. An async `main` and tests that await use it.

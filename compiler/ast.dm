@@ -79,6 +79,7 @@ export enum Kind {
     TypeValue,  // type used as the receiver of a call or variant
     Comptime,   // block or expression
     Await,      // operand
+    Async,      // block or expression, 1 as the body of a closure, 1 for move
 
     // Patterns
     AnyPattern,

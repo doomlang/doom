@@ -1269,12 +1269,7 @@ extend Compiler {
         if (self.ast.get(n.c).kind == Kind.Block) {
             self.functionBodyOf(n.c, node);
         } else {
-            const mark = self.frame.cleanups.length;
-            const value = result == VOID ? self.raw(n.c, ANY) : self.expr(n.c, result);
-            if (self.frame.inferResult && value.type != NEVER) { self.setResult(value.type); }
-            const returned = self.frame.body.result == VOID ? nothing(VOID) : value;
-            self.leaveFunction(returned, n.c);
-            self.frame.cleanups.truncate(mark);
+            self.returnExpression(n.c, result);
         }
         const frame = self.finish();
         if (frame.laterResult != ANY) {
@@ -1351,6 +1346,16 @@ extend Compiler {
         return self.compute(Op.MakeClosure, 0, type, instance, environment, borrowed, node);
     }
 
+    // Lower a function that consists of one expression.
+    function returnExpression(self: &mut Compiler, body: u32, result: u32): void {
+        const mark = self.frame.cleanups.length;
+        const value = result == VOID ? self.raw(body, ANY) : self.expr(body, result);
+        if (self.frame.inferResult && value.type != NEVER) { self.setResult(value.type); }
+        const returned = self.frame.body.result == VOID ? nothing(VOID) : value;
+        self.leaveFunction(returned, body);
+        self.frame.cleanups.truncate(mark);
+    }
+
     // Report a last expression that has no `return`.
     function wantReturn(self: &mut Compiler, node: u32, what: str): void {
         const n = self.ast.get(node);
@@ -1359,7 +1364,7 @@ extend Compiler {
         self.sources.suggest(n.start, n.start, n.end, `return ${text};`);
     }
 
-    private function functionBodyOf(self: &mut Compiler, body: u32, node: u32): void {
+    function functionBodyOf(self: &mut Compiler, body: u32, node: u32): void {
         const value = self.block(body, VOID);
         const block = self.ast.get(body);
         if (value.type != VOID && value.type != NEVER && value.type != ERROR && block.b != 0) {
