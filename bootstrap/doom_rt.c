@@ -51,6 +51,7 @@
 #include <spawn.h>
 #include <sys/file.h>
 #include <sys/ioctl.h>
+#include <sys/resource.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -175,7 +176,96 @@ static void restore_console(void) {
 uint64_t doom_rt_secret = 0x243F6A8885A308D3;
 int64_t doom_rt_random(uint8_t *to, uintptr_t count);
 
+// Without help, the system ends a program that uses up its stack without a word.
+#if defined(_WIN32) || defined(__APPLE__) || defined(__linux__)
+#define WATCHES_STACK 1
+#else
+#define WATCHES_STACK 0
+#endif
+#define RESERVE_SIZE 65536
+
+#if WATCHES_STACK
+static void stack_is_full(void) {
+    static const char message[] = "stack overflow";
+    doom_rt_panic((doom_str){(const uint8_t *)message, sizeof message - 1}, "a function that calls itself too often, or has very large variables");
+}
+#endif
+
+#if WATCHES_STACK && defined(_WIN32)
+static LONG CALLBACK on_exception(EXCEPTION_POINTERS *details) {
+    if (details->ExceptionRecord->ExceptionCode == EXCEPTION_STACK_OVERFLOW) stack_is_full();
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+static void *watch_stack(bool first) {
+    // Room for the message when everything else is used.
+    ULONG size = RESERVE_SIZE;
+    SetThreadStackGuarantee(&size);
+    if (first) AddVectoredExceptionHandler(0, on_exception);
+    return NULL;
+}
+static void leave_stack(void *reserve) { (void)reserve; }
+#elif WATCHES_STACK
+// Lowest address of the stack of this thread, or 0 when it is not known.
+static _Thread_local uintptr_t stack_end;
+// What handled these signals before, such as the address sanitizer.
+static struct sigaction before_segment, before_bus;
+
+static void on_bad_access(int number, siginfo_t *info, void *context) {
+    (void)context;
+    uintptr_t place = (uintptr_t)info->si_addr;
+    // Large functions can miss the page right behind the end.
+    if (stack_end && place < stack_end + RESERVE_SIZE && place + (1u << 20) >= stack_end) stack_is_full();
+    // Anything else happens again at once, as if nobody had looked.
+    sigaction(number, number == SIGBUS ? &before_bus : &before_segment, NULL);
+}
+
+static void *watch_stack(bool first) {
+#if defined(__APPLE__)
+    stack_end = (uintptr_t)pthread_get_stackaddr_np(pthread_self()) - pthread_get_stacksize_np(pthread_self());
+#else
+    pthread_attr_t attributes;
+    void *low = NULL;
+    size_t size = 0;
+    if (pthread_getattr_np(pthread_self(), &attributes) != 0) return NULL;
+    pthread_attr_getstack(&attributes, &low, &size);
+    pthread_attr_destroy(&attributes);
+    stack_end = (uintptr_t)low;
+    struct rlimit limit;
+    // The first stack grows until this limit.
+    if (first) stack_end = getrlimit(RLIMIT_STACK, &limit) == 0 && limit.rlim_cur != RLIM_INFINITY ? stack_end + size - limit.rlim_cur : 0;
+#endif
+    // The handler cannot use the stack that is full, and others may have
+    // prepared another one already.
+    stack_t known = {0};
+    stack_t reserve = {.ss_sp = NULL, .ss_size = RESERVE_SIZE};
+    if (sigaltstack(NULL, &known) != 0 || (known.ss_flags & SS_DISABLE)) {
+        reserve.ss_sp = malloc(RESERVE_SIZE);
+        if (!reserve.ss_sp || sigaltstack(&reserve, NULL) != 0) {
+            free(reserve.ss_sp);
+            return NULL;
+        }
+    }
+    if (first) {
+        struct sigaction action = {.sa_sigaction = on_bad_access, .sa_flags = SA_SIGINFO | SA_ONSTACK};
+        sigemptyset(&action.sa_mask);
+        sigaction(SIGSEGV, &action, &before_segment);
+        sigaction(SIGBUS, &action, &before_bus);
+    }
+    return reserve.ss_sp;
+}
+static void leave_stack(void *reserve) {
+    if (!reserve) return;
+    stack_t none = {.ss_flags = SS_DISABLE, .ss_size = RESERVE_SIZE};
+    sigaltstack(&none, NULL);
+    free(reserve);
+}
+#else
+static void *watch_stack(bool first) { return (void)first, NULL; }
+static void leave_stack(void *reserve) { (void)reserve; }
+#endif
+
 void doom_rt_start(int argc, char **argv) {
+    watch_stack(true);
     doom_rt_random((uint8_t *)&doom_rt_secret, sizeof doom_rt_secret);
     argument_count = argc;
     arguments = argv;
@@ -2016,7 +2106,9 @@ typedef struct {
 static void run_task(void *state) {
     thread_task task = *(thread_task *)state;
     free(state);
+    void *reserve = watch_stack(false);
     task.entry(task.data);
+    leave_stack(reserve);
 }
 
 #if defined(_WIN32)
