@@ -158,6 +158,7 @@ information for debuggers. You need a C compiler for
 
 - `--release`, `--cflag`, and `--target`,
 - packages with C files, `--link`, and imported C headers,
+- programs for Windows that declare functions of the C library themselves,
 - a DOOM that you built yourself, which compiles the runtime once.
 
 On Macs with an Apple processor, `doom run` and `doom test` load such a program into a process of `doom` instead of
