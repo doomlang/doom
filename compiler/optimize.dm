@@ -228,7 +228,10 @@ export function complete(graph: &mut Graph, compiler: &Compiler, asm: &dyn Machi
         sweep(graph);
         compact(graph);
     }
-    if (joinTests(graph, true)) { clean(graph); }
+    if (joinTests(graph, true)) {
+        tidy(graph, compiler);
+        clean(graph);
+    }
     replaceDivisions(graph);
     mergeStores(graph);
 }

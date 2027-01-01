@@ -3,7 +3,7 @@
 // `a.compare(b) > 0` asks whether `a` is less than `b`, and then whether it is
 // more. If less and equal both lead to one place, a single question is enough.
 // The same goes for `c >= 'a' && c <= 'z'`, where a difference answers both.
-import { conditionFrom, Do, End, Graph, isPure, NOTHING, Type, Value } from "./graph.dm";
+import { conditionFrom, Do, End, Graph, isPure, NOTHING, sizeOfType, Type, Value } from "./graph.dm";
 import { disconnect } from "./flow.dm";
 import { Condition, opposite } from "./machine.dm";
 
@@ -21,6 +21,7 @@ export function joinTests(graph: &mut Graph, hasRanges: bool): bool {
     let isChanged = false;
     for (const id of 0..graph.blocks.length as u32) {
         while (graph.blocks[id].end == End.Branch && (join(graph, id, true, hasRanges) || join(graph, id, false, hasRanges))) { isChanged = true; }
+        if (hasRanges && chooseRanges(graph, id)) { isChanged = true; }
     }
     return isChanged;
 }
@@ -74,6 +75,47 @@ function join(graph: &mut Graph, id: u32, isYes: bool, hasRanges: bool): bool {
     empty.code.clear();
     empty.from.clear();
     return true;
+}
+
+// The same for answers that became values: `isLow ? isHigh : 0` and
+// `isLow ? 1 : isHigh`.
+function chooseRanges(graph: &mut Graph, block: u32): bool {
+    let isChanged = false;
+    let code = Vector<u32>.new();
+    for (const id of graph.blocks[block].code.clone().intoIterator()) {
+        const value = graph.values[id];
+        if (valueRange(graph, value) is Some((number, low, count, isInside))) {
+            const type = graph.values[number].type;
+            const start = graph.create(Value { ...NOTHING, op: Do.Constant, type: type, number: low, block: block });
+            const end = graph.create(Value { ...NOTHING, op: Do.Constant, type: type, number: count, block: block });
+            const distance = graph.create(Value { ...NOTHING, op: Do.Subtract, type: type, a: number, b: start, block: block });
+            const condition = isInside ? Condition.Below : Condition.AboveEqual;
+            graph.values[id] = Value { ...NOTHING, op: Do.Compare, type: Type.Short, kind: condition as u8, size: sizeOfType(type), a: distance, b: end, block: block };
+            code.append(&[start, end, distance]);
+            isChanged = true;
+        }
+        code.push(id);
+    }
+    graph.blocks[block].code = code;
+    return isChanged;
+}
+
+// The number, the start and the size of a range, and whether the answer is true
+// inside of it.
+function valueRange(graph: &Graph, value: Value): (u32, u64, u64, bool) | null {
+    if (value.type != Type.Short) { return null; }
+    const isNumber = (id: u32, number: u64): bool => graph.values[id].op == Do.Constant && graph.values[id].number == number;
+    const (left, right, isInside) = match (value.op) {
+        And => (value.a, value.b, true),
+        Or => (value.a, value.b, false),
+        Choose if (isNumber(value.c, 0)) => (value.a, value.b, true),
+        Choose if (isNumber(value.b, 1)) => (value.a, value.c, false),
+        _ => { return null; },
+    };
+    const (one, two) = (graph.values[left], graph.values[right]);
+    if (one.op != Do.Compare || two.op != Do.Compare || one.size != two.size || one.size != sizeOfType(graph.values[one.a].type)) { return null; }
+    const (low, count) = rangeOf(graph, leading(one, !isInside), leading(two, !isInside)) ?? return null;
+    return Some((one.a, low, count, isInside));
 }
 
 // The comparison that is true where a test leads to one of its ways.
