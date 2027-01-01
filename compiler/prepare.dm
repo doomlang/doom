@@ -43,6 +43,7 @@ export function prepare(graph: &mut Graph, asm: &dyn Machine): Plan {
     work.foldTests(&paths);
     work.foldAddresses(&paths, &loops);
     work.foldShifts(&paths);
+    work.dropExtensions(&paths);
     work.placeConstants(&paths, &loops);
     let depths = Vector.filled(0 as u32, work.graph.blocks.length);
     for (const n of 0..work.graph.blocks.length as u32) { depths[n] = loops.depth(n); }
@@ -235,6 +236,25 @@ extend Preparer {
                     self.isFolded[own] = true;
                     break;
                 }
+            }
+        }
+    }
+
+    // Instructions with four bytes fill the upper half of their register with
+    // zeros, so those numbers are long already.
+    private function dropExtensions(self: &mut Preparer, paths: &Paths): void {
+        for (const block of &paths.order) {
+            for (const id of &self.graph.blocks[*block].code) {
+                const value = self.graph.values[*id];
+                if (value.op != Do.Extend || value.type != Type.Long || value.size != 4 || self.isFolded[*id]) { continue; }
+                const from = self.graph.values[value.a];
+                const isClean = match (from.op) {
+                    Compare | CompareFloats => true,
+                    Load => !from.isSigned && !value.isSigned,
+                    Add | Subtract | And | Or | Xor | ShiftLeft | ShiftRightUnsigned => !value.isSigned,
+                    _ => false,
+                };
+                if (isClean && from.type == Type.Short && !self.isFolded[value.a]) { self.graph.values[*id].op = Do.Narrow; }
             }
         }
     }
