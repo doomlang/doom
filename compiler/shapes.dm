@@ -92,6 +92,15 @@ export struct Shapes {
         return self.parts[case.first..case.end];
     }
 
+    // Where the parts of a variant start among the parts of all types.
+    function firstPart(self: &Shapes, type: u32, variant: u32): usize {
+        return self.caseOf(type, variant).first as usize;
+    }
+
+    function partCount(self: &Shapes): usize {
+        return self.parts.length;
+    }
+
     // Everything that values contain, over all variants.
     function allParts(self: &Shapes, type: u32): []u32 {
         const (first, end) = (self.starts[type], self.starts[type + 1]);

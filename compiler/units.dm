@@ -18,6 +18,8 @@ export enum Symbol {
     // The name of a struct, and the struct itself.
     TypeName, Type,
     Function, Global, Destructor, Wrapper, Receiver, Table, Constant, Frame, Block,
+    // A function of the runtime, and what is written for a whole program.
+    Helper, Entry,
 }
 
 export function symbolKey(kind: Symbol, id: u32): u64 {

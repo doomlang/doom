@@ -38,7 +38,7 @@ struct Block {
     live: bool;
 }
 
-struct Layout {
+export struct Layout {
     size: usize;
     align: usize;
     // Bytes of the tag of an enum, and where payloads start.
@@ -474,14 +474,18 @@ extend Compiler {
         let out = Vector<usize>.new();
         let at: usize = 0;
         let align: usize = 1;
+        const isUnion = self.isUnion(type);
+        let largest: usize = 0;
         for (const part of self.partsOf(type, variant).intoIterator()) {
             const layout = self.layout(part);
+            largest = largest.max(layout.size);
+            if (isUnion) { at = 0; }
             at = (at + layout.align - 1) / layout.align * layout.align;
             out.push(at);
             at += layout.size;
             align = align.max(layout.align);
         }
-        out.push((at + align - 1) / align * align);
+        out.push((largest.max(at) + align - 1) / align * align);
         out.push(align);
         const shared = Rc.new(out);
         self.machine.offsets.set(key, shared.share());

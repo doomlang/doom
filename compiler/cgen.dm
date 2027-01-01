@@ -1542,7 +1542,7 @@ struct Emitter {
 
     private function globals(self: &mut Emitter): void {
         self.out.push("\nstatic void doom_globals(void) {\n");
-        for (const id of self.globalOrder().intoIterator()) {
+        for (const id of globalOrder(self.compiler).intoIterator()) {
             if (!self.isComputed(id)) { self.line(`${self.functionName(id)}();`); }
         }
         self.out.push("}\n");
@@ -1590,36 +1590,36 @@ struct Emitter {
         }
         self.out.push("}\n");
     }
+}
 
-    // Globals ordered so that each one follows those it uses.
-    private function globalOrder(self: &Emitter): Vector<u32> {
-        let order = Vector<u32>.new();
-        let seen = Vector<bool>.new();
-        seen.resize(self.compiler.instances.length, false);
-        for (const id of &self.compiler.initializers) { self.visitGlobal(*id, &mut seen, &mut order); }
-        return order;
-    }
+// Globals ordered so that each one follows those it uses.
+export function globalOrder(compiler: &Compiler): Vector<u32> {
+    let order = Vector<u32>.new();
+    let seen = Vector<bool>.new();
+    seen.resize(compiler.instances.length, false);
+    for (const id of &compiler.initializers) { visitGlobal(compiler, *id, &mut seen, &mut order); }
+    return order;
+}
 
-    private function visitGlobal(self: &Emitter, id: u32, seen: &mut Vector<bool>, order: &mut Vector<u32>): void {
-        if (seen[id as usize]) { return; }
-        seen[id as usize] = true;
-        const instance = &self.compiler.instances[id as usize];
-        match (&instance.body) {
-            Some(body) => {
-                for (const place of &body.places) {
-                    if (place.isGlobal) { self.visitGlobal(place.local, seen, order); }
+function visitGlobal(compiler: &Compiler, id: u32, seen: &mut Vector<bool>, order: &mut Vector<u32>): void {
+    if (seen[id as usize]) { return; }
+    seen[id as usize] = true;
+    const instance = &compiler.instances[id as usize];
+    match (&instance.body) {
+        Some(body) => {
+            for (const place of &body.places) {
+                if (place.isGlobal) { visitGlobal(compiler, place.local, seen, order); }
+            }
+            for (const instruction of &body.code) {
+                if (instruction.op == Op.Call || instruction.op == Op.MakeClosure) {
+                    visitGlobal(compiler, instruction.a, seen, order);
                 }
-                for (const instruction of &body.code) {
-                    if (instruction.op == Op.Call || instruction.op == Op.MakeClosure) {
-                        self.visitGlobal(instruction.a, seen, order);
-                    }
-                }
-            },
-            None => {},
-        }
-        // Variables of C have no initializer here.
-        if (instance.kind == InstanceKind.Global && instance.body != null) { order.push(id); }
+            }
+        },
+        None => {},
     }
+    // Variables of C have no initializer here.
+    if (instance.kind == InstanceKind.Global && instance.body != null) { order.push(id); }
 }
 
 // Append a source name with other characters than letters and digits reduced
@@ -1659,7 +1659,7 @@ function isSafeName(name: str): bool {
     return !digits && !name.startsWith("doom_") && !name.startsWith("DOOM_") && !name.startsWith("_") && !name.endsWith("_t");
 }
 
-function operatorOf(value: u32): Tok {
+export function operatorOf(value: u32): Tok {
     const all = [
         Tok.Plus, Tok.Minus, Tok.Star, Tok.Slash, Tok.Percent, Tok.LessLess, Tok.GreaterGreater, Tok.Amp, Tok.Pipe,
         Tok.Caret, Tok.EqualEqual, Tok.BangEqual, Tok.Less, Tok.LessEqual, Tok.Greater, Tok.GreaterEqual,

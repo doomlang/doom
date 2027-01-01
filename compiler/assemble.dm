@@ -1,0 +1,475 @@
+// Puts the machine code of a program together: functions, data, and the
+// places that refer to others.
+import { globalOrder } from "./cgen.dm";
+import { Compiler, InstanceKind, NO_METHOD } from "./compiler.dm";
+import { fillTo, writeMachO } from "./macho.dm";
+import { Body, Instruction, Local, Op, OperandKind, Place } from "./mir.dm";
+import { GLOBALS, HELPERS, Layouts, Link, LinkKind, MAIN, PROBE, Routine, RUN, Signature, Writer } from "./native.dm";
+import { Lent } from "./share.dm";
+import { EMPTY } from "./symbols.dm";
+import { I32, NEVER, TypeKind, VOID } from "./types.dm";
+import { Symbol, symbolKey } from "./units.dm";
+import { sliceFrom, truncate } from "std/core/intrinsics";
+import { parallelMap } from "std/thread";
+
+// Instructions of the functions that one task translates.
+const RANGE_SIZE: usize = 5000;
+
+export enum Section { Text, Data, Zero, Elsewhere }
+
+export struct ObjectSymbol {
+    name: String;
+    section: Section;
+    offset: usize;
+    isExported: bool;
+}
+
+// Something that only the linker can fill in.
+export struct ObjectLink {
+    // Distance from the start of the section in bytes.
+    at: u32;
+    kind: LinkKind;
+    symbol: u32;
+    addend: u64;
+}
+
+export struct ObjectFile {
+    text: Vector<u8>;
+    data: Vector<u8>;
+    zeroSize: usize;
+    symbols: Vector<ObjectSymbol>;
+    textLinks: Vector<ObjectLink>;
+    dataLinks: Vector<ObjectLink>;
+}
+
+// The code of several functions, and the texts behind it.
+struct Chunk {
+    code: Vector<u32>;
+    texts: Vector<u8>;
+    links: Vector<Link>;
+    routines: Vector<Routine>;
+    wanted: Vector<u64>;
+    problem: String;
+}
+
+function finished(writer: Writer): Chunk {
+    let own = writer;
+    own.finish();
+    return Chunk {
+        code: own.asm.code.clone(), texts: own.texts.clone(), links: own.links.clone(), routines: own.routines.clone(), wanted: own.wanted.clone(),
+        problem: own.problem.clone(),
+    };
+}
+
+struct Target {
+    section: Section;
+    offset: usize;
+}
+
+struct Program {
+    compiler: &Compiler;
+    layouts: &Layouts;
+    file: ObjectFile;
+    places: Map<u64, Target>;
+    // Symbols of other files by their keys.
+    foreign: Map<u64, u32>;
+    // Places in the data that hold an address: where, of what, and a
+    // distance from there.
+    pointers: Vector<(usize, u64, u64)>;
+    blocks: Map<u64, u32>;
+    problem: String;
+
+    private function translateAll(self: &mut Program, main: u32 | null, tests: bool): Vector<Chunk> {
+        const compiler = self.compiler;
+        let ranges = Vector<(usize, usize)>.new();
+        let (first, work) = (0 as usize, 0 as usize);
+        for (const id of 0..compiler.instances.length) {
+            work += match (&compiler.instances[id].body) { Some(body) => body.code.length, None => 0 };
+            if (work < RANGE_SIZE) { continue; }
+            ranges.push((first, id + 1));
+            first = id + 1;
+            work = 0;
+        }
+        ranges.push((first, compiler.instances.length));
+        const (lent, layouts) = (Lent.new(compiler), Lent.new(self.layouts));
+        let chunks = parallelMap(&ranges, (range) => {
+            const compiler = lent.get();
+            let writer = Writer.new(compiler, layouts.get(), true);
+            for (const id of range.0..range.1) {
+                const instance = &compiler.instances[id];
+                const body = match (&instance.body) { Some(found) => found, None => { continue; } };
+                if (compiler.isComputed(id as u32)) { continue; }
+                const signature = Signature { isClosure: instance.kind == InstanceKind.Closure, isTracked: compiler.isTracked(id as u32) };
+                writer.compile(symbolKey(Symbol.Function, id as u32), body, signature);
+                if (body.resumable) { writer.dropFrame(body, id as u32); }
+                writer.finishBlocks();
+            }
+            return finished(writer);
+        });
+
+        // What the functions asked for can ask for more.
+        let writer = Writer.new(compiler, self.layouts, true);
+        self.entry(&mut writer, main, tests);
+        for (const chunk of &chunks) { for (const key of &chunk.wanted) { writer.want((*key >> 32) as u32, (*key & 0xFFFFFFFF) as u32); } }
+        for (const table of &compiler.tables) {
+            for (const method of &table.methods) {
+                if (*method != NO_METHOD && compiler.isTracked(*method)) { writer.want(Symbol.Receiver as u32, *method); }
+            }
+        }
+        let next: usize = 0;
+        while (next < writer.wanted.length) {
+            const key = writer.wanted[next];
+            const (kind, id) = (key >> 32, (key & 0xFFFFFFFF) as u32);
+            next += 1;
+            if (kind == Symbol.Destructor as u64) {
+                writer.destructor(id);
+            } else if (kind == Symbol.Entry as u64) {
+                if (id == PROBE) { writer.probe(); }
+            } else {
+                writer.forward(key, id, kind == Symbol.Wrapper as u64);
+            }
+        }
+        chunks.push(finished(writer));
+        return chunks;
+    }
+
+    private function entry(self: &Program, writer: &mut Writer, main: u32 | null, tests: bool): void {
+        const compiler = self.compiler;
+        let order = Vector<u32>.new();
+        for (const id of globalOrder(compiler).intoIterator()) { if (!compiler.isComputed(id)) { order.push(id); } }
+        writer.callAll(symbolKey(Symbol.Entry, GLOBALS), &order);
+        if (!tests) {
+            const body = self.runner(main!);
+            writer.compile(symbolKey(Symbol.Entry, RUN), &body, Signature { isClosure: false, isTracked: false });
+        }
+        writer.main(tests, self.testCount());
+    }
+
+    private function testCount(self: &Program): usize {
+        return self.compiler.instances.iterate().filter((item) => item.kind == InstanceKind.Test).count();
+    }
+
+    // A function that calls `main` and returns the status of the program.
+    private function runner(self: &Program, main: u32): Body {
+        const compiler = self.compiler;
+        let body = Body.new(I32);
+        let steps = Vector<u32>.from([main]);
+        if (compiler.starter != 0) { steps.push(compiler.starter); }
+        if (compiler.finisher != 0) { steps.push(compiler.finisher); }
+        body.locals.push(Local { name: EMPTY, type: I32, node: 0, mutable: false, temporary: false, needsDrop: false });
+        body.places.push(Place { local: 0, first: 0, count: 0, type: I32, isGlobal: false });
+        let status = body.addOperand(OperandKind.Integer, I32, 0);
+        let last: u32 = 0;
+        for (const step of &steps) {
+            const result = compiler.instances[*step].result;
+            const list = last == 0 ? 0 as u32 : body.addList([last]);
+            let dest: u32 = 0;
+            last = 0;
+            if (result != VOID && result != NEVER) {
+                body.locals.push(Local { name: EMPTY, type: result, node: 0, mutable: false, temporary: false, needsDrop: false });
+                body.places.push(Place { local: body.locals.length as u32 - 1, first: 0, count: 0, type: result, isGlobal: false });
+                dest = body.places.length as u32 - 1;
+                last = body.addOperand(OperandKind.Move, result, dest as u64);
+                if (result == I32) { status = last; }
+            }
+            body.code.push(Instruction { op: Op.Call, kind: 0, dest: dest, a: *step, b: list, c: 0, node: compiler.instances[*step].node });
+        }
+        body.code.push(Instruction { op: Op.Assign, kind: 0, dest: 1, a: status, b: 0, c: 0, node: 0 });
+        body.code.push(Instruction { op: Op.Return, kind: 0, dest: 0, a: 0, b: 0, c: 0, node: 0 });
+        return body;
+    }
+
+    // Names
+
+    private function addSymbol(self: &mut Program, name: String, section: Section, offset: usize, isExported: bool): u32 {
+        self.file.symbols.push(ObjectSymbol { name: name, section: section, offset: offset, isExported: isExported });
+        return self.file.symbols.length as u32 - 1;
+    }
+
+    private function nameOf(self: &Program, key: u64): String {
+        const (kind, id) = (key >> 32, (key & 0xFFFFFFFF) as u32);
+        if (kind == Symbol.Function as u64) { return `f${id}_${self.compiler.instances[id].name}`; }
+        if (kind == Symbol.Destructor as u64) { return `destroy_${self.compiler.describe(id)}`; }
+        if (kind == Symbol.Entry as u64) { return `doom_entry_${id}`; }
+        return `helper_${kind}_${id}`;
+    }
+
+    // Symbol of something that another file defines.
+    private function foreignSymbol(self: &mut Program, key: u64): u32 {
+        const known = self.foreign.get(key);
+        if (known != null) { return *known!; }
+        const (kind, id) = (key >> 32, (key & 0xFFFFFFFF) as u32);
+        const name = kind == Symbol.Helper as u64 ? HELPERS[id] : self.compiler.text(self.compiler.ast.get(self.compiler.instances[id].node).a);
+        const symbol = self.addSymbol(`_${name}`, Section.Elsewhere, 0, true);
+        self.foreign.set(key, symbol);
+        return symbol;
+    }
+
+    // Code
+
+    private function join(self: &mut Program, chunks: &Vector<Chunk>): void {
+        let size: usize = 0;
+        for (const chunk of chunks) { size += chunk.code.length * 4 + chunk.texts.length + 16; }
+        self.file.text.reserve(size);
+        let starts = Vector<usize>.new();
+        for (const chunk of chunks) {
+            fillTo(&mut self.file.text, 16);
+            const start = self.file.text.length;
+            starts.push(start);
+            self.file.text.append(asBytes(&chunk.code));
+            self.file.text.append(&chunk.texts);
+            for (const routine of &chunk.routines) {
+                const offset = start + routine.start as usize * 4;
+                self.places.set(routine.key, Target { section: Section.Text, offset: offset });
+                const isMain = routine.key == symbolKey(Symbol.Entry, MAIN);
+                const id = (routine.key & 0xFFFFFFFF) as u32;
+                const isExported = isMain || routine.key >> 32 == Symbol.Function as u64 && self.compiler.instances[id].exported;
+                const name = isMain ? String.from("_main")
+                    : isExported ? `_${self.compiler.text(self.compiler.ast.get(self.compiler.instances[id].node).a)}` : self.nameOf(routine.key);
+                self.addSymbol(name, Section.Text, offset, isExported);
+            }
+        }
+        for (const n of 0..chunks.length) {
+            for (const link of &chunks[n].links) { self.resolve(starts[n] + link.at as usize * 4, link); }
+        }
+    }
+
+    private function resolve(self: &mut Program, at: usize, link: &Link): void {
+        const target = match (self.places.get(link.key)) {
+            Some(found) => Some(*found),
+            None => null,
+        };
+        if (target == null || target!.section != Section.Text) {
+            const symbol = target == null ? self.foreignSymbol(link.key) : target!.section == Section.Data ? DATA : ZEROS;
+            const addend = target == null ? 0 as usize : target!.offset;
+            if (addend >= 16777216 / 2) { self.problem = String.from("more than eight megabytes of variables"); }
+            self.file.textLinks.push(ObjectLink { at: at as u32, kind: link.kind, symbol: symbol, addend: addend as u64 });
+            return;
+        }
+        const to = target!.offset;
+        const distance = to as i64 - at as i64;
+        if (link.kind == LinkKind.Call) {
+            if (distance >= 134217728 || distance < -134217728) { self.problem = String.from("more than 128 megabytes of code"); }
+            self.patch(at, truncate<u32, i64>(distance >> 2) & 0x03FFFFFF);
+            return;
+        }
+        // The section starts at a page, so the distance in pages is known.
+        const pages = truncate<u32, i64>((to >> 12) as i64 - (at >> 12) as i64);
+        self.patch(at, (pages & 3) << 29 | (pages >> 2 & 0x7FFFF) << 5);
+        self.patch(at + 4, (to & 4095) as u32 << 10);
+    }
+
+    // Add bits to an instruction.
+    private function patch(self: &mut Program, at: usize, bits: u32): void {
+        for (const n of 0..4) { self.file.text[at + n] |= (bits >> (n * 8) as u32 & 255) as u8; }
+    }
+
+    // Data
+
+    private function reserveData(self: &mut Program, size: usize, align: usize): usize {
+        fillTo(&mut self.file.data, align.max(1));
+        const start = self.file.data.length;
+        self.file.data.resize(start + size, 0);
+        return start;
+    }
+
+    private function globals(self: &mut Program): void {
+        const compiler = self.compiler;
+        for (const id of 0..compiler.instances.length as u32) {
+            const instance = &compiler.instances[id];
+            if (instance.kind != InstanceKind.Global || compiler.isForeignGlobal(id)) { continue; }
+            const shape = self.layouts.of(instance.result);
+            const key = symbolKey(Symbol.Global, id);
+            const address = compiler.isComputed(id) ? *compiler.machine.computed.get(id)! : 0;
+            if (address == 0) {
+                const start = (self.file.zeroSize + shape.align - 1) / shape.align * shape.align;
+                self.file.zeroSize = start + shape.size;
+                self.places.set(key, Target { section: Section.Zero, offset: start });
+                continue;
+            }
+            const start = self.reserveData(shape.size, shape.align);
+            self.places.set(key, Target { section: Section.Data, offset: start });
+            self.constant(instance.result, address, start);
+        }
+    }
+
+    // Copy a value from the memory of the interpreter, whose layout is the
+    // same except for addresses.
+    private function constant(self: &mut Program, type: u32, address: u64, to: usize): void {
+        const compiler = self.compiler;
+        const size = self.layouts.size(type);
+        const bytes = compiler.machine.view(address, size);
+        for (const n of 0..size) { self.file.data[to + n] = bytes[n]; }
+        if (bytes.every((byte) => *byte == 0)) { return; }
+        const ty = compiler.types.get(type);
+        const first = compiler.machine.word(address, size.min(8));
+        match (ty.kind) {
+            Str => {
+                const length = compiler.machine.word(address + 8, 8) as usize;
+                const start = self.file.data.length;
+                self.file.data.append(compiler.machine.view(first, length));
+                self.point(to, symbolKey(Symbol.Entry, WHOLE_DATA), start as u64);
+            },
+            Reference | Pointer | Slice => {
+                const inner = compiler.types.argument(type, 0);
+                const kind = compiler.types.kind(inner);
+                if (kind == TypeKind.Dyn || kind == TypeKind.Void) { self.refuse(type); return; }
+                self.block(inner, first, to);
+            },
+            Array => {
+                const inner = compiler.types.argument(type, 0);
+                if (!self.hasPointers(inner)) { return; }
+                const step = self.layouts.size(inner);
+                for (const n of 0..ty.data as usize) { self.constant(inner, address + (n * step) as u64, to + n * step); }
+            },
+            Tuple | Struct | Enum => {
+                const variant = ty.kind == TypeKind.Enum ? compiler.knownVariant(address, type) : 0;
+                const parts = compiler.shapes.partsOf(type, variant);
+                for (const n of 0..parts.length) {
+                    const offset = self.layouts.part(compiler, type, variant, n as u32);
+                    self.constant(parts[n], address + offset as u64, to + offset);
+                }
+            },
+            Function | ForeignFunction | Dyn => { self.refuse(type); },
+            _ => {},
+        }
+    }
+
+    private function hasPointers(self: &Program, type: u32): bool {
+        const kind = self.compiler.types.kind(type);
+        return !(kind <= TypeKind.F64 || kind == TypeKind.I128 || kind == TypeKind.U128);
+    }
+
+    private function refuse(self: &mut Program, type: u32): void {
+        self.problem = `a value of type ${self.compiler.describe(type)} at compile time`;
+    }
+
+    private function point(self: &mut Program, at: usize, key: u64, addend: u64): void {
+        for (const n of 0..8) { self.file.data[at + n] = 0; }
+        self.pointers.push((at, key, addend));
+    }
+
+    // Store a block of the interpreter once and point into it.
+    private function block(self: &mut Program, type: u32, address: u64, to: usize): void {
+        const machine = &self.compiler.machine;
+        const start = address >> 32 << 32;
+        const size = self.layouts.size(type);
+        const extent = machine.extent(address);
+        const offset = (address - start) as usize;
+        const key = symbolKey(Symbol.Constant, (start >> 32) as u32);
+        if (extent == 0 || size == 0) {
+            // Nothing is behind it, but references are never null.
+            for (const n of 0..8) { self.file.data[to + n] = n == 0 ? 16 : 0; }
+            return;
+        }
+        const known = self.blocks.get(start);
+        const isSame = known == null || *known! == type;
+        if (!isSame || offset % size != 0 || extent % size != 0) {
+            self.problem = String.from("a value at compile time that points into the middle of another one");
+            return;
+        }
+        if (known == null) {
+            self.blocks.set(start, type);
+            const place = self.reserveData(extent, self.layouts.of(type).align.max(8));
+            self.places.set(key, Target { section: Section.Data, offset: place });
+            if (self.hasPointers(type)) {
+                for (const n of 0..extent / size) { self.constant(type, start + (n * size) as u64, place + n * size); }
+            } else {
+                const bytes = machine.view(start, extent);
+                for (const n of 0..extent) { self.file.data[place + n] = bytes[n]; }
+            }
+        }
+        self.point(to, key, offset as u64);
+    }
+
+    private function tables(self: &mut Program): void {
+        const compiler = self.compiler;
+        for (const id of 0..compiler.tables.length) {
+            const methods = &compiler.tables[id].methods;
+            const start = self.reserveData((methods.length + 1) * 8, 8);
+            self.places.set(symbolKey(Symbol.Table, id as u32), Target { section: Section.Data, offset: start });
+            for (const n of 0..methods.length) {
+                if (methods[n] == NO_METHOD) { continue; }
+                const kind = compiler.isTracked(methods[n]) ? Symbol.Receiver : Symbol.Function;
+                self.point(start + n * 8, symbolKey(kind, methods[n]), 0);
+            }
+        }
+    }
+
+    // The list of tests for the runtime: name, function, message, and place.
+    private function tests(self: &mut Program): void {
+        const compiler = self.compiler;
+        const start = self.reserveData(self.testCount() * 32 + 32, 8);
+        self.places.set(symbolKey(Symbol.Entry, TESTS), Target { section: Section.Data, offset: start });
+        let at = start;
+        for (const id of 0..compiler.instances.length as u32) {
+            if (compiler.instances[id].kind != InstanceKind.Test) { continue; }
+            const node = compiler.ast.get(compiler.instances[id].node);
+            self.pointToText(at, compiler.text(node.a));
+            self.point(at + 8, symbolKey(Symbol.Function, id), 0);
+            if (node.d != 0) { self.pointToText(at + 16, compiler.text(node.d - 1)); }
+            self.pointToText(at + 24, &compiler.sources.place(node.start));
+            at += 32;
+        }
+    }
+
+    private function pointToText(self: &mut Program, at: usize, text: str): void {
+        const start = self.file.data.length;
+        self.file.data.append(text.bytes());
+        self.file.data.push(0);
+        self.point(at, symbolKey(Symbol.Entry, WHOLE_DATA), start as u64);
+    }
+
+    private function resolvePointers(self: &mut Program): void {
+        for (const n of 0..self.pointers.length) {
+            const (at, key, addend) = self.pointers[n];
+            const target = match (self.places.get(key)) { Some(found) => Some(*found), None => null };
+            const symbol = key == symbolKey(Symbol.Entry, WHOLE_DATA) ? DATA
+                : target == null ? self.foreignSymbol(key)
+                : match (target!.section) { Text => TEXT, Data => DATA, _ => ZEROS };
+            const distance = addend + (target == null ? 0 : target!.offset as u64);
+            for (const k of 0..8) { self.file.data[at + k] = (distance >> (k * 8) as u64 & 255) as u8; }
+            self.file.dataLinks.push(ObjectLink { at: at as u32, kind: LinkKind.Address, symbol: symbol, addend: distance });
+        }
+    }
+}
+
+// The first symbols of a file name its sections.
+const TEXT: u32 = 0;
+const DATA: u32 = 1;
+const ZEROS: u32 = 2;
+export const TESTS: u32 = 7;
+// Keys for the start of the data, which has no key of its own.
+const WHOLE_DATA: u32 = 8;
+
+// The instructions of a processor that stores the lowest byte first.
+function asBytes(code: &Vector<u32>): []u8 {
+    if (code.isEmpty()) { return []; }
+    return unsafe { sliceFrom(&code[0] as *const u32 as *const u8, code.length * 4) };
+}
+
+// Translate a program to an object file. The error names what only the C
+// compiler can translate.
+export function assemble(compiler: &mut Compiler, main: u32 | null, tests: bool): Result<Vector<u8>, String> {
+    compiler.describeShapes();
+    const layouts = compiler.layouts();
+    let program = Program {
+        compiler: compiler, layouts: &layouts,
+        file: ObjectFile {
+            text: Vector.new(), data: Vector.new(), zeroSize: 0, symbols: Vector.new(), textLinks: Vector.new(), dataLinks: Vector.new(),
+        },
+        places: Map.new(), foreign: Map.new(), pointers: Vector.new(), blocks: Map.new(), problem: String.new(),
+    };
+    program.addSymbol(String.from("doom_text"), Section.Text, 0, false);
+    program.addSymbol(String.from("doom_data"), Section.Data, 0, false);
+    program.addSymbol(String.from("doom_zeros"), Section.Zero, 0, false);
+    program.globals();
+    program.tables();
+    if (tests) { program.tests(); }
+    const chunks = program.translateAll(main, tests);
+    for (const chunk of &chunks) { if (!chunk.problem.isEmpty()) { return Err(chunk.problem.clone()); } }
+    program.join(&chunks);
+    program.resolvePointers();
+    if (!program.problem.isEmpty()) { return Err(program.problem.clone()); }
+    return Ok(writeMachO(&program.file));
+}
