@@ -3,7 +3,7 @@
 import { Kind, MUTABLE, READONLY } from "./ast.dm";
 import { Binding, Cleanup, CleanupKind, Compiler } from "./compiler.dm";
 import { Body, Instruction, Local, Op, OperandKind, Place, Projection } from "./mir.dm";
-import { AS_MUT_SLICE, AS_SLICE, AS_STR, CLONE, EMPTY, RESULT, STRING } from "./symbols.dm";
+import { AS_MUT_SLICE, AS_SLICE, AS_STR, CLONE, EMPTY, NEXT, RANGE, RESULT, STRING } from "./symbols.dm";
 import { CERTAIN } from "./source.dm";
 import { ANY, BOOL, ERROR, NEVER, NULL, ONCE, OWNED, SHAREABLE, STR, TypeKind, U8, USIZE, VOID } from "./types.dm";
 
@@ -153,11 +153,44 @@ extend Compiler {
         }
         const kind = self.types.kind(value.type);
         const isView = kind == TypeKind.Reference || kind == TypeKind.Slice;
-        if (isView || self.isCopyable(value.type)) {
+        const advances = !isView && kind == TypeKind.Struct && self.canAdvance(self.outer.length, value.place) && self.advances(value.type);
+        if (advances) { self.advanced.set(node, true); }
+        if (isView || !advances && self.isCopyable(value.type)) {
             return self.frame.body.addOperand(OperandKind.Copy, value.type, value.place as u64);
         }
         self.checkMove(value.place, node);
         return self.frame.body.addOperand(OperandKind.Move, value.type, value.place as u64);
+    }
+
+    // Whether a type is an iterator, which `next` changes. Ranges are plain values.
+    private function advances(self: &mut Compiler, type: u32): bool {
+        const method = self.findMethod(type, NEXT) ?? return false;
+        if (self.types.get(type).data == self.preludeType(RANGE)) { return false; }
+        const params = self.ast.get(method.node).c;
+        if (self.ast.count(params) != 1) { return false; }
+        const given = self.ast.get(self.ast.get(self.ast.item(params, 0)).b);
+        return given.kind == Kind.TypeReference && given.b == 1;
+    }
+
+    // Whether someone can take items out of the iterator in a place. A silent
+    // copy would start over, so such an iterator moves like an owner.
+    private function canAdvance(self: &Compiler, depth: usize, id: u32): bool {
+        const body = self.bodyAt(depth);
+        const place = body.place(id);
+        if (place.isGlobal) { return false; }
+        const local = &body.locals[place.local as usize];
+        if (local.name == EMPTY && place.count == 0) { return false; }
+        let (answer, owner) = (local.mutable, local.type);
+        for (const i of 0..place.count) {
+            const step = body.step(place, i);
+            if (step.kind == Projection.Capture) {
+                const captures = depth == self.outer.length ? &self.frame.captures : &self.outer[depth].captures;
+                answer = self.canAdvance(depth - 1, captures[step.index].place);
+            }
+            if (step.kind == Projection.Dereference && self.types.kind(owner) == TypeKind.Reference) { answer = self.types.isMutable(owner); }
+            owner = step.type;
+        }
+        return answer;
     }
 
     // Report a move out of the variable of a loop that only borrows its items.
@@ -173,7 +206,8 @@ extend Compiler {
         const place = self.frame.body.place(id);
         const type = self.describe(place.type);
         const clones = self.findMethod(place.type, CLONE) != null;
-        const advice = self.isOption(place.type) ? "borrow it with '&', or call 'asRef()' to use what is inside" : clones ? "borrow it with '&' or copy it with 'clone()'" : "borrow it with '&' or use 'replace'";
+        const advances = !clones && self.isCopyable(place.type);
+        const advice = advances ? "write '&mut' before it to take items out of it, or copy it with 'clone()'" : self.isOption(place.type) ? "borrow it with '&', or call 'asRef()' to use what is inside" : clones ? "borrow it with '&' or copy it with 'clone()'" : "borrow it with '&' or use 'replace'";
         if (place.isGlobal) {
             self.errorAt(node, `cannot move ${type} out of a global`);
             return;
@@ -190,7 +224,7 @@ extend Compiler {
                     self.errorAt(node, `this function can only give away ${type} if it owns it, write 'move' before its parameters`);
                     return;
                 }
-                self.errorAt(node, `cannot move captured ${type} out of its scope, a closure can run more than once${clones ? ", copy it with 'clone()'" : ""}`);
+                self.errorAt(node, `cannot move captured ${type} out of its scope, a closure can run more than once${clones || advances ? ", copy it with 'clone()'" : ""}`);
                 if (clones) { self.suggestClone(node); }
                 return;
             }
@@ -339,8 +373,9 @@ extend Compiler {
             self.errorAt(node, `${self.neverFits(found, want) ? CERTAIN : ""}expected ${self.describe(want)}, found ${self.describe(found)}${hint.0}`);
             if (hint.1 != "") {
                 const at = self.ast.get(node);
+                const isWhole = hint.1.endsWith(")") && !hint.1.startsWith(".");
                 const place = hint.1.startsWith(".") ? at.end : at.start;
-                self.sources.suggest(at.start, place, place, hint.1);
+                self.sources.suggest(at.start, place, isWhole ? at.end : place, hint.1);
             }
         }
         return nothing(ERROR);
@@ -394,9 +429,14 @@ extend Compiler {
             const type = self.text(self.ast.get(target.data).a).toString();
             const hasOf = self.findMethod(want, self.symbols.add("of")) != null;
             const text = isEmpty ? `, write '${type}.new()'` : hasOf ? `, write '${type}.of([...])'` : String.new();
-            return (text, String.new());
+            const isLiteral = n.kind == Kind.Array;
+            const change = !isLiteral || text.isEmpty() ? String.new() : isEmpty ? `${type}.new()` : `${type}.of(${self.sources.textOf(n.start, n.end)})`;
+            return (text, change);
         }
         if (target.kind == TypeKind.Reference) {
+            if (found == STR && !self.types.isMutable(want) && self.isDeclared(self.types.argument(want, 0), STRING)) {
+                return (`, write '&value.toString()', or take a 'str' where only text is read`, String.new());
+            }
             // Holders such as `Box` and `Arc` lend their value.
             const name = self.types.isMutable(want) ? "getMut" : "get";
             return self.lentBy(inner, self.symbols.add(name)) == want ? hint(`, call '${name}()'`, `.${name}()`) : (String.new(), String.new());

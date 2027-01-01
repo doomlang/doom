@@ -197,6 +197,8 @@ export struct Compiler {
     isLenient: bool;
     // Functions that build variants, by the expressions that name them.
     builders: Map<u32, u32>;
+    // Uses of iterators that move them although they could be copied.
+    advanced: Map<u32, bool>;
     // The name of the function whose argument is lowered next.
     callee: u32;
     // Structs that stand for type parameters by their names, see `checkGenerics`.
@@ -283,6 +285,7 @@ export struct Compiler {
             takesByte: false,
             isLenient: false,
             builders: Map.new(),
+            advanced: Map.new(),
             callee: 0,
             standIns: Map.new(),
             probe: Probe.new(),

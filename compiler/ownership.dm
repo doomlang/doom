@@ -90,11 +90,16 @@ struct Held {
     }
 }
 
-// Effect of a call on loans. Parameter i is symbol 2i for its own reference
-// and 2i + 1 for the references behind it. The captured variables of a closure
-// follow its parameters, as if it received a mutable reference to each one. Each
-// has two more symbols. If it is a reference itself, they stand for what it
-// refers to and for the references behind that.
+// Symbols of each parameter.
+const PARTS: u32 = 3;
+
+// Effect of a call on loans. Parameter i has the symbol PARTS * i for its own
+// reference, the next one for all references behind it, and the last one for
+// those that stand behind another of these, such as the items of `list` in
+// `struct Writer { list: &mut Vector<str>; }`. The captured variables of a
+// closure follow its parameters, as if it received a mutable reference to each
+// one. Each counts as two parameters. If it is a reference itself, the second
+// stands for what it refers to and for the references behind that.
 struct Summary {
     parameters: usize;
     outer: Vector<u32>;
@@ -165,6 +170,10 @@ struct Checker {
     tracked: Vector<bool>;
     // Locals that can hold references to themselves.
     knotted: Vector<bool>;
+    // Symbols that the function stores behind others, and whether one was found
+    // since the loans were followed.
+    mixed: Vector<bool>;
+    mixes: bool;
     // Newest loan of each local, or NONE.
     borrowed: Vector<u32>;
     // Operands that each instruction reads, as ranges of one list.
@@ -247,7 +256,7 @@ function merge(into: &mut Vector<u32>, items: []u32): bool {
 
 function emptySummary(parameters: usize): Summary {
     let flows = Vector<Vector<u32>>.new();
-    for (const _ of 0..parameters * 2) { flows.push(Vector.new()); }
+    for (const _ of 0..parameters * PARTS as usize) { flows.push(Vector.new()); }
     return Summary { parameters: parameters, outer: Vector.new(), inner: Vector.new(), flows: flows, escapes: Vector.new() };
 }
 
@@ -277,6 +286,8 @@ extend Checker {
             tracked: Vector.new(),
             reported: Vector.new(),
             knotted: Vector.new(),
+            mixed: Vector.new(),
+            mixes: false,
             borrowed: Vector.new(),
             operandStarts: Vector.new(),
             operandList: Vector.new(),
@@ -510,6 +521,10 @@ extend Checker {
             return;
         }
         self.fail(node, `${name} was moved and can no longer be used`);
+        if (origin != null && self.compiler.advanced.has(origin!)) {
+            self.note(*origin!, "this takes the whole iterator, write '&mut' before it to go on with the other items later, or copy it with 'clone()'");
+            return;
+        }
         if (origin != null) { self.note(*origin!, *origin! == node ? "it was moved here in an earlier loop iteration" : "it was moved here"); }
     }
 
@@ -551,12 +566,12 @@ extend Checker {
     // Loans
 
     private function symbols(self: &Checker): u32 {
-        return (self.parameters + self.captures.length as u32 * 2) * 2;
+        return (self.parameters + self.captures.length as u32 * 2) * PARTS;
     }
 
-    // The first of the four symbols of a captured variable.
+    // The first symbol of a captured variable.
     private function symbolOf(self: &Checker, capture: usize): u32 {
-        return (self.parameters + capture as u32 * 2) * 2;
+        return (self.parameters + capture as u32 * 2) * PARTS;
     }
 
     // The type of a local, or of a captured variable.
@@ -637,7 +652,43 @@ extend Checker {
         }
         let inner = held.inner;
         inner.retain((id) => !own.contains(id));
+        const symbol = self.entryOf(&held.outer);
+        if (symbol != null) { inner.retain((id) => *id != symbol!); }
         return Held { outer: held.outer, inner: inner };
+    }
+
+    // The symbol of the only references that loans lead through, if all come
+    // from one parameter. It does not stand for what is behind them.
+    private function entryOf(self: &Checker, loans: &Vector<u32>): u32 | null {
+        const first = self.firstLoan();
+        let owner = NONE;
+        let isDirect = false;
+        for (const id of loans) {
+            if (*id >= self.symbols() || *id % PARTS == 2) { continue; }
+            if (owner != NONE && owner != *id / PARTS) { return null; }
+            owner = *id / PARTS;
+            if (*id % PARTS == 0) { isDirect = true; }
+        }
+        const symbol = owner == NONE ? NONE : owner * PARTS + (isDirect ? 0 : 1);
+        if (owner >= self.parameters || self.mixed[symbol]) { return null; }
+        for (const id of loans) {
+            if (*id < first) { continue; }
+            const loan = self.loans[(*id - first) as usize];
+            // A variable that holds such a reference leads to it.
+            const isOwn = loan.path.root == owner + 1 && loan.path.count > 0 && self.element(loan.path, 0).kind == Part.Exclusive;
+            if (loan.holds && !isOwn) { return null; }
+        }
+        return symbol;
+    }
+
+    // Remember symbols that are stored behind others, so that these can lead to
+    // them as well.
+    private function noteMixed(self: &mut Checker, symbols: &Vector<u32>): void {
+        for (const symbol of symbols) {
+            if (*symbol % PARTS == 2 || *symbol >= self.parameters * PARTS || self.mixed[*symbol]) { continue; }
+            self.mixed[*symbol] = true;
+            self.mixes = true;
+        }
     }
 
     // Remember locals that can hold references to themselves.
@@ -666,15 +717,15 @@ extend Checker {
         const symbol = isApart ? self.symbolOf(capture) : 0;
         if (isApart && path.count == 1) {
             let outer = root.inner.clone();
-            outer.retain((id) => *id != symbol + 3);
-            inner.retain((id) => *id != symbol + 2);
+            outer.retain((id) => *id != symbol + PARTS + 1 && *id != symbol + PARTS + 2);
+            inner.retain((id) => *id != symbol + PARTS);
             return self.fit(type, Held { outer, inner });
         }
         for (const index of 1..path.count) {
             // A reference inside of the value leads on, as if it was copied first.
             const kind = self.element(path, index).kind;
             if (kind != Part.Shared && kind != Part.Exclusive) { continue; }
-            if (isApart && index == 1) { inner.retain((id) => *id != symbol + 2); }
+            if (isApart && index == 1) { inner.retain((id) => *id != symbol + PARTS); }
             inner = self.separate(Held { outer: inner.clone(), inner: inner }).inner;
         }
         return self.fit(type, Held { outer: inner.clone(), inner: inner });
@@ -749,11 +800,12 @@ extend Checker {
         for (const target of targets) {
             if (*target < self.symbols()) {
                 // Nobody can store anything behind a `str`, for example.
-                const isCapture = *target / 2 >= self.parameters;
-                const type = isCapture ? self.captures[(*target / 2 - self.parameters) / 2] : body.locals[*target / 2 + 1].type;
+                const owner = *target / PARTS;
+                const isCapture = owner >= self.parameters;
+                const type = isCapture ? self.captures[(owner - self.parameters) / 2] : body.locals[owner + 1].type;
                 // The captured variable itself, and not what it refers to.
-                const isVariable = isCapture && (*target / 2 - self.parameters) % 2 == 0;
-                const isOwn = isVariable && *target % 2 == 0;
+                const isVariable = isCapture && (owner - self.parameters) % 2 == 0;
+                const isOwn = isVariable && *target % PARTS == 0;
                 if (isOwn && !self.compiler.shapes.holdsBorrow(type)) { continue; }
                 // Nor behind a reference to a value that holds no references.
                 const isPointed = !isVariable && self.compiler.types.kind(type) == TypeKind.Reference;
@@ -762,9 +814,10 @@ extend Checker {
                 self.outlive(loans);
                 let symbols = Vector<u32>.new();
                 for (const loan of loans) { if (*loan < self.symbols()) { symbols.push(*loan); } }
-                if (isCapture && self.report && !body.resumable && symbols.iterate().some((symbol) => *symbol / 2 < self.parameters)) {
+                if (isCapture && self.report && !body.resumable && symbols.iterate().some((symbol) => *symbol / PARTS < self.parameters)) {
                     self.fail(self.current, String.from("a closure cannot keep a reference that it receives as an argument"));
                 }
+                self.noteMixed(&symbols);
                 merge(&mut self.result.flows[*target as usize], &symbols);
             } else if (*target < first) {
                 self.storeUnknown(body, loans);
@@ -878,10 +931,11 @@ extend Checker {
             const type = body.locals[i as usize + 1].type;
             const changes = types.kind(type) == TypeKind.Reference && types.isMutable(type);
             if (isMethod || changes) {
-                merge(&mut self.result.flows[i * 2], &symbols);
+                merge(&mut self.result.flows[i * PARTS], &symbols);
                 // The pointer can also lead through a reference in there.
                 const isDeep = types.kind(type) == TypeKind.Reference && self.compiler.shapes.canChange(types.argument(type, 0));
-                if (isDeep) { merge(&mut self.result.flows[i * 2 + 1], &symbols); }
+                if (isDeep) { merge(&mut self.result.flows[i * PARTS + 1], &symbols); }
+                self.noteMixed(&symbols);
             }
             if (isMethod && changes) { return; }
         }
@@ -1077,8 +1131,8 @@ extend Checker {
                         if (escape.signature != signature) { continue; }
                         // The first value is the function.
                         for (const symbol of &escape.symbols) {
-                            const value = &values[*symbol / 2 + 1];
-                            self.outliveAll(*symbol % 2 == 0 ? &value.outer : &value.inner);
+                            const value = &values[*symbol / PARTS + 1];
+                            self.outliveAll(*symbol % PARTS == 0 ? &value.outer : &value.inner);
                         }
                     }
                 }
@@ -1206,8 +1260,8 @@ extend Checker {
             const isMethod = self.isMethod(body);
             for (const i of 0..(isMethod ? 1 as u32 : self.parameters)) {
                 const direct = self.isReference(body.locals[i as usize + 1].type);
-                if (isReference && direct) { merge(&mut out, [i * 2]); }
-                merge(&mut out, [i * 2 + 1]);
+                if (isReference && direct) { merge(&mut out, [i * PARTS]); }
+                merge(&mut out, [i * PARTS + 1, i * PARTS + 2]);
             }
         }
         return out;
@@ -1225,6 +1279,23 @@ extend Checker {
         return unsafe { &*pointerAdd(self.summaries, id as usize) };
     }
 
+    // Replace parameter symbols by the loans of the arguments.
+    private function translated(self: &Checker, symbols: &Vector<u32>, values: &Vector<Held>): Vector<u32> {
+        let out = Vector<u32>.new();
+        for (const symbol of symbols) {
+            const value = &values[(*symbol / PARTS) as usize];
+            const part = *symbol % PARTS;
+            if (part == 2) {
+                // All of them are already there.
+                if (symbols.contains(&(*symbol - 1))) { continue; }
+                merge(&mut out, &self.separate(Held { outer: value.inner.clone(), inner: value.inner.clone() }).inner);
+            } else {
+                merge(&mut out, part == 0 ? &value.outer : &value.inner);
+            }
+        }
+        return out;
+    }
+
     private function applySummary(self: &mut Checker, body: &Body, id: u32, values: &Vector<Held>): Held {
         const kind = self.compiler.instances[id as usize].kind;
         if (kind == InstanceKind.Foreign) {
@@ -1232,14 +1303,14 @@ extend Checker {
             for (const value of values) { merge(&mut all, &value.all()); }
             return Held { outer: all.clone(), inner: all };
         }
-        const outer = translated(&self.summary(id).outer, values);
-        const inner = translated(&self.summary(id).inner, values);
-        for (const symbol of 0..values.length * 2) {
-            const flow = translated(&self.summary(id).flows[symbol], values);
+        const outer = self.translated(&self.summary(id).outer, values);
+        const inner = self.translated(&self.summary(id).inner, values);
+        for (const symbol of 0..values.length * PARTS as usize) {
+            const flow = self.translated(&self.summary(id).flows[symbol], values);
             if (flow.length == 0) { continue; }
-            const value = &values[symbol / 2];
-            const type = self.compiler.instances[id as usize].parameters[symbol / 2];
-            const isInner = symbol % 2 == 1;
+            const value = &values[symbol / PARTS as usize];
+            const type = self.compiler.instances[id as usize].parameters[symbol / PARTS as usize];
+            const isInner = symbol % PARTS as usize != 0;
             // What a reference leads to is stored apart from what is behind
             // other references in there.
             const targets = isInner || !self.isReference(type) ? value.all() : value.outer.clone();
@@ -1247,7 +1318,7 @@ extend Checker {
             self.storeBehind(body, &targets, &flow, isShared);
             if (isShared) { self.storeShared(body, isInner ? &value.inner : &value.outer, &flow); }
         }
-        self.outliveAll(&translated(&self.summary(id).escapes, values));
+        self.outliveAll(&self.translated(&self.summary(id).escapes, values));
         return Held { outer: outer, inner: inner };
     }
 
@@ -1256,7 +1327,8 @@ extend Checker {
     private function applyCaptures(self: &mut Checker, body: &Body, i: Instruction, captured: &Vector<Held>): void {
         const parameters = self.summary(i.a).parameters;
         const count = self.summary(i.a).flows.length;
-        if (count == parameters * 2) { return; }
+        const own = parameters * PARTS as usize;
+        if (count == own) { return; }
         const isOwned = i.kind == 1;
         let values = Vector<Held>.new();
         for (const _ of 0..parameters) { values.push(Held.empty()); }
@@ -1264,22 +1336,23 @@ extend Checker {
             values.push(isOwned ? Held { outer: Vector.new(), inner: value.all() } : value.clone());
             values.push(isOwned ? value.clone() : self.separate(Held { outer: value.inner.clone(), inner: value.inner.clone() }));
         }
-        for (const symbol of parameters * 2..count) {
-            const flow = translated(&self.summary(i.a).flows[symbol], &values);
+        for (const symbol of own..count) {
+            const flow = self.translated(&self.summary(i.a).flows[symbol], &values);
             if (flow.isEmpty()) { continue; }
-            const value = &values[symbol / 2];
-            const isInner = symbol % 2 == 1;
-            const isVariable = (symbol / 2 - parameters) % 2 == 0;
+            const value = &values[symbol / PARTS as usize];
+            const isInner = symbol % PARTS as usize != 0;
+            const index = symbol / PARTS as usize - parameters;
+            const isVariable = index % 2 == 0;
             // What stays in a closure that owns its variables is a part of it.
             if (isOwned && isVariable && !isInner) { continue; }
-            const given = body.operand(body.item(i.c, ((symbol / 2 - parameters) / 2) as u32)).type;
+            const given = body.operand(body.item(i.c, (index / 2) as u32)).type;
             const type = isVariable || isOwned ? given : self.compiler.types.argument(given, 0);
             const targets = isInner ? value.all() : isVariable ? self.targetsOf(value, type) : value.outer.clone();
             const isShared = self.compiler.types.kind(type) == TypeKind.Reference && !self.compiler.types.isMutable(type);
             self.storeBehind(body, &targets, &flow, isShared && !isOwned);
             if (isShared) { self.storeShared(body, isInner ? &value.inner : &value.outer, &flow); }
         }
-        self.outliveAll(&translated(&self.summary(i.a).escapes, &values));
+        self.outliveAll(&self.translated(&self.summary(i.a).escapes, &values));
     }
 
     // A closure can be called again while its last result is still used, so
@@ -1419,6 +1492,9 @@ extend Checker {
         self.tracked.clear();
         self.knotted.clear();
         self.knotted.resize(total, false);
+        self.mixed.clear();
+        self.mixed.resize((body.parameters * PARTS) as usize, false);
+        self.mixes = false;
         self.borrowed.clear();
         self.borrowed.resize(total, NONE);
         self.active.clear();
@@ -1442,16 +1518,19 @@ extend Checker {
         }
         for (const i of 0..body.parameters) {
             const type = body.locals[i as usize + 1].type;
-            const held = self.fit(type, Held { outer: Vector.from([i * 2]), inner: Vector.from([i * 2 + 1]) });
+            // Only a reference has something that it refers to itself.
+            let outer = Vector<u32>.new();
+            if (self.isReference(type)) { outer.push(i * PARTS); }
+            const held = self.fit(type, Held { outer, inner: Vector.from([i * PARTS + 1, i * PARTS + 2]) });
             if (!held.isEmpty()) { entry[0].push((i + 1, held)); }
         }
         for (const k of 0..self.captures.length) {
             const symbol = self.symbolOf(k);
             let inner = Vector<u32>.new();
             if (self.isReference(self.captures[k])) {
-                inner.append(&[symbol + 2, symbol + 3]);
+                inner.append(&[symbol + PARTS, symbol + PARTS + 1, symbol + PARTS + 2]);
             } else if (self.compiler.shapes.holdsBorrow(self.captures[k])) {
-                inner.push(symbol + 1);
+                inner.append(&[symbol + 1, symbol + 2]);
             }
             entry[0].push(((body.locals.length + k) as u32, Held { outer: Vector.from([symbol]), inner: inner }));
         }
@@ -1459,6 +1538,11 @@ extend Checker {
         let changed = true;
         while (changed) {
             changed = false;
+            if (self.mixes) {
+                // Earlier results left these references out.
+                self.mixes = false;
+                queued.fill(true);
+            }
             for (const b of 0..self.blocks.length) {
                 if (!queued[b]) { continue; }
                 queued[b] = false;
@@ -1473,6 +1557,7 @@ extend Checker {
                     }
                 }
             }
+            if (self.mixes) { changed = true; }
         }
         if (report) {
             self.report = true;
@@ -1526,8 +1611,8 @@ extend Checker {
         // Nothing can be stored behind a parameter whose type has no room for
         // a reference.
         for (const i of 0..self.result.flows.length) {
-            if (self.result.flows[i].isEmpty() || i >= self.result.parameters * 2) { continue; }
-            const type = self.compiler.instances[id].parameters[i / 2];
+            if (self.result.flows[i].isEmpty() || i >= self.result.parameters * PARTS as usize) { continue; }
+            const type = self.compiler.instances[id].parameters[i / PARTS as usize];
             const kind = self.compiler.types.kind(type);
             if (kind != TypeKind.Reference || self.compiler.types.kind(self.compiler.types.argument(type, 0)) == TypeKind.Dyn) { continue; }
             if (!self.compiler.shapes.holdsBorrow(self.compiler.types.argument(type, 0))) { self.result.flows[i].clear(); }
@@ -1542,16 +1627,6 @@ extend Checker {
         }
         return changed;
     }
-}
-
-// Replace parameter symbols by the loans of the arguments.
-function translated(symbols: &Vector<u32>, values: &Vector<Held>): Vector<u32> {
-    let out = Vector<u32>.new();
-    for (const symbol of symbols) {
-        const value = &values[(*symbol / 2) as usize];
-        merge(&mut out, *symbol % 2 == 0 ? &value.outer : &value.inner);
-    }
-    return out;
 }
 
 // Operands an instruction reads, in order.
@@ -1653,7 +1728,7 @@ function escapesOf(compiler: &Compiler, summaries: &Vector<Summary>): Vector<Esc
         for (const i of &body!.code) {
             if (i.op != Op.MakeClosure) { continue; }
             const { parameters, escapes } = &summaries[i.a];
-            const symbols = escapes.filter((symbol) => symbol as usize < *parameters * 2);
+            const symbols = escapes.filter((symbol) => symbol as usize < *parameters * PARTS as usize);
             if (symbols.isEmpty()) { continue; }
             const signature = compiler.types.argumentList(body!.place(i.dest).type);
             const known = out.findIndex((escape) => escape.signature == signature);
@@ -1798,8 +1873,7 @@ function keeps(body: &Body, summaries: &Vector<Summary>, local: u32, depth: u32)
         match (i.op) {
             MakeClosure => {
                 const summary = &summaries[i.a];
-                // Even numbers stand for the references themselves.
-                const isArgument = (symbol: &u32): bool => *symbol % 2 == 0 && *symbol as usize < summary.parameters * 2;
+                const isArgument = (symbol: &u32): bool => *symbol % PARTS == 0 && *symbol as usize < summary.parameters * PARTS as usize;
                 if (summary.outer.asSlice().some(isArgument) || summary.inner.asSlice().some(isArgument)) { return true; }
             },
             Assign => {

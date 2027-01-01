@@ -348,6 +348,13 @@ extend<I extends Iterator<T>, T> Peekable<I, T> implements Iterator<T> {
             None => null,
         };
     }
+
+    // The next item if it passes a test. Another item stays in the iterator.
+    function nextIf(self: &mut Peekable<I, T>, test: (&T) => bool): T | null {
+        const item = self.peek();
+        if (item == null || !test(item!)) { return null; }
+        return self.next();
+    }
 }
 
 extend<I extends Iterator<T>, T extends Ordered> I {
@@ -458,4 +465,10 @@ extend<I extends Iterator<&T>, T extends Float> I {
     function product(self: I): T {
         return self.reduce(1 as T, (total, item) => total * *item);
     }
+}
+
+// A reference to an iterator takes items out of it, and the others stay there:
+// `(&mut lines).take(3)`.
+extend<I extends Iterator<T>, T> &mut I implements Iterator<T> {
+    function next(self: &mut &mut I): T | null { return (**self).next(); }
 }

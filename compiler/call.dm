@@ -7,7 +7,7 @@ import { Value, nothing } from "./lower.dm";
 import { Diagnostic } from "./source.dm";
 import { Tok } from "./lexer.dm";
 import { Op, OperandKind, Projection } from "./mir.dm";
-import { AS_MUT_SLICE, AS_SLICE, CLONE, DISPLAY, EMPTY, ERR, FIELD, FORMAT, GET, GET_MUT, HOLDER, NONE, OK, RESULT, SELF, SELF_TYPE, SOME } from "./symbols.dm";
+import { AS_MUT_SLICE, AS_SLICE, AS_STR, CLONE, DISPLAY, EMPTY, ERR, FIELD, FORMAT, GET, GET_MUT, HOLDER, NONE, OK, RESULT, SELF, SELF_TYPE, SOME } from "./symbols.dm";
 import { ANY, BOOL, ERROR, I64, NEVER, NULL, ONCE, OWNED, SHAREABLE, STR, TypeKind, U8, USIZE, VOID } from "./types.dm";
 import { bitCast } from "std/core/intrinsics";
 import { replace } from "std/memory";
@@ -180,9 +180,10 @@ extend Compiler {
     function methodCall(self: &mut Compiler, node: u32, base: Value, name: u32, items: []u32, types: []u32, want: u32): Value {
         let value = base;
         while (true) {
-            const method = self.findMethod(value.type, name);
-            if (method != null) { return self.invoke(node, method!, Some(value), items, types, want); }
             const kind = self.types.kind(value.type);
+            const isInner = kind == TypeKind.Reference && self.borrowsSelf(self.types.argument(value.type, 0), name);
+            const method = isInner ? null : self.findMethod(value.type, name);
+            if (method != null) { return self.invoke(node, method!, Some(value), items, types, want); }
             if (kind == TypeKind.Dyn) { return self.dynamicCall(node, value, name, items); }
             if (kind != TypeKind.Reference) { break; }
             value = self.dereference(value, node);
@@ -226,6 +227,17 @@ extend Compiler {
         if (lent != null) { return self.methodCall(node, lent!, name, items, types, want); }
         self.unknownMethod(node, value.type, name);
         return nothing(ERROR);
+    }
+
+    // Whether a type has a method that only borrows its value. A reference to
+    // such a value is all that it needs.
+    private function borrowsSelf(self: &mut Compiler, type: u32, name: u32): bool {
+        const ty = self.types.get(type);
+        const isDyn = ty.kind == TypeKind.Dyn;
+        const found = isDyn ? self.namedMethod(self.ast.get(ty.data).c, name) : (self.findMethod(type, name) ?? return false).node;
+        if (isDyn && (found == 0 || !self.isDispatchable(self.ast.get(found)))) { return false; }
+        const params = self.ast.get(found).c;
+        return self.ast.count(params) > 0 && self.ast.get(self.ast.get(self.ast.item(params, 0)).b).kind == Kind.TypeReference;
     }
 
     // A mistake in an argument can be the reason why the type of a variable was
@@ -807,7 +819,14 @@ extend Compiler {
         if (count == 0 || (n.kind != Kind.Name && n.kind != Kind.Member)) { return node; }
         const known = self.builders.get(&node);
         if (known != null) { return *known!; }
-        if (!self.isVariantWith(n, count)) { return node; }
+        return self.isVariantWith(n, count) ? self.wrapped(node, count) : node;
+    }
+
+    // `(value) => f(value)` for the name of a function or variant.
+    private function wrapped(self: &mut Compiler, node: u32, count: u32): u32 {
+        const known = self.builders.get(&node);
+        if (known != null) { return *known!; }
+        const n = self.ast.get(node);
         let params = Vector<u32>.new();
         let values = Vector<u32>.new();
         for (const i of 0..count) {
@@ -1322,7 +1341,25 @@ extend Compiler {
         // Without captures, a function can take any form.
         const flags = kind == TypeKind.Function ? self.types.get(want).data : 0;
         const type = self.types.add(foreign ? TypeKind.ForeignFunction : TypeKind.Function, flags, &types);
+        if (type != want && kind == TypeKind.Function && (info.flags & UNSAFE) == 0 && self.readsThrough(&types, want)) {
+            return self.expr(self.wrapped(node, count), want);
+        }
         return self.compute(Op.MakeClosure, 0, type, instance, 0, 0, node);
+    }
+
+    // Whether a function takes the values that the parameters of another type
+    // refer to, such as `str` for `&str` or `&String`.
+    private function readsThrough(self: &mut Compiler, given: []u32, want: u32): bool {
+        if (self.types.get(want).count as usize != given.length) { return false; }
+        for (const i of 0..given.length) {
+            const (found, wanted) = (given[i], self.types.argument(want, i as u32));
+            if (found == wanted) { continue; }
+            if (i == given.length - 1 || self.types.kind(wanted) != TypeKind.Reference) { return false; }
+            const plain = self.types.stripReferences(wanted);
+            if (plain == found && self.isCopyable(plain)) { continue; }
+            if (found != STR || self.viewMethod(plain, AS_STR) == null) { return false; }
+        }
+        return true;
     }
 
     // Whether a closure has no parameters if none are wanted.
