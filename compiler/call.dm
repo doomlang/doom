@@ -629,6 +629,10 @@ extend Compiler {
         // Literals, closures, and variants without the name of their enum wait for
         // types inferred from other arguments.
         for (const round of 0 as u32..3) {
+            if (round == 1 && self.isNumber(want) && !self.allBound(params, &env)) {
+                // The literals in `const size: usize = larger(1, 2)` have no type of their own.
+                self.inferResult(&method, info.result, params, want, &mut env, true);
+            }
             if (round == 2 && want != ANY && self.isDeclared(want, RESULT)) {
                 // Closures see the errors and values that are expected.
                 self.inferResult(&method, info.result, params, want, &mut env, true);
@@ -768,6 +772,12 @@ extend Compiler {
 
     // Whether only a value of exactly this type fits, such as `Vector<u32>`. Its type
     // arguments then help with the arguments. `Owned<dyn Shape>` also takes other owners.
+    private function isNumber(self: &Compiler, want: u32): bool {
+        if (want == ANY) { return false; }
+        const inner = self.isOption(want) ? self.types.argument(want, 0) : want;
+        return self.types.isInteger(inner) || self.types.isFloat(inner);
+    }
+
     private function isFixed(self: &Compiler, want: u32): bool {
         if (want == ANY) { return false; }
         const inner = self.isOption(want) ? self.types.argument(want, 0) : want;
