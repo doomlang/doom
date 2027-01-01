@@ -55,6 +55,8 @@ export extern "C" function kernel(): void {
     names.set(`one`, 1);
     names.set(`two`, 2);
     write(&`names: ${names.get("two")} ${names.get("three")}\n`);
+    const text = `-${"kernel"}-`;
+    write(&`text: ${text[1..7] == "kernel"} ${text[1..8] == "kernels"}\n`);
     const list: []u32 = squares;
     write(&`${list[squares.length + 2]}\n`);
 }
