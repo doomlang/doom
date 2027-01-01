@@ -13,6 +13,8 @@ import { truncate } from "std/core/intrinsics";
 const BY_VALUE: u32 = 0;
 const SHARED: u32 = 1;
 const EXCLUSIVE: u32 = 2;
+// Combinations of alternatives with names in one pattern.
+const MOST_WAYS: usize = 64;
 
 extend Compiler {
     function matching(self: &mut Compiler, node: u32, n: Node, want: u32, discard: bool): Value {
@@ -48,8 +50,7 @@ extend Compiler {
             const next = self.label();
             const names = self.frame.bindings.length;
             const mark = self.frame.cleanups.length;
-            self.test(arm.a, place, next);
-            self.bind(arm.a, place, mode);
+            self.admit(arm.a, place, mode, next, arm.b != 0);
             self.checkNames(arm.a, names);
             if (arm.b != 0) {
                 self.pass(arm.b, next, self.frame.cleanups.length);
@@ -137,6 +138,7 @@ extend Compiler {
             BindPattern => inside,
             VariantPattern => self.ast.itemsOf(p.c).iterate().some((item) => self.hasNames(*item, true)),
             TuplePattern | StructPattern | ListPattern => self.ast.itemsOf(p.a).iterate().some((item) => self.hasNames(*item, true)),
+            OrPattern => self.ast.itemsOf(p.a).iterate().some((item) => self.hasNames(*item, inside)),
             FieldPattern => self.hasNames(p.b, true),
             RestPattern => p.a != 0,
             _ => false,
@@ -221,13 +223,145 @@ extend Compiler {
                 const name = p.kind == Kind.AnyPattern ? "_" : self.text(p.a);
                 self.errorAt(n.b, `'${name}' matches every value, compare with '==' or write a pattern`);
             }
-            self.test(n.b, value.place, otherwise);
-            self.bind(n.b, value.place, mode);
+            self.admit(n.b, value.place, mode, otherwise, false);
             self.checkNames(n.b, first);
         }
         const names = Vector<Binding>.from(self.frame.bindings[first..]);
         self.frame.bindings.truncate(first);
         self.frame.matches.push(Matched { node: node, names: names });
+    }
+
+    // Go to `otherwise` unless a value matches a pattern, and give names to its
+    // parts. Alternatives with names are tried one after another. Each of them
+    // stores what it found in the same variables.
+    private function admit(self: &mut Compiler, pattern: u32, place: u32, mode: u32, otherwise: u32, isGuarded: bool): void {
+        const ways = self.hasAlternatives(pattern) ? self.waysOf(pattern, self.frame.body.place(place).type) : Vector<u32>.new();
+        if (ways.length < 2) {
+            self.test(pattern, place, otherwise);
+            self.bind(pattern, place, mode);
+            return;
+        }
+        const first = self.frame.bindings.length;
+        const mark = self.frame.cleanups.length;
+        const found = self.label();
+        let shared = Vector<Binding>.new();
+        for (const i of 0..ways.length) {
+            const next = i + 1 < ways.length ? self.label() : otherwise;
+            self.test(ways[i], place, next);
+            self.bind(ways[i], place, mode);
+            self.checkNames(pattern, first);
+            const names = Vector<Binding>.from(self.frame.bindings[first..]);
+            self.frame.bindings.truncate(first);
+            // Only references and plain values are here, which nobody destroys.
+            self.frame.cleanups.truncate(mark);
+            if (i == 0) {
+                for (const name of &names) {
+                    const isStored = name.type != VOID && name.type != ERROR;
+                    shared.push(Binding { ...*name, place: isStored ? self.local(name.name, name.type, false, name.node) : name.place });
+                    if (!isGuarded || !isStored || self.isCopyable(name.type)) { continue; }
+                    self.errorAt(name.node, `'${self.text(name.name)}' takes its value out of one of the alternatives, which has to wait for the condition, match a reference`);
+                }
+            }
+            for (const name of &shared) {
+                const own = names.iterate().find((other) => other.name == name.name);
+                if (own == null) { self.errorAt(pattern, `every alternative needs the name '${self.text(name.name)}'`); continue; }
+                if (own!.type == ERROR || name.type == ERROR) { continue; }
+                if (own!.type != name.type) {
+                    self.errorAt(own!.node, `'${self.text(name.name)}' is ${self.describe(own!.type)} here, and ${self.describe(name.type)} in the alternative before`);
+                    continue;
+                }
+                if (own!.type == VOID) { continue; }
+                const operand = self.use(self.placeValue(own!.place), name.node);
+                self.initialize(name.place, operand, name.node);
+            }
+            for (const name of &names) {
+                if (shared.iterate().every((other) => other.name != name.name)) { self.errorAt(pattern, `every alternative needs the name '${self.text(name.name)}'`); }
+            }
+            self.jump(found, ways[i]);
+            if (i + 1 < ways.length) { self.place(next, ways[i]); }
+        }
+        self.place(found, pattern);
+        for (const name of &shared) { if (name.type != VOID && name.type != ERROR) { self.schedule(name.place); } }
+        self.frame.bindings.append(&shared);
+    }
+
+    private function hasAlternatives(self: &Compiler, pattern: u32): bool {
+        const p = self.ast.get(pattern);
+        return match (p.kind) {
+            OrPattern => true,
+            VariantPattern => self.ast.itemsOf(p.c).iterate().some((item) => self.hasAlternatives(*item)),
+            TuplePattern | StructPattern | ListPattern => self.ast.itemsOf(p.a).iterate().some((item) => self.hasAlternatives(*item)),
+            FieldPattern => self.hasAlternatives(p.b),
+            _ => false,
+        };
+    }
+
+    // The patterns without alternatives that bind names, one of which matches
+    // if this one does.
+    private function waysOf(self: &mut Compiler, pattern: u32, type: u32): Vector<u32> {
+        const p = self.ast.get(pattern);
+        const inner = self.types.stripReferences(type);
+        const one = Vector<u32>.from([pattern]);
+        // The type of each part, and the list with their patterns.
+        let parts = Vector<(u32, u32)>.new();
+        match (p.kind) {
+            OrPattern => {
+                if (!self.namesParts(pattern, type)) { return one; }
+                let out = Vector<u32>.new();
+                for (const item of &self.ast.itemsOf(p.a)) { out.append(&self.waysOf(*item, type)); }
+                return out;
+            },
+            VariantPattern => {
+                const variant = self.findVariant(inner, p.b) ?? return one;
+                parts = self.ast.itemsOf(p.c).iterate().zip(self.payload(inner, variant).iterate()).map((pair) => (*pair.0, *pair.1)).collect();
+                if (parts.length != self.ast.count(p.c) as usize) { return one; }
+            },
+            TuplePattern => {
+                if (self.types.kind(inner) != TypeKind.Tuple || self.types.get(inner).count != self.ast.count(p.a)) { return one; }
+                parts = self.ast.itemsOf(p.a).iterate().zip(self.types.argumentList(inner).iterate()).map((pair) => (*pair.0, *pair.1)).collect();
+            },
+            StructPattern => {
+                for (const item of &self.ast.itemsOf(p.a)) {
+                    const info = self.types.kind(inner) == TypeKind.Struct ? self.findField(inner, self.ast.get(*item).a) : null;
+                    if (info == null) { return one; }
+                    parts.push((*item, info!.type));
+                }
+            },
+            FieldPattern => {
+                const ways = self.waysOf(p.b, type);
+                if (ways.length == 1) { return one; }
+                return ways.iterate().map((way) => self.ast.add(Node { ...p, b: *way })).collect();
+            },
+            ListPattern => {
+                const element = self.elementType(inner) ?? return one;
+                for (const item of &self.ast.itemsOf(p.a)) { parts.push((*item, element)); }
+            },
+            _ => { return one; },
+        }
+        let lists = Vector<Vector<u32>>.from([Vector<u32>.new()]);
+        for (const (item, kind) of &parts) {
+            const ways = self.waysOf(*item, kind);
+            let next = Vector<Vector<u32>>.new();
+            for (const list of &lists) {
+                for (const way of &ways) {
+                    let longer = list.clone();
+                    longer.push(*way);
+                    next.push(longer);
+                }
+            }
+            lists = next;
+            if (lists.length > MOST_WAYS) {
+                self.errorAt(pattern, "this pattern has too many combinations of alternatives with names");
+                return one;
+            }
+        }
+        if (lists.length == 1) { return one; }
+        let out = Vector<u32>.new();
+        for (const list of &lists) {
+            const items = self.ast.addList(list);
+            out.push(self.ast.add(p.kind == Kind.VariantPattern ? Node { ...p, c: items } : Node { ...p, a: items }));
+        }
+        return out;
     }
 
     // Declare the names of a pattern whose value has an error.
@@ -244,6 +378,7 @@ extend Compiler {
             TuplePattern | StructPattern | ListPattern => {
                 for (const item of &self.ast.itemsOf(p.a)) { self.declareAll(*item); }
             },
+            OrPattern => { self.declareAll(self.ast.item(p.a, 0)); },
             FieldPattern => { self.declareAll(p.b); },
             RestPattern => { if (p.a != 0) { self.declareAll(p.a); } },
             _ => {},
@@ -519,9 +654,6 @@ extend Compiler {
                 const count = self.ast.count(p.a);
                 for (const i of 0..count) {
                     const item = self.ast.item(p.a, i);
-                    if (self.namesParts(item, type)) {
-                        self.errorAt(item, "alternatives of a pattern cannot bind names");
-                    }
                     if (i + 1 == count) {
                         self.test(item, place, otherwise);
                         break;
@@ -623,6 +755,7 @@ extend Compiler {
                     if (self.namesParts(*part, field.type)) { return true; }
                 }
             },
+            OrPattern => { return self.ast.itemsOf(p.a).iterate().some((item) => self.namesParts(*item, type)); },
             ListPattern => {
                 const element = self.elementType(inner) ?? return false;
                 for (const item of &self.ast.itemsOf(p.a)) {
