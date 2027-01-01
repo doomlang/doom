@@ -191,6 +191,8 @@ export struct Compiler {
     // Variables whose types were not found, and where the one starts that is
     // declared right now.
     unsolved: Vector<Unsolved>;
+    // Whether the function that is looked up is called with a byte.
+    takesByte: bool;
     // Functions that build variants, by the expressions that name them.
     builders: Map<u32, u32>;
     // Structs that stand for type parameters by their names, see `checkGenerics`.
@@ -270,6 +272,7 @@ export struct Compiler {
             openings: Vector.new(),
             openingIds: Map.new(),
             unsolved: Vector.new(),
+            takesByte: false,
             builders: Map.new(),
             standIns: Map.new(),
             probe: Probe.new(),
@@ -408,7 +411,7 @@ export struct Compiler {
 
     // Report a name that the standard library has but the file does not import.
     function missingImport(self: &mut Compiler, node: u32, name: str, what: str): bool {
-        const module = self.standardModule(name);
+        const module = self.standardModule(name, self.takesByte);
         if (module == null) { return false; }
         self.errorAt(node, `unknown ${what} '${name}', import it from "${module!}"`);
         const at = self.ast.get(node).start;

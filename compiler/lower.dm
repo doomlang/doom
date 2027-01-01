@@ -183,15 +183,18 @@ extend Compiler {
             const step = self.frame.body.step(place, i);
             if (step.kind == Projection.Capture) {
                 self.errorAt(node, `cannot move captured ${type} out of its scope, a closure can run more than once${clones ? ", copy it with 'clone()'" : ""}`);
+                if (clones) { self.suggestClone(node); }
                 return;
             }
             if (step.kind == Projection.Dereference) {
                 if (self.isLent(place.local, node, &type)) { return; }
                 self.errorAt(node, `cannot move ${type} out of a reference, ${advice}`);
+                if (clones) { self.suggestClone(node); }
                 return;
             }
             if (step.kind == Projection.Index) {
                 self.errorAt(node, `cannot move ${type} out of an array element, ${advice}`);
+                if (clones) { self.suggestClone(node); }
                 return;
             }
             if (self.dropMethod(owner) != null) {
@@ -476,7 +479,7 @@ extend Compiler {
             if (inner == want) {
                 const place = value.place == 0 ? null : Some(self.frame.body.place(value.place));
                 if (place != null && !place!.isGlobal && self.isLent(place!.local, node, &self.describe(inner))) { return nothing(want); }
-                self.errorAt(node, `cannot move ${self.describe(inner)} out of a reference, pass a copy instead`);
+                self.cannotMove(node, inner);
                 return nothing(want);
             }
         }

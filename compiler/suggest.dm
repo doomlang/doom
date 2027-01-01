@@ -5,7 +5,7 @@ import { editDistance } from "./distance.dm";
 import { Compiler, EntityKind, Env } from "./compiler.dm";
 import { Tok } from "./lexer.dm";
 import { isWord } from "./names.dm";
-import { AS_STR, GET, RESULT } from "./symbols.dm";
+import { AS_STR, CLONE, ERR, GET, RESULT, SELF_TYPE } from "./symbols.dm";
 import { ANY, ERROR, I32, STR, TypeKind, U8 } from "./types.dm";
 import { CERTAIN } from "./source.dm";
 
@@ -52,7 +52,9 @@ const ELSEWHERE = [
     ("rmdir", "removeDirectory", "std/fs"), ("fileExists", "exists", "std/fs"), ("existsSync", "exists", "std/fs"),
     ("stat", "metadata", "std/fs"), ("cwd", "currentDirectory", "std/fs"), ("getcwd", "currentDirectory", "std/fs"),
     ("arguments", "args", "std/process"), ("argv", "args", "std/process"), ("getenv", "environment", "std/process"),
-    ("env", "environment", "std/process"), ("exec", "Command", "std/process"),
+    ("env", "environment", "std/process"), ("isAlpha", "isLetter", "std/ascii"), ("is_alphabetic", "isLetter", "std/ascii"),
+    ("isAlphaNumeric", "isLetterOrDigit", "std/ascii"), ("isAlphanumeric", "isLetterOrDigit", "std/ascii"), ("isAlnum", "isLetterOrDigit", "std/ascii"),
+    ("isWhitespace", "isSpace", "std/ascii"), ("isLowerCase", "isLower", "std/ascii"), ("isUpperCase", "isUpper", "std/ascii"), ("exec", "Command", "std/process"),
     ("Process", "Command", "std/process"), ("Rand", "Random", "std/random"), ("Date", "DateTime", "std/time"),
     ("Regexp", "Regex", "std/regex"), ("input", "readLine", "std/io"), ("readline", "readLine", "std/io"), ("prompt", "readLine", "std/io"),
 ];
@@ -75,6 +77,26 @@ struct Nearest {
     }
 }
 
+// Whether text ends inside of the braces of a struct literal.
+function isInFields(before: str): bool {
+    let depth = 0;
+    for (const i of (0..before.length).reverse()) {
+        match (before.bytes()[i]) {
+            ')' | ']' | '}' => { depth += 1; },
+            '(' | '[' => { if (depth == 0) { return false; } depth -= 1; },
+            '{' => {
+                if (depth == 0) {
+                    const around = before[..i].trimEnd();
+                    return !["=>", ")", "else", "async", "move", "unsafe"].iterate().some((word) => around.endsWith(word));
+                }
+                depth -= 1;
+            },
+            _ => {},
+        }
+    }
+    return false;
+}
+
 extend Compiler {
     // Report a name that is not in scope.
     function unknownName(self: &mut Compiler, node: u32, name: u32): void {
@@ -88,8 +110,20 @@ extend Compiler {
             const entity = self.exported(0, *known) ?? continue;
             if (entity.kind == EntityKind.Function) { nearest.consider(self.text(*known)); }
         }
-        if (nearest.distance > 0 && self.missingImport(node, &word, "name")) { return; }
         const start = self.ast.get(node).start;
+        const own = self.frame.env.get(SELF_TYPE);
+        if (own != null) {
+            // Functions of a type need its name even inside of the type.
+            const declaration = self.types.get(own!).data;
+            const isMethod = self.methodNames(own!).contains(&word);
+            if (isMethod || self.namesOf(&self.functionNodes(own!, declaration)).contains(&word)) {
+                const before = (isMethod ? "self" : self.text(self.ast.get(declaration).a)).toString();
+                self.sources.error(start, start + word.length as u32, `unknown name '${word}', write '${before}.${word}'`);
+                self.sources.suggest(start, start, start, `${before}.`);
+                return;
+            }
+        }
+        if (nearest.distance > 0 && self.missingImport(node, &word, "name")) { return; }
         if (nearest.distance > 1 && (self.explainName(start, "name", &word) || self.explainElsewhere(start, `unknown name '${word}'`, &word))) { return; }
         const owner = nearest.distance > 0 ? self.variantOwner(name) : String.new();
         if (!owner.isEmpty()) {
@@ -256,6 +290,48 @@ extend Compiler {
         return false;
     }
 
+    // Report that something only lent for reading cannot be taken.
+    function cannotMove(self: &mut Compiler, node: u32, type: u32): void {
+        const message = `cannot move ${self.describe(type)} out of a reference`;
+        if (self.findMethod(type, CLONE) == null) { return self.errorAt(node, `${message}, pass a copy instead`); }
+        self.errorAt(node, `${message}, pass a copy with 'clone()'`);
+        self.suggestClone(node);
+    }
+
+    // Offer to copy the value that the last message is about.
+    function suggestClone(self: &mut Compiler, node: u32): void {
+        let n = self.ast.get(node);
+        if (n.kind == Kind.Position) { n = self.ast.get(n.a); }
+        if (n.kind != Kind.Name && n.kind != Kind.Member && n.kind != Kind.Index && n.kind != Kind.Call) { return; }
+        const file = &self.sources.files[self.sources.fileOf(n.start)];
+        const before = file.text[..(n.start - file.base) as usize].trimEnd();
+        const after = file.text[(n.end - file.base) as usize..].trimStart();
+        // `{ name }` becomes `{ name: name.clone() }`.
+        const isShort = n.kind == Kind.Name && (before.endsWith("{") || before.endsWith(",")) && (after.startsWith("}") || after.startsWith(",")) && isInFields(before);
+        const text = isShort ? `: ${self.text(n.a)}.clone()` : ".clone()".toString();
+        self.sources.suggest(n.start, n.end, n.end, text);
+    }
+
+    // Explain `value ?? Err(...)`, where the right side is no value but the
+    // result of the function.
+    function explainFailure(self: &mut Compiler, node: u32, want: u32): bool {
+        const n = self.ast.get(node);
+        const other = self.ast.get(n.b);
+        if (other.kind != Kind.Call) { return false; }
+        const callee = self.ast.get(other.a);
+        if (callee.kind != Kind.Name || callee.a != ERR || self.findBinding(ERR) != null) { return false; }
+        const isResult = want != ANY && self.isDeclared(want, RESULT);
+        const advice = isResult ? "Ok(value ?? return Err(...))" : "value ?? return Err(...)";
+        self.errorAt(n.b, `'??' needs a value here, write '${advice}'`);
+        const failure = self.sourceText(n.b).toString();
+        if (isResult) {
+            self.sources.suggest(other.start, n.start, n.end, `Ok(${self.sourceText(n.a)} ?? return ${failure})`);
+        } else {
+            self.sources.suggest(other.start, other.start, other.start, "return ".toString());
+        }
+        return true;
+    }
+
     // Report a wrong name and offer another one if there is any.
     private function unknown(self: &mut Compiler, start: u32, message: str, word: str, near: str): void {
         const end = start + word.length as u32;
@@ -335,8 +411,15 @@ extend Compiler {
         const lacking = self.lackingInterface(type, name);
         if (lacking != null) {
             const (part, bound) = lacking!;
-            const interface_ = self.text(self.ast.get(bound).b);
-            return self.unknown(start, `'${word}' needs ${self.describe(part)} to implement ${interface_}`, &word, "");
+            const interface_ = self.text(self.ast.get(bound).b).toString();
+            const shares = interface_ == "Clone" && !self.memberNamed(part, "share").isEmpty();
+            const hint = shares && word == "cloned" ? ", write 'map((item) => item.share())'" : shares ? ", it has 'share()'" : "";
+            self.unknown(start, `'${word}' needs ${self.describe(part)} to implement ${interface_}${hint}`, &word, "");
+            if (shares && word == "cloned") { self.sources.suggest(start, start, self.ast.get(node).end, "map((item) => item.share())".toString()); }
+            return;
+        }
+        for (const (method, interface_) of [("clone", "Clone"), ("compare", "Ordered"), ("equals", "Equal"), ("hash", "Hashable"), ("toString", "Display")]) {
+            if (*method == word && self.isOwnType(self.types.stripReferences(type))) { return self.lacks(node, type, *interface_); }
         }
         const near = self.familiar(type, &word);
         const grows = ["push", "pop", "append", "insert", "remove", "shift", "unshift", "splice", "add", "clear"];
@@ -352,7 +435,12 @@ extend Compiler {
         const own = self.types.isInteger(type) ? byteFunction(&word) : word.asStr();
         const module = near.isEmpty() ? self.standardModule(own, type == U8) : null;
         if (module != null && own.bytes()[0] >= 'a') {
-            return self.unknown(start, `${message}, call '${own}(...)' of ${module!}`, &word, "");
+            self.unknown(start, `${message}, call '${own}(...)' of ${module!}`, &word, "");
+            const n = self.ast.get(node);
+            if (n.kind == Kind.Call && self.ast.count(n.b) == 0) {
+                self.sources.suggest(start, n.start, n.end, `${own}(${self.sourceText(self.ast.get(n.a).a)})`);
+            }
+            return;
         }
         if (word == "entry" && !self.memberNamed(type, "getOrSet").isEmpty()) {
             return self.unknown(start, `${message}, 'getOrSet(key, value)' adds what is missing and returns a reference`, &word, "");

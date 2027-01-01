@@ -82,6 +82,27 @@ test "results as JSON" {
     assert(field(item, "line") == Json.Int(3) && field(item, "severity").asText() == "error");
 }
 
+// A program with mistakes that the compiler can correct.
+const HABITS: str = `struct User { name: String; tags: Vector<String>; }
+extend User {
+    function first(text: str): usize { return text.length; }
+    function copy(self: &User): User {
+        const { name, tags } = self;
+        return User { name, tags };
+    }
+    function score(self: &User): Result<f64, String> {
+        const byte = self.name.bytes().first() ?? Err("empty".toString());
+        const isSmall = isAlpha(*byte) && !byte.isSpace() && first(self.name) < 9;
+        return Ok(isSmall as f64);
+    }
+}
+function main(): void {
+    const user = User { name: "anna".toString(), tags: Vector.new() };
+    const other = user.copy();
+    println(\`\${other.name} \${other.score().ok() ?? 0.0}\`);
+}
+`;
+
 test "fixes" {
     if (!supported()) { return; }
     const space = Workspace.new("fix");
@@ -95,6 +116,10 @@ test "fixes" {
     space.write("b.dm", "import { Map } from \"std/map\";\nfunction count(all: &mut Map<String, u32>, name: str): void { all[name] = 1; }\nfunction main(): void {\n    let all = Map<String, u32>.new();\n    count(&mut all, \"x\");\n    let sizes: Vector<u32> = Vector.of([1, 2]);\n    sizes.sortBy((a, b) => *b - *a);\n    println(all.length + sizes[0] as usize);\n}\n");
     assert(space.doom(".", ["fix", "b.dm"]) != null);
     assert(space.doom(".", ["run", "b.dm"]) == "3\n", space.read("b.dm").asStr());
+    // Copies, also in the short form of a field, and functions of other modules.
+    space.write("c.dm", HABITS);
+    assert(space.doom(".", ["fix", "c.dm"]) != null);
+    assert(space.doom(".", ["run", "c.dm"]) == "anna 1.0\n", space.read("c.dm").asStr());
 }
 
 test "documentation" {

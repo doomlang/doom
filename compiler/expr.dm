@@ -360,7 +360,7 @@ extend Compiler {
         if (want != ANY && self.types.kind(want) == TypeKind.Enum && self.types.get(want).data == declaration) {
             return want;
         }
-        self.errorAt(node, `the type arguments of '${self.text(self.ast.get(declaration).a)}' cannot be inferred here`);
+        if (want != ERROR) { self.errorAt(node, `the type arguments of '${self.text(self.ast.get(declaration).a)}' cannot be inferred here`); }
         return ERROR;
     }
 
@@ -788,6 +788,7 @@ extend Compiler {
             return nothing(ERROR);
         }
         const inner = self.types.argument(value.type, 0);
+        if (!self.isDeclared(inner, RESULT) && self.explainFailure(node, want)) { return nothing(ERROR); }
         // `a ?? b` stays optional when `b` is.
         const result = self.staysOptional(n.b, value.type) ? value.type : self.readFallback(n.b, inner, want);
         const source = self.materialize(value, n.a);
@@ -1066,7 +1067,12 @@ extend Compiler {
             || target == TypeKind.Pointer && self.types.isInteger(value.type)
             || target == TypeKind.ForeignFunction && self.types.isInteger(value.type);
         if (!allowed) {
-            self.errorAt(node, `cannot cast ${self.describe(value.type)} to ${self.describe(to)}`);
+            const hint = value.type == BOOL && self.types.isFloat(to) ? ", write 'condition ? 1.0 : 0.0'" : "";
+            self.errorAt(node, `cannot cast ${self.describe(value.type)} to ${self.describe(to)}${hint}`);
+            if (!hint.isEmpty()) {
+                const at = self.ast.get(node);
+                self.sources.suggest(at.start, at.start, at.end, `(${self.sourceText(n.a)} ? 1.0 : 0.0)`);
+            }
             return nothing(ERROR);
         }
         if (target == TypeKind.ForeignFunction) { self.requireUnsafe(node, "making a function from an address"); }
@@ -1467,7 +1473,8 @@ extend Compiler {
                 self.errorAt(id, `field '${self.text(init.a)}' is set more than once`);
             }
             seen.push(field!.index);
-            const value = self.expr(init.b, field!.type);
+            // A field whose type has a mistake would only cause more messages.
+            const value = field!.type == ERROR ? nothing(ERROR) : self.expr(init.b, field!.type);
             operands[field!.index as usize] = self.hold(value, i + 1 < given, init.b);
         }
         if (self.isUnion(type)) {

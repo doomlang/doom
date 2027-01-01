@@ -8,7 +8,7 @@ import { Diagnostic } from "./source.dm";
 import { Tok } from "./lexer.dm";
 import { Op, OperandKind, Projection } from "./mir.dm";
 import { AS_MUT_SLICE, AS_SLICE, CLONE, DISPLAY, EMPTY, FIELD, FORMAT, GET, GET_MUT, HOLDER, OK, RESULT, SELF, SELF_TYPE } from "./symbols.dm";
-import { ANY, BOOL, ERROR, I64, NEVER, OWNED, SHAREABLE, STR, TypeKind, USIZE, VOID } from "./types.dm";
+import { ANY, BOOL, ERROR, I64, NEVER, OWNED, SHAREABLE, STR, TypeKind, U8, USIZE, VOID } from "./types.dm";
 import { bitCast } from "std/core/intrinsics";
 import { replace } from "std/memory";
 
@@ -45,7 +45,10 @@ extend Compiler {
                 return self.memberCall(node, callee, &items, &types, want);
             }
         }
+        self.takesByte = callee.kind == Kind.Name && items.length == 1 && self.findBinding(callee.a) == null && self.lookup(callee.a) == null
+            && self.types.stripReferences(self.typeOf(items[0], ANY)) == U8;
         const value = self.raw(n.a, ANY);
+        self.takesByte = false;
         return self.callValue(node, value, &items);
     }
 
@@ -499,6 +502,8 @@ extend Compiler {
                     const _ = self.raw(broken, ANY);
                     return nothing(ERROR);
                 }
+                // A wrong type is there, which was reported already.
+                if (want == ERROR && self.declaring == 0) { return nothing(ERROR); }
                 const name = self.text(self.ast.get(declaration).a);
                 self.errorAt(node, `the type arguments of '${name}' cannot be inferred here, write them as in '${name}<...>'`);
                 if (self.declaring != 0) { self.unsolved.push(Unsolved { variable: self.declaring, start: self.ast.get(node).start, isExcused: false }); }
