@@ -1,7 +1,7 @@
 // Writes the instructions of a graph whose values have registers.
 import { Do, End, FLOATS, Graph, isCall, isFixed, ON_STACK, stackOffset, stackSize, conditionFrom, Type, Value } from "./graph.dm";
 import {
-    Address, at, Atomic, BitCount, Condition, FloatChange, FloatOperation, FRAME, Indexed, inStack, Machine, opposite, Roles, Second, STACK, ZERO,
+    Address, at, Atomic, BitCount, Condition, FloatChange, FloatOperation, FRAME, Indexed, inStack, LaneWork, Machine, opposite, Roles, Second, STACK, ZERO,
 } from "./machine.dm";
 import { aligned, Helper, Link, LinkKind, PROBE, Routine, Writer } from "./native.dm";
 import { operationFor, Plan, prepare } from "./prepare.dm";
@@ -41,6 +41,13 @@ struct Failure {
     length: Second;
     // The place of the call, if the caller passed it.
     caller: Place;
+}
+
+function laneWorkFrom(kind: u8): LaneWork {
+    return match (kind) {
+        0 => LaneWork.Add, 1 => LaneWork.Subtract, 2 => LaneWork.Multiply, 3 => LaneWork.And, 4 => LaneWork.Or, 5 => LaneWork.Xor, 6 => LaneWork.FloatAdd,
+        7 => LaneWork.FloatSubtract, 8 => LaneWork.FloatMultiply, _ => LaneWork.FloatDivide,
+    };
 }
 
 struct Emitter {
@@ -220,20 +227,22 @@ extend Emitter {
         return Emitter.inMemory(address, stackSize(location));
     }
 
-    private function wordPlace(self: &Emitter, word: u32): Place { return Emitter.inMemory(inStack(self.words + word as usize * 8), 8); }
+    private function wordPlace(self: &Emitter, word: u32, id: u32): Place {
+        return Emitter.inMemory(inStack(self.words + word as usize * 8), self.graph.values[id].type == Type.Vector ? 16 : 8);
+    }
 
     // Where a value is while the current instruction reads.
     private function placeNow(self: &Emitter, id: u32): Place {
         const register = self.homes.registerAt(id, self.number * 4);
         if (register != null) { return Emitter.inRegister(register!); }
         const word = self.homes.wordOf(id);
-        return word == null ? NOWHERE : self.wordPlace(word!);
+        return word == null ? NOWHERE : self.wordPlace(word!, id);
     }
 
     // Where a value has to go that a move brings.
     private function homeOf(self: &Emitter, id: u32): Place {
         const word = self.homes.wordOf(id);
-        if (word != null) { return self.wordPlace(word!); }
+        if (word != null) { return self.wordPlace(word!, id); }
         const register = self.homes.registerAt(id, self.homes.numbers[id] * 4 + WRITE);
         return register == null ? NOWHERE : Emitter.inRegister(register!);
     }
@@ -264,7 +273,7 @@ extend Emitter {
             self.nextLoad += 1;
             if (number != self.number) { continue; }
             const word = self.homes.wordOf(group);
-            const from = word == null ? NOWHERE : self.wordPlace(word!);
+            const from = word == null ? NOWHERE : self.wordPlace(word!, group);
             self.moveOne(Move { to: Emitter.inRegister(register), from: from, value: group });
         }
     }
@@ -274,7 +283,7 @@ extend Emitter {
         if (self.graph.values[id].type == Type.None || isFixed(self.graph.values[id].op)) { return; }
         const word = self.homes.wordOf(id) ?? return;
         const register = self.homes.registerAt(id, self.number * 4 + WRITE) ?? return;
-        self.moveOne(Move { to: self.wordPlace(word), from: Emitter.inRegister(register), value: id });
+        self.moveOne(Move { to: self.wordPlace(word, id), from: Emitter.inRegister(register), value: id });
     }
 
     // Moves
@@ -320,6 +329,14 @@ extend Emitter {
         }
         if (to.kind == PlaceKind.Memory) {
             let register = from.register;
+            if (from.kind == PlaceKind.Memory && from.size == 16) {
+                // The vector register for moments may hold another value.
+                for (const offset of [0 as i64, 8]) {
+                    self.out.asm.load(SCRATCH, Address { ...from.address, offset: from.address.offset + *offset }, 8, false);
+                    self.out.asm.store(SCRATCH, Address { ...to.address, offset: to.address.offset + *offset }, 8);
+                }
+                return;
+            }
             if (from.kind == PlaceKind.Memory) { self.out.asm.load(SCRATCH, from.address, from.size, false); register = SCRATCH; }
             if (register >= FLOATS) { self.out.asm.storeFloat(register - FLOATS, to.address, to.size); } else { self.out.asm.store(register, to.address, to.size); }
             return;
@@ -547,6 +564,12 @@ extend Emitter {
                 const what = match (value.kind) { 0 => BitCount.Ones, 1 => BitCount.Leading, _ => BitCount.Trailing };
                 self.out.asm.countBitsOf(what, to, from, value.size as usize);
             },
+            Lanes => {
+                const (to, left, right) = (self.target(id), self.register(value.a), self.register(value.b));
+                self.out.asm.calculateLanes(laneWorkFrom(value.kind), to, left, right, value.size as usize);
+            },
+            Spread => { const (to, from) = (self.target(id), self.register(value.a)); self.out.asm.spread(to, from, value.size as usize, isFloat(self.graph.values[value.a].type)); },
+            SumLanes => { const (to, from) = (self.target(id), self.register(value.a)); self.out.asm.sumLanes(to, from, value.size as usize); },
             FloatAdd | FloatSubtract | FloatMultiply | FloatDivide => {
                 const (to, left, right) = (self.target(id), self.register(value.a), self.register(value.b));
                 const operation = match (value.op) {

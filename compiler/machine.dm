@@ -272,9 +272,19 @@ export interface Machine {
     // in memory. Returns false without doing anything if it takes two
     // instructions anyway.
     function movePair(self: &mut Self, first: u32, second: u32, place: Address, isLoad: bool): bool;
+    // Vectors with 16 bytes that hold numbers of `size` bytes.
+    function hasLanes(self: &Self, work: LaneWork, size: usize): bool;
+    function calculateLanes(self: &mut Self, work: LaneWork, to: u32, left: u32, right: u32, size: usize): void;
+    // Put a number into every place of a vector.
+    function spread(self: &mut Self, to: u32, from: u32, size: usize, isFloat: bool): void;
+    // Add all numbers of a vector, if `hasLanes` says so for 4 or 8 bytes.
+    function sumLanes(self: &mut Self, to: u32, from: u32, size: usize): void;
     // Make the stack ready for a call in a function without a frame.
     function alignStack(self: &mut Self): void;
 }
+
+// What an instruction does with every number in two vector registers.
+export enum LaneWork implements Equal { Add, Subtract, Multiply, And, Or, Xor, FloatAdd, FloatSubtract, FloatMultiply, FloatDivide }
 
 // Work that needs certain registers.
 export enum Work { None, Shift, Divide, MultiplyUpper, MultiplyCheckedLong, CountOnes, LargeCopy, LargeClear, Atomic, UnsignedToFloat }

@@ -42,6 +42,10 @@ export enum Do implements Equal {
     FromInteger,   // size bytes of a
     ToInteger,     // from a float with 64 bits
     FromBits, ToBits,
+    // Vectors of 16 bytes with numbers of size bytes
+    Lanes,         // a and b, kind is a LaneWork
+    Spread,        // a in every place
+    SumLanes,      // all numbers of a
     // Calls. Lists alternate between locations and values
     Call,          // the symbol with key number
     CallPointer,   // the function at address a
@@ -56,7 +60,7 @@ export enum Do implements Equal {
     Phi,           // one value of the list for each block before this one
 }
 
-export enum Type implements Equal { None, Short, Long, Single, Double }
+export enum Type implements Equal { None, Short, Long, Single, Double, Vector }
 
 export struct Value implements Equal {
     op: Do;
@@ -294,7 +298,7 @@ export function isPure(op: Do): bool {
         Add | Subtract | Multiply | MultiplyHigh | And | Or | Xor | ShiftLeft | ShiftRight | ShiftRightUnsigned | Divide | Remainder => true,
         Extend | Narrow | Compare | Choose | CountBits => true,
         FloatAdd | FloatSubtract | FloatMultiply | FloatDivide | FloatNegate | Root | Absolute | Floor | Ceiling | Truncate | Round => true,
-        CompareFloats | Convert | FromInteger | ToInteger | FromBits | ToBits => true,
+        CompareFloats | Convert | FromInteger | ToInteger | FromBits | ToBits | Lanes | Spread | SumLanes => true,
         _ => false,
     };
 }
@@ -455,4 +459,4 @@ export struct Loops {
 }
 
 // How many bytes a register of a type holds.
-export function sizeOfType(type: Type): u8 { return type == Type.Long || type == Type.Double ? 8 : 4; }
+export function sizeOfType(type: Type): u8 { return match (type) { Vector => 16, Long | Double => 8, _ => 4 }; }

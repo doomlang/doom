@@ -5,7 +5,7 @@
 // like one vector register, except that callers may put a function or an index
 // there for the next instruction.
 import {
-    Address, at, Atomic, Bank, BitCount, Changes, Condition, FloatChange, FloatOperation, Indexed, Machine, NO_CHANGES, Operation, opposite, pieces, Roles,
+    Address, at, Atomic, Bank, BitCount, Changes, Condition, FloatChange, FloatOperation, Indexed, LaneWork, Machine, NO_CHANGES, Operation, opposite, pieces, Roles,
     Second, Work, ZERO,
 } from "./machine.dm";
 import { truncate } from "std/core/intrinsics";
@@ -1103,7 +1103,7 @@ export struct X64 implements Machine {
             if (isFloat) { self.loadFloat(to, place, size); } else { self.load(to, place, size, isSigned); }
             return;
         }
-        if (isFloat) { self.accessIndexed(size == 4 ? 0xF30F10 : 0xF20F10, self.float(to), from, false, false); return; }
+        if (isFloat) { self.accessIndexed(size == 4 ? 0xF30F10 : size == 8 ? 0xF20F10 : 0x0F10, self.float(to), from, false, false); return; }
         const (code, isWide): (u32, bool) = match (size) {
             1 => (isSigned ? 0x0FBE : 0x0FB6, isSigned),
             2 => (isSigned ? 0x0FBF : 0x0FB7, isSigned),
@@ -1119,7 +1119,7 @@ export struct X64 implements Machine {
             if (isFloat) { self.storeFloat(from, place, size); } else { self.store(from, place, size); }
             return;
         }
-        if (isFloat) { self.accessIndexed(size == 4 ? 0xF30F11 : 0xF20F11, self.float(from), to, false, false); return; }
+        if (isFloat) { self.accessIndexed(size == 4 ? 0xF30F11 : size == 8 ? 0xF20F11 : 0x0F11, self.float(from), to, false, false); return; }
         const real = self.source(from);
         if (size == 2) { self.byte(0x66); }
         self.accessIndexed(size == 1 ? 0x88 : 0x89, real, to, size == 8, size == 1);
@@ -1175,6 +1175,60 @@ export struct X64 implements Machine {
     function leaveDirectly(self: &mut X64): void { self.byte(0xC3); }
 
     function movePair(self: &mut X64, first: u32, second: u32, place: Address, isLoad: bool): bool { return false; }
+
+    function hasLanes(self: &X64, work: LaneWork, size: usize): bool { return work != LaneWork.Multiply || size == 2; }
+
+    function calculateLanes(self: &mut X64, work: LaneWork, to: u32, left: u32, right: u32, size: usize): void {
+        const target = self.float(to);
+        let other = self.float(right);
+        if (to == right && to != left) {
+            other = self.float(16);
+            self.moveVector(other, target);
+        }
+        self.moveVector(target, self.float(left));
+        const prefix: u32 = size == 8 ? 0x660000 : 0;
+        const code: u32 = match (work) {
+            Add => match (size) { 1 => 0x660FFC, 2 => 0x660FFD, 4 => 0x660FFE, _ => 0x660FD4 },
+            Subtract => match (size) { 1 => 0x660FF8, 2 => 0x660FF9, 4 => 0x660FFA, _ => 0x660FFB },
+            Multiply => 0x660FD5,
+            And => 0x660FDB,
+            Or => 0x660FEB,
+            Xor => 0x660FEF,
+            FloatAdd => prefix | 0x0F58,
+            FloatSubtract => prefix | 0x0F5C,
+            FloatMultiply => prefix | 0x0F59,
+            FloatDivide => prefix | 0x0F5E,
+        };
+        self.pair(code, target, other, false);
+    }
+
+    // Copy a vector with its numbers of four bytes in another order.
+    private function reorder(self: &mut X64, to: u32, from: u32, order: u32): void {
+        self.pair(0x660F70, to, from, false);
+        self.byte(order);
+    }
+
+    function spread(self: &mut X64, to: u32, from: u32, size: usize, isFloat: bool): void {
+        const target = self.float(to);
+        if (isFloat) { self.moveVector(target, self.float(from)); } else { self.floatFromBits(to, from, size < 8); }
+        if (size == 8) { self.pair(0x660F6C, target, target, false); return; }
+        if (size == 1) { self.pair(0x660F60, target, target, false); }
+        if (size < 4) { self.pair(0xF20F70, target, target, false); self.byte(0); }
+        self.reorder(target, target, 0);
+    }
+
+    function sumLanes(self: &mut X64, to: u32, from: u32, size: usize): void {
+        const (part, source) = (self.float(16), self.float(from));
+        self.reorder(part, source, 0x4E);
+        self.pair(size == 8 ? 0x660FD4 : 0x660FFE, part, source, false);
+        if (size == 8) { self.floatToBits(to, 16, false); return; }
+        // Two sums are next to each other now.
+        const (half, target) = (R11 as u32, self.real(to));
+        self.pair(0x660F7E, part, half, true);
+        self.pair(0x89, half, target, false);
+        self.shiftReal(half, 32);
+        self.pair(0x01, half, target, false);
+    }
 
     function alignStack(self: &mut X64): void { self.withConstant(5, RSP as u32, self.abi == Abi.Windows ? 40 : 8, true); }
 }

@@ -3,7 +3,7 @@
 // The registers 14 to 17 and the vector registers 16 and 17 belong to this
 // file. Addresses that callers pass never use them as a base.
 import {
-    Address, at, Atomic, Bank, BitCount, Changes, Condition, FloatChange, FloatOperation, FRAME, Indexed, inStack, Machine, NO_CHANGES, opposite, Operation,
+    Address, at, Atomic, Bank, BitCount, Changes, Condition, FloatChange, FloatOperation, FRAME, Indexed, inStack, LaneWork, Machine, NO_CHANGES, opposite, Operation,
     pieces, Roles, Second, STACK, Work, ZERO,
 } from "./machine.dm";
 import { sliceFrom, truncate } from "std/core/intrinsics";
@@ -34,7 +34,7 @@ const FLOAT_DIVIDE: u32 = 0x1E601800;
 // Instructions that compute a register from another one.
 const LEADING_ZEROS: u32 = 0xDAC01000;
 const REVERSE_BITS: u32 = 0xDAC00000;
-const FLOAT_MOVE: u32 = 0x1E604000;
+const VECTOR_MOVE: u32 = 0x4EA01C00;
 const FLOAT_NEGATE: u32 = 0x1E614000;
 const FLOAT_WIDEN: u32 = 0x1E22C000;
 const FLOAT_NARROW: u32 = 0x1E624000;
@@ -470,7 +470,7 @@ export struct Arm64 implements Machine {
 
     // Floats
 
-    function moveFloat(self: &mut Arm64, to: u32, from: u32): void { if (to != from) { self.convert(FLOAT_MOVE, to, from); } }
+    function moveFloat(self: &mut Arm64, to: u32, from: u32): void { if (to != from) { self.emit(VECTOR_MOVE | from << 16 | from << 5 | to); } }
 
     function negateFloat(self: &mut Arm64, to: u32, from: u32, isSingle: bool): void {
         self.convert(FLOAT_NEGATE ^ (isSingle ? SINGLE : 0), to, from);
@@ -750,6 +750,7 @@ export struct Arm64 implements Machine {
             1 => isSigned ? 0x39800000 : 0x39400000,
             2 => isSigned ? 0x79800000 : 0x79400000,
             4 => isFloat ? 0xBD400000 : isSigned ? 0xB9800000 : 0xB9400000,
+            16 => 0x3DC00000,
             _ => isFloat ? 0xFD400000 : 0xF9400000,
         };
         self.accessIndexed(word, to, from);
@@ -762,7 +763,7 @@ export struct Arm64 implements Machine {
             return;
         }
         const word: u32 = match (size) {
-            1 => 0x39000000, 2 => 0x79000000, 4 => isFloat ? 0xBD000000 : 0xB9000000, _ => isFloat ? 0xFD000000 : 0xF9000000,
+            1 => 0x39000000, 2 => 0x79000000, 4 => isFloat ? 0xBD000000 : 0xB9000000, 16 => 0x3D800000, _ => isFloat ? 0xFD000000 : 0xF9000000,
         };
         self.accessIndexed(word, from, to);
     }
@@ -834,6 +835,36 @@ export struct Arm64 implements Machine {
         const word = (isFloat ? 0x6D000000 as u32 : 0xA9000000) | (isLoad ? 0x400000 : 0);
         self.emit(word | (place.offset / 8 & 127) as u32 << 15 | (second & 31) << 10 | place.base << 5 | first & 31);
         return true;
+    }
+
+    function hasLanes(self: &Arm64, work: LaneWork, size: usize): bool { return work != LaneWork.Multiply || size < 8; }
+
+    function calculateLanes(self: &mut Arm64, work: LaneWork, to: u32, left: u32, right: u32, size: usize): void {
+        const unit = size.trailingZeros() as u32;
+        const isDouble = size == 8;
+        const word: u32 = match (work) {
+            Add => 0x4E208400 | unit << 22,
+            Subtract => 0x6E208400 | unit << 22,
+            Multiply => 0x4E209C00 | unit << 22,
+            And => 0x4E201C00,
+            Or => 0x4EA01C00,
+            Xor => 0x6E201C00,
+            FloatAdd => isDouble ? 0x4E60D400 : 0x4E20D400,
+            FloatSubtract => isDouble ? 0x4EE0D400 : 0x4EA0D400,
+            FloatMultiply => isDouble ? 0x6E60DC00 : 0x6E20DC00,
+            FloatDivide => isDouble ? 0x6E60FC00 : 0x6E20FC00,
+        };
+        self.emit(word | right << 16 | left << 5 | to);
+    }
+
+    function spread(self: &mut Arm64, to: u32, from: u32, size: usize, isFloat: bool): void {
+        self.emit((isFloat ? 0x4E000400 as u32 : 0x4E000C00) | size as u32 << 16 | from << 5 | to);
+    }
+
+    function sumLanes(self: &mut Arm64, to: u32, from: u32, size: usize): void {
+        // The first one adds four numbers, and the other one two.
+        self.emit((size == 4 ? 0x4EB1B800 as u32 : 0x5EF1B800) | from << 5 | 16);
+        self.floatToBits(to, 16, size == 4);
     }
 
     function alignStack(self: &mut Arm64): void {}

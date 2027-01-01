@@ -8,7 +8,7 @@ import { clean, compact, rotate, sweep, thread } from "./flow.dm";
 import { Do, Graph, Paths } from "./graph.dm";
 import { inline, Library } from "./inline.dm";
 import { hoist } from "./loops.dm";
-import { Platform, Roles } from "./machine.dm";
+import { Machine, Platform, Roles } from "./machine.dm";
 import { Layouts, Signature } from "./native.dm";
 import { Lent } from "./share.dm";
 import { splitRanges } from "./ranges.dm";
@@ -19,6 +19,7 @@ import { specialize } from "./specialize.dm";
 import { Translator } from "./translate.dm";
 import { Symbol, symbolKey } from "./units.dm";
 import { unroll } from "./unroll.dm";
+import { vectorize } from "./vectorize.dm";
 import { parallelMap } from "std/thread";
 
 // Functions that one task works on.
@@ -160,11 +161,20 @@ function improve(graph: &mut Graph, own: u64, library: &Library, compiler: &Comp
         tidy(graph, compiler);
         if (hoist(graph)) { tidy(graph, compiler); }
     }
-    if (splitRanges(graph)) {
+    if (removeStores(graph)) { sweep(graph); }
+    compact(graph);
+}
+
+// What only happens to functions that nobody takes code from any more.
+export function complete(graph: &mut Graph, compiler: &Compiler, asm: &dyn Machine): void {
+    if (splitRanges(graph, compiler)) {
         clean(graph);
         for (const _ of 0..3) { if (!tidy(graph, compiler)) { break; } }
         if (hoist(graph)) { tidy(graph, compiler); }
+        compact(graph);
     }
-    if (removeStores(graph)) { sweep(graph); }
-    compact(graph);
+    if (vectorize(graph, asm)) {
+        sweep(graph);
+        compact(graph);
+    }
 }

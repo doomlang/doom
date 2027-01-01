@@ -131,7 +131,7 @@ function addOperand(graph: &Graph, isFolded: &Vector<bool>, id: u32, registers: 
     if (isFolded[id]) { operandsOf(graph, isFolded, id, registers, others); } else { registers.push(id); }
 }
 
-export function isFloat(type: Type): bool { return type == Type.Single || type == Type.Double; }
+export function isFloat(type: Type): bool { return type == Type.Single || type == Type.Double || type == Type.Vector; }
 
 // Work that needs certain registers.
 export function workOf(graph: &Graph, isFolded: &Vector<bool>, value: Value): Work {
@@ -602,7 +602,7 @@ extend Assigner {
             self.homes.pieces[group].clear();
             if (!isFixed(self.graph.values[group].op) && self.homes.words[group] == NONE) {
                 self.homes.words[group] = self.homes.wordCount as u32;
-                self.homes.wordCount += 1;
+                self.homes.wordCount += self.graph.values[group].type == Type.Vector ? 2 : 1;
             }
             for (const touch of &self.touches[group]) { if (!touch.isAnywhere) { touches.push(*touch); } }
         } else {

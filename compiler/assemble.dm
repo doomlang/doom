@@ -9,7 +9,7 @@ import { fillTo } from "./macho.dm";
 import { Platform } from "./machine.dm";
 import { Body, Instruction, Local, Op, OperandKind, Place } from "./mir.dm";
 import { GLOBALS, HELPERS, Layouts, Link, LinkKind, MAIN, PROBE, Routine, RUN, Signature, Writer } from "./native.dm";
-import { optimize } from "./optimize.dm";
+import { complete, optimize } from "./optimize.dm";
 import { Lent } from "./share.dm";
 import { EMPTY } from "./symbols.dm";
 import { I32, NEVER, TypeKind, VOID } from "./types.dm";
@@ -238,7 +238,9 @@ struct Program {
             let writer = Writer.new(lent.get(), layouts.get(), platform, false);
             for (const n of range.0..range.1) {
                 const key = owners[needed[n]];
-                const ready = getReady(graphs.get()[needed[n]].clone(), writer.asm.get());
+                let graph = graphs.get()[needed[n]].clone();
+                complete(&mut graph, lent.get(), writer.asm.get());
+                const ready = getReady(graph, writer.asm.get());
                 if (ready != null) { writer = emit(ready!, key, writer, platform.system == System.Windows); continue; }
                 const id = (key & 0xFFFFFFFF) as u32;
                 if (key >> 32 == Symbol.Destructor as u64) {

@@ -3,10 +3,11 @@
 // The index of a loop only grows, so a single comparison before the loop can
 // tell that all its checks will pass. Then a copy of the loop without checks
 // runs. Otherwise the original runs, and fails at the right moment.
+import { Compiler } from "./compiler.dm";
 import { conditionFrom, Do, End, Graph, isFixed, Loops, NOTHING, Paths, Type, Value } from "./graph.dm";
 import { entrance } from "./loops.dm";
 import { Condition, opposite } from "./machine.dm";
-import { EXACT } from "./simplify.dm";
+import { EXACT, tidy } from "./simplify.dm";
 import { copyLoop, separate } from "./unroll.dm";
 
 // Loops with more weight stay alone, and so do functions.
@@ -27,26 +28,42 @@ struct Counting {
     conditions: Vector<u32>;
 }
 
-// Returns whether any loop has a copy now. `promote` has to follow.
-export function splitRanges(graph: &mut Graph): bool {
-    const paths = Paths.new(graph);
-    const loops = Loops.new(graph, &paths);
+// Returns whether any loop has a copy now.
+export function splitRanges(graph: &mut Graph, compiler: &Compiler): bool {
     let size = graph.weight();
     let isChanged = false;
-    for (const n of 0..loops.list.length as u32) {
-        // Only those without others inside
-        if (loops.list.iterate().some((other) => other.parent == n)) { continue; }
-        let blocks = Vector<u32>.new();
-        let weight: usize = 0;
-        for (const block of &paths.order) {
-            if (loops.of[*block] != n) { continue; }
-            blocks.push(*block);
-            weight += graph.weightOf(*block);
+    // Headers of loops that are finished.
+    let isDone = Vector<bool>.new();
+    let isOpen = true;
+    while (isOpen) {
+        isOpen = false;
+        const paths = Paths.new(graph);
+        const loops = Loops.new(graph, &paths);
+        isDone.resize(graph.blocks.length, false);
+        for (const n of 0..loops.list.length as u32) {
+            const header = loops.list[n].header;
+            if (isDone[header]) { continue; }
+            isDone[header] = true;
+            // Only those without others inside
+            if (loops.list.iterate().some((other) => other.parent == n)) { continue; }
+            let blocks = Vector<u32>.new();
+            let weight: usize = 0;
+            for (const block of &paths.order) {
+                if (loops.of[*block] != n) { continue; }
+                blocks.push(*block);
+                weight += graph.weightOf(*block);
+            }
+            if (weight > HEAVIEST || size + weight > LIMIT || !blocks.iterate().some((block) => graph.blocks[*block].code.iterate().some((id) => isCheck(graph.values[*id])))) { continue; }
+            const copy = split(graph, &blocks) ?? continue;
+            isDone.resize(graph.blocks.length, false);
+            isDone[copy] = true;
+            size += weight;
+            isChanged = true;
+            // Values that were in memory for the copy get registers again.
+            tidy(graph, compiler);
+            isOpen = true;
+            break;
         }
-        if (weight > HEAVIEST || size + weight > LIMIT || !blocks.iterate().some((block) => graph.blocks[*block].code.iterate().some((id) => isCheck(graph.values[*id])))) { continue; }
-        if (!split(graph, &blocks)) { continue; }
-        size += weight;
-        isChanged = true;
     }
     return isChanged;
 }
@@ -58,35 +75,35 @@ function isSum(value: Value): bool { return !value.isSigned && (value.op == Do.A
 
 function isDifference(value: Value): bool { return !value.isSigned && (value.op == Do.SubtractChecked || value.op == Do.Subtract && value.kind == EXACT); }
 
-function split(graph: &mut Graph, blocks: &Vector<u32>): bool {
+function split(graph: &mut Graph, blocks: &Vector<u32>): u32 | null {
     const header = blocks[0];
     let inside = Vector.filled(false, graph.blocks.length);
     for (const block of blocks) { inside[*block] = true; }
     const isInside = (block: u32): bool => (block as usize) < inside.length && inside[block];
     const ends = graph.blocks[header].from.iterate().filter((from) => isInside(**from)).map((from) => *from).collect();
-    if (ends.length != 1) { return false; }
+    if (ends.length != 1) { return null; }
     // The last block decides about another round.
     const last = &graph.blocks[ends[0]];
-    if (last.end != End.Branch || isInside(last.yes) == isInside(last.no)) { return false; }
+    if (last.end != End.Branch || isInside(last.yes) == isInside(last.no)) { return null; }
     const test = graph.values[last.test];
-    if (test.op != Do.Compare || test.size != 8) { return false; }
-    const way = graph.blocks[header].from.iterate().findIndex((from) => *from == ends[0]) ?? return false;
+    if (test.op != Do.Compare || test.size != 8) { return null; }
+    const way = graph.blocks[header].from.iterate().findIndex((from) => *from == ends[0]) ?? return null;
     const condition = isInside(last.yes) ? conditionFrom(test.kind) : opposite(conditionFrom(test.kind));
     // The next index is below the end, or the end is not below it.
     const isInclusive = condition == Condition.AboveEqual;
-    if (!isInclusive && condition != Condition.Below) { return false; }
+    if (!isInclusive && condition != Condition.Below) { return null; }
     const (next, end) = isInclusive ? (test.b, test.a) : (test.a, test.b);
-    if (!isFixed(graph.values[end].op) && isInside(graph.values[end].block)) { return false; }
+    if (!isFixed(graph.values[end].op) && isInside(graph.values[end].block)) { return null; }
     const counter = graph.blocks[header].code.iterate().find((id) => graph.values[**id].op == Do.Phi && graph.lists[graph.values[**id].list][way] == next);
-    if (counter == null) { return false; }
+    if (counter == null) { return null; }
     const step = graph.values[next];
     const distance = step.a == *counter! ? step.b : step.a;
-    if (!isSum(step) || step.a != *counter! && step.b != *counter! || !isFixed(graph.values[distance].op) && isInside(graph.values[distance].block)) { return false; }
+    if (!isSum(step) || step.a != *counter! && step.b != *counter! || !isFixed(graph.values[distance].op) && isInside(graph.values[distance].block)) { return null; }
     const index = *counter!;
 
     separate(graph, blocks, isInside);
     const before = entrance(graph, header, isInside);
-    const entry = graph.blocks[header].from.iterate().findIndex((from) => *from == before) ?? return false;
+    const entry = graph.blocks[header].from.iterate().findIndex((from) => *from == before) ?? return null;
     const first = graph.lists[graph.values[index].list][entry];
     let work = Counting { graph: graph, before: before, counter: index, first: first, end: end, isInclusive: isInclusive, inside: inside, conditions: Vector.new() };
     let removed = Vector<u32>.new();
@@ -94,7 +111,7 @@ function split(graph: &mut Graph, blocks: &Vector<u32>): bool {
         for (const id of work.graph.blocks[*block].code.clone().intoIterator()) { if (isCheck(work.graph.values[id]) && work.passes(id)) { removed.push(id); } }
     }
     // Every access has some, so a few are not worth a copy.
-    if (removed.isEmpty()) { return true; }
+    if (removed.isEmpty()) { return Some(header); }
     const start = isInclusive ? work.compare(Condition.AboveEqual, end, first) : work.compare(Condition.Below, first, end);
     let all = start;
     for (const item of work.conditions.clone().intoIterator()) { all = work.add(Value { ...NOTHING, op: Do.And, type: Type.Short, a: all, b: item }); }
@@ -113,7 +130,7 @@ function split(graph: &mut Graph, blocks: &Vector<u32>): bool {
     const copy = copyLoop(graph, blocks, before, true);
     for (const n of 0..removed.length) { graph.values[removed[n]] = saved[n]; }
     graph.branch(before, all, copy, header);
-    return true;
+    return Some(copy);
 }
 
 extend Counting {

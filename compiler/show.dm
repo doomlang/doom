@@ -8,7 +8,7 @@ const NAMES: []str = [
     "AddChecked", "SubtractChecked", "MultiplyChecked", "Extend", "Narrow", "Compare", "Choose", "CountBits",
     "FloatAdd", "FloatSubtract", "FloatMultiply", "FloatDivide", "FloatNegate", "Root", "Absolute", "Floor",
     "Ceiling", "Truncate", "Round", "CompareFloats", "Convert", "FromInteger", "ToInteger", "FromBits",
-    "ToBits", "Call", "CallPointer", "Result", "TrapIf", "TrapIndex", "Trap", "Atomic",
+    "ToBits", "Lanes", "Spread", "SumLanes", "Call", "CallPointer", "Result", "TrapIf", "TrapIndex", "Trap", "Atomic",
     "Fence", "Phi",
 ];
 
@@ -30,7 +30,7 @@ export function show(graph: &Graph): String {
 
 export function showValue(graph: &Graph, id: u32): String {
     const value = graph.values[id];
-    const type = match (value.type) { None => "", Short => "i32 ", Long => "i64 ", Single => "f32 ", Double => "f64 " };
+    const type = match (value.type) { None => "", Short => "i32 ", Long => "i64 ", Single => "f32 ", Double => "f64 ", Vector => "v128 " };
     let out = `%${id} = ${type}${NAMES[value.op as usize]}`;
     if (value.kind != 0) { out.push(&`.${value.kind}`); }
     if (value.size != 0) { out.push(&` ${value.isSigned ? "s" : "u"}${value.size * 8}`); }
