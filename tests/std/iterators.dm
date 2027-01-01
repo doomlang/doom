@@ -228,3 +228,12 @@ test "join the items of an iterator" {
     assert([1, 2, 3].iterate().map((number) => *number * 2).join(", ") == "2, 4, 6");
     assert(Vector<str>.new().iterate().join(", ").isEmpty() && ["a"].iterate().join(", ") == "a");
 }
+
+test "the item with the smallest or largest key" {
+    const words = ["three", "on", "seven"];
+    assert(words.minByKey((word) => word.length) == &"on");
+    assert(words.maxByKey((word) => word.length) == &"three");
+    assert(words.maxBy((left, right) => left.compare(right)) == &"three");
+    assert(down(5).minByKey((x) => (*x - 2).abs()) == 2);
+    assert(down(5).maxByKey((x) => (*x - 1).abs()) == 4);
+}

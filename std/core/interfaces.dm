@@ -248,6 +248,16 @@ export interface Iterator<T> {
         return self.minBy((left, right) => compare(right, left));
     }
 
+    // The item for which a function returns the smallest or largest value, as
+    // in `people.minByKey((person) => person.age)`. The first one wins a tie.
+    function minByKey<K>(self: Self, key: (&T) => K): T | null {
+        return self.minBy((left, right) => key(left).compare(&key(right)));
+    }
+
+    function maxByKey<K>(self: Self, key: (&T) => K): T | null {
+        return self.minBy((left, right) => key(right).compare(&key(left)));
+    }
+
     // The smallest and largest item. The first one wins a tie.
     function min(self: Self): T | null {
         let source = self;

@@ -118,6 +118,20 @@ extend<T> []T {
         return &self[best];
     }
 
+    // The element that comes last in the order of a comparison.
+    function maxBy(self: []T, compare: (&T, &T) => i32): (&T) | null {
+        return self.minBy((left, right) => compare(right, left));
+    }
+
+    // The element for which a function returns the smallest or largest value.
+    function minByKey<K>(self: []T, key: (&T) => K): (&T) | null {
+        return self.minBy((left, right) => key(left).compare(&key(right)));
+    }
+
+    function maxByKey<K>(self: []T, key: (&T) => K): (&T) | null {
+        return self.minBy((left, right) => key(right).compare(&key(left)));
+    }
+
     // Add numbers. The sum of nothing is zero.
     @caller
     function sum(self: []T): T {
