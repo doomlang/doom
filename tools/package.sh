@@ -29,6 +29,7 @@ git archive HEAD README.md CHANGELOG.md assets docs skills examples editors tool
 
 # The archive must work without the repository.
 unset DOOM_HOME
+"$work/$name/bin/doom" @prepare
 (
     cd "$work"
     export DOOM_CACHE="$work/cache"
@@ -43,6 +44,15 @@ unset DOOM_HOME
     "../$name/bin/doom" build --release
     "../$name/bin/doom" test
     "../$name/bin/doom" run
+
+    # Most programs need no C compiler.
+    export DOOM_CACHE="$work/other"
+    doom="$work/$name/bin/doom"
+    PATH=/nowhere
+    "$doom" run
+    "$doom" test
+    "$doom" build
+    [ "$("$doom" eval '6 * 7')" = 42 ]
 )
 archive=$name.tar.gz
 [ "$system" = windows ] && archive=$name.zip
