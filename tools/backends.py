@@ -41,6 +41,10 @@ def bounds(name):
     return (-(1 << size - 1), (1 << size - 1) - 1) if name[0] == "i" else (0, (1 << size) - 1)
 
 
+def pick_kind(pick):
+    return pick.choice(["u16", "u32", "u32", "u64", "u64", "i32", "i64"])
+
+
 class Program:
     def __init__(self, pick):
         self.pick = pick
@@ -118,8 +122,10 @@ class Program:
                 masked = f"(({deeper(kind)} & same<{kind}>(63)) | same<{kind}>(1))"
                 divisor = pick.choices([deeper(kind), masked, f"same<{kind}>({constant})"], [1, 5, 5])[0]
                 return f"({deeper(kind)} {pick.choice(['/', '%'])} {divisor})"
-            if change < 0.6:
+            if change < 0.53:
                 return f"({deeper(kind)} {pick.choice(['&', '|', '^'])} {deeper(kind)})"
+            if change < 0.6:
+                return self.turned(kind, pick.choice(known) if known else self.literal(kind), deeper)
             if change < 0.65:
                 return f"(~{deeper(kind)})"
             if change < 0.72:
@@ -130,6 +136,35 @@ class Program:
                 return f"({deeper(kind)}.{pick.choice(['checkedAdd', 'checkedSub', 'checkedMul'])}({deeper(kind)}) ?? {deeper(kind)})"
             return f"({deeper(kind)} {pick.choice(['+', '-', '*'])} {deeper(kind)})"
         return pick.choice(known) if known and pick.random() < 0.7 else self.literal(kind)
+
+    def turned(self, kind, name, deeper):
+        """Work with bits that processors have instructions for."""
+        pick, size = self.pick, bits(kind)
+        count = pick.randrange(size)
+        return pick.choice([
+            f"{name}.rotateLeft({count})", f"({deeper(kind)} ^ {name}.rotateRight({count}))",
+            f"({name} >> {count} & same<{kind}>({(1 << pick.randint(1, min(size - 1, 62))) - 1}))",
+            f"({name} & {deeper(kind)} ^ ~{name} & {deeper(kind)})", f"({name} & {deeper(kind)} | {name} & {deeper(kind)})",
+            f"({deeper(kind)} {pick.choice('&|^')} ({name} {pick.choice(['<<', '>>'])} {count}))",
+        ])
+
+    def gathered(self, number):
+        """A number from bytes, mostly in one of the two usual orders."""
+        pick, kind = self.pick, pick_kind(self.pick)
+        count = pick.choice([n for n in (2, 4, 8, 3) if n * 8 <= bits(kind)])
+        order = list(range(count))
+        if pick.random() < 0.5:
+            order.reverse()
+        if pick.random() < 0.15:
+            pick.shuffle(order)
+        first = pick.choice(["", " + 1", " + 3"])
+        parts = [f"list[i + {at}{first}] as {kind} << {place * 8}" for place, at in enumerate(order)]
+        if pick.random() < 0.15:
+            parts[pick.randrange(count)] = f"list[i] as {kind}"
+        pick.shuffle(parts)
+        text = pick.choice([" | ", " | ", " ^ "]).join(parts)
+        write = "list[i + 1] = 7; " if pick.random() < 0.15 else ""
+        return f"function join{number}(list: []mut u8, i: usize): {kind} {{ const old = list[i]; {write}return ({text}) ^ old as {kind}; }}\n"
 
     def show(self, name, kind):
         if kind in self.structs:
@@ -187,6 +222,10 @@ class Program:
             functions.append(f"function g{n}({parameters}): {result} {{\n" + "\n".join(inner) + f"\nreturn {last};\n}}\n")
             self.returns[f"g{n}"] = (given, result)
         main = self.body([], 12, 0)
+        joins = pick.randint(1, 3)
+        functions += [self.gathered(n) for n in range(joins)]
+        main.append("let bytes = (0..24).map((n) => (n * 83 % 256) as u8).collect();")
+        main += [f"for (const i of 0..12 as usize) {{ println(join{n}(&mut bytes, i)); }}" for n in range(joins)]
         out = [f"struct {name} {{ " + " ".join(f"{field}: {of};" for field, of in fields) + " }" for name, fields in self.structs.items()]
         out += [f"enum {name} {{ Nothing, One(a: {first}), Two(a: {second}, b: {first}) }}" for name, (first, second) in ENUMS.items()]
         out = ['import { truncate } from "std/core/intrinsics";', "function same<T>(value: T): T { return value; }"] + out

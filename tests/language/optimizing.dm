@@ -441,3 +441,36 @@ test "what was the largest before something changed" {
     numbers[39] = 7;
     assert(before == 39 && *numbers.iterate().max()! == 38 && *numbers[..1].iterate().max()! == 0 && numbers[..0].iterate().max() == null);
 }
+
+function little(b: []u8, at: usize): u32 { return b[at] as u32 | b[at + 1] as u32 << 8 | b[at + 2] as u32 << 16 | b[at + 3] as u32 << 24; }
+
+function big(b: []u8, at: usize): u64 {
+    let out: u64 = 0;
+    for (const i of 0..8 as usize) { out = out << 8 | b[at + i] as u64; }
+    return out;
+}
+
+function pair(b: []mut u8): u16 {
+    const first = b[1];
+    b[0] = 1;
+    return b[0] as u16 | first as u16 << 8;
+}
+
+test "numbers from bytes" {
+    let bytes = (1..20).map((n) => (n * 17 % 256) as u8).collect();
+    assert(little(&bytes, 0) == 0x44332211 && little(&bytes, 15) == 0x43322110);
+    assert(big(&bytes, 0) == 0x1122334455667788 && big(&bytes, 9) == 0xAABBCCDDEEFF1021);
+    assert(pair(&mut bytes) == 0x2201);
+}
+
+test "bytes behind the end" panics "index 19 is out of bounds for length 19" {
+    println(little(&(0..19).map((n) => n as u8).collect(), 16));
+}
+
+function turned(a: u32, b: u32, c: u32): u32 { return (a.rotateLeft(5) ^ b.rotateRight(11)) + (a & b ^ ~a & c) % 1000 + (c >> 9 & 127); }
+
+test "bits that turn around" {
+    assert(turned(0xDEADBEEF, 0x12345678, 0x0F0F0F0F) == (0xD5B7DDFB as u32 ^ 0xCF02468A) + 0x13261768 % 1000 + 7);
+    const wide: u64 = 0x0123456789ABCDEF;
+    assert(wide.rotateLeft(20) == 0x56789ABCDEF01234 && wide.rotateRight(4) == 0xF0123456789ABCDE && (wide >> 40 & 0xFFF) == 0x345);
+}
