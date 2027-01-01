@@ -20,8 +20,8 @@ listed as `std`.
   Apple processor, and about 60 ms instead of 200 ms on Windows.
 - `--release` has an optimizer of its own. `doom run --release` and `doom test --release` use
   it. `doom build --release` does when there is no C compiler, or with `--backend native`.
-  The compiler itself takes 0.7 seconds that way, and about 6 with Clang. Programs are
-  about as fast as with Clang or up to 1.6 times slower, depending on what they do. Async
+  The compiler itself takes 0.6 seconds that way, and about 6 with Clang. Most programs are
+  as fast as with Clang or up to 1.2 times slower, depending on what they do. Async
   functions are often faster.
 - You no longer need a C compiler to run, test, and build programs. Only C code and other
   targets still need one. `doom doctor` says what works without it.
@@ -91,6 +91,8 @@ listed as `std`.
   eight times faster.
 - `counts.get(key) ?? 0`, `names.first() ?? "none"`, and `lists.get(key) ?? []` work although
   these methods return references, and `user.name ?? "nobody"` for a `String | null`. So does `isLong ? list[0] : 0` with a reference on one side.
+- Messages explain `10u8`, `[]const u8`, and `pointer.add(1)`, and how to loop over values
+  that change: `for (const thread of &mut threads)`.
 - Messages name the method that allows a change, such as `lastMut` for `last`, and the
   declaration that is missing when a type cannot be printed or compared. `doom fix` adds it.
 - `?` puts an error into your own enum of errors. In a function that returns
@@ -163,6 +165,9 @@ listed as `std`.
 
 ### Fixed
 
+- `let cache = Cache.new(2);` also gets its type arguments from later lines when `new` is in
+  an `extend` block.
+- `pointer[1] = 3` works when the variable that holds the pointer is a `const`.
 - A struct or enum that contains itself is reported at the field that does it. `doom run`
   crashed with a stack overflow instead, and a generic type that contains larger and larger
   versions of itself kept the compiler busy forever.
@@ -206,6 +211,7 @@ listed as `std`.
 
 ### Changed
 
+- Numbers turn into text about 1.5 times as fast.
 - `doom check` is about a quarter faster. It no longer writes C that nobody needs.
 - An iterator that can change is used up by `lines.take(2)` or a loop, and is no longer
   copied in silence. Using `lines` again is an error. Write `(&mut lines).take(2)` to go on

@@ -33,10 +33,11 @@ Debug builds still go straight from MIR to instructions.
    same message as always.
 6. `vectorize` lets simple loops work on 16 bytes at a time. Whether two lists overlap is tested
    when the program runs.
-7. `merge` writes small constants that are next to each other at once.
-8. `early` finds returns before the first call. They need no frame, which helps most functions
+7. `divide` turns divisions by constants into products.
+8. `merge` writes small constants that are next to each other at once.
+9. `early` finds returns before the first call. They need no frame, which helps most functions
    that call themselves.
-9. `registers` finds a register for every value, and the writers for `arm64` and `x64` do the rest.
+10. `registers` finds a register for every value, and the writers for `arm64` and `x64` do the rest.
 
 **Async functions keep little.** A debug build has all variables of an async function on the heap,
 because its stack is gone while it waits. `waiting` finds those that are needed afterwards. Only
@@ -81,11 +82,11 @@ On an Apple M5. The programs are in `bench/`, and the times are those of the pro
 | mandelbrot | 88 ms | 94 ms |
 | matrix | 57 ms | 57 ms |
 | nbody | 54 ms | 83 ms |
-| sieve | 83 ms | 97 ms |
-| sorting | 55 ms | 69 ms |
+| sieve | 83 ms | 95 ms |
+| sorting | 55 ms | 65 ms |
 | trees | 41 ms | 47 ms |
 | vectors | 22 ms | 23 ms |
-| words | 61 ms | 70 ms |
+| words | 61 ms | 67 ms |
 | the compiler checks itself | 0.31 s | 0.35 s |
 | code for the compiler | 5.5 to 7 s | 0.6 s |
 | size of that code | 2.8 MB | 3.2 MB |
@@ -103,4 +104,4 @@ builds the compiler with the optimizer and runs all tests of the language with t
 
 Functions that call C functions with a variable number of arguments are not optimized. Inside of loops, values that do
 not fit into registers cost more than they should, and independent statements are never combined
-into vectors, which is most of what `nbody` lacks.
+into vectors. Clang needs 70 ms instead of 54 for `nbody` without that.
