@@ -21,7 +21,8 @@ listed as `std`.
 - `--release` has an optimizer of its own. `doom run --release` and `doom test --release` use
   it. `doom build --release` does when there is no C compiler, or with `--backend native`.
   The compiler itself takes 0.7 seconds that way, and about 6 with Clang. Programs are
-  about as fast as with Clang or up to 1.6 times slower, depending on what they do.
+  about as fast as with Clang or up to 1.6 times slower, depending on what they do. Async
+  functions are often faster.
 - You no longer need a C compiler to run, test, and build programs. Only C code and other
   targets still need one. `doom doctor` says what works without it.
 - `doom build` writes machine code too on Linux and macOS. A debug build of the

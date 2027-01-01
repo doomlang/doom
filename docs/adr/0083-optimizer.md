@@ -35,6 +35,11 @@ Debug builds still go straight from MIR to instructions.
    when the program runs.
 7. `registers` finds a register for every value, and the writers for `arm64` and `x64` do the rest.
 
+**Async functions keep little.** A debug build has all variables of an async function on the heap,
+because its stack is gone while it waits. `waiting` finds those that are needed afterwards. Only
+these move to the heap, or are copied there when the function waits, and the others live in
+registers like everywhere else.
+
 **Checks stay.** An optimized program stops for the same reasons and with the same message as a
 debug build, as it always did through C.
 
@@ -62,6 +67,7 @@ On an Apple M5. The programs are in `bench/`, and the times are those of the pro
 
 | | Clang, `-O2` | Ourselves |
 |---|---|---|
+| async | 116 ms | 48 ms |
 | calls | 91 ms | 111 ms |
 | fannkuch | 99 ms | 125 ms |
 | mandelbrot | 88 ms | 93 ms |
@@ -79,12 +85,13 @@ On an Apple M5. The programs are in `bench/`, and the times are those of the pro
 
 `tools/backends.py`, `tools/calls.py`, and `tools/loops.py` write random programs and compare them
 with what comes out of C, including where they stop. `loops.py` is for steps 5 and 6: lists that
-overlap, sizes around those of vectors, and indexes that are wrong in the last round. CI also
+overlap, sizes around those of vectors, and indexes that are wrong in the last round. `waits.py` is for async functions, with values that tell when they are destroyed, and work that
+is canceled halfway. CI also
 builds the compiler with the optimizer and runs all tests of the language with the result.
 
 ## What is missing
 
-Async functions, closures that own what they capture, functions for C with a variable number of
-arguments, and the vector types of `std/simd` are not optimized. Inside of loops, values that do
+Calls of C functions with a variable number of arguments and the vector types of `std/simd` are
+not optimized. Inside of loops, values that do
 not fit into registers cost more than they should, and independent statements are never combined
 into vectors, which is most of what `nbody` lacks.
