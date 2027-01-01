@@ -78,6 +78,8 @@ listed as `std`.
   `sizes.map(Shape.Circle)`.
 - Names from other languages, such as `readFile`, `getenv`, and `map.entry(...)`, lead to
   what does the same in DOOM.
+- `doom fix` also copies what cannot be moved, calls functions of a type with its name,
+  turns `byte.isSpace()` into `isSpace(byte)`, and completes `value ?? Err(...)`.
 
 ### Fixed
 
