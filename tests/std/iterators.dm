@@ -212,6 +212,10 @@ test "change items through an iterator" {
     assert(numbers.asSlice() == [1, 3, 31, 5]);
     let empty: [i32; 0] = [];
     assert(empty.iterateMut().next() == null);
+    *numbers.lastMut()! = 6;
+    *numbers.firstMut()! += 1;
+    *numbers.getMut(1)! = 4;
+    assert(numbers.asSlice() == [2, 4, 31, 6] && numbers.getMut(4) == null && empty.lastMut() == null);
 }
 
 test "groups by a key" {

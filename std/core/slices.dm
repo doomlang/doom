@@ -268,6 +268,21 @@ extend<T> []mut T {
         return MutableIterator<T> { items: self };
     }
 
+    // References that can change one item.
+    function getMut(self: []mut T, index: usize): (&mut T) | null {
+        if (index >= self.length) { return null; }
+        return &mut self[index];
+    }
+
+    function firstMut(self: []mut T): (&mut T) | null {
+        return self.getMut(0);
+    }
+
+    function lastMut(self: []mut T): (&mut T) | null {
+        if (self.length == 0) { return null; }
+        return self.getMut(self.length - 1);
+    }
+
     @caller
     function swap(self: []mut T, left: usize, right: usize): void {
         if (left >= self.length || right >= self.length) { panic("slice swap out of bounds"); }

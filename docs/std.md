@@ -1826,6 +1826,10 @@ export const sliceMarker = 0
 - `function iterateMut(self: []mut T): MutableIterator<T>`  
   Iterate lazily over references that can change the items, for example
   to find one: `users.iterateMut().find((user) => user.id == id)`.
+- `function getMut(self: []mut T, index: usize): (&mut T) | null`  
+  References that can change one item.
+- `function firstMut(self: []mut T): (&mut T) | null`
+- `function lastMut(self: []mut T): (&mut T) | null`
 - `function swap(self: []mut T, left: usize, right: usize): void`
 - `function reverse(self: []mut T): void`
 - `function fill(self: []mut T, value: T): void`
