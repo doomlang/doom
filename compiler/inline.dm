@@ -28,9 +28,12 @@ export struct Library {
     private uses: Vector<u32>;
     // Whether a function calls itself, or needs a lot of memory.
     private isSeparate: Vector<bool>;
+    // Functions that give a list more memory. They run rarely, but are called
+    // in many places, and a copy in each of them would be a lot of code.
+    private growing: Map<u32, bool>;
 
-    function new(graphs: Vector<Graph>, places: Map<u64, u32>): Library {
-        let out = Library { graphs: graphs, places: places, weights: Vector.new(), uses: Vector.new(), isSeparate: Vector.new() };
+    function new(graphs: Vector<Graph>, places: Map<u64, u32>, growing: Map<u32, bool>): Library {
+        let out = Library { graphs: graphs, places: places, weights: Vector.new(), uses: Vector.new(), isSeparate: Vector.new(), growing: growing };
         out.uses.resize(out.graphs.length, 0);
         out.weights.resize(out.graphs.length, 0);
         out.isSeparate.resize(out.graphs.length, false);
@@ -47,7 +50,7 @@ export struct Library {
         for (const slot of &graph.slots) { room += slot.size; }
         const isSeparate = room > MOST_ROOM || self.callees(place).contains(&place);
         self.weights[place] = graph.weight();
-        self.isSeparate[place] = isSeparate;
+        self.isSeparate[place] = isSeparate || self.growing.has(&place);
     }
 
     private function callees(self: &Library, place: u32): Vector<u32> {

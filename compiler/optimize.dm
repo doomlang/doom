@@ -3,6 +3,7 @@
 // Every function becomes a graph first. Then each one gets the code of the
 // functions that it calls, and becomes simpler until nothing changes. Both
 // steps look at one function at a time, so they run on all processor cores.
+import { Kind } from "./ast.dm";
 import { Compiler, InstanceKind } from "./compiler.dm";
 import { clean, compact, rotate, sweep, thread } from "./flow.dm";
 import { Do, Graph, Paths } from "./graph.dm";
@@ -32,6 +33,25 @@ export struct Optimized {
     places: Map<u64, u32>;
     // Which function each copy is from.
     origins: Vector<u64>;
+}
+
+// Every `grow` of std/memory, which is the module that declares the function of
+// the runtime for it.
+function growingOf(compiler: &Compiler, places: &Map<u64, u32>): Map<u32, bool> {
+    let out = Map<u32, bool>.new();
+    let module: u32 | null = null;
+    for (const instance of &compiler.instances) {
+        const node = compiler.ast.get(instance.node);
+        if (node.kind == Kind.Function && instance.body == null && compiler.text(node.a) == "doom_rt_reallocate") { module = instance.module; }
+    }
+    for (const id of 0..compiler.instances.length as u32) {
+        const instance = &compiler.instances[id];
+        const node = compiler.ast.get(instance.node);
+        if (module == instance.module && node.kind == Kind.Function && instance.body != null && compiler.text(node.a) == "grow") {
+            if (places.get(&symbolKey(Symbol.Function, id)) is Some(place)) { out.set(*place, true); }
+        }
+    }
+    return out;
 }
 
 // Translate a program and make it faster. Functions that are missing in the
@@ -72,7 +92,7 @@ export function optimize(compiler: &Compiler, layouts: &Layouts, platform: Platf
     }
 
     const origins = specialize(&mut graphs, &mut places, compiler);
-    let library = Library.new(graphs, places.clone());
+    let library = Library.new(graphs, places.clone(), growingOf(compiler, &places));
     for (const table of &compiler.tables) { for (const method of &table.methods) { library.keep(symbolKey(Symbol.Function, *method)); } }
     for (const id of 0..compiler.instances.length as u32) {
         const instance = &compiler.instances[id];
@@ -167,6 +187,7 @@ function improve(graph: &mut Graph, own: u64, library: &Library, compiler: &Comp
         if (hoist(graph)) { tidy(graph, compiler); }
     }
     if (removeStores(graph)) { sweep(graph); }
+    clean(graph);
     compact(graph);
 }
 
@@ -176,6 +197,8 @@ export function complete(graph: &mut Graph, compiler: &Compiler, asm: &dyn Machi
         clean(graph);
         for (const _ of 0..3) { if (!tidy(graph, compiler)) { break; } }
         if (hoist(graph)) { tidy(graph, compiler); }
+        // No branch may depend on a constant when the instructions are chosen.
+        clean(graph);
         compact(graph);
     }
     if (vectorize(graph, asm)) {
@@ -183,6 +206,3 @@ export function complete(graph: &mut Graph, compiler: &Compiler, asm: &dyn Machi
         compact(graph);
     }
 }
-    clean(graph);
-        // No branch may depend on a constant when the instructions are chosen.
-        clean(graph);
