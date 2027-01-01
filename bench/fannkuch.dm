@@ -1,4 +1,6 @@
 // Turns pancakes. Small integers in an array, and many short loops.
+import { args } from "std/process";
+
 function fannkuch(n: usize): (i32, i32) {
     let first = Vector<usize>.new();
     for (const i of 0..n) { first.push(i); }
@@ -39,6 +41,7 @@ function fannkuch(n: usize): (i32, i32) {
 }
 
 function main(): void {
-    const (checksum, most) = fannkuch(10);
+    // Without arguments this is 10, which the optimizer cannot know.
+    const (checksum, most) = fannkuch(10 + args().length);
     println(`${checksum} ${most}`);
 }
