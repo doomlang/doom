@@ -109,6 +109,14 @@ export function clean(graph: &mut Graph): bool {
     for (const place of 0..paths.order.length) {
         const id = paths.order[place];
         if (graph.blocks[id].end == End.None) { continue; }
+        // With a single way to a block, there is nothing to choose.
+        if (graph.blocks[id].from.length == 1 && hasPhi(graph, id)) {
+            for (const own of replace(&mut graph.blocks[id].code, Vector.new()).intoIterator()) {
+                const value = graph.values[own];
+                if (value.op == Do.Phi) { map[own] = graph.lists[value.list][0]; } else { graph.blocks[id].code.push(own); }
+            }
+            isChanged = true;
+        }
         while (graph.blocks[id].end == End.Jump) {
             const next = graph.blocks[id].yes;
             if (next == 0 || next == id || graph.blocks[next].from.length != 1) { break; }
