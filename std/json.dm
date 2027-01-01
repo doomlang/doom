@@ -347,7 +347,9 @@ struct Parser {
         const text = self.text[start..self.at];
         const whole = isInteger ? text.parseI64() : null;
         if (whole != null) { return Ok(Json.Int(whole!)); }
-        return Ok(Json.Number(text.parseF64().okOr(self.error("the number is too long"))?));
+        const value = text.parseF64().okOr(self.error("the number is too long"))?;
+        // JSON has no way to write the infinity that this would become.
+        return value.isFinite() ? Ok(Json.Number(value)) : Err(self.error("the number is too large"));
     }
 
     function hex(self: &mut Parser): Result<u32, JsonError> {

@@ -25,7 +25,6 @@ test "json construction" {
 
 test "json text" {
     assert(Json.parse("\"\\ud83d\\ude00\\u00e9\\/\"").expect("valid").asText()! == "😀é/", "escapes");
-    assert(Json.parse("1e400").expect("valid").asNumber()! > 1e300, "overflow becomes infinity");
 }
 
 test "json errors" {
@@ -144,4 +143,9 @@ test "json that does not fit a type" {
 test "documents that start with a byte order mark" {
     assert(Json.parse("\u{FEFF}[1]").isOk() && Json.parse("[\u{FEFF}1]").isErr());
     assert(toml.parse("\u{FEFF}a = 1\r\n").expect("toml").get("a")!.asInt() == 1);
+}
+
+test "json numbers that no float can hold" {
+    for (const text of ["1e400", "-1e400", "[1, 1e999]"] as [str; 3]) { assert(Json.parse(*text).isErr(), *text); }
+    assert(Json.parse("1e308").expect("large").toString() == "1e+308" && Json.parse("1e-400").expect("small").asNumber() == 0.0);
 }
