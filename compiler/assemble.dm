@@ -245,6 +245,8 @@ struct Program {
                 const id = (key & 0xFFFFFFFF) as u32;
                 if (key >> 32 == Symbol.Destructor as u64) {
                     writer.destructor(id);
+                } else if (key >> 32 == Symbol.Block as u64 || key >> 32 == Symbol.Frame as u64) {
+                    writer.refuse("a closure that needs too many registers");
                 } else {
                     // A copy takes the same arguments as its function.
                     const origin = key >> 32 == Symbol.Copy as u64 ? origins.get()[id] : key;

@@ -11,11 +11,12 @@ import { Tok } from "./lexer.dm";
 import { Atomic, BitCount, Condition, FloatOperation, Operation, Platform, Roles } from "./machine.dm";
 import { Body, Instruction, Op, OperandKind, Place, Projection } from "./mir.dm";
 import {
-    Argument, Assignment, conditionOf, Convention, conventionOf, floatOperation, Form, Helper, Layouts, operationOf, Passing, POINTER, Shape,
-    Signature, SIGNED, WideOperation,
+    Argument, Assignment, BlockLayout, blockLayout, conditionOf, Convention, conventionOf, floatOperation, Form, FrameLayout, frameLayout, Helper, Layouts,
+    operationOf, Passing, POINTER, Shape, Signature, SIGNED, SLOTS, WideOperation,
 } from "./native.dm";
 import { BOOL, F32, STR, TypeKind, U128, VOID } from "./types.dm";
 import { Symbol, symbolKey } from "./units.dm";
+import { findWaiting, Waiting } from "./waiting.dm";
 import { bitCast, truncate } from "std/core/intrinsics";
 import { replace } from "std/memory";
 
@@ -27,6 +28,19 @@ struct Spot {
 
     function plus(self: Spot, distance: usize): Spot { return Spot { base: self.base, offset: self.offset + distance }; }
 }
+
+// A closure that owns something, for the function that destroys it. Offsets
+// that are zero stand for parts that it does not have.
+struct Created {
+    instance: u32;
+    layout: BlockLayout;
+    drops: Vector<(usize, u32)>;
+    state: usize;
+    taken: usize;
+}
+
+// Bytes of a local that are copied whenever an async function waits.
+const MOST_COPIED: usize = 16;
 
 const MINIMUM: u64 = 0x8000000000000000;
 const ALL: u64 = 0xFFFFFFFFFFFFFFFF;
@@ -42,12 +56,22 @@ export struct Translator {
     private homes: Vector<Spot>;
     private labels: Vector<u32>;
     // Flags for locals that own a value, and for parts that moved away.
-    private flags: Vector<u32>;
+    private flags: Vector<Spot>;
     private moved: Vector<u32>;
-    private movedFlags: Vector<u32>;
+    private movedFlags: Vector<Spot>;
     private borrowed: Vector<bool>;
     private signature: Signature;
     private environment: u32;
+    // For async functions: what they keep on the heap, what they need after
+    // each place where they wait, and the blocks that continue there.
+    private frame: u32;
+    private frameLayout: FrameLayout;
+    private waiting: Waiting;
+    private resumes: Vector<u32>;
+    // Where the caller wants the result.
+    private giving: u32;
+    private suspends: usize;
+    private created: Vector<Created>;
     // The text with the place of the call, when the caller passes it.
     private caller: u32;
     private node: u32;
@@ -58,7 +82,9 @@ export struct Translator {
         return Translator {
             compiler: compiler, layouts: layouts, convention: conventionOf(platform), roles: roles, graph: Graph.new(), block: 0, homes: Vector.new(),
             labels: Vector.new(), flags: Vector.new(), moved: Vector.new(), movedFlags: Vector.new(), borrowed: Vector.new(),
-            signature: Signature { isClosure: false, isTracked: false }, environment: 0, caller: 0, node: 0, problem: String.new(),
+            signature: Signature { isClosure: false, isTracked: false }, environment: 0, caller: 0, node: 0, problem: String.new(), frame: 0,
+            frameLayout: FrameLayout { size: 0, align: 0, locals: Vector.new(), flags: 0, moved: 0, state: 0 }, waiting: Waiting { isFixed: Vector.new(), needed: Vector.new() },
+            resumes: Vector.new(), giving: 0, suspends: 0, created: Vector.new(),
         };
     }
 
@@ -73,7 +99,10 @@ export struct Translator {
         self.problem = String.new();
         self.caller = 0;
         self.environment = 0;
-        for (const list of [&mut self.labels, &mut self.flags, &mut self.moved, &mut self.movedFlags]) { list.clear(); }
+        self.frame = 0;
+        self.giving = 0;
+        for (const list of [&mut self.labels, &mut self.moved, &mut self.resumes]) { list.clear(); }
+        for (const list of [&mut self.flags, &mut self.movedFlags]) { list.clear(); }
         self.homes.clear();
         self.borrowed.clear();
     }
@@ -435,11 +464,16 @@ export struct Translator {
 
     function translate(self: &mut Translator, body: &Body, signature: Signature): Graph | null {
         self.reset(signature);
-        if (body.resumable) { return null; }
+        self.created.clear();
         self.node = body.code.isEmpty() ? 0 : body.code[0].node;
         for (const _ of 0..body.labels.length) { const block = self.graph.addBlock(); self.labels.push(block); }
         self.survey(body);
+        if (body.resumable) {
+            self.frameLayout = frameLayout(self.layouts, body);
+            self.waiting = findWaiting(body, &self.borrowed, &body.locals.iterate().map((local) => self.layouts.size(local.type) > MOST_COPIED).collect());
+        }
         self.receive(body);
+        if (body.resumable) { self.resume(body); }
         for (const i of &body.code) {
             self.node = i.node;
             self.instruction(body, *i);
@@ -450,6 +484,16 @@ export struct Translator {
         for (const block of self.graph.blocks.iterateMut()) { if (block.end == End.None) { block.end = End.Stop; } }
         self.graph.connect();
         return Some(replace(&mut self.graph, Graph.new()));
+    }
+
+    // The functions that destroy what the last one creates and keeps.
+    function destructors(self: &mut Translator, body: &Body, instance: u32): Vector<(u64, Graph)> {
+        let out = Vector<(u64, Graph)>.new();
+        while (self.created.pop() is Some(item)) {
+            out.push((symbolKey(Symbol.Block, item.instance), self.blockDestructor(item.instance, &item.layout, &item.drops, item.state, item.taken)));
+        }
+        if (body.resumable) { out.push((symbolKey(Symbol.Frame, instance), self.frameDestructor(body))); }
+        return out;
     }
 
     private function survey(self: &mut Translator, body: &Body): void {
@@ -490,18 +534,22 @@ export struct Translator {
         self.check(result);
         for (const n of 1..body.parameters + 1) { self.check(self.shape(body.locals[n].type)); }
         const hidden = self.hiddenArguments(result);
+        if (self.signature.isClosure) { self.environment = self.parameter(hidden, Type.Long); }
+        if (body.resumable) {
+            const before = self.long(ALL - 7);
+            const place = self.compute(Do.Add, Type.Long, self.environment, before);
+            self.frame = self.loadLong(Spot { base: place, offset: 0 });
+        }
         for (const n of 0..body.locals.length) {
             const shape = self.shape(body.locals[n].type);
             const isLent = n > 0 && n <= body.parameters as usize && shape.passing == Passing.Indirect && self.convention != Convention.SystemV;
             if (shape.size == 0 || isLent) { self.homes.push(Spot { base: 0, offset: 0 }); continue; }
-            if (n == 0 && shape.passing == Passing.Indirect) {
-                self.homes.push(Spot { base: self.parameter(self.roles.indirect, Type.Long), offset: 0 });
-                continue;
-            }
+            if (n == 0 && shape.passing == Passing.Indirect) { self.giving = self.parameter(self.roles.indirect, Type.Long); }
+            if (self.isKept(n)) { self.homes.push(Spot { base: self.frame, offset: self.frameLayout.locals[n] }); continue; }
+            if (self.giving != 0 && n == 0) { self.homes.push(Spot { base: self.giving, offset: 0 }); continue; }
             const home = self.room(shape.size, shape.align);
             self.homes.push(home);
         }
-        if (self.signature.isClosure) { self.environment = self.parameter(hidden, Type.Long); }
         let assignment = Assignment.new(self.convention, hidden + (self.signature.isClosure ? 1 : 0), false);
         for (const n of 1..body.parameters + 1) {
             const type = body.locals[n].type;
@@ -534,20 +582,135 @@ export struct Translator {
             const zero = self.long(0);
             self.storeAs(Spot { base: self.environment, offset: body.taken as usize * 8 }, zero, 8);
         }
-        for (const local of &body.locals) {
-            if (!local.needsDrop) { self.flags.push(0); continue; }
+        for (const n of 0..body.locals.length) {
+            if (!body.locals[n].needsDrop) { self.flags.push(Spot { base: 0, offset: 0 }); continue; }
+            if (self.isKept(n)) { self.flags.push(Spot { base: self.frame, offset: self.frameLayout.flags + n }); continue; }
             const flag = self.flag();
             self.flags.push(flag);
         }
-        for (const _ of 0..self.moved.length) { const flag = self.flag(); self.movedFlags.push(flag); }
+        for (const n of 0..self.moved.length) {
+            if (self.isKept(body.place(self.moved[n]).local as usize)) { self.movedFlags.push(Spot { base: self.frame, offset: self.frameLayout.moved + n }); continue; }
+            const flag = self.flag();
+            self.movedFlags.push(flag);
+        }
+    }
+
+    // Async functions
+
+    // Whether a local keeps its place while the function waits.
+    private function isKept(self: &Translator, local: usize): bool { return self.frame != 0 && self.waiting.isFixed[local]; }
+
+    // Continue where the function stopped.
+    private function resume(self: &mut Translator, body: &Body): void {
+        const place = Spot { base: self.frame, offset: self.frameLayout.state };
+        const state = self.loadAs(place, Type.Short, 4, false);
+        for (const i of &body.code) {
+            if (i.op != Op.Suspend) { continue; }
+            const next = self.graph.addBlock();
+            self.resumes.push(next);
+            const number = self.constant(Type.Short, self.resumes.length as u64);
+            const test = self.compare(Condition.Equal, 4, state, number);
+            const other = self.graph.addBlock();
+            self.graph.branch(self.block, test, next, other);
+            self.block = other;
+        }
+        // Only a function that runs has something to destroy.
+        const running = self.constant(Type.Short, 0xFFFFFFFF);
+        self.storeAs(place, running, 4);
+        self.suspends = 0;
+    }
+
+    private function suspend(self: &mut Translator, body: &Body): void {
+        const needed = self.waiting.needed[self.suspends].clone();
+        for (const local of &needed) { self.copy(Spot { base: self.frame, offset: self.frameLayout.locals[*local] }, self.homes[*local], self.layouts.size(body.locals[*local].type)); }
+        self.suspends += 1;
+        const number = self.constant(Type.Short, self.suspends as u64);
+        self.storeAs(Spot { base: self.frame, offset: self.frameLayout.state }, number, 4);
+
+        // Nothing is there yet.
+        const shape = self.shape(body.result);
+        let list = Vector<u32>.new();
+        if (shape.passing == Passing.Indirect) {
+            self.clear(Spot { base: self.giving, offset: 0 }, shape.size);
+            if (self.roles.isX64) { list.push(self.roles.result); list.push(self.giving); }
+        } else if (shape.form == Form.Integer || shape.form == Form.Float) {
+            const type = self.classOf(body.result);
+            list.push(shape.form == Form.Float ? FLOATS : self.roles.result);
+            const nothing = shape.form == Form.Float ? self.floatConstant(0.0, type) : self.constant(type, 0);
+            list.push(nothing);
+        } else if (shape.size > 0) {
+            for (const part of self.parts(shape, self.result(shape)).intoIterator()) {
+                const nothing = part.type == Type.Long ? self.long(0) : self.floatConstant(0.0, part.type);
+                list.push(part.location);
+                list.push(nothing);
+            }
+        }
+        self.leaveWith(list);
+
+        self.block = self.resumes[self.suspends - 1];
+        for (const local of &needed) { self.copy(self.homes[*local], Spot { base: self.frame, offset: self.frameLayout.locals[*local] }, self.layouts.size(body.locals[*local].type)); }
+    }
+
+    // Destroy what an async function holds that never finished.
+    private function frameDestructor(self: &mut Translator, body: &Body): Graph {
+        self.reset(Signature { isClosure: false, isTracked: false });
+        self.survey(body);
+        const layout = frameLayout(self.layouts, body);
+        const frame = self.parameter(0, Type.Long);
+        for (const n of 0..body.locals.length) {
+            self.homes.push(Spot { base: frame, offset: layout.locals[n] });
+            self.flags.push(Spot { base: frame, offset: layout.flags + n });
+        }
+        for (const n of 0..self.moved.length) { self.movedFlags.push(Spot { base: frame, offset: layout.moved + n }); }
+        for (const n of (0..body.locals.length).reverse()) {
+            if (!body.locals[n].needsDrop) { continue; }
+            const isLive = self.loadFlag(self.flags[n]);
+            const end = self.branch(isLive);
+            const type = body.locals[n].type;
+            self.destroy(body, Place { local: n as u32, isGlobal: false, type: type, first: 0, count: 0 }, 0, self.homes[n], type);
+            self.continueAt(end);
+        }
+        return self.finish();
+    }
+
+    // Destroy a closure with everything that it owns.
+    private function blockDestructor(self: &mut Translator, instance: u32, layout: &BlockLayout, drops: &Vector<(usize, u32)>, state: usize, taken: usize): Graph {
+        self.reset(Signature { isClosure: false, isTracked: false });
+        const block = Spot { base: self.parameter(0, Type.Long), offset: 0 };
+        const end = self.graph.addBlock();
+        if (state != 0) {
+            const now = self.loadAs(block.plus(state), Type.Short, 4, false);
+            const captures = self.branch(now);
+            const frame = self.address(block.plus(layout.frame));
+            self.callKey(symbolKey(Symbol.Frame, instance), [frame]);
+            self.graph.jump(self.block, end);
+            self.block = captures;
+        } else if (taken != 0) {
+            const now = self.loadLong(block.plus(taken));
+            const zero = self.long(0);
+            const test = self.compare(Condition.NotEqual, 8, now, zero);
+            const gone = self.branch(test);
+            self.graph.jump(gone, end);
+        }
+        for (const (offset, type) of drops) { self.destroyAt(block.plus(*offset), *type); }
+        self.continueAt(end);
+        const (size, align) = (self.long(layout.size as u64), self.long(layout.align as u64));
+        self.callHelper(Helper.Release, [block.base, size, align]);
+        return self.finish();
+    }
+
+    private function finish(self: &mut Translator): Graph {
+        self.graph.blocks[self.block].end = End.Return;
+        self.graph.connect();
+        return replace(&mut self.graph, Graph.new());
     }
 
     // A variable that tells whether a value has to be destroyed.
-    private function flag(self: &mut Translator): u32 {
+    private function flag(self: &mut Translator): Spot {
         const flag = self.room(1, 1);
         const zero = self.constant(Type.Short, 0);
         self.storeAs(flag, zero, 1);
-        return flag.base;
+        return flag;
     }
 
     // How a value from memory is divided when a call passes it.
@@ -585,7 +748,9 @@ export struct Translator {
         let list = Vector<u32>.new();
         const home = body.locals.isEmpty() ? Spot { base: 0, offset: 0 } : self.homes[0];
         if (shape.passing == Passing.Indirect) {
-            if (self.roles.isX64) { list.push(self.roles.result); list.push(home.base); }
+            const to = Spot { base: self.giving, offset: 0 };
+            if (home.base != to.base) { self.copy(to, home, shape.size); }
+            if (self.roles.isX64) { list.push(self.roles.result); list.push(to.base); }
         } else if (shape.form == Form.Integer || shape.form == Form.Float) {
             const value = self.loadAs(home, self.classOf(body.result), shape.size, shape.isSigned);
             list.push(shape.form == Form.Float ? FLOATS : self.roles.result);
@@ -597,6 +762,10 @@ export struct Translator {
                 list.push(value);
             }
         }
+        self.leaveWith(list);
+    }
+
+    private function leaveWith(self: &mut Translator, list: Vector<u32>): void {
         const id = self.graph.addList(list);
         const block = &mut self.graph.blocks[self.block];
         block.end = End.Return;
@@ -769,13 +938,13 @@ export struct Translator {
         return self.moved.length;
     }
 
-    private function setFlag(self: &mut Translator, flag: u32, isSet: bool): void {
-        if (flag == 0) { return; }
+    private function setFlag(self: &mut Translator, flag: Spot, isSet: bool): void {
+        if (flag.base == 0) { return; }
         const value = self.constant(Type.Short, isSet ? 1 : 0);
-        self.storeAs(Spot { base: flag, offset: 0 }, value, 1);
+        self.storeAs(flag, value, 1);
     }
 
-    private function loadFlag(self: &mut Translator, flag: u32): u32 { return self.loadAs(Spot { base: flag, offset: 0 }, Type.Short, 1, false); }
+    private function loadFlag(self: &mut Translator, flag: Spot): u32 { return self.loadAs(flag, Type.Short, 1, false); }
 
     private function released(self: &mut Translator, body: &Body, id: u32): void {
         const operand = body.operand(id);
@@ -894,9 +1063,7 @@ export struct Translator {
             },
             _ => {},
         }
-        self.graph.blocks[self.block].end = End.Return;
-        self.graph.connect();
-        return Some(replace(&mut self.graph, Graph.new()));
+        return Some(self.finish());
     }
 
     // Instructions
@@ -961,7 +1128,7 @@ export struct Translator {
             Drop => {
                 const place = body.place(i.dest);
                 const flag = self.flags[place.local];
-                if (flag == 0) { return; }
+                if (flag.base == 0) { return; }
                 const isLive = self.loadFlag(flag);
                 const end = self.branch(isLive);
                 self.setFlag(flag, false);
@@ -984,7 +1151,7 @@ export struct Translator {
                 self.graph.branch(self.block, test, yes, self.labels[i.b]);
                 self.block = yes;
             },
-            Suspend => { self.refuse("an async function"); },
+            Suspend => { self.suspend(body); },
             Return => {
                 self.giveBack(body);
                 self.block = self.graph.addBlock();
@@ -1115,8 +1282,9 @@ export struct Translator {
             return;
         }
         if (kind == InstanceKind.Closure && i.kind == 1) {
-            const isPlain = match (&self.compiler.instances[i.a].body) { Some(found) => !found.resumable, None => false };
-            if (body.count(i.c) > 0 || !isPlain) { self.refuse("a closure that owns its captures"); return; }
+            const compiler = self.compiler;
+            const target = match (&compiler.instances[i.a].body) { Some(found) => found, None => { self.refuse("a closure without a body"); return; } };
+            if (body.count(i.c) > 0 || target.resumable) { self.ownedClosure(body, i, target); return; }
         }
         if (kind == InstanceKind.Closure) {
             const environment = i.b == 0 || i.kind == 1 ? self.long(0) : self.scalar(body, i.b);
@@ -1127,6 +1295,45 @@ export struct Translator {
         const wrapper = self.symbol(symbolKey(Symbol.Wrapper, i.a), false);
         const nothing = self.long(0);
         self.keepPair(body, i.dest, wrapper, nothing);
+    }
+
+    // Move captures into a block on the heap. Its slots point to the values, so
+    // the code of the closure does not depend on how they were captured.
+    private function ownedClosure(self: &mut Translator, body: &Body, i: Instruction, target: &Body): void {
+        const layout = blockLayout(self.layouts, body, i, target);
+        const count = body.count(i.c);
+        const (size, align) = (self.long(layout.size as u64), self.long(layout.align as u64));
+        const call = self.callHelper(Helper.Allocate, [size, align]);
+        const block = Spot { base: self.resultOf(call, self.roles.result, Type.Long), offset: 0 };
+        const zero = self.long(0);
+        self.trapIfCompared(Condition.Equal, 8, block.base, zero, "out of memory");
+        const destroy = self.symbol(symbolKey(Symbol.Block, i.a), false);
+        self.storeAs(block, destroy, 8);
+        let state: usize = 0;
+        if (target.resumable) {
+            const inner = frameLayout(self.layouts, target);
+            state = layout.frame + inner.state;
+            self.clear(block.plus(layout.frame), inner.size);
+            const frame = self.address(block.plus(layout.frame));
+            self.storeAs(block.plus(8), frame, 8);
+        }
+        let drops = Vector<(usize, u32)>.new();
+        for (const n of 0..count) {
+            const place = block.plus(layout.captures[n]);
+            const item = body.item(i.c, n);
+            self.storeOperand(body, item, place);
+            const pointer = self.address(place);
+            self.storeAs(block.plus(SLOTS + n as usize * 8), pointer, 8);
+            const type = body.operand(item).type;
+            if (self.compiler.shapes.needsDrop(type)) { drops.push((layout.captures[n], type)); }
+        }
+        const taken = target.taken > 0 ? SLOTS + count as usize * 8 : 0;
+        if (taken != 0) { self.storeAs(block.plus(taken), block.base, 8); }
+        const environment = self.address(block.plus(SLOTS));
+        const entry = self.functionAddress(i.a);
+        self.keepPair(body, i.dest, entry, environment);
+        self.releasedList(body, i.c);
+        self.created.push(Created { instance: i.a, layout: layout, drops: drops, state: state, taken: taken });
     }
 
     private function functionAddress(self: &mut Translator, instance: u32): u32 {

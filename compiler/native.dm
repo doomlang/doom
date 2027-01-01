@@ -454,7 +454,7 @@ export struct Signature {
 
 // The heap block of a closure that owns its captures. It starts with the
 // function that destroys it.
-struct BlockLayout {
+export struct BlockLayout {
     size: usize;
     align: usize;
     captures: Vector<usize>;
@@ -462,7 +462,7 @@ struct BlockLayout {
 }
 
 // The second word is the address of the frame of an async function.
-const SLOTS: usize = 16;
+export const SLOTS: usize = 16;
 
 // A closure whose block needs a function that destroys it. Offsets that are
 // zero stand for parts that it does not have.
@@ -477,13 +477,57 @@ struct Block {
     taken: usize;
 }
 
-struct FrameLayout {
+export struct FrameLayout {
     size: usize;
     align: usize;
     locals: Vector<usize>;
     flags: usize;
     moved: usize;
     state: usize;
+}
+
+// Where everything is in the block of a closure, which a function creates with
+// an instruction. `target` is the code of the closure.
+export function blockLayout(layouts: &Layouts, body: &Body, i: Instruction, target: &Body): BlockLayout {
+    const count = body.count(i.c) as usize;
+    let end = SLOTS + (count.max(1) + (target.taken > 0 ? 1 : 0)) * 8;
+    let align: usize = 16;
+    let captures = Vector<usize>.new();
+    for (const n of 0..count) {
+        const shape = layouts.of(body.operand(body.item(i.c, n as u32)).type);
+        end = aligned(end, shape.align);
+        captures.push(end);
+        end += shape.size;
+        align = align.max(shape.align);
+    }
+    let frame: usize = 0;
+    if (target.resumable) {
+        const inner = frameLayout(layouts, target);
+        frame = aligned(end, inner.align);
+        end = frame + inner.size;
+        align = align.max(inner.align);
+    }
+    return BlockLayout { size: aligned(end, align), align: align, captures: captures, frame: frame };
+}
+
+// Everything that an async function keeps between two calls.
+export function frameLayout(layouts: &Layouts, body: &Body): FrameLayout {
+    let end: usize = 0;
+    let align: usize = 8;
+    let locals = Vector<usize>.new();
+    for (const local of &body.locals) {
+        const shape = layouts.of(local.type);
+        end = aligned(end, shape.align);
+        locals.push(end);
+        end += shape.size;
+        align = align.max(shape.align);
+    }
+    const state = aligned(end, 4);
+    const flags = state + 4;
+    const moved = flags + body.locals.length;
+    // Every operand that moves could need a flag.
+    const moves = body.operands.iterate().filter((operand) => operand.kind == OperandKind.Move).count();
+    return FrameLayout { size: aligned(moved + moves, align), align: align, locals: locals, flags: flags, moved: moved, state: state };
 }
 
 export function aligned(value: usize, align: usize): usize { return (value + align - 1) / align * align; }
@@ -1272,7 +1316,7 @@ export struct Writer {
         self.resultPlace = outgoing + 16;
         let end = outgoing + 24;
         if (self.isAsync) { saved.push(ASYNC_FRAME); } else { self.chooseRegisters(body, &mut saved); }
-        const frame = self.isAsync ? Some(self.frameLayout(body)) : null;
+        const frame = self.isAsync ? Some(frameLayout(self.layouts, body)) : null;
         for (const n of 0..body.locals.length) {
             const local = body.locals[n];
             const shape = self.shape(local.type);
@@ -2082,48 +2126,6 @@ export struct Writer {
         self.keepPair(body, i.dest, A, ZERO);
     }
 
-    private function blockLayout(self: &Writer, body: &Body, i: Instruction, target: &Body): BlockLayout {
-        const count = body.count(i.c) as usize;
-        let end = SLOTS + (count.max(1) + (target.taken > 0 ? 1 : 0)) * 8;
-        let align: usize = 16;
-        let captures = Vector<usize>.new();
-        for (const n of 0..count) {
-            const shape = self.shape(body.operand(body.item(i.c, n as u32)).type);
-            end = aligned(end, shape.align);
-            captures.push(end);
-            end += shape.size;
-            align = align.max(shape.align);
-        }
-        let frame: usize = 0;
-        if (target.resumable) {
-            const inner = self.frameLayout(target);
-            frame = aligned(end, inner.align);
-            end = frame + inner.size;
-            align = align.max(inner.align);
-        }
-        return BlockLayout { size: aligned(end, align), align: align, captures: captures, frame: frame };
-    }
-
-    // Everything that an async function keeps between two calls.
-    private function frameLayout(self: &Writer, body: &Body): FrameLayout {
-        let end: usize = 0;
-        let align: usize = 8;
-        let locals = Vector<usize>.new();
-        for (const local of &body.locals) {
-            const shape = self.shape(local.type);
-            end = aligned(end, shape.align);
-            locals.push(end);
-            end += shape.size;
-            align = align.max(shape.align);
-        }
-        const state = aligned(end, 4);
-        const flags = state + 4;
-        const moved = flags + body.locals.length;
-        // Every operand that moves could need a flag.
-        const moves = body.operands.iterate().filter((operand) => operand.kind == OperandKind.Move).count();
-        return FrameLayout { size: aligned(moved + moves, align), align: align, locals: locals, flags: flags, moved: moved, state: state };
-    }
-
     // Move captures into a block on the heap. Its slots point to the values,
     // so the body does not depend on how they were captured.
     private function ownedClosure(self: &mut Writer, body: &Body, i: Instruction): void {
@@ -2135,7 +2137,7 @@ export struct Writer {
             self.keepPair(body, i.dest, A, ZERO);
             return;
         }
-        const layout = self.blockLayout(body, i, target);
+        const layout = blockLayout(self.layouts, body, i, target);
         self.asm.constant(0, layout.size as u64);
         self.asm.constant(1, layout.align as u64);
         self.callHelper(Helper.Allocate);
@@ -2146,7 +2148,7 @@ export struct Writer {
         self.addressOfKey(A, symbolKey(Symbol.Block, i.a), false);
         self.asm.store(A, at(D), 8);
         if (target.resumable) {
-            self.asm.clear(at(D).plus(layout.frame), self.frameLayout(target).size);
+            self.asm.clear(at(D).plus(layout.frame), frameLayout(self.layouts, target).size);
             self.asm.addressOf(A, at(D).plus(layout.frame));
             self.asm.store(A, at(D).plus(8), 8);
         }
@@ -2170,7 +2172,7 @@ export struct Writer {
         self.blocks.push(Block {
             instance: i.a, size: layout.size, align: layout.align, drops: drops,
             frame: target.resumable ? layout.frame : 0,
-            state: target.resumable ? layout.frame + self.frameLayout(target).state : 0,
+            state: target.resumable ? layout.frame + frameLayout(self.layouts, target).state : 0,
             taken: target.taken > 0 ? SLOTS + count as usize * 8 : 0,
         });
     }

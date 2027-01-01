@@ -51,8 +51,7 @@ export function optimize(compiler: &Compiler, layouts: &Layouts, platform: Platf
             let translator = Translator.new(lent.get(), lentLayouts.get(), platform, roles);
             let out = Vector<(u64, Graph)>.new();
             for (const n of task.0..task.1) {
-                const graph = translateOne(lent.get(), &mut translator, keys[n]);
-                if (graph != null) { out.push((keys[n], graph!)); }
+                translateOne(lent.get(), &mut translator, keys[n], &mut out);
             }
             return out;
         });
@@ -115,20 +114,26 @@ function tasksOf(count: usize): Vector<(usize, usize)> {
     return out;
 }
 
-function translateOne(compiler: &Compiler, translator: &mut Translator, key: u64): Graph | null {
+// Translate a function, together with those that destroy its closures.
+function translateOne(compiler: &Compiler, translator: &mut Translator, key: u64, out: &mut Vector<(u64, Graph)>): void {
     const id = (key & 0xFFFFFFFF) as u32;
-    let graph = Graph.new();
+    let graphs = Vector<(u64, Graph)>.new();
     if (key >> 32 == Symbol.Destructor as u64) {
-        graph = translator.destructor(id) ?? return null;
+        graphs.push((key, translator.destructor(id) ?? return));
     } else {
         const instance = &compiler.instances[id];
-        const body = match (&instance.body) { Some(found) => found, None => { return null; } };
-        graph = translator.translate(body, Signature { isClosure: instance.kind == InstanceKind.Closure, isTracked: compiler.isTracked(id) }) ?? return null;
+        const body = match (&instance.body) { Some(found) => found, None => { return; } };
+        const graph = translator.translate(body, Signature { isClosure: instance.kind == InstanceKind.Closure, isTracked: compiler.isTracked(id) }) ?? return;
+        graphs.push((key, graph));
+        graphs.append(&translator.destructors(body, id));
     }
-    clean(&mut graph);
-    tidy(&mut graph, compiler);
-    compact(&mut graph);
-    return Some(graph);
+    for (const (own, graph) of graphs.intoIterator()) {
+        let done = graph;
+        clean(&mut done);
+        tidy(&mut done, compiler);
+        compact(&mut done);
+        out.push((own, done));
+    }
 }
 
 function improve(graph: &mut Graph, own: u64, library: &Library, compiler: &Compiler): void {
