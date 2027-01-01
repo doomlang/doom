@@ -1,0 +1,147 @@
+"""Compares loops over arrays between machine code and C.
+
+    python3 tools/loops.py [SEED] [SECONDS]
+
+Writes random functions with loops that read and write lists, calls them with
+lists of many lengths, and compares the results and the failures of both
+backends. Programs that differ remain in target/loops. DOOM_TEST_FLAGS adds
+flags like --release, and DOOM_TEST_RUNNER starts the programs.
+"""
+
+import os
+import random
+import re
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+SEED = int(sys.argv[1]) if len(sys.argv) > 1 else int(time.time())
+END = time.time() + (float(sys.argv[2]) if len(sys.argv) > 2 else 50)
+WORKERS = max(1, (os.cpu_count() or 2) // 2)
+DOOM = os.path.abspath(os.environ.get("DOOM_TEST_BINARY", "build/doom"))
+FLAGS = os.environ.get("DOOM_TEST_FLAGS", "").split()
+RUNNER = os.environ.get("DOOM_TEST_RUNNER", "")
+OUT = f"target/loops/{SEED}"
+os.makedirs(OUT, exist_ok=True)
+
+KINDS = ["u8", "u16", "i32", "u32", "i64", "u64", "f32", "f64"]
+
+
+class Loops:
+    """One function with loops, and values to call it with."""
+
+    def __init__(self, pick, number):
+        self.pick, self.number, self.names = pick, number, 0
+        self.kind = pick.choice(KINDS)
+        self.other = pick.choice([self.kind, self.kind, pick.choice(KINDS)])
+
+    def name(self):
+        self.names += 1
+        return f"i{self.names}"
+
+    def index(self, indices):
+        """A place in a list, mostly one that grows with the last index."""
+        pick = self.pick
+        last = indices[-1]
+        sure = pick.random() < 0.7
+        return pick.choice([
+            last, last, last, f"{last} + {pick.choice(['1', '2', 'k'])}", f"{last} - {pick.choice(['1', 'k'])}" if not sure else last,
+            f"{indices[0]} * n + {last}", f"k + {last}", f"n - 1 - {last}", f"{last} * 2" if not sure else last, f"({last} + {indices[0]}) / 2",
+        ])
+
+    def value(self, indices, depth=0):
+        pick, kind = self.pick, self.kind
+        if depth > 2 or pick.random() < 0.35:
+            return pick.choice([f"a[{self.index(indices)}]", f"b[{self.index(indices)}]" if self.other == kind else "x", "x", "sum",
+                                "(3 as " + kind + ")", self.cast(indices[-1])])
+        left, right = self.value(indices, depth + 1), self.value(indices, depth + 1)
+        if kind[0] == "f":
+            return f"({left} {pick.choice('+-*')} {right})"
+        plain = f"{left}.{pick.choice(['wrappingAdd', 'wrappingSub', 'wrappingMul'])}({right})"
+        return pick.choice([plain, plain, f"({left} {pick.choice('&|^')} {right})", f"({left} + {right})", f"({left} < {right} ? {left} : {right})", f"({left} >> 1)"])
+
+    def cast(self, index):
+        return f"(({index} % 100) as {self.kind})"
+
+    def statement(self, indices, indent):
+        pick = self.pick
+        space = "    " * indent
+        return pick.choice([
+            f"{space}a[{self.index(indices)}] = {self.value(indices)};",
+            f"{space}a[{self.index(indices)}] = {self.value(indices)};",
+            f"{space}sum = {self.value(indices)};",
+            f"{space}if ({self.value(indices)} > {self.value(indices)}) {{ {pick.choice(['break;', 'continue;', 'count += 1;', f'a[{self.index(indices)}] = x;'])} }}",
+            f"{space}count += 1;",
+        ])
+
+    def loop(self, indices, indent):
+        pick = self.pick
+        space, own = "    " * indent, self.name()
+        start = pick.choice(["0", "0", "1", "k", indices[-1] if indices else "2"])
+        end = pick.choice(["n", "n", "a.length", "b.length", "n - 1", "n + k", str(pick.randint(1, 9))])
+        inner = indices + [own]
+        body = [self.statement(inner, indent + 1) for _ in range(pick.randint(1, 3))]
+        if len(inner) < 3 and pick.random() < 0.45:
+            body.insert(pick.randrange(len(body) + 1), self.loop(inner, indent + 1))
+        if pick.random() < 0.7:
+            return "\n".join([f"{space}for (const {own} of {start} as usize..{end}) {{", *body, f"{space}}}"])
+        step = pick.choice(["1", "1", "2", "k + 1"])
+        compare = pick.choice(["<", "<", "<=", "!="]) if step == "1" else pick.choice(["<", "<="])
+        if compare == "!=" and (start != "0" or "-" in end):
+            compare = "<"
+        # These would go on forever.
+        body = [line for line in body if "continue" not in line]
+        return "\n".join([f"{space}for (let {own}: usize = {start}; {own} {compare} {end}; {own} += {step}) {{", *body, f"{space}}}"])
+
+    def text(self):
+        kind, other, n = self.kind, self.other, self.number
+        zero = "0.0" if kind[0] == "f" else "0"
+        loops = "\n".join(self.loop([], 1) for _ in range(self.pick.randint(1, 2)))
+        out = [f"function f{n}(a: []mut {kind}, b: []{other}, x: {kind}, n: usize, k: usize): ({kind}, usize) {{",
+               f"    let sum: {kind} = {zero};", "    let count: usize = 0;", loops, "    return (sum, count);", "}", ""]
+        for case in range(4):
+            pick = self.pick
+            size = pick.choice([0, 1, 2, 3, 5, 8, 16, 17, 33])
+            lengths = [max(0, pick.choice([size, size + 1, size * 2 + 3, size * size + 2, size - 1])) for _ in range(2)]
+            first, second = [", ".join(f"{pick.randint(0, 99)}{'.5' if of[0] == 'f' else ''}" for _ in range(length)) for of, length in ((kind, lengths[0]), (other, lengths[1]))]
+            out += [f'test "{n} {case}" {{', f"    let a: Vector<{kind}> = Vector.from([{first}]);" if lengths[0] else f"    let a = Vector<{kind}>.new();",
+                    f"    const b: Vector<{other}> = Vector.from([{second}]);" if lengths[1] else f"    const b = Vector<{other}>.new();",
+                    f"    println(f{n}(&mut a, &b, {pick.randint(0, 9)} as {kind}, {size}, {pick.choice([0, 1, 1, 2, 3])}));", "    println(a);", "}"]
+        return "\n".join(out)
+
+
+def run(path, backend):
+    command = [DOOM, "test", "--jobs", "1", *FLAGS, *(["--runner", RUNNER] if RUNNER else []), path]
+    environment = {**os.environ, "DOOM_BACKEND": backend, "DOOM_CACHE": os.path.abspath(f"{OUT}/cache"), "NO_COLOR": "1"}
+    done = subprocess.run(command, capture_output=True, text=True, env=environment, timeout=100)
+    return re.sub(r" in [0-9.]+ ?m?s", "", done.stdout + done.stderr)
+
+
+def check(number):
+    pick = random.Random(SEED * 100003 + number)
+    path = f"{OUT}/p{number}.dm"
+    with open(path, "w", encoding="utf-8") as file:
+        file.write("\n".join(Loops(pick, n).text() for n in range(6)))
+    try:
+        first, second = run(path, "c"), run(path, "native")
+    except subprocess.TimeoutExpired:
+        return f"{path}: takes too long"
+    if "error:" in first:
+        return f"{path}: does not compile\n{first[first.index('error:') - 60:][:500]}"
+    if first != second:
+        return f"{path}: the results differ"
+    os.remove(path)
+    return None
+
+
+total, problems = 0, []
+with ThreadPoolExecutor(WORKERS) as pool:
+    while time.time() < END and len(problems) < 8:
+        for problem in pool.map(check, range(total, total + WORKERS * 2)):
+            if problem:
+                problems.append(problem)
+                print(problem, flush=True)
+        total += WORKERS * 2
+print(f"{total} programs with seed {SEED}, {len(problems)} problems")
+sys.exit(1 if problems else 0)

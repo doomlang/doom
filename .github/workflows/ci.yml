@@ -45,6 +45,7 @@ jobs:
           build/doom test tests/std tests/language --release --backend native
           DOOM_TEST_FLAGS=--release python3 tools/backends.py 2 60
           DOOM_TEST_FLAGS=--release python3 tools/calls.py 2 60
+          DOOM_TEST_FLAGS=--release python3 tools/loops.py 2 60
       - name: Build the compiler with its own optimizer
         if: ${{ !cancelled() }}
         run: |
@@ -164,6 +165,7 @@ jobs:
           build/doom test tests/std tests/language --release --backend native
           DOOM_TEST_FLAGS=--release python tools/backends.py 2 60
           DOOM_TEST_FLAGS=--release python tools/calls.py 2 60
+          DOOM_TEST_FLAGS=--release python tools/loops.py 2 60
       - run: build/doom test tests/tools
         if: ${{ !cancelled() }}
 
@@ -188,6 +190,7 @@ jobs:
           build/doom test tests/std tests/language --release --backend native
           DOOM_TEST_FLAGS=--release python tools/backends.py 2 60
           DOOM_TEST_FLAGS=--release python tools/calls.py 2 60
+          DOOM_TEST_FLAGS=--release python tools/loops.py 2 60
 
   installers:
     runs-on: windows-2022
