@@ -78,7 +78,11 @@ main() {
     say "Installed DOOM $version in $directory"
     if ! command -v "${DOOM_CC:-clang}" >/dev/null 2>&1; then
         say ""
-        say "DOOM needs a C compiler to build programs. Install Clang:"
+        if [ -d "$directory/lib/doom/prebuilt" ]; then
+            say "Optimized programs and C code need a C compiler. To get Clang:"
+        else
+            say "DOOM needs a C compiler to build programs. Install Clang:"
+        fi
         say "  $(clang_hint)"
     fi
     say ""

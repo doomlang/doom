@@ -99,7 +99,11 @@ function Install-Doom {
     $compiler = if ($env:DOOM_CC) { ($env:DOOM_CC -split ' ')[0] } else { 'clang' }
     if (-not (Get-Command $compiler -ErrorAction SilentlyContinue)) {
         Write-Host ''
-        Write-Host 'DOOM needs a C compiler to build programs. Install Clang and open a new terminal:'
+        if (Test-Path "$directory/lib/doom/prebuilt") {
+            Write-Host 'Optimized programs and C code need a C compiler. To get Clang, run this and open a new terminal:'
+        } else {
+            Write-Host 'DOOM needs a C compiler to build programs. Install Clang and open a new terminal:'
+        }
         Write-Host '  winget install MartinStorsjo.LLVM-MinGW.UCRT'
     }
     Write-Host ''
