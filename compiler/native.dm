@@ -490,6 +490,9 @@ export struct Writer {
     private compiler: &Compiler;
     private layouts: &Layouts;
     private convention: Convention;
+    // Whether the system loads libraries at addresses that only it knows.
+    // Linkers for Windows put a function of the program in front of theirs.
+    private hasLibraries: bool;
     asm: Owned<dyn Machine>;
     private roles: Roles;
     links: Vector<Link>;
@@ -543,7 +546,8 @@ export struct Writer {
             : Owned<dyn Machine>.from(X64.new(convention == Convention.Windows ? Abi.Windows : Abi.SystemV));
         const roles = asm.get().roles();
         return Writer {
-            compiler: compiler, layouts: layouts, convention: convention, asm: asm, roles: roles, links: Vector.new(), routines: Vector.new(),
+            compiler: compiler, layouts: layouts, convention: convention,
+            hasLibraries: platform.system == System.MacOs || platform.system == System.Linux, asm: asm, roles: roles, links: Vector.new(), routines: Vector.new(),
             texts: Vector.new(), textUses: Vector.new(), textOffsets: Map.new(), messageOffsets: Map.new(), placeOffsets: Map.new(),
             wanted: Vector.new(), isWanted: Map.new(), problem: String.new(), slots: Vector.new(),
             signature: Signature { isClosure: false, isTracked: false }, failures: Vector.new(), moved: Vector.new(), flags: 0, movedFlags: 0,
@@ -577,9 +581,7 @@ export struct Writer {
     }
 
     private function addressOfKey(self: &mut Writer, to: u32, key: u64, isForeign: bool): void {
-        // Linkers for Windows put a function of this program in front of those
-        // from libraries.
-        const isLoaded = isForeign && self.convention != Convention.Windows && self.convention != Convention.ArmWindows;
+        const isLoaded = isForeign && self.hasLibraries;
         const at = self.asm.addressLater(to, isLoaded);
         self.links.push(Link { at: at as u32, kind: isLoaded ? LinkKind.Loaded : LinkKind.Address, key: key });
     }

@@ -4,8 +4,6 @@
 // each system.
 #include "doom_rt.h"
 
-#include <string.h>
-
 DOOM_COLD void doom_rtn_trap(const char *message, const char *place) {
     doom_rt_trap(message, place);
 }
@@ -38,12 +36,67 @@ void doom_rtn_destroy_closure(doom_closure *closure) { doom_rt_destroy_closure(*
 typedef __int128 wide;
 typedef unsigned __int128 uwide;
 
+// C compilers call a library for these, which programs without a system may
+// not have.
+#if defined(DOOM_FREESTANDING)
+static uwide divide(uwide left, uwide right, uwide *rest) {
+    uwide quotient = 0, part = 0;
+    for (int n = 127; n >= 0; n--) {
+        bool carry = part >> 127;
+        part = part << 1 | (left >> n & 1);
+        if (carry || part >= right) {
+            part -= right;
+            quotient |= (uwide)1 << n;
+        }
+    }
+    *rest = part;
+    return quotient;
+}
+#else
+static uwide divide(uwide left, uwide right, uwide *rest) {
+    uwide quotient = left / right;
+    *rest = left - quotient * right;
+    return quotient;
+}
+#endif
+
+static uwide size_of(uwide value, bool is_signed) { return is_signed && value >> 127 ? -value : value; }
+
+static bool multiply(uwide left, uwide right, bool is_signed, uwide *out) {
+    uwide a = size_of(left, is_signed), b = size_of(right, is_signed);
+    bool is_negative = is_signed && (left ^ right) >> 127;
+    uint64_t a_high = (uint64_t)(a >> 64), b_high = (uint64_t)(b >> 64);
+    uwide cross = (uwide)a_high * (uint64_t)b + (uwide)b_high * (uint64_t)a;
+    uwide low = (uwide)(uint64_t)a * (uint64_t)b, size = low + (cross << 64);
+    *out = is_negative ? -size : size;
+    if ((a_high && b_high) || cross >> 64 || size < low) return true;
+    return is_signed && size > ((uwide)1 << 127) - !is_negative;
+}
+
+// Keeps 64 bits, and whether any other one was set, so that the conversion
+// rounds only once.
+static double to_double(uwide value) {
+    uint64_t high = (uint64_t)(value >> 64);
+    if (!high) return (double)(uint64_t)value;
+    int shift = 64 - __builtin_clzll(high);
+    uint64_t top = (uint64_t)(value >> shift) | ((value & (((uwide)1 << shift) - 1)) != 0);
+    for (double scale = 1;; shift--, scale *= 2) if (!shift) return (double)top * scale;
+}
+
+static float to_float(uwide value) {
+    uint64_t high = (uint64_t)(value >> 64);
+    if (!high) return (float)(uint64_t)value;
+    int shift = 64 - __builtin_clzll(high);
+    uint64_t top = (uint64_t)(value >> shift) | ((value & (((uwide)1 << shift) - 1)) != 0);
+    for (float scale = 1;; shift--, scale *= 2) if (!shift) return (float)top * scale;
+}
+
 // Returns 0, or 1 for an overflow, 2 for a division by zero, and 3 for a
 // shift that is too long.
 uint32_t doom_rtn_wide(uint32_t what, uwide *out, const uwide *left, const uwide *right) {
     uint32_t operation = what & 255;
     bool is_signed = what & 256;
-    uwide a = *left, b = *right;
+    uwide a = *left, b = *right, rest;
     wide signed_a = (wide)a, signed_b = (wide)b;
     switch (operation) {
     case 0:
@@ -53,17 +106,17 @@ uint32_t doom_rtn_wide(uint32_t what, uwide *out, const uwide *left, const uwide
         if (is_signed) return __builtin_sub_overflow(signed_a, signed_b, (wide *)out);
         return __builtin_sub_overflow(a, b, out);
     case 2:
-        if (is_signed) return doom_rt_mul_i128(signed_a, signed_b, (wide *)out);
-        return __builtin_mul_overflow(a, b, out);
+        return multiply(a, b, is_signed, out);
     case 3:
         if (!b) return 2;
-        if (!is_signed) *out = a / b;
-        else if (signed_b == -1) return __builtin_sub_overflow((wide)0, signed_a, (wide *)out);
-        else *out = (uwide)(signed_a / signed_b);
+        if (is_signed && signed_b == -1) return __builtin_sub_overflow((wide)0, signed_a, (wide *)out);
+        *out = divide(size_of(a, is_signed), size_of(b, is_signed), &rest);
+        if (is_signed && (a ^ b) >> 127) *out = -*out;
         return 0;
     case 4:
         if (!b) return 2;
-        *out = !is_signed ? a % b : signed_b == -1 ? 0 : (uwide)(signed_a % signed_b);
+        divide(size_of(a, is_signed), size_of(b, is_signed), &rest);
+        *out = is_signed && a >> 127 ? -rest : rest;
         return 0;
     case 5: *out = a + b; return 0;
     case 6: *out = a - b; return 0;
@@ -88,23 +141,23 @@ uint64_t doom_rtn_wide_count(const uwide *value, uint32_t what) {
 }
 
 double doom_rtn_wide_to_double(const uwide *value, bool is_signed) {
-    return is_signed ? (double)(wide)*value : (double)*value;
+    double size = to_double(size_of(*value, is_signed));
+    return is_signed && *value >> 127 ? -size : size;
 }
 
 float doom_rtn_wide_to_float(const uwide *value, bool is_signed) {
-    return is_signed ? (float)(wide)*value : (float)*value;
+    float size = to_float(size_of(*value, is_signed));
+    return is_signed && *value >> 127 ? -size : size;
 }
 
 // Replace a float with the integer, and return whether it fits.
 bool doom_rtn_wide_from_double(uwide *out, bool is_signed) {
     double value;
-    memcpy(&value, out, sizeof value);
-    if (is_signed) {
-        if (!(value >= -0x1p127 && value < 0x1p127)) return false;
-        *out = (uwide)(wide)value;
-        return true;
-    }
-    if (!(value > -1.0 && value < 0x1p128)) return false;
-    *out = (uwide)value;
+    __builtin_memcpy(&value, out, sizeof value);
+    if (is_signed ? !(value >= -0x1p127 && value < 0x1p127) : !(value > -1.0 && value < 0x1p128)) return false;
+    double size = value < 0 ? -value : value;
+    uint64_t high = (uint64_t)(size * 0x1p-64);
+    uwide result = (uwide)high << 64 | (uint64_t)(size - (double)high * 0x1p64);
+    *out = value < 0 ? -result : result;
     return true;
 }

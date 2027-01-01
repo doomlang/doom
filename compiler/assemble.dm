@@ -74,6 +74,7 @@ struct Program {
     platform: Platform;
     // What C puts before the names of functions.
     prefix: str;
+    isLibrary: bool;
     file: ObjectFile;
     places: Map<u64, Target>;
     // Symbols of other files by their keys.
@@ -144,6 +145,8 @@ struct Program {
         for (const id of globalOrder(compiler).intoIterator()) { if (!compiler.isComputed(id)) { order.push(id); } }
         writer.callAll(symbolKey(Symbol.Entry, GLOBALS), &order);
         if (!tests) {
+            // The program that uses a library starts it.
+            if (main == null) { return; }
             const body = self.runner(main!);
             writer.compile(symbolKey(Symbol.Entry, RUN), &body, Signature { isClosure: false, isTracked: false });
         }
@@ -228,8 +231,10 @@ struct Program {
                 self.places.set(routine.key, Target { section: Section.Text, offset: offset });
                 const isMain = routine.key == symbolKey(Symbol.Entry, MAIN);
                 const id = (routine.key & 0xFFFFFFFF) as u32;
-                const isExported = isMain || routine.key >> 32 == Symbol.Function as u64 && self.compiler.instances[id].exported;
+                const isStart = self.isLibrary && routine.key == symbolKey(Symbol.Entry, GLOBALS);
+                const isExported = isMain || isStart || routine.key >> 32 == Symbol.Function as u64 && self.compiler.instances[id].exported;
                 const name = isMain ? `${self.prefix}main`
+                    : isStart ? `${self.prefix}doom_initialize`
                     : isExported ? `${self.prefix}${self.compiler.text(self.compiler.ast.get(self.compiler.instances[id].node).a)}` : self.nameOf(routine.key);
                 self.addSymbol(name, Section.Text, offset, isExported);
             }
@@ -459,7 +464,7 @@ export function assemble(compiler: &mut Compiler, platform: Platform, main: u32 
     compiler.describeShapes();
     const layouts = compiler.layouts(platform);
     let program = Program {
-        compiler: compiler, layouts: &layouts, platform: platform, prefix: platform.system == System.MacOs ? "_" : "",
+        compiler: compiler, layouts: &layouts, platform: platform, prefix: platform.system == System.MacOs ? "_" : "", isLibrary: main == null && !tests,
         file: ObjectFile {
             text: Vector.new(), data: Vector.new(), zeroSize: 0, symbols: Vector.new(), textLinks: Vector.new(), dataLinks: Vector.new(),
         },

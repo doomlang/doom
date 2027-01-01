@@ -332,9 +332,11 @@ export function isNative(options: &Options, home: str): bool {
     const runsOnce = options.command == "run" || options.command == "test" || options.command == "eval";
     if (options.backend == "c" || options.backend.isEmpty() && !runsOnce) { return false; }
     const platform = targetPlatform(options);
-    const isKnown = (platform.processor == Processor.Arm64 || platform.processor == Processor.X86_64) && [System.MacOs, System.Linux, System.Windows].contains(&platform.system);
-    // Flags for the C compiler can change what a program does.
-    return isKnown && options.flags.isEmpty() && !options.release && options.emit == "exe" && !options.freestanding
+    const isKnown = (platform.processor == Processor.Arm64 || platform.processor == Processor.X86_64)
+        && (options.freestanding || [System.MacOs, System.Linux, System.Windows].contains(&platform.system));
+    // Flags for the C compiler can change what a program does. Without a
+    // system, they describe the processor.
+    return isKnown && (options.flags.isEmpty() || options.freestanding) && !options.release && (options.emit == "exe" || options.emit == "lib")
         && exists(supportFile(home));
 }
 
@@ -382,18 +384,9 @@ export function compileProgram(options: &Options, home: str, program: &Translati
     objects.compile()?;
     timings.mark("compile C");
 
-    if (options.emit == "lib") {
-        // A static library also carries the runtime and the C parts of packages.
-        const _ = removeFile(output);
-        let archive = Command.new(environment("DOOM_AR") ?? findArchiver(options));
-        archive.arg("rcs");
-        archive.arg(output);
-        for (const file of &objects.files) { archive.arg(file); }
-        return runCommand(&mut archive, "ar") ? Ok() : Err(String.from("cannot create the library"));
-    }
     match (program) {
         Machine(object) => {
-            if (canLink(options) && options.links.isEmpty()) {
+            if (canLink(options) && options.links.isEmpty() && options.emit == "exe") {
                 const linked = linkProgram(object, objects.files[1..], output);
                 if (linked.isOk()) {
                     timings.mark("link");
@@ -405,6 +398,16 @@ export function compileProgram(options: &Options, home: str, program: &Translati
             writeBytes(&objects.files[0], &objectBytes(object, targetPlatform(options))).mapErr((_) => `cannot write '${objects.files[0]}'`)?;
         },
         Units(_) => {},
+    }
+
+    if (options.emit == "lib") {
+        // A static library also carries the runtime and the C parts of packages.
+        const _ = removeFile(output);
+        let archive = Command.new(environment("DOOM_AR") ?? findArchiver(options));
+        archive.arg("rcs");
+        archive.arg(output);
+        for (const file of &objects.files) { archive.arg(file); }
+        return runCommand(&mut archive, "ar") ? Ok() : Err(String.from("cannot create the library"));
     }
     let link = compilerCommand(options);
     if (options.emit == "shared") { link.arg("-shared"); }
