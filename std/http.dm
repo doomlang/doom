@@ -223,6 +223,11 @@ export struct Request implements Clone {
         return decodeBody(&self.body);
     }
 
+    // The body as text, or null when it is not valid UTF-8.
+    function asText(self: &Request): String | null {
+        return String.fromUtf8(&self.body);
+    }
+
     function encode(self: &Request): Result<Vector<u8>, IoError> {
         const clean = isName(&self.method) && isTarget(&self.target);
         if (!clean) { return Err(IoError.InvalidInput); }
