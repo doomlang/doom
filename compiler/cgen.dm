@@ -160,7 +160,8 @@ struct Emitter {
         if (!self.debug || self.compiler.types.kind(type) != TypeKind.Struct) { return `p${index}`; }
         const fields = self.compiler.ast.get(self.compiler.types.get(type).data).c;
         const name = self.compiler.text(self.compiler.ast.get(self.compiler.ast.item(fields, index)).a);
-        return isSafeName(name) ? String.from(name) : `${name}_`;
+        // Names such as `f1` would look like generated ones.
+        return isSafeName(name) ? String.from(name) : `m_${name}`;
     }
 
     // Define the types a type contains by value, then the type itself.
@@ -646,7 +647,7 @@ struct Emitter {
             }
             const text = self.compiler.text(local.name);
             const unique = seen.set(local.name, true) == null && isSafeName(text);
-            self.names.push(unique ? String.from(text) : `${text}_${i}`);
+            self.names.push(unique ? String.from(text) : isSafeName(text) ? `${text}_${i}` : `m_${text}_${i}`);
         }
     }
 

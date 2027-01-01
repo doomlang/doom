@@ -1,0 +1,12 @@
+// Names that look like those in generated code.
+struct S2 { f0: usize; f1: f32; }
+struct S3 { f0: i8; f1: S2; T4: u64; d1: bool; }
+
+function f0(given: S3): S2 { return given.f1; }
+function f1(f1: S2, T5: S3): usize { return f1.f0 + T5.f1.f0; }
+
+test "names like those of the compiler" {
+    const f2 = S3 { f0: 1, f1: S2 { f0: 2, f1: 0.5 }, T4: 3, d1: true };
+    const d1 = f0(f2);
+    assert(f1(d1, f2) == 4 && f2.d1 && d1.f1 == 0.5);
+}
