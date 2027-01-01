@@ -4,7 +4,7 @@ import { HeaderReader } from "./cimport.dm";
 import { Probe } from "./complete.dm";
 import { Machine } from "./comptime.dm";
 import { KernelText } from "./kernel.dm";
-import { Opening } from "./infer.dm";
+import { Inside, Opening } from "./infer.dm";
 import { Graph } from "./package.dm";
 import { derive, importJson } from "./derive.dm";
 import { parse, parseTokens } from "./parser.dm";
@@ -193,6 +193,8 @@ export struct Compiler {
     unsolved: Vector<Unsolved>;
     // Whether the function that is looked up is called with a byte.
     takesByte: bool;
+    // What an operator such as `?` takes out of the result of a call.
+    inside: Inside;
     // Whether closures can give away what they own because their parameter is unknown.
     isLenient: bool;
     // Functions that build variants, by the expressions that name them.
@@ -283,6 +285,7 @@ export struct Compiler {
             openingIds: Map.new(),
             unsolved: Vector.new(),
             takesByte: false,
+            inside: Inside { node: 0, type: ANY, other: 0, isWhole: false },
             isLenient: false,
             builders: Map.new(),
             advanced: Map.new(),

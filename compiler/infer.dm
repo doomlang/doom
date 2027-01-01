@@ -4,11 +4,11 @@
 // on trial until their uses settle the types. Then everything since the
 // variable is undone and lowered again with the types that were found.
 import { Kind, Node } from "./ast.dm";
-import { Compiler, Env, Fact, InstanceKind } from "./compiler.dm";
+import { Compiler, Env, Fact, InstanceKind, Method } from "./compiler.dm";
 import { Body, Instruction, Op } from "./mir.dm";
 import { Diagnostic } from "./source.dm";
 import { replace } from "std/memory";
-import { EMPTY } from "./symbols.dm";
+import { EMPTY, FUTURE, RESULT } from "./symbols.dm";
 import { Snapshot, Value } from "./lower.dm";
 import { ANY, ERROR, F64, NEVER, NULL, TypeKind, VOID } from "./types.dm";
 
@@ -19,6 +19,17 @@ export struct Opening {
     found: u32;
     // Only numbers without a suffix were found, which adopt other types.
     isWeak: bool;
+}
+
+// The type of the value inside of the result of the call at `node`, as in
+// `const shop: Shop = parseJson(text)?`. Without a type, the expression `other`
+// stands for the value when there is none, as in `text.parseInteger() ?? 0`.
+export struct Inside {
+    node: u32;
+    type: u32;
+    other: u32;
+    // `await` takes the whole result of an async function.
+    isWhole: bool;
 }
 
 // Expressions with several open types number them.
@@ -40,6 +51,55 @@ extend Compiler {
         self.openingIds.set(key, type);
         self.isSettled = false;
         return type;
+    }
+
+    // Say what an operator takes out of the result of `node`. Returns what was
+    // known before, which belongs back afterwards.
+    function takeInside(self: &mut Compiler, node: u32, type: u32, other: u32): Inside {
+        let call = node;
+        while (self.ast.get(call).kind == Kind.Await) { call = self.ast.get(call).a; }
+        const isKnown = type != VOID && type != ERROR && type != NEVER && type != NULL && !self.types.isOpen(type);
+        return replace(&mut self.inside, Inside { node: call, type: isKnown ? type : ANY, other, isWhole: false });
+    }
+
+    // Infer type arguments of the call at `node` from the value that is taken
+    // out of its result. `T | null` and `Result<T, E>` hold one.
+    function inferInside(self: &mut Compiler, node: u32, method: &Method, result: u32, params: u32, env: &mut Env): void {
+        const inside = self.inside;
+        if (inside.node != node) { return; }
+        let held = result;
+        let n = self.ast.get(held);
+        const saved = self.enter(method.module, env.clone());
+        // An async function returns `Future<T>`.
+        if (self.namedEntity(n) == Some(self.preludeType(FUTURE)) && self.ast.count(n.c) > 0) {
+            held = self.ast.item(n.c, 0);
+            n = self.ast.get(held);
+        }
+        const isResult = self.namedEntity(n) == Some(self.preludeType(RESULT)) && self.ast.count(n.c) > 0;
+        self.leave(saved);
+        if (inside.isWhole) {
+            if (inside.type != ANY) { self.inferResult(method, held, params, inside.type, env, true); }
+            return;
+        }
+        if (n.kind != Kind.TypeOption && !isResult) { return; }
+        const type = inside.type == ANY && inside.other != 0 ? self.typeOf(inside.other, ANY) : inside.type;
+        if (type == ANY || type == ERROR || type == VOID || type == NEVER || type == NULL || self.types.isOpen(type)) { return; }
+        self.inferResult(method, isResult ? self.ast.item(n.c, 0) : n.a, params, type, env, true);
+    }
+
+    // The value inside of the receiver of `expect` and of methods that change
+    // only the error, or `ANY`.
+    function insideReceiver(self: &mut Compiler, node: u32, name: u32, want: u32): Inside {
+        const isNext = self.inside.node == node;
+        return match (self.text(name)) {
+            "expect" => Inside { node, type: want, other: 0, isWhole: false },
+            "ok" | "okOr" | "mapErr" => {
+                if (isNext) { return self.inside; }
+                const holds = self.isOption(want) || self.isDeclared(want, RESULT);
+                Inside { node, type: holds ? self.types.argument(want, 0) : ANY, other: 0, isWhole: false }
+            },
+            _ => Inside { node: 0, type: ANY, other: 0, isWhole: false },
+        };
     }
 
     // The type of a variable that starts with the number at `node`. It is
@@ -263,6 +323,8 @@ extend Compiler {
     private function settle(self: &mut Compiler, at: usize, type: u32, isWeak: bool): void {
         const known = self.openings[at];
         if (known.found != ANY && isWeak && !(type == F64 && known.isWeak)) { return; }
+        // A number such as `1.5` never becomes an integer.
+        if (known.isWeak && known.found == F64 && self.types.isInteger(type)) { return; }
         if (self.contains(type, at)) { return; }
         self.openings[at].found = type;
         self.openings[at].isWeak = isWeak;
@@ -323,7 +385,5 @@ extend Compiler {
         return self.types.add(ty.kind, ty.data, &items);
     }
 }
-        // A number such as `1.5` never becomes an integer.
-        if (known.isWeak && known.found == F64 && self.types.isInteger(type)) { return; }
 
 function isNothing(type: u32): bool { return type == ERROR || type == NULL || type == NEVER || type == VOID; }

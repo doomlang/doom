@@ -194,11 +194,22 @@ extend Compiler {
     }
 
     // Poll a future until it finishes, and leave the function in between.
-    function awaitFuture(self: &mut Compiler, node: u32, item: u32): Value {
+    function awaitFuture(self: &mut Compiler, node: u32, item: u32, want: u32): Value {
         const n = self.ast.get(item);
-        if (n.kind != Kind.Try) { return self.awaitValue(node, item, self.raw(item, ERROR)); }
+        if (n.kind != Kind.Try) {
+            const before = self.inside;
+            if (before.node != item) {
+                self.takeInside(item, want, 0);
+                self.inside.isWhole = true;
+            }
+            const future = self.raw(item, ERROR);
+            self.inside = before;
+            return self.awaitValue(node, item, future);
+        }
         // `await load()?` waits for the Result and then takes its value.
+        const before = self.takeInside(n.a, want, 0);
         const first = self.raw(n.a, ERROR);
+        self.inside = before;
         if (self.isFuture(first.type)) { return self.propagate(item, n.a, self.awaitValue(node, n.a, first)); }
         return self.awaitValue(node, item, self.propagate(item, n.a, first));
     }

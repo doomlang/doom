@@ -129,7 +129,10 @@ extend Compiler {
     private function memberCall(self: &mut Compiler, node: u32, callee: Node, items: []u32, types: []u32, want: u32): Value {
         const state = self.snapshot();
         const loans = self.loans;
+        const held = self.insideReceiver(node, callee.b, want);
+        const before = self.takeInside(callee.a, held.type, held.other);
         const base = self.placeOf(callee.a, false, ANY);
+        self.inside = before;
         if (base.type == ERROR) {
             // The arguments can have mistakes of their own.
             if (self.blameArguments(callee.a, items)) { return base; }
@@ -664,6 +667,7 @@ extend Compiler {
             self.inferResult(&method, info.result, params, want, &mut env, true);
         }
         if (!self.allBound(params, &env)) {
+            self.inferInside(node, &method, info.result, params, &mut env);
             const saved = self.enter(method.module, env.clone());
             self.inferBounds(params, &mut env);
             self.leave(saved);
@@ -795,7 +799,7 @@ extend Compiler {
 
     // Without `isOpen`, a result that is only a type parameter reveals nothing yet, because
     // the value can still be converted.
-    private function inferResult(self: &mut Compiler, method: &Method, result: u32, params: u32, want: u32, env: &mut Env, isOpen: bool): void {
+    function inferResult(self: &mut Compiler, method: &Method, result: u32, params: u32, want: u32, env: &mut Env, isOpen: bool): void {
         if (!isOpen && self.isParamName(result, params)) { return; }
         const saved = self.enter(method.module, env.clone());
         const inner = self.ast.get(result).kind != Kind.TypeOption && self.isOption(want)

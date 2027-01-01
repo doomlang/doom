@@ -213,3 +213,38 @@ test "later uses decide the types of values from an extension" {
     shelf.put("c", 3.5);
     assert(shelf.keys.length == 2 && shelf.values[1] == 2.5);
 }
+
+interface Start { function start(): Self; }
+extend i32 implements Start { function start(): i32 { return 1; } }
+extend u16 implements Start { function start(): u16 { return 2; } }
+
+function attempt<T extends Start>(works: bool): Result<T, String> { return works ? Ok(T.start()) : Err("no".toString()); }
+function maybe<T extends Start>(works: bool): T | null { return works ? Some(T.start()) : null; }
+async function eventually<T extends Start>(works: bool): Result<T, String> { return attempt(works); }
+async function plain<T extends Start>(): T { return T.start(); }
+
+function tried(): Result<u16, String> {
+    const first: u16 = attempt(true)?;
+    const second: i32 | null = attempt(true)?;
+    assert(second == 1);
+    return Ok(first);
+}
+
+test "operators say what is inside of a result" {
+    const unwrapped: u16 = maybe(true)!;
+    const replaced: u16 = maybe(false) ?? 7;
+    const expected: i32 = attempt(true).expect("works");
+    const ignored: i32 = attempt(false).ok() ?? 9;
+    assert((unwrapped, replaced, expected, ignored) == (2, 7, 1, 9));
+    assert(tried() == Ok(2));
+    const port: u16 = "80".parseInteger() ?? 8080;
+    const count = "x".parseInteger() ?? 3 as u8;
+    assert(port == 80 && count == 3);
+}
+
+test "operators say what is inside of a future" {
+    const first: u16 = await plain();
+    const second: i32 = (await eventually(true))!;
+    const third: i32 = (await eventually(true)).expect("works");
+    assert((first, second, third) == (2, 1, 1));
+}

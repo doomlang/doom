@@ -131,7 +131,12 @@ extend Compiler {
             Ternary | If => { return self.ternary(node, n, want); },
             Match => { return self.matching(node, n, want, false); },
             Is => { return self.decided(node); },
-            Try => { return self.propagate(node, n.a, self.raw(n.a, self.triedType(n.a))); },
+            Try => {
+                const before = self.takeInside(n.a, want, 0);
+                const value = self.raw(n.a, self.triedType(n.a));
+                self.inside = before;
+                return self.propagate(node, n.a, value);
+            },
             Template => {
                 // Without values, it is as good as a plain text.
                 if (want == STR && self.ast.count(n.a) == 1) { return self.raw(self.ast.item(n.a, 0), want); }
@@ -170,7 +175,7 @@ extend Compiler {
             },
             Async => { return self.asyncValue(node, n, want); },
             Await => {
-                return self.awaitFuture(node, n.a);
+                return self.awaitFuture(node, n.a, want);
             },
             _ => {
                 self.errorAt(node, "expected an expression");
@@ -757,11 +762,6 @@ extend Compiler {
         return self.compute(Op.Binary, operator, left.type, first, second, 0, node);
     }
 
-    // The method of a type for an operator, if it implements the interface.
-    private function operatorMethod(self: &mut Compiler, type: u32, contract: u32): Method | null {
-        const kind = self.types.kind(type);
-        if (kind != TypeKind.Struct && kind != TypeKind.Enum) { return null; }
-        const method = self.findMethod(type, contract + OPERATOR_METHODS);
     // Show how the number with the smaller range becomes the other type.
     private function numberHint(self: &Compiler, operation: u32, first: u32, second: u32): String {
         const n = self.ast.get(operation);
@@ -778,6 +778,11 @@ extend Compiler {
         return `, write '${isPlain ? text.toString() : `(${text})`} as ${self.describe(type)}'`;
     }
 
+    // The method of a type for an operator, if it implements the interface.
+    private function operatorMethod(self: &mut Compiler, type: u32, contract: u32): Method | null {
+        const kind = self.types.kind(type);
+        if (kind != TypeKind.Struct && kind != TypeKind.Enum) { return null; }
+        const method = self.findMethod(type, contract + OPERATOR_METHODS);
         // A pinned standard library can be older.
         const entity = self.exported(0, contract);
         if (method == null || entity == null) { return null; }
@@ -865,7 +870,9 @@ extend Compiler {
     private function fallback(self: &mut Compiler, node: u32, n: Node, want: u32): Value {
         const before = self.ast.get(n.a);
         if (before.kind == Kind.Binary && self.comparesFirst(node, before)) { return nothing(ERROR); }
+        const outer = self.takeInside(n.a, want, n.b);
         const left = self.raw(n.a, ANY);
+        self.inside = outer;
         const value = self.follow(left, n.a);
         if (value.type == ERROR) { return value; }
         if (!self.isOption(value.type)) {
@@ -1269,7 +1276,9 @@ extend Compiler {
             Member => { return self.member(node, n, exclusive, want); },
             Index => { return self.index(node, n, exclusive); },
             Unwrap => {
+                const before = self.takeInside(n.a, want, 0);
                 const raw = self.placeOf(n.a, exclusive, ANY);
+                self.inside = before;
                 const value = self.follow(raw, n.a);
                 if (value.type == ERROR || value.type == NEVER) { return value; }
                 self.checkNarrowed(node, n.a, value.type);
