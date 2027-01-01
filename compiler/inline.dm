@@ -133,6 +133,7 @@ export function inline(graph: &mut Graph, own: u64, library: &Library, paths: &P
             calls.push((loops.depth(*block), *id, place));
         }
     }
+    const slots = slotsWithFunctions(graph);
     calls.asMutSlice().sortBy((a, b) => b.0.compare(&a.0));
     let map = Vector.filled(0 as u32, graph.values.length);
     let isChanged = false;
@@ -141,7 +142,7 @@ export function inline(graph: &mut Graph, own: u64, library: &Library, paths: &P
         if (library.isSeparate[*place]) { continue; }
         let limit = *depth > 0 ? LARGE : MEDIUM;
         if (library.uses[*place] == 1) { limit = ONCE; }
-        if (hasFunction(graph, *id)) { limit = limit.max(LARGE * 3); }
+        if (hasFunction(graph, *id, &slots)) { limit = limit.max(LARGE * 3); }
         if (weight > SMALL && (weight > limit || size + weight > LIMIT)) { continue; }
         if (!insert(graph, *id, &library.graphs[*place], &mut map)) { continue; }
         size += weight;
@@ -151,11 +152,26 @@ export function inline(graph: &mut Graph, own: u64, library: &Library, paths: &P
     return isChanged;
 }
 
+// Variables that hold the address of a function, such as an iterator with a
+// closure.
+function slotsWithFunctions(graph: &Graph): Vector<bool> {
+    let out = Vector.filled(false, graph.slots.length);
+    for (const block of &graph.blocks) {
+        for (const id of &block.code) {
+            const value = graph.values[*id];
+            if (value.op != Do.Store || graph.values[value.a].op != Do.Slot) { continue; }
+            if (isFunction(graph.values[value.b])) { out[graph.values[value.a].a] = true; }
+        }
+    }
+    return out;
+}
+
 // Whether a call passes the address of a function, directly or in a variable.
-function hasFunction(graph: &Graph, id: u32): bool {
+function hasFunction(graph: &Graph, id: u32, slots: &Vector<bool>): bool {
     const list = &graph.lists[graph.values[id].list];
     for (let n: usize = 1; n < list.length; n += 2) {
-        if (isFunction(graph.values[list[n]])) { return true; }
+        const value = graph.values[list[n]];
+        if (isFunction(value) || value.op == Do.Slot && slots[value.a]) { return true; }
     }
     return false;
 }
