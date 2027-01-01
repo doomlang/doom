@@ -814,11 +814,21 @@ struct Parser {
         return Ok(node);
     }
 
+    // Report and go past a `const` that only raw pointers have.
+    private function skipConst(self: &mut Parser, what: str, form: str): void {
+        if (self.kind() != Tok.Const) { return; }
+        const word = self.tokens[self.at];
+        self.fail(&`${what} is only for reading without 'mut', write '${form}'`);
+        self.at += 1;
+        self.sources.suggest(word.start, word.start, self.start(), String.new());
+    }
+
     function typeOperand(self: &mut Parser): Parsed {
         const beforeArrow = replace(&mut self.beforeArrow, false);
         const start = self.start();
         if (self.borrows()) {
             const exclusive: u32 = self.take(Tok.Mut) ? 1 : 0;
+            self.skipConst("a reference", "&T");
             const isNested = self.kind() == Tok.Amp || self.kind() == Tok.AmpAmp;
             const inner = isNested ? self.typeOperand()? : self.typePrimary()?;
             return Ok(self.add(Kind.TypeReference, start, inner, exclusive, 0, 0));
@@ -832,6 +842,7 @@ struct Parser {
         if (self.take(Tok.LeftBracket)) {
             if (self.take(Tok.RightBracket)) {
                 const exclusive: u32 = self.take(Tok.Mut) ? 1 : 0;
+                self.skipConst("a slice", "[]T");
                 const inner = self.typePrimary()?;
                 return Ok(self.add(Kind.TypeSlice, start, inner, exclusive, 0, 0));
             }
