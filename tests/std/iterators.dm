@@ -223,3 +223,8 @@ test "groups by a key" {
     const groups = words.iterate().groupBy((word) => word.bytes()[0]);
     assert(groups.length == 3 && groups['a'].length == 2 && *groups['b'][1] == "beet");
 }
+
+test "join the items of an iterator" {
+    assert([1, 2, 3].iterate().map((number) => *number * 2).join(", ") == "2, 4, 6");
+    assert(Vector<str>.new().iterate().join(", ").isEmpty() && ["a"].iterate().join(", ") == "a");
+}

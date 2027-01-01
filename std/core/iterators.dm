@@ -397,6 +397,21 @@ extend<I extends Iterator<T>, T> I {
     }
 }
 
+extend<I extends Iterator<T>, T extends Display> I {
+    // The text of all items with a separator between them.
+    function join(self: I, separator: str): String {
+        let source = self;
+        let out = String.new();
+        let isFirst = true;
+        while (source.next() is Some(item)) {
+            if (!isFirst) { out.push(separator); }
+            isFirst = false;
+            item.format(&mut out);
+        }
+        return out;
+    }
+}
+
 extend<I extends Iterator<T>, T extends Integer> I {
     // Add numbers. The sum of nothing is zero.
     function sum(self: I): T {
