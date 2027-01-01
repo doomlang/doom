@@ -58,24 +58,35 @@ export function replaceDivisions(graph: &mut Graph): void {
 
 function isDivision(op: Do): bool { return op == Do.Divide || op == Do.Remainder; }
 
+// The quotient and the remainder of a power of two. One bit follows the other,
+// because not every linker has a function that divides 128 bits.
+function powerOver(exponent: u32, divisor: u64): (u128, u128) {
+    const wide = divisor as u128;
+    let (quotient, rest): (u128, u128) = (0, ONE);
+    for (const i of 0..=exponent) {
+        if (i > 0) { (quotient, rest) = (quotient << 1, rest << 1); }
+        if (rest >= wide) { (quotient, rest) = (quotient | 1, rest - wide); }
+    }
+    return (quotient, rest);
+}
+
 // Find a factor for numbers with `bits` bits. `isHalf` is for numbers of which
 // one bit is the sign.
 function factorFor(divisor: u64, bits: u32, isHalf: bool): Factor {
     const most = 64 - divisor.leadingZeros() as u32;
     const spare: u32 = isHalf ? 1 : 0;
     for (const shift of 0..most) {
-        const whole = ONE << (bits + shift) as u128;
-        const factor = whole / divisor as u128 + 1;
-        if (factor * divisor as u128 - whole <= ONE << (shift + spare) as u128 && factor >> (bits - spare) as u128 == 0) {
+        const (quotient, rest) = powerOver(bits + shift, divisor);
+        const factor = quotient + 1;
+        if (divisor as u128 - rest <= ONE << (shift + spare) as u128 && factor >> (bits - spare) as u128 == 0) {
             return Factor { number: factor as u64, shift: shift, needsMore: false };
         }
     }
     // One bit more always works.
     const shift = isHalf ? most - 1 : most;
-    const factor = (ONE << (bits + shift - 1) as u128) / (divisor as u128) * 2;
-    const rest = (ONE << (bits + shift - 1) as u128) % (divisor as u128) * 2;
-    const more: u128 = rest >= divisor as u128 ? 2 : 1;
-    return Factor { number: truncate<u64, u128>(factor + more), shift: shift, needsMore: true };
+    const (factor, rest) = powerOver(bits + shift - 1, divisor);
+    const more: u128 = rest * 2 >= divisor as u128 ? 2 : 1;
+    return Factor { number: truncate<u64, u128>(factor * 2 + more), shift: shift, needsMore: true };
 }
 
 extend Divider {
@@ -225,9 +236,8 @@ extend Divider {
             const shorter = self.shift(value, Do.ShiftRightUnsigned, Type.Long, value.a, zeros);
             const odd = divisor >> zeros as u64;
             const most = 64 - odd.leadingZeros() as u32;
-            const whole = ONE << (64 + most - 1) as u128;
             // The mistake can be larger, because the number has fewer bits.
-            const number = (whole / odd as u128 + 1) as u64;
+            const number = (powerOver(64 + most - 1, odd).0 + 1) as u64;
             return self.shift(value, Do.ShiftRightUnsigned, Type.Long, self.upper(value, shorter, number), most - 1);
         }
         // x + high can need 65 bits, its half does not.
