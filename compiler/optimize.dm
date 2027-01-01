@@ -4,7 +4,7 @@
 // functions that it calls, and becomes simpler until nothing changes. Both
 // steps look at one function at a time, so they run on all processor cores.
 import { Compiler, InstanceKind } from "./compiler.dm";
-import { clean, compact, rotate, thread } from "./flow.dm";
+import { clean, compact, rotate, sweep, thread } from "./flow.dm";
 import { Do, Graph, Paths } from "./graph.dm";
 import { inline, Library } from "./inline.dm";
 import { hoist } from "./loops.dm";
@@ -12,10 +12,12 @@ import { Platform, Roles } from "./machine.dm";
 import { Layouts, Signature } from "./native.dm";
 import { Lent } from "./share.dm";
 import { select } from "./select.dm";
+import { removeStores } from "./stores.dm";
 import { tidy } from "./simplify.dm";
 import { specialize } from "./specialize.dm";
 import { Translator } from "./translate.dm";
 import { Symbol, symbolKey } from "./units.dm";
+import { unroll } from "./unroll.dm";
 import { parallelMap } from "std/thread";
 
 // Functions that one task works on.
@@ -147,9 +149,16 @@ function improve(graph: &mut Graph, own: u64, library: &Library, compiler: &Comp
         clean(graph);
         for (const _ of 0..3) { if (!tidy(graph, compiler)) { break; } }
     }
+    for (const _ of 0..3) {
+        if (!unroll(graph)) { break; }
+        clean(graph);
+        for (const _ of 0..4) { if (!tidy(graph, compiler)) { break; } }
+        compact(graph);
+    }
     if (hoist(graph)) {
         tidy(graph, compiler);
         if (hoist(graph)) { tidy(graph, compiler); }
     }
+    if (removeStores(graph)) { sweep(graph); }
     compact(graph);
 }

@@ -272,7 +272,7 @@ export function lift(graph: &mut Graph): void {
 
 // Keep the values of a block in slots, so that several blocks can set them.
 // `promote` makes values of them again.
-function demote(graph: &mut Graph, block: u32): void {
+export function demote(graph: &mut Graph, block: u32): void {
     let slots = Map<u32, u32>.new();
     const mine = (graph: &Graph, id: u32): bool => id != 0 && graph.values[id].block == block && graph.values[id].op != Do.Slot && graph.values[id].op != Do.Constant;
     let inputs = Vector<u32>.new();
@@ -392,7 +392,7 @@ function duplicate(graph: &mut Graph, block: u32, befores: &Vector<u32>): void {
     }
 }
 
-function mapped(map: &Map<u32, u32>, id: u32): u32 { return match (map.get(&id)) { Some(found) => *found, None => id }; }
+export function mapped(map: &Map<u32, u32>, id: u32): u32 { return match (map.get(&id)) { Some(found) => *found, None => id }; }
 
 export function copyValue(graph: &mut Graph, id: u32, block: u32, map: &Map<u32, u32>): u32 {
     const value = graph.values[id];
@@ -403,7 +403,7 @@ export function copyValue(graph: &mut Graph, id: u32, block: u32, map: &Map<u32,
     });
 }
 
-function copyList(graph: &mut Graph, list: u32, isPhi: bool, map: &Map<u32, u32>): u32 {
+export function copyList(graph: &mut Graph, list: u32, isPhi: bool, map: &Map<u32, u32>): u32 {
     if (list == 0) { return 0; }
     let out = graph.lists[list].clone();
     for (let n: usize = isPhi ? 0 : 1; n < out.length; n += isPhi ? 1 : 2) { out[n] = mapped(map, out[n]); }
@@ -411,7 +411,7 @@ function copyList(graph: &mut Graph, list: u32, isPhi: bool, map: &Map<u32, u32>
 }
 
 // A copy leads to a block that the original leads to.
-function enterFrom(graph: &mut Graph, block: u32, model: u32, from: u32, map: &Map<u32, u32>): void {
+export function enterFrom(graph: &mut Graph, block: u32, model: u32, from: u32, map: &Map<u32, u32>): void {
     const at = graph.blocks[block].from.iterate().findIndex((id) => *id == model) ?? return;
     graph.blocks[block].from.push(from);
     for (const n of 0..graph.blocks[block].code.length) {

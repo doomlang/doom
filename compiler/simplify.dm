@@ -110,19 +110,19 @@ struct Writes {
 }
 
 // The lower bytes of a number, extended to 64 bits.
-function extended(value: u64, size: u64, isSigned: bool): u64 {
+export function extended(value: u64, size: u64, isSigned: bool): u64 {
     if (size >= 8) { return value; }
     const shift = 64 - size * 8;
     const high = value << shift;
     return isSigned ? truncate<u64, i64>(truncate<i64, u64>(high) >> shift as i64) : high >> shift;
 }
 
-function bytesOf(type: Type): u64 { return type == Type.Long || type == Type.Double ? 8 : 4; }
+export function bytesOf(type: Type): u64 { return type == Type.Long || type == Type.Double ? 8 : 4; }
 
 function isFloat(type: Type): bool { return type == Type.Single || type == Type.Double; }
 
 // Whether a condition holds between two numbers of a size.
-function holds(condition: Condition, left: u64, right: u64, size: u64): bool {
+export function holds(condition: Condition, left: u64, right: u64, size: u64): bool {
     const (a, b) = (extended(left, size, false), extended(right, size, false));
     const (c, d) = (truncate<i64, u64>(extended(left, size, true)), truncate<i64, u64>(extended(right, size, true)));
     return match (condition) {
