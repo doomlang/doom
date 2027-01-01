@@ -10,6 +10,7 @@ import {
 } from "./macho.dm";
 import { strFrom, truncate } from "std/core/intrinsics";
 import { isUtf8 } from "std/core/text";
+import { Processor, processor } from "std/os";
 import { Sha256 } from "std/hash";
 import { Library } from "std/library";
 import { replace } from "std/memory";
@@ -24,6 +25,14 @@ export const SIGNED_SIZE: usize = 4096;
 const GROUP: usize = 64;
 // The first names of a program stand for its sections.
 const FIRST_NAME: usize = 3;
+// Places in code for x86-64, where one instruction holds the whole distance:
+// to something, to its address after loading that, and to its address in a
+// table.
+const NEAR: u32 = 16;
+const NEAR_LOADED: u32 = 17;
+const NEAR_ADDRESS: u32 = 18;
+// The same numbers mean other things in object files.
+const KINDS_X64: [u32; 10] = [UNSIGNED, NEAR, BRANCH, NEAR_LOADED, NEAR_ADDRESS, NOWHERE, NEAR, NEAR, NEAR, NEAR_LOADED];
 // Everything in a signature before the name.
 const SIGNATURE_HEADER: usize = 20 + 88;
 export const SYSTEM: str = "/usr/lib/libSystem.B.dylib";
@@ -129,7 +138,7 @@ export function set64(out: []mut u8, at: usize, value: u64): void {
     set32(out, at + 4, (value >> 32) as u32);
 }
 
-function roundUp(value: usize, align: usize): usize {
+export function roundUp(value: usize, align: usize): usize {
     return (value + align - 1) / align * align;
 }
 
@@ -158,6 +167,7 @@ struct Compact {
 }
 
 struct Linker {
+    isX64: bool;
     compacts: Vector<Compact>;
     debug: &DebugTables;
     pieces: Vector<Piece>;
@@ -171,6 +181,10 @@ struct Linker {
     ends: [usize; 11];
     fixups: Vector<Fixup>;
     out: Vector<u8>;
+
+    private function stubSize(self: &Linker): usize { return self.isX64 ? 6 : 12; }
+
+    private function processorNumber(self: &Linker): u32 { return self.isX64 ? 0x01000007 : 0x0100000C; }
 
     private function addName(self: &mut Linker, name: Name): Result<void, String> {
         if (name.isExported && name.piece != NOWHERE) {
@@ -193,8 +207,9 @@ struct Linker {
         }
         for (const link of &file.textLinks) {
             const (at, name, addend) = (link.at, link.symbol, link.addend as i64);
-            if (link.kind == LinkKind.Call) {
-                self.uses.push(Use { piece: 0, at: at, kind: BRANCH, name: name, addend: addend });
+            if (link.kind == LinkKind.Call || self.isX64) {
+                const kind = match (link.kind) { Call => BRANCH, Loaded => NEAR_LOADED, Address => NEAR };
+                self.uses.push(Use { piece: 0, at: at, kind: kind, name: name, addend: addend });
                 continue;
             }
             const (page, offset) = link.kind == LinkKind.Loaded ? (LOADED_PAGE, LOADED_PAGE_OFFSET) : (PAGE, PAGE_OFFSET);
@@ -209,13 +224,14 @@ struct Linker {
 
     // An object file of a C compiler.
     private function addObject(self: &mut Linker, bytes: []u8): Result<void, String> {
-        if (bytes.length < 32 || get32(bytes, 0) != 0xFEEDFACF || get32(bytes, 4) != 0x0100000C || get32(bytes, 12) != 1) {
+        if (bytes.length < 32 || get32(bytes, 0) != 0xFEEDFACF || get32(bytes, 4) != self.processorNumber() || get32(bytes, 12) != 1) {
             return Err(String.from("an object file of another kind"));
         }
         // Pieces by the number of their section, with the address in the file.
         let places = Vector<(u32, u64)>.new();
-        // Relocations: a piece, the place in the file, and how many.
-        let tables = Vector<(u32, usize, usize)>.new();
+        // Relocations: a piece, the place in the file, how many, and the address
+        // of the section in the file.
+        let tables = Vector<(u32, usize, usize, u64)>.new();
         const firstName = self.names.length as u32;
         let unwinding: ([]u8, usize, usize) = (bytes[0..0], 0, 0);
         let at: usize = 32;
@@ -235,7 +251,7 @@ struct Linker {
                     }
                     if (part == null) { continue; }
                     const isZero = part! == Part.Zero || part! == Part.ThreadZero;
-                    tables.push((self.pieces.length as u32, get32(header, 56) as usize, get32(header, 60) as usize));
+                    tables.push((self.pieces.length as u32, get32(header, 56) as usize, get32(header, 60) as usize, get64(header, 32)));
                     self.pieces.push(Piece {
                         part: part!, bytes: isZero ? [] : bytes[start..start + length], size: length,
                         align: (1 as usize << get32(header, 52) as usize).max(part! == Part.ThreadVariables ? 8 : 1), place: 0,
@@ -293,6 +309,21 @@ struct Linker {
                     continue;
                 }
                 let name = firstName + number;
+                if (self.isX64 && kind != UNSIGNED) {
+                    const near = kind < 10 ? KINDS_X64[kind] : NOWHERE;
+                    if (near == NOWHERE || !isSymbol && near != NEAR) { return Err(`relocation ${kind}`); }
+                    // The instruction already contains a distance.
+                    addend = truncate<i32, u32>(get32(self.pieces[table.0].bytes, where as usize)) as i64;
+                    if (!isSymbol) {
+                        const (piece, start) = places[number as usize - 1];
+                        name = self.names.length as u32;
+                        addend += table.3 as i64 + where as i64 + 4 - start as i64;
+                        self.addName(Name { text: "", piece: piece, offset: 0, isExported: false, isOptional: false, source: NOWHERE })?;
+                    }
+                    self.uses.push(Use { piece: table.0, at: where, kind: near, name: name, addend: addend });
+                    addend = 0;
+                    continue;
+                }
                 if (kind == UNSIGNED) {
                     if ((info >> 25 & 3) != 3) { return Err(String.from("a short address")); }
                     addend = truncate<i64, u64>(get64(self.pieces[table.0].bytes, where as usize));
@@ -332,7 +363,11 @@ struct Linker {
                 continue;
             }
             const isOptional = self.names[n].isOptional;
-            const found = unsafe { system.symbol<*mut void>(text.stripPrefix("_") ?? text) };
+            // Some functions have other variants for Intel processors, which the
+            // library of this processor does not list.
+            const name = text.stripPrefix("_") ?? text;
+            const shared = self.isX64 && processor() != Processor.X86_64 ? name.split("$").next() ?? name : name;
+            const found = unsafe { system.symbol<*mut void>(shared) };
             if (found == null && !isOptional) { return Err(`no definition of ${text}`); }
             self.names[n].source = self.imports.length as u32;
             known.set(text, self.imports.length as u32);
@@ -373,7 +408,7 @@ struct Linker {
                 piece.place = place;
                 place += piece.size;
             }
-            if (part == Part.Stubs as usize) { place += stubs as usize * 12; }
+            if (part == Part.Stubs as usize) { place += stubs as usize * self.stubSize(); }
             if (part == Part.Addresses as usize) { place += addresses as usize * 8; }
             self.ends[part] = place;
         }
@@ -400,8 +435,15 @@ struct Linker {
             const slot = self.startOf(Part.Addresses) + address as usize * 8;
             self.fixups.push(Fixup { at: slot, target: 0, source: source as u32 });
             if (stub == NOWHERE) { continue; }
+            const at = self.startOf(Part.Stubs) + stub as usize * self.stubSize();
+            if (self.isX64) {
+                // jmp [rip + distance]
+                self.out[at] = 0xFF;
+                self.out[at + 1] = 0x25;
+                set32(&mut self.out, at + 2, (slot - at - 6) as u32);
+                continue;
+            }
             // Load the address into x16 and jump to it.
-            const at = self.startOf(Part.Stubs) + stub as usize * 12;
             set32(&mut self.out, at, 0x90000010 | pageBits(at, slot));
             set32(&mut self.out, at + 4, 0xF9400210 | (slot & 4095) as u32 / 8 << 10);
             set32(&mut self.out, at + 8, 0xD61F0200);
@@ -411,17 +453,23 @@ struct Linker {
     private function connect(self: &mut Linker): Result<void, String> {
         const variables = self.startOf(self.isEmpty(Part.ThreadData as usize) ? Part.ThreadZero : Part.ThreadData);
         const (stubs, addresses) = (self.startOf(Part.Stubs), self.startOf(Part.Addresses));
+        const stubSize = self.stubSize();
         for (const use of &self.uses) {
             const piece = &self.pieces[use.piece];
             const at = piece.place + use.at as usize;
             const name = &self.names[use.name];
             if (name.source != NOWHERE) {
                 const source = &self.imports[name.source];
-                if (use.addend != 0) { return Err(`a distance from ${source.text}`); }
+                const isNear = use.kind == NEAR_LOADED || use.kind == NEAR_ADDRESS;
+                if (use.addend != 0 && !isNear) { return Err(`a distance from ${source.text}`); }
                 if (use.kind == UNSIGNED) {
                     self.fixups.push(Fixup { at: at, target: 0, source: name.source });
+                } else if (isNear) {
+                    near(&mut self.out, at, (addresses + source.address as usize * 8) as i64 + use.addend)?;
+                } else if (use.kind == BRANCH && self.isX64) {
+                    near(&mut self.out, at, (stubs + source.stub as usize * stubSize) as i64)?;
                 } else if (use.kind == BRANCH) {
-                    jump(&mut self.out, at, stubs + source.stub as usize * 12)?;
+                    jump(&mut self.out, at, stubs + source.stub as usize * stubSize)?;
                 } else if (use.kind == LOADED_PAGE || use.kind == LOADED_PAGE_OFFSET) {
                     completeAddress(&mut self.out, at, addresses + source.address as usize * 8, use.kind == LOADED_PAGE);
                 } else {
@@ -439,6 +487,14 @@ struct Linker {
                 } else {
                     self.fixups.push(Fixup { at: at, target: to, source: NOWHERE });
                 }
+            } else if (self.isX64) {
+                if (use.kind == NEAR_ADDRESS) { return Err(`the address of ${name.text} in a table`); }
+                // The address is known, so there is nothing to load.
+                if (use.kind == NEAR_LOADED) {
+                    if (self.out[at - 2] != 0x8B) { return Err(`an unusual use of ${name.text}`); }
+                    self.out[at - 2] = 0x8D;
+                }
+                near(&mut self.out, at, to as i64)?;
             } else if (use.kind == BRANCH) {
                 jump(&mut self.out, at, to)?;
             } else {
@@ -531,7 +587,7 @@ struct Linker {
 
     // Which import belongs to each stub and each loaded address.
     private function listSlots(self: &Linker, firstImport: u32): Vector<u8> {
-        const stubs = (self.ends[Part.Stubs as usize] - self.startOf(Part.Stubs)) / 12;
+        const stubs = (self.ends[Part.Stubs as usize] - self.startOf(Part.Stubs)) / self.stubSize();
         const addresses = (self.ends[Part.Addresses as usize] - self.startOf(Part.Addresses)) / 8;
         let slots = Vector<u8>.new();
         slots.resize((stubs + addresses) * 4, 0);
@@ -573,7 +629,7 @@ struct Linker {
         // A program for 64-bit ARM that can be loaded to any address.
         const isDescribed = tableCount > 0;
         const headers = (isDescribed ? 5 : 4) * 72 + (list.sections + tableCount) * 80;
-        for (const value of [0xFEEDFACF, 0x0100000C, 0, 2, isDescribed ? 14 : 13, headers + 296, 0x00A00085, 0] as [u32; 8]) { put32(&mut head, *value); }
+        for (const value of [0xFEEDFACF, self.processorNumber(), self.isX64 ? 3 : 0, 2, isDescribed ? 14 : 13, headers + 296, 0x00A00085, 0] as [u32; 8]) { put32(&mut head, *value); }
         putSegment(&mut head, "__PAGEZERO", (0, BASE as usize), (0, 0), 0, 0);
         const textCount = self.countSections(0, Part.Addresses as usize);
         putSegment(&mut head, "__TEXT", (BASE as usize, dataStart), (0, dataStart), 5, textCount);
@@ -604,8 +660,9 @@ struct Linker {
         fillTo(&mut head, 8);
         const identityAt = head.length + 8;
         for (const value of [0x1B, 24, 0, 0, 0, 0] as [u32; 6]) { put32(&mut head, *value); }
-        // macOS 11.0, with the behavior of 15.0
-        for (const value of [0x32, 24, 1, 0x000B0000, 0x000F0000, 0] as [u32; 6]) { put32(&mut head, *value); }
+        // macOS 11.0, with the behavior of 15.0. The list of addresses came to
+        // Intel processors one version later.
+        for (const value of [0x32, 24, 1, self.isX64 ? 0x000C0000 : 0x000B0000, 0x000F0000, 0] as [u32; 6]) { put32(&mut head, *value); }
         for (const value of [0x80000028, 24, entry as u32, 0, 0, 0] as [u32; 6]) { put32(&mut head, *value); }
         for (const value of [0x0C, 56, 24, 2, 0x00010000, 0x00010000] as [u32; 6]) { put32(&mut head, *value); }
         head.append(SYSTEM.bytes());
@@ -644,9 +701,22 @@ struct Linker {
         for (const item of &self.compacts) {
             const start = BASE + (self.pieces[item.piece].place + item.offset) as u64;
             const kind = item.encoding >> 24 & 15;
+            if (self.isX64) {
+                if (kind == 2) { unwindPlain(out, start, item.size, (item.encoding >> 16 & 255) * 8, true); }
+                if (kind != 1) { continue; }
+                // Up to five registers from a number of words below the frame.
+                let saved = Vector<(u32, u32)>.new();
+                const first = item.encoding >> 16 & 255;
+                for (const n of 0..5 as u32) {
+                    const register = item.encoding >> (n * 3) & 7;
+                    if (register != 0) { saved.push((register == 1 ? 3 : register + 10, first + 2 - n)); }
+                }
+                unwindFramed(out, start, item.size, &saved, true);
+                continue;
+            }
             if (kind == 2) {
                 // Without a frame, the stack moves by a fixed number of words.
-                unwindPlain(out, start, item.size, (item.encoding >> 12 & 0xFFF) * 16);
+                unwindPlain(out, start, item.size, (item.encoding >> 12 & 0xFFF) * 16, false);
             } else if (kind == 4) {
                 // One bit for each saved pair: general registers from 19 on,
                 // and vector registers from 8 on.
@@ -656,13 +726,13 @@ struct Linker {
                     const register = pair < 5 ? 19 + pair * 2 : 72 + (pair - 5) * 2;
                     for (const n of 0..2 as u32) { saved.push((register + n, saved.length as u32 + 3)); }
                 }
-                unwindFramed(out, start, item.size, &saved);
+                unwindFramed(out, start, item.size, &saved, false);
             }
         }
     }
 
     private function countSlots(self: &Linker): u32 {
-        const stubs = (self.ends[Part.Stubs as usize] - self.startOf(Part.Stubs)) / 12;
+        const stubs = (self.ends[Part.Stubs as usize] - self.startOf(Part.Stubs)) / self.stubSize();
         return (stubs + (self.ends[Part.Addresses as usize] - self.startOf(Part.Addresses)) / 8) as u32;
     }
 
@@ -678,13 +748,13 @@ struct Linker {
             putName(out, name.segment);
             put64(out, BASE + self.starts[part] as u64);
             put64(out, (self.ends[part] - self.starts[part]) as u64);
-            const stubs = (self.ends[Part.Stubs as usize] - self.startOf(Part.Stubs)) as u32 / 12;
+            const stubs = (self.ends[Part.Stubs as usize] - self.startOf(Part.Stubs)) as u32 / self.stubSize() as u32;
             const isStubs = part == Part.Stubs as usize;
             const inFile = part < Part.ThreadZero as usize;
             const align: u32 = part == 0 ? 12 : isStubs ? 2 : 4;
             for (const value of [inFile ? self.starts[part] as u32 : 0, align, 0, 0, name.flags] as [u32; 5]) { put32(out, *value); }
             put32(out, part == Part.Addresses as usize ? stubs : 0);
-            put32(out, isStubs ? 12 : 0);
+            put32(out, isStubs ? self.stubSize() as u32 : 0);
             put32(out, 0);
         }
     }
@@ -764,6 +834,14 @@ function putBig(out: &mut Vector<u8>, value: u32): void {
     for (const n of 0..4) { out.push((value >> (24 - n * 8) as u32 & 255) as u8); }
 }
 
+// Fill in a distance that counts from the end of its four bytes.
+function near(out: &mut Vector<u8>, at: usize, to: i64): Result<void, String> {
+    const distance = to - at as i64 - 4;
+    if (distance >= 0x7FFFFFFF || distance < -0x7FFFFFFF) { return Err(String.from("more than two gigabytes")); }
+    set32(out, at, truncate<u32, i64>(distance));
+    return Ok();
+}
+
 // Complete a jump to a function.
 function jump(out: &mut Vector<u8>, at: usize, to: usize): Result<void, String> {
     const distance = to as i64 - at as i64;
@@ -787,17 +865,17 @@ function completeAddress(out: &mut Vector<u8>, at: usize, to: usize, isPage: boo
 }
 
 // The distance in pages for the instruction that computes one.
-function pageBits(at: usize, to: usize): u32 {
+export function pageBits(at: usize, to: usize): u32 {
     const pages = truncate<u32, i64>((to >> 12) as i64 - (at >> 12) as i64);
     return (pages & 3) << 29 | (pages >> 2 & 0x7FFFF) << 5;
 }
 
 // Build a program from its own code and object files of C. The error says what
 // only the linker of the system can do.
-export function link(program: &ObjectFile, objects: &Vector<Vector<u8>>, name: str): Result<Vector<u8>, String> {
+export function link(program: &ObjectFile, objects: &Vector<Vector<u8>>, name: str, kind: Processor): Result<Vector<u8>, String> {
     const system = Library.open(SYSTEM).mapErr((_) => String.from("a missing library of the system"))?;
     let linker = Linker {
-        debug: &program.debug, compacts: Vector.new(),
+        isX64: kind == Processor.X86_64, debug: &program.debug, compacts: Vector.new(),
         pieces: Vector.new(), names: Vector.new(), uses: Vector.new(), imports: Vector.new(), shared: Map.new(),
         starts: [0; 11], ends: [0; 11], fixups: Vector.new(), out: Vector.new(),
     };

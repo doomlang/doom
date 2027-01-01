@@ -236,7 +236,7 @@ export struct Unwinding {
     size: u32;
 }
 
-// The start of an entry for a function at a known address. ARM only.
+// The start of an entry for a function at a known address.
 function startEntry(out: &mut Vector<u8>, start: u64, size: u32): usize {
     const at = out.length;
     put32(out, 0);
@@ -253,9 +253,9 @@ function endEntry(out: &mut Vector<u8>, start: usize): void {
 }
 
 // A C function that keeps the address to return to in its register.
-export function unwindPlain(out: &mut Vector<u8>, start: u64, size: u32, distance: u32): void {
+export function unwindPlain(out: &mut Vector<u8>, start: u64, size: u32, distance: u32, isX64: bool): void {
     const at = startEntry(out, start, size);
-    if (distance > 0) {
+    if (distance > (isX64 ? 8 : 0)) {
         // The first instruction moves the stack.
         out.append(&[0x44 as u8, 14]);
         putNumber(out, distance as u64);
@@ -265,10 +265,12 @@ export function unwindPlain(out: &mut Vector<u8>, start: u64, size: u32, distanc
 
 // A C function with a frame. Saved registers are a number of words below the
 // stack of its caller.
-export function unwindFramed(out: &mut Vector<u8>, start: u64, size: u32, saved: &Vector<(u32, u32)>): void {
+export function unwindFramed(out: &mut Vector<u8>, start: u64, size: u32, saved: &Vector<(u32, u32)>, isX64: bool): void {
     const at = startEntry(out, start, size);
-    out.append(&[0x44 as u8, 12, 29, 16]);
-    for (const (register, words) of [(29 as u32, 2 as u32), (30, 1)]) { putSaved(out, *register, *words); }
+    const frame: u32 = isX64 ? 6 : 29;
+    out.append(&[0x44 as u8, 12, frame as u8, 16]);
+    putSaved(out, frame, 2);
+    if (!isX64) { putSaved(out, 30, 1); }
     for (const (register, words) of saved) { putSaved(out, *register, *words); }
     endEntry(out, at);
 }

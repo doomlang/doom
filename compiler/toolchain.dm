@@ -6,8 +6,7 @@ import { HeaderReader } from "./cimport.dm";
 import { writeCoff } from "./coff.dm";
 import { linkCacheFlag } from "./crossfile.dm";
 import { writeElf } from "./elf.dm";
-import { linkForLinux, SharedLibrary } from "./elflink.dm";
-import { link as linkObjects } from "./linker.dm";
+import { canLink, hasPrebuilt, linkPrebuilt, linkProgram, linksForMac } from "./linking.dm";
 import { Platform } from "./machine.dm";
 import { writeMachO } from "./macho.dm";
 import { START } from "./start.dm";
@@ -15,7 +14,7 @@ import { Options } from "./options.dm";
 import * as packages from "./package.dm";
 import { commandWords, findProgram, placeFrom, withSlashes } from "./paths.dm";
 import {
-    copyFile, createDirectories, exists, hardLink, metadata, readBytes, readDirectory, readText, removeFile, rename, setMode, writeAtomic, writeBytes, writeText,
+    copyFile, createDirectories, exists, hardLink, metadata, readBytes, readDirectory, readText, removeFile, rename, writeAtomic, writeBytes, writeText,
 } from "std/fs";
 import { Fingerprint } from "std/hash";
 import { writeAll } from "std/io";
@@ -114,7 +113,7 @@ export function compilerCommand(options: &Options): Command {
 
 // What the C compiler says about itself. Every answer is kept until the
 // compiler changes, because asking takes longer than most other steps.
-function compilerAnswer(options: &Options, question: str): String {
+export function compilerAnswer(options: &Options, question: str): String {
     const words = commandWords(&options.cc);
     let key = Fingerprint.new();
     for (const text of [question, options.cc.asStr(), options.target.asStr(), describeFile(&words[0]).asStr()]) { key.update(`${text}\0`.bytes()); }
@@ -204,8 +203,9 @@ struct Unit {
 
 // Turns C files into objects. Objects with the same source, flags, and C
 // compiler as before come from a cache.
-struct Objects {
+export struct Objects {
     options: &Options;
+    home: String;
     directory: String;
     cache: String;
     flags: Vector<String>;
@@ -226,7 +226,7 @@ struct Objects {
         let objects = `${cache}/objects`;
         if (cache.isEmpty() || createDirectories(&objects).isErr()) { objects = String.new(); }
         return Objects {
-            options: options, directory: String.from(directory), cache: objects, flags: flags, context: context,
+            options: options, home: String.from(home), directory: String.from(directory), cache: objects, flags: flags, context: context,
             pending: Vector.new(), files: Vector.new(),
         };
     }
@@ -257,6 +257,12 @@ struct Objects {
         self.pending.push(Unit { source: String.from(path), object: object, target: String.new(), optimize: false });
     }
 
+    // Programs that use nothing special can do without a C compiler.
+    function missing(self: &Objects, error: &IoError): String {
+        const problem = `cannot run the C compiler '${self.options.cc}': ${error}`;
+        return self.options.release && hasPrebuilt(self.home) ? `${problem}. Only programs without '--release' can do without one` : problem;
+    }
+
     // Compile what is missing, several files at a time.
     function compile(self: &mut Objects): Result<void, String> {
         const limit = self.options.jobs == 0 ? processorCount() : self.options.jobs;
@@ -271,7 +277,7 @@ struct Objects {
                 for (const flag of &self.flags) { command.arg(flag); }
                 if (unit.optimize) { command.arg("-O2"); }
                 for (const argument of ["-c", "-o", unit.object.asStr(), unit.source.asStr()]) { command.arg(*argument); }
-                running.push(spawnTool(&mut command).mapErr((error) => `cannot run ${self.options.cc}: ${error}`)?);
+                running.push(spawnTool(&mut command).mapErr((error) => self.missing(&error))?);
                 next += 1;
                 continue;
             }
@@ -330,7 +336,7 @@ export enum Translation {
 }
 
 // What programs with machine code of this compiler call.
-function supportFile(home: str): String {
+export function supportFile(home: str): String {
     return `${home}/runtime/doom_rt_native.c`;
 }
 
@@ -339,10 +345,12 @@ export function isNative(options: &Options, home: str): bool {
     const platform = targetPlatform(options);
     // Programs that someone keeps only come from here if debuggers understand
     // them. On macOS, that takes the linker of this compiler, which leaves
-    // libraries and C files to the one of the system.
+    // libraries and C files to the one of the system. On Windows, they only
+    // come from here if there is no C compiler, and debuggers know nothing.
     const runsOnce = options.command == "run" || options.command == "test" || options.command == "eval";
     const isKept = options.command == "build" && options.emit == "exe" && !options.freestanding
-        && (platform.system == System.Linux || canStart(options) && options.links.isEmpty() && options.native.isEmpty());
+        && (platform.system == System.Linux || platform.system == System.Windows && hasPrebuilt(home) && findProgram(&commandWords(&options.cc)[0]) == null
+            || linksForMac(options) && options.links.isEmpty() && options.native.isEmpty());
     if (options.backend == "c" || options.backend.isEmpty() && !runsOnce && !isKept) { return false; }
     const isKnown = (platform.processor == Processor.Arm64 || platform.processor == Processor.X86_64)
         && (options.freestanding || [System.MacOs, System.Linux, System.Windows].contains(&platform.system));
@@ -374,9 +382,31 @@ export function objectBytes(program: &ObjectFile, platform: Platform): Vector<u8
     };
 }
 
+// Compile the runtime for programs with machine code of this compiler.
+export function compileRuntime(options: &Options, home: str, directory: str): Result<Vector<String>, String> {
+    let objects = Objects.new(options, home, directory);
+    // No linker of ours keeps what debuggers could know about it.
+    objects.flags.push(String.from("-g0"));
+    objects.context.update("-g0".bytes());
+    for (const (name, file) of [("support", supportFile(home)), ("runtime", `${home}/runtime/doom_rt.c`)]) {
+        objects.addText(*name, &readText(file).mapErr((_) => `cannot read '${file}'`)?, true)?;
+    }
+    objects.compile()?;
+    return Ok(objects.files);
+}
+
 // Turn a translated program into the requested artifact.
 export function compileProgram(options: &Options, home: str, program: &Translation, directory: str, output: str): Result<void, String> {
     let timings = Timings.new(options.timings);
+    match (program) {
+        Machine(object) => {
+            if (linkPrebuilt(options, home, object, output).isOk()) {
+                timings.mark("link");
+                return Ok();
+            }
+        },
+        Units(_) => {},
+    }
     let objects = Objects.new(options, home, directory);
     const name = stem(&options.input);
     match (program) {
@@ -406,12 +436,8 @@ export function compileProgram(options: &Options, home: str, program: &Translati
 
     match (program) {
         Machine(object) => {
-            const platform = targetPlatform(options);
-            const isKnown = canStart(options) || platform.system == System.Linux && !options.freestanding;
-            // The linker of the system keeps what debuggers know about C files.
-            const isPlain = options.links.isEmpty() && (options.native.isEmpty() || !isDescribed(options));
-            if (isKnown && isPlain && options.emit == "exe") {
-                const linked = linkProgram(options, object, objects.files[1..], output);
+            if (canLink(options)) {
+                const linked = linkProgram(options, home, &objects, object, directory, output);
                 if (linked.isOk()) {
                     timings.mark("link");
                     return Ok();
@@ -419,7 +445,7 @@ export function compileProgram(options: &Options, home: str, program: &Translati
                 const reason = linked.err()!;
                 if (options.timings) { printProblem(`using the linker of the system because of ${reason}`); }
             }
-            writeBytes(&objects.files[0], &objectBytes(object, platform)).mapErr((_) => `cannot write '${objects.files[0]}'`)?;
+            writeBytes(&objects.files[0], &objectBytes(object, targetPlatform(options))).mapErr((_) => `cannot write '${objects.files[0]}'`)?;
         },
         Units(_) => {},
     }
@@ -433,9 +459,18 @@ export function compileProgram(options: &Options, home: str, program: &Translati
         for (const file of &objects.files) { archive.arg(file); }
         return runCommand(&mut archive, "ar") ? Ok() : Err(String.from("cannot create the library"));
     }
+    show(options.release ? "optimizing" : "linking");
+    const linked = linkFiles(options, &objects.files, output, false);
+    timings.mark("link");
+    return linked ? Ok() : Err(String.from("cannot link the program"));
+}
+
+// Use the linker of the system. A base for other programs is small and keeps
+// nothing for debuggers.
+export function linkFiles(options: &Options, files: &Vector<String>, output: str, isBase: bool): bool {
     let link = compilerCommand(options);
     if (options.emit == "shared") { link.arg("-shared"); }
-    if (!options.release) { link.arg("-g"); }
+    if (!options.release && !isBase) { link.arg("-g"); }
     for (const flag of &options.flags) { link.arg(flag); }
     if (!options.crossFile.isEmpty()) {
         link.arg("-O2");
@@ -446,7 +481,7 @@ export function compileProgram(options: &Options, home: str, program: &Translati
     link.arg("-o");
     link.arg(output);
     const forMicrosoft = !options.freestanding && isMicrosoft(options);
-    for (const file of &objects.files) {
+    for (const file of files) {
         // That linker takes everything after a leading slash for an option.
         link.arg(forMicrosoft && file.startsWith("/") ? file.replace("/", "\\") : file.clone());
     }
@@ -469,49 +504,13 @@ export function compileProgram(options: &Options, home: str, program: &Translati
             link.arg(forMicrosoft ? "-Wl,/SUBSYSTEM:WINDOWS,/ENTRY:mainCRTStartup" : "-mwindows");
         }
     }
+    if (isBase && !forMicrosoft) { link.arg("-s"); }
     if (forMicrosoft) {
         // Numbers with 128 bits need functions that only Clang has.
         const builtins = compilerAnswer(options, "-rtlib=compiler-rt -print-libgcc-file-name");
         if (builtins.endsWith(".lib") && exists(&builtins)) { link.arg(&builtins); }
     }
-    show(options.release ? "optimizing" : "linking");
-    const linked = runCommand(&mut link, &options.cc);
-    timings.mark("link");
-    return linked ? Ok() : Err(String.from("cannot link the program"));
-}
-
-// Link a program without other tools, unless it needs them.
-function linkProgram(options: &Options, program: &ObjectFile, files: []String, output: str): Result<void, String> {
-    let objects = Vector<Vector<u8>>.new();
-    for (const file of files) { objects.push(readBytes(file).mapErr((_) => `the unreadable file '${file}'`)?); }
-    const bytes = targetSystem(options) == System.MacOs ? linkObjects(program, &objects, path.fileName(output))?
-        : linkWithLibraries(options, program, &objects)?;
-    // The system remembers the signature of a file that it ran before.
-    const _ = removeFile(output);
-    writeBytes(output, &bytes).mapErr((_) => `the unwritable file '${output}'`)?;
-    return setMode(output, 0o755).mapErr((_) => `the permissions of '${output}'`);
-}
-
-// Programs for Linux need the C library, and the loader that belongs to it.
-function linkWithLibraries(options: &Options, program: &ObjectFile, objects: &Vector<Vector<u8>>): Result<Vector<u8>, String> {
-    const platform = targetPlatform(options);
-    const isArm = platform.processor == Processor.Arm64;
-    const isMusl = options.cc.contains("musl") || options.target.contains("musl") || compilerAnswer(options, "-dumpmachine").contains("musl");
-    // Everything of musl is in one file. Older versions of glibc have more.
-    const names: []str = isMusl ? ["libc.so"]
-        : isArm ? ["libc.so.6", "libm.so.6", "ld-linux-aarch64.so.1", "libpthread.so.0", "libdl.so.2"]
-        : ["libc.so.6", "libm.so.6", "libpthread.so.0", "libdl.so.2"];
-    let libraries = Vector<SharedLibrary>.new();
-    for (const name of names) {
-        const place = compilerAnswer(options, `-print-file-name=${*name}`);
-        if (!place.contains("/")) { continue; }
-        libraries.push(SharedLibrary { bytes: readBytes(&place).mapErr((_) => `the unreadable file '${place}'`)?, path: place });
-    }
-    if (libraries.isEmpty()) { return Err(String.from("a C library in an unknown place")); }
-    const loader = isMusl ? (isArm ? "/lib/ld-musl-aarch64.so.1" : "/lib/ld-musl-x86_64.so.1")
-        : isArm ? "/lib/ld-linux-aarch64.so.1" : "/lib64/ld-linux-x86-64.so.2";
-    if (options.target.isEmpty() && !exists(loader)) { return Err(String.from("a loader in an unknown place")); }
-    return linkForLinux(program, objects, &libraries, loader, platform.processor);
+    return runCommand(&mut link, &options.cc);
 }
 
 export function temporaryDirectory(): String {
