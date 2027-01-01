@@ -3,7 +3,8 @@
 // The registers 14 to 17 and the vector registers 16 and 17 belong to this
 // file. Addresses that callers pass never use them as a base.
 import {
-    Address, at, Atomic, BitCount, Condition, FloatOperation, FRAME, inStack, Machine, opposite, Operation, pieces, Roles, STACK, ZERO,
+    Address, at, Atomic, Bank, BitCount, Changes, Condition, FloatChange, FloatOperation, FRAME, Indexed, inStack, Machine, NO_CHANGES, opposite, Operation,
+    pieces, Roles, Second, STACK, Work, ZERO,
 } from "./machine.dm";
 import { sliceFrom, truncate } from "std/core/intrinsics";
 
@@ -553,6 +554,331 @@ export struct Arm64 implements Machine {
             },
         }
     }
+
+    // For the optimizer
+
+    function bank(self: &Arm64): Bank {
+        // 16 and 17 help with instructions, and some systems own 18.
+        return Bank { usable: 0xFFFCFFFF1FF8FFFF, lost: 0xFFFF00FF0007FFFF, passing: 0xFF000001FF, callee: 9, spare: 16 };
+    }
+
+    function canonical(self: &Arm64, register: u32): u32 { return register; }
+
+    function takesConstant(self: &Arm64, operation: Operation, value: u64, isLong: bool): bool {
+        return match (operation) {
+            Add | Subtract => isSum(value) || isSum(negative(value, isLong)),
+            And | Or | Xor => bitmask(value, isLong) != null,
+            ShiftLeft | ShiftRight | ShiftRightUnsigned => true,
+            _ => false,
+        };
+    }
+
+    function takesShift(self: &Arm64, operation: Operation, count: u32): bool {
+        return match (operation) { Add | Subtract | And | Or | Xor => true, _ => false };
+    }
+
+    function takesIndex(self: &Arm64, size: usize, shift: u32, isShort: bool, offset: u64): bool {
+        return offset == 0 && (shift == 0 || 1 as usize << shift as usize == size);
+    }
+
+    function hasMultiplyAdd(self: &Arm64): bool { return true; }
+
+    function changes(self: &Arm64, work: Work): Changes {
+        return match (work) {
+            LargeCopy | LargeClear => Changes { early: 0xC000, during: 0, late: 0 },
+            Atomic => Changes { early: 0x3200, during: 0, late: 0 },
+            // The upper half comes first.
+            _ => NO_CHANGES,
+        };
+    }
+
+    function setConstant(self: &mut Arm64, to: u32, value: u64, isLong: bool): void {
+        if (isLong) {
+            // How many parts a longer way has to set
+            let (zeros, ones) = (4, 4);
+            for (const i of 0..4 as u64) {
+                const part = value >> (i * 16) & 0xFFFF;
+                if (part == 0) { zeros -= 1; }
+                if (part == 0xFFFF) { ones -= 1; }
+            }
+            const mask = bitmask(value, true);
+            if (mask != null && zeros > 1 && ones > 1) { self.emit(0xB2000000 | mask! << 10 | ZERO << 5 | to); } else { self.constant(to, value); }
+            return;
+        }
+        const own = value & 0xFFFFFFFF;
+        const (low, high) = (own & 0xFFFF, own >> 16);
+        if (high == 0) {
+            self.emit(0x52800000 | low as u32 << 5 | to);
+        } else if (low == 0) {
+            self.emit(0x52A00000 | high as u32 << 5 | to);
+        } else if (high == 0xFFFF) {
+            self.emit(0x12800000 | (low ^ 0xFFFF) as u32 << 5 | to);
+        } else if (bitmask(own, false) is Some(mask)) {
+            self.emit(0x32000000 | mask << 10 | ZERO << 5 | to);
+        } else {
+            self.emit(0x52800000 | low as u32 << 5 | to);
+            self.emit(0x72A00000 | high as u32 << 5 | to);
+        }
+    }
+
+    // Both registers can be the stack pointer.
+    private function sum(self: &mut Arm64, to: u32, left: u32, value: u64, isSubtraction: bool, isLong: bool, hasFlags: bool): void {
+        const negated = negative(value, isLong);
+        const isFitting = isSum(value);
+        const own = isFitting ? value : negated;
+        const word: u32 = 0x11000000 | (isSubtraction == isFitting ? 1 << 30 : 0) | (isLong ? 1 << 31 : 0) | (hasFlags ? 1 << 29 : 0);
+        const bits: u32 = own < 4096 ? own as u32 << 10 : 1 << 22 | (own >> 12) as u32 << 10;
+        self.emit(word | bits | left << 5 | to);
+    }
+
+    function calculate(self: &mut Arm64, operation: Operation, to: u32, left: u32, right: Second, isLong: bool): void {
+        const wide: u32 = isLong ? 1 << 31 : 0;
+        if (right.isConstant) {
+            const (value, bits) = (right.value, isLong ? 64 as u32 : 32);
+            const count = (value & 63) as u32 & (bits - 1);
+            const size: u32 = isLong ? 1 << 22 : 0;
+            match (operation) {
+                Add | Subtract => { self.sum(to, left, value, operation == Operation.Subtract, isLong, false); },
+                And | Or | Xor => {
+                    const word: u32 = match (operation) { And => 0x12000000, Or => 0x32000000, _ => 0x52000000 };
+                    self.emit(word | wide | (bitmask(value, isLong) ?? 0) << 10 | left << 5 | to);
+                },
+                ShiftLeft => { self.emit(0x53000000 | wide | size | (bits - count) % bits << 16 | (bits - 1 - count) << 10 | left << 5 | to); },
+                ShiftRight => { self.emit(0x13000000 | wide | size | count << 16 | (bits - 1) << 10 | left << 5 | to); },
+                _ => { self.emit(0x53000000 | wide | size | count << 16 | (bits - 1) << 10 | left << 5 | to); },
+            }
+            return;
+        }
+        const word = match (operation) {
+            Add => ADD, Subtract => SUBTRACT, Multiply => MULTIPLY, MultiplyHigh => MULTIPLY_HIGH_UNSIGNED, And => AND, Or => OR, Xor => XOR,
+            ShiftLeft => SHIFT_LEFT, ShiftRight => SHIFT_RIGHT, ShiftRightUnsigned => SHIFT_RIGHT_UNSIGNED,
+        };
+        self.computeWord(word & 0x7FFFFFFF | wide | right.shift << 10, to, left, right.register);
+    }
+
+    function calculateChecked(self: &mut Arm64, operation: Operation, to: u32, left: u32, right: Second, size: usize, isSigned: bool): Condition {
+        const isLong = size == 8;
+        if (operation == Operation.Multiply) {
+            if (isLong) {
+                // The upper half only repeats the sign, or is zero.
+                self.computeWord(isSigned ? MULTIPLY_HIGH : MULTIPLY_HIGH_UNSIGNED, 17, left, right.register);
+                self.computeWord(MULTIPLY, to, left, right.register);
+                self.emit(SUBTRACT_FLAGS | (isSigned ? 2 << 22 | to << 16 | 63 << 10 : ZERO << 16) | 17 << 5 | ZERO);
+                return Condition.NotEqual;
+            }
+            if (size == 4) {
+                // The exact result fits into 64 bits.
+                self.emit((isSigned ? 0x9B207C00 as u32 : 0x9BA07C00) | right.register << 16 | left << 5 | to);
+                self.compareReduced(to, size, isSigned);
+                return Condition.NotEqual;
+            }
+            self.calculate(operation, to, left, right, false);
+        } else if (size >= 4) {
+            const isPlus = operation == Operation.Add;
+            if (right.isConstant) {
+                self.sum(to, left, right.value, !isPlus, isLong, true);
+            } else {
+                self.computeWord((isPlus ? ADD_FLAGS : SUBTRACT_FLAGS) & 0x7FFFFFFF | (isLong ? 1 << 31 : 0) | right.shift << 10, to, left, right.register);
+            }
+            return isSigned ? Condition.Overflow : isPlus ? Condition.AboveEqual : Condition.Below;
+        } else {
+            self.calculate(operation, to, left, right, false);
+        }
+        self.emit(0x6B200000 | to << 16 | extension(size, isSigned) << 13 | to << 5 | ZERO);
+        return Condition.NotEqual;
+    }
+
+    function multiplyAdd(self: &mut Arm64, to: u32, left: u32, right: u32, other: u32, isSubtraction: bool, isLong: bool): void {
+        self.emit(0x1B000000 | (isLong ? 1 << 31 : 0) | right << 16 | (isSubtraction ? 1 << 15 : 0) | other << 10 | left << 5 | to);
+    }
+
+    function multiplyUpper(self: &mut Arm64, to: u32, left: u32, right: u32, isSigned: bool): void {
+        self.computeWord(isSigned ? MULTIPLY_HIGH : MULTIPLY_HIGH_UNSIGNED, to, left, right);
+    }
+
+    function divideBy(self: &mut Arm64, to: u32, left: u32, right: u32, isSigned: bool, isLong: bool, isRemainder: bool): void {
+        const word = (isSigned ? DIVIDE : DIVIDE_UNSIGNED) & 0x7FFFFFFF | (isLong ? 1 << 31 : 0);
+        self.computeWord(word, isRemainder ? 17 : to, left, right);
+        if (isRemainder) { self.multiplyAdd(to, 17, right, left, true, isLong); }
+    }
+
+    function compareWith(self: &mut Arm64, left: u32, right: Second, isLong: bool): void {
+        if (right.isConstant) {
+            self.sum(ZERO, left, right.value, true, isLong, true);
+        } else {
+            self.computeWord(SUBTRACT_FLAGS & 0x7FFFFFFF | (isLong ? 1 << 31 : 0) | right.shift << 10, ZERO, left, right.register);
+        }
+    }
+
+    function extendTo(self: &mut Arm64, to: u32, from: u32, size: usize, isSigned: bool, isLong: bool): void {
+        if (size == 4 && !isSigned) {
+            self.emit(0x2A0003E0 | from << 16 | to);
+        } else if (isLong) {
+            self.extend(to, from, size, isSigned);
+        } else if (size < 4) {
+            self.emit((isSigned ? 0x13000000 as u32 : 0x53000000) | (size as u32 * 8 - 1) << 10 | from << 5 | to);
+        } else {
+            self.move(to, from);
+        }
+    }
+
+    function choose(self: &mut Arm64, to: u32, condition: Condition, yes: u32, no: u32, isFloat: bool, isLong: bool): void {
+        const word: u32 = isFloat ? 0x1E200C00 | (isLong ? 1 << 22 : 0) : 0x1A800000 | (isLong ? 1 << 31 : 0);
+        self.emit(word | no << 16 | codeOf(condition) << 12 | yes << 5 | to);
+    }
+
+    function jumpIfNothing(self: &mut Arm64, register: u32, isLong: bool, label: u32): void {
+        self.jumpTo(0x34000000 | (isLong ? 1 << 31 : 0) | register, label);
+    }
+
+    function jumpIfSomething(self: &mut Arm64, register: u32, isLong: bool, label: u32): void {
+        self.jumpTo(0x35000000 | (isLong ? 1 << 31 : 0) | register, label);
+    }
+
+    private function accessIndexed(self: &mut Arm64, word: u32, register: u32, place: Indexed): void {
+        const option: u32 = !place.isShort ? 3 : place.isSigned ? 6 : 2;
+        self.emit(word ^ 0x01000000 | 0x00200800 | place.index << 16 | option << 13 | (place.shift != 0 ? 1 << 12 : 0) | place.base << 5 | register);
+    }
+
+    function loadIndexed(self: &mut Arm64, to: u32, from: Indexed, size: usize, isSigned: bool, isFloat: bool): void {
+        const place = Address { base: from.base, offset: from.offset };
+        if (!from.hasIndex) {
+            if (isFloat) { self.loadFloat(to, place, size); } else { self.load(to, place, size, isSigned); }
+            return;
+        }
+        const word: u32 = match (size) {
+            1 => isSigned ? 0x39800000 : 0x39400000,
+            2 => isSigned ? 0x79800000 : 0x79400000,
+            4 => isFloat ? 0xBD400000 : isSigned ? 0xB9800000 : 0xB9400000,
+            _ => isFloat ? 0xFD400000 : 0xF9400000,
+        };
+        self.accessIndexed(word, to, from);
+    }
+
+    function storeIndexed(self: &mut Arm64, from: u32, to: Indexed, size: usize, isFloat: bool): void {
+        const place = Address { base: to.base, offset: to.offset };
+        if (!to.hasIndex) {
+            if (isFloat) { self.storeFloat(from, place, size); } else { self.store(from, place, size); }
+            return;
+        }
+        const word: u32 = match (size) {
+            1 => 0x39000000, 2 => 0x79000000, 4 => isFloat ? 0xBD000000 : 0xB9000000, _ => isFloat ? 0xFD000000 : 0xF9000000,
+        };
+        self.accessIndexed(word, from, to);
+    }
+
+    function countBitsOf(self: &mut Arm64, what: BitCount, to: u32, from: u32, size: usize): void {
+        if (size == 8) { self.countBits(what, to, from, size); return; }
+        match (what) {
+            Ones => {
+                self.convert(FLOAT_FROM_BITS_32, 16, from);
+                self.emit(0x0E205800 | 16 << 5 | 16);
+                self.emit(0x0E31B800 | 16 << 5 | 16);
+                self.floatToBits(to, 16, true);
+            },
+            Leading => {
+                self.convert(LEADING_ZEROS & 0x7FFFFFFF, to, from);
+                if (size < 4) { self.add(to, to, size as i64 * 8 - 32); }
+            },
+            Trailing => {
+                let value = from;
+                if (size < 4) {
+                    self.setConstant(17, 1 as u64 << size as u64 * 8, false);
+                    self.computeWord(OR, to, from, 17);
+                    value = to;
+                }
+                self.convert(REVERSE_BITS & 0x7FFFFFFF, to, value);
+                self.convert(LEADING_ZEROS & 0x7FFFFFFF, to, to);
+            },
+        }
+    }
+
+    function changeFloat(self: &mut Arm64, change: FloatChange, to: u32, from: u32, isSingle: bool): void {
+        const word: u32 = match (change) {
+            Root => 0x1E61C000, Absolute => 0x1E60C000, Floor => 0x1E654000, Ceiling => 0x1E64C000, Truncate => 0x1E65C000, Round => 0x1E664000,
+        };
+        self.convert(word ^ (isSingle ? SINGLE : 0), to, from);
+    }
+
+    function setFloat(self: &mut Arm64, to: u32, bits: u64, isSingle: bool): void {
+        if (bits == 0) { self.convert(isSingle ? FLOAT_FROM_BITS_32 : FLOAT_FROM_BITS, to, ZERO); return; }
+        const short = shortFloat(bits, isSingle);
+        if (short != null) { self.emit((isSingle ? 0x1E201000 as u32 : 0x1E601000) | short! << 13 | to); return; }
+        self.setConstant(17, bits, !isSingle);
+        self.convert(isSingle ? FLOAT_FROM_BITS_32 : FLOAT_FROM_BITS, to, 17);
+    }
+
+    function integerToFloat(self: &mut Arm64, to: u32, from: u32, isSigned: bool, isLong: bool, toSingle: bool): void {
+        const word = (isSigned ? FLOAT_FROM_SIGNED : FLOAT_FROM_UNSIGNED) ^ (toSingle ? SINGLE : 0);
+        self.convert(isLong ? word : word & 0x7FFFFFFF, to, from);
+    }
+
+    function floatToBits(self: &mut Arm64, to: u32, from: u32, isSingle: bool): void { self.convert(isSingle ? 0x1E260000 : FLOAT_TO_BITS, to, from); }
+
+    function enterFrame(self: &mut Arm64, size: usize): usize | null {
+        self.emit(0xA9BF7BFD);
+        self.add(FRAME, STACK, 0);
+        if (size == 0) { return null; }
+        if (size < 4096) { self.add(STACK, STACK, 0 - size as i64); return null; }
+        self.constant(16, size as u64);
+        return self.callLater();
+    }
+
+    function alignCode(self: &mut Arm64): void { while (self.code.length % 4 != 0) { self.emit(NO_OPERATION); } }
+
+    function leaveDirectly(self: &mut Arm64): void { self.emit(RETURN); }
+
+    function alignStack(self: &mut Arm64): void {}
+}
+
+// Whether a sum can have a number in its instruction.
+function isSum(value: u64): bool { return value < 4096 || (value & 4095) == 0 && value < 4096 * 4096; }
+
+function negative(value: u64, isLong: bool): u64 {
+    const own = (0 as u64).wrappingSub(value);
+    return isLong ? own : own & 0xFFFFFFFF;
+}
+
+// A number that repeats a run of ones, in the form of the instructions for
+// bits. Zero and the number with all bits have none.
+function bitmask(given: u64, isLong: bool): u32 | null {
+    let value = given;
+    if (!isLong) { value = value & 0xFFFFFFFF; value |= value << 32; }
+    if (value == 0 || value == 0xFFFFFFFFFFFFFFFF) { return null; }
+    // The shortest part that repeats
+    let size: u64 = 64;
+    while (size > 2) {
+        const half = size / 2;
+        const part = (1 as u64 << half) - 1;
+        if ((value & part) != (value >> half & part)) { break; }
+        size = half;
+    }
+    const all = 0xFFFFFFFFFFFFFFFF as u64 >> (64 - size);
+    const unit = value & all;
+    const ones = unit.countOnes() as u64;
+    // Turn it until the ones are at the bottom.
+    for (const turn of 0..size) {
+        const turned = turn == 0 ? unit : (unit >> turn | unit << (size - turn)) & all;
+        if (turned != (1 as u64 << ones) - 1) { continue; }
+        const rotation = (size - turn) % size;
+        const length = ~(size * 2 - 1) & 0x3F | ones - 1;
+        return Some((size == 64 ? 1 << 12 as u32 : 0) | rotation as u32 << 6 | length as u32);
+    }
+    return null;
+}
+
+// The eight bits for a float with few digits.
+function shortFloat(bits: u64, isSingle: bool): u32 | null {
+    const (fraction, width) = (isSingle ? 23 as u64 : 52, isSingle ? 8 as u64 : 11);
+    const lower = fraction - 4;
+    if ((bits & (1 as u64 << lower) - 1) != 0) { return null; }
+    const exponent = bits >> fraction & (1 as u64 << width) - 1;
+    // The exponent starts with a bit, which the next ones invert, and repeat.
+    const top = exponent >> (width - 1);
+    const middle = exponent >> 2 & (1 as u64 << (width - 3)) - 1;
+    if (middle != (top == 1 ? 0 : (1 as u64 << (width - 3)) - 1)) { return null; }
+    const sign = bits >> (fraction + width) & 1;
+    return Some((sign << 7 | (top ^ 1) << 6 | (exponent & 3) << 4 | bits >> lower & 15) as u32);
 }
 
 // Conditions have the numbers of the processor.

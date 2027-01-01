@@ -5,7 +5,8 @@
 // like one vector register, except that callers may put a function or an index
 // there for the next instruction.
 import {
-    Address, at, Atomic, BitCount, Condition, FloatOperation, Machine, Operation, pieces, Roles, ZERO,
+    Address, at, Atomic, Bank, BitCount, Changes, Condition, FloatChange, FloatOperation, Indexed, Machine, NO_CHANGES, Operation, opposite, pieces, Roles,
+    Second, Work, ZERO,
 } from "./machine.dm";
 import { truncate } from "std/core/intrinsics";
 
@@ -871,6 +872,309 @@ export struct X64 implements Machine {
     }
 
     function fence(self: &mut X64): void { for (const value of [0x0F as u32, 0xAE, 0xF0]) { self.byte(*value); } }
+
+    // For the optimizer
+
+    function bank(self: &X64): Bank {
+        if (self.abi == Abi.Windows) { return Bank { usable: 0x4FFC707F8200F, lost: 0xF003F0400200F, passing: 0xF0000000F, callee: 9, spare: 19 }; }
+        return Bank { usable: 0x7FFF04F8203F, lost: 0xFFFFFFFF0400203F, passing: 0xFF0000003F, callee: 9, spare: 16 };
+    }
+
+    function canonical(self: &X64, register: u32): u32 {
+        if (register >= 32) { return register; }
+        for (const other of [26 as u32, 13, 0, 1, 2, 3, 4, 5, 19, 20, 21, 22, 23, 24, 25]) {
+            if (self.general[*other] == self.general[register]) { return *other; }
+        }
+        return register;
+    }
+
+    function takesConstant(self: &X64, operation: Operation, value: u64, isLong: bool): bool {
+        return match (operation) {
+            MultiplyHigh => false,
+            ShiftLeft | ShiftRight | ShiftRightUnsigned => true,
+            _ => !isLong || value < 0x80000000 || value >= 0xFFFFFFFF80000000,
+        };
+    }
+
+    function takesShift(self: &X64, operation: Operation, count: u32): bool { return operation == Operation.Add && count <= 3; }
+
+    function takesIndex(self: &X64, size: usize, shift: u32, isShort: bool, offset: u64): bool { return shift <= 3 && !isShort && offset < 0x40000000; }
+
+    function hasMultiplyAdd(self: &X64): bool { return false; }
+
+    function changes(self: &X64, work: Work): Changes {
+        const bit = (real: u8): u64 => {
+            for (const other of [26 as u32, 13, 0, 1, 2, 3, 4, 5]) { if (self.general[*other] == real) { return 1 as u64 << *other as u64; } }
+            return 0;
+        };
+        return match (work) {
+            Shift => Changes { ...NO_CHANGES, during: bit(RCX) },
+            Divide | MultiplyUpper | MultiplyCheckedLong => Changes { ...NO_CHANGES, during: bit(RAX) | bit(RDX) },
+            CountOnes | UnsignedToFloat => Changes { ...NO_CHANGES, during: bit(R10), late: bit(R10) },
+            Atomic => Changes { ...NO_CHANGES, early: bit(RAX) },
+            _ => NO_CHANGES,
+        };
+    }
+
+    function setConstant(self: &mut X64, to: u32, value: u64, isLong: bool): void {
+        const own = isLong ? value : value & 0xFFFFFFFF;
+        if (own != 0) { self.constant(to, own); return; }
+        const real = self.real(to);
+        self.pair(0x31, real, real, false);
+    }
+
+    private function constantReal(self: &mut X64, group: u32, real: u32, value: u64, isLong: bool): void {
+        self.withConstant(group, real, (value & 0xFFFFFFFF) as u32, isLong);
+    }
+
+    function calculate(self: &mut X64, operation: Operation, to: u32, left: u32, right: Second, isLong: bool): void {
+        const target = self.real(to);
+        if (!right.isConstant) {
+            match (operation) {
+                ShiftLeft | ShiftRight | ShiftRightUnsigned => { self.shiftBy(operation, target, self.source(left), self.real(right.register), isLong); },
+                Multiply => {
+                    const other = self.arrange(target, self.source(left), self.real(right.register), true);
+                    self.pair(0x0FAF, target, other, isLong);
+                },
+                Add if (left != ZERO && right.register != ZERO && (right.shift != 0 || to != left && to != right.register)) => {
+                    self.indexed(0x8D, target, self.real(left), self.real(right.register), right.shift, 0, isLong);
+                },
+                _ => { self.simple(operation, target, left, right.register, true, isLong ? 8 : 4); },
+            }
+            return;
+        }
+        const first = self.source(left);
+        match (operation) {
+            Multiply => {
+                self.pair(0x69, target, first, isLong);
+                self.word((right.value & 0xFFFFFFFF) as u32);
+            },
+            Add | Subtract if (target != first) => {
+                const value = truncate<i32, u64>(right.value) as i64;
+                self.opcode(0x8D, isLong, target, 0, first, false);
+                self.place8(target, first, operation == Operation.Add ? value : -value);
+            },
+            ShiftLeft | ShiftRight | ShiftRightUnsigned => {
+                self.moveReal(target, first);
+                self.pair(0xC1, match (operation) { ShiftLeft => 4, ShiftRight => 7, _ => 5 }, target, isLong);
+                self.byte((right.value & (isLong ? 63 : 31)) as u32);
+            },
+            _ => {
+                self.moveReal(target, first);
+                self.constantReal(match (operation) { Add => 0, Or => 1, And => 4, Subtract => 5, _ => 6 }, target, right.value, isLong);
+            },
+        }
+    }
+
+    // The distance has to be in rcx.
+    private function shiftBy(self: &mut X64, operation: Operation, target: u32, first: u32, distance: u32, isLong: bool): void {
+        const kind: u32 = match (operation) { ShiftLeft => 4, ShiftRight => 7, _ => 5 };
+        const isApart = target != RCX as u32 && first != RCX as u32 && target != distance;
+        const own = isApart ? target : R11 as u32;
+        self.moveReal(own, first);
+        self.moveReal(RCX as u32, distance);
+        self.pair(0xD3, kind, own, isLong);
+        self.moveReal(target, own);
+    }
+
+    function calculateChecked(self: &mut X64, operation: Operation, to: u32, left: u32, right: Second, size: usize, isSigned: bool): Condition {
+        const isLong = size == 8;
+        if (operation == Operation.Multiply && !isSigned && size >= 4) {
+            if (isLong) { return self.checked(operation, to, left, right.register, size, isSigned); }
+            // The exact result fits into 64 bits.
+            const target = self.real(to);
+            self.pair(0x89, self.real(right.register), R11 as u32, false);
+            self.pair(0x89, self.real(left), target, false);
+            self.pair(0x0FAF, target, R11 as u32, true);
+            self.compareReduced(to, size, isSigned);
+            return Condition.NotEqual;
+        }
+        if (right.isConstant && operation != Operation.Multiply) {
+            // A shorter instruction would not change the flags.
+            const target = self.real(to);
+            self.moveReal(target, self.source(left));
+            self.constantReal(operation == Operation.Add ? 0 : 5, target, right.value, isLong);
+        } else if (operation == Operation.Multiply || size < 4) {
+            self.calculate(operation, to, left, right, isLong);
+        } else {
+            self.simple(operation, self.real(to), left, right.register, true, size);
+        }
+        if (size >= 4) { return isSigned ? Condition.Overflow : Condition.Below; }
+        const real = self.real(to);
+        self.extendReal(R11 as u32, real, size, isSigned);
+        self.pair(0x39, real, R11 as u32, false);
+        return Condition.NotEqual;
+    }
+
+    function multiplyAdd(self: &mut X64, to: u32, left: u32, right: u32, other: u32, isSubtraction: bool, isLong: bool): void { self.stop(); }
+
+    function multiplyUpper(self: &mut X64, to: u32, left: u32, right: u32, isSigned: bool): void {
+        const (first, second) = (self.real(left), self.real(right));
+        const other = second == RAX as u32 ? first : second;
+        self.moveReal(RAX as u32, second == RAX as u32 ? second : first);
+        self.pair(0xF7, isSigned ? 5 : 4, other, true);
+        self.moveReal(self.real(to), RDX as u32);
+    }
+
+    function divideBy(self: &mut X64, to: u32, left: u32, right: u32, isSigned: bool, isLong: bool, isRemainder: bool): void {
+        const end = self.label();
+        if (isSigned && isRemainder) {
+            // Dividing the smallest number by -1 would stop the program, and the
+            // rest is always zero.
+            const fine = self.label();
+            self.constantReal(7, self.real(right), 0xFFFFFFFFFFFFFFFF, isLong);
+            self.jumpIf(Condition.NotEqual, fine);
+            self.zero(RDX as u32);
+            self.jump(end);
+            self.place(fine);
+        }
+        let divisor = self.real(right);
+        if (divisor == RAX as u32 || divisor == RDX as u32) {
+            self.moveReal(R11 as u32, divisor);
+            divisor = R11 as u32;
+        }
+        if (left == ZERO) { self.zero(RAX as u32); } else { self.moveReal(RAX as u32, self.real(left)); }
+        if (isSigned) {
+            if (isLong) { self.byte(0x48); }
+            self.byte(0x99);
+        } else {
+            self.zero(RDX as u32);
+        }
+        self.pair(0xF7, isSigned ? 7 : 6, divisor, isLong);
+        self.place(end);
+        self.moveReal(self.real(to), isRemainder ? RDX as u32 : RAX as u32);
+    }
+
+    function compareWith(self: &mut X64, left: u32, right: Second, isLong: bool): void {
+        const first = self.source(left);
+        if (right.isConstant && right.value != 0) { self.constantReal(7, first, right.value, isLong); return; }
+        if (right.isConstant) { self.pair(0x85, first, first, isLong); return; }
+        self.pair(0x39, self.real(right.register), first, isLong);
+    }
+
+    function extendTo(self: &mut X64, to: u32, from: u32, size: usize, isSigned: bool, isLong: bool): void { self.extend(to, from, size, isSigned); }
+
+    function choose(self: &mut X64, to: u32, condition: Condition, yes: u32, no: u32, isFloat: bool, isLong: bool): void {
+        if (isFloat) {
+            const end = self.label();
+            if (to == yes) {
+                self.jumpIf(condition, end);
+                self.moveFloat(to, no);
+            } else {
+                self.moveFloat(to, no);
+                self.jumpIf(opposite(condition), end);
+                self.moveFloat(to, yes);
+            }
+            self.place(end);
+            return;
+        }
+        const target = self.real(to);
+        if (to == yes) { self.pair(0x0F40 | codeOf(opposite(condition)), target, self.source(no), true); return; }
+        const other = self.source(yes);
+        self.move(to, no);
+        self.pair(0x0F40 | codeOf(condition), target, other, true);
+    }
+
+    function jumpIfNothing(self: &mut X64, register: u32, isLong: bool, label: u32): void {
+        const real = self.source(register);
+        self.pair(0x85, real, real, isLong);
+        self.jumpIf(Condition.Equal, label);
+    }
+
+    function jumpIfSomething(self: &mut X64, register: u32, isLong: bool, label: u32): void {
+        const real = self.source(register);
+        self.pair(0x85, real, real, isLong);
+        self.jumpIf(Condition.NotEqual, label);
+    }
+
+    private function accessIndexed(self: &mut X64, code: u32, register: u32, place: Indexed, isWide: bool, isByte: bool): void {
+        const (base, index) = (self.real(place.base), self.real(place.index));
+        self.opcode(code, isWide, register, index, base, isByte);
+        const isSmall = place.offset >= -128 && place.offset < 128;
+        self.byte((isSmall ? 0x44 as u32 : 0x84) | (register & 7) << 3);
+        self.byte(place.shift << 6 | (index & 7) << 3 | base & 7);
+        const offset = truncate<u32, i64>(place.offset);
+        if (isSmall) { self.byte(offset & 255); } else { self.word(offset); }
+    }
+
+    function loadIndexed(self: &mut X64, to: u32, from: Indexed, size: usize, isSigned: bool, isFloat: bool): void {
+        if (!from.hasIndex) {
+            const place = Address { base: from.base, offset: from.offset };
+            if (isFloat) { self.loadFloat(to, place, size); } else { self.load(to, place, size, isSigned); }
+            return;
+        }
+        if (isFloat) { self.accessIndexed(size == 4 ? 0xF30F10 : 0xF20F10, self.float(to), from, false, false); return; }
+        const (code, isWide): (u32, bool) = match (size) {
+            1 => (isSigned ? 0x0FBE : 0x0FB6, isSigned),
+            2 => (isSigned ? 0x0FBF : 0x0FB7, isSigned),
+            4 => (isSigned ? 0x63 : 0x8B, isSigned),
+            _ => (0x8B, true),
+        };
+        self.accessIndexed(code, self.real(to), from, isWide, false);
+    }
+
+    function storeIndexed(self: &mut X64, from: u32, to: Indexed, size: usize, isFloat: bool): void {
+        if (!to.hasIndex) {
+            const place = Address { base: to.base, offset: to.offset };
+            if (isFloat) { self.storeFloat(from, place, size); } else { self.store(from, place, size); }
+            return;
+        }
+        if (isFloat) { self.accessIndexed(size == 4 ? 0xF30F11 : 0xF20F11, self.float(from), to, false, false); return; }
+        const real = self.source(from);
+        if (size == 2) { self.byte(0x66); }
+        self.accessIndexed(size == 1 ? 0x88 : 0x89, real, to, size == 8, size == 1);
+    }
+
+    function countBitsOf(self: &mut X64, what: BitCount, to: u32, from: u32, size: usize): void {
+        if (size == 8) { self.countBits(what, to, from, size); return; }
+        self.pair(0x89, self.source(from), R11 as u32, false);
+        self.countBits(what, to, SCRATCH, size);
+    }
+
+    function changeFloat(self: &mut X64, change: FloatChange, to: u32, from: u32, isSingle: bool): void {
+        if (change == FloatChange.Root) { self.pair(isSingle ? 0xF30F51 : 0xF20F51, self.float(to), self.float(from), false); return; }
+        // Everything except the sign
+        self.constant(SCRATCH, isSingle ? 0x7FFFFFFF : 0x7FFFFFFFFFFFFFFF);
+        self.floatFromBits(16, SCRATCH, false);
+        self.moveFloat(to, from);
+        self.pair(0x0F54, self.float(to), self.float(16), false);
+    }
+
+    function setFloat(self: &mut X64, to: u32, bits: u64, isSingle: bool): void {
+        if (bits == 0) { self.floatFromBits(to, ZERO, isSingle); return; }
+        self.constant(SCRATCH, bits);
+        self.floatFromBits(to, SCRATCH, isSingle);
+    }
+
+    function integerToFloat(self: &mut X64, to: u32, from: u32, isSigned: bool, isLong: bool, toSingle: bool): void {
+        if (isLong) { self.floatFromInteger(to, from, isSigned, toSingle); return; }
+        if (!isSigned) {
+            self.pair(0x89, self.source(from), R11 as u32, false);
+            self.floatFromInteger(to, SCRATCH, true, toSingle);
+            return;
+        }
+        const target = self.float(to);
+        self.pair(0x0F57, target, target, false);
+        self.pair(toSingle ? 0xF30F2A : 0xF20F2A, target, self.source(from), false);
+    }
+
+    function floatToBits(self: &mut X64, to: u32, from: u32, isSingle: bool): void { self.pair(0x660F7E, self.float(from), self.real(to), !isSingle); }
+
+    function enterFrame(self: &mut X64, size: usize): usize | null {
+        self.byte(0x55);
+        self.pair(0x89, RSP as u32, RBP as u32, true);
+        if (size == 0) { return null; }
+        if (size < 4096) { self.withConstant(5, RSP as u32, size as u32, true); return null; }
+        self.byte(0xB8);
+        self.word(size as u32);
+        return self.callLater();
+    }
+
+    function alignCode(self: &mut X64): void { while (self.code.length % 16 != 0) { self.byte(0xCC); } }
+
+    function leaveDirectly(self: &mut X64): void { self.byte(0xC3); }
+
+    function alignStack(self: &mut X64): void { self.withConstant(5, RSP as u32, self.abi == Abi.Windows ? 40 : 8, true); }
 }
 
 // Conditions in the order of their enum.

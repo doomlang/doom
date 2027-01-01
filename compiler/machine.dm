@@ -98,6 +98,43 @@ export struct Roles {
     lastSpare: u32;
 }
 
+// The registers that the optimizer can use. Bit n stands for the general
+// register n, and bit 32 + n for the vector register n.
+export struct Bank {
+    usable: u64;
+    // What functions do not preserve.
+    lost: u64;
+    // Registers that hold arguments, which are the last choice for others.
+    passing: u64;
+    // Holds the function of a call through a pointer.
+    callee: u32;
+    // A vector register that can keep a value for a moment.
+    spare: u32;
+}
+
+// The right side of an operation: a register, possibly shifted to the left,
+// or a constant.
+export struct Second {
+    register: u32;
+    shift: u32;
+    isConstant: bool;
+    value: u64;
+}
+
+// base + (index << shift) + offset
+export struct Indexed {
+    base: u32;
+    hasIndex: bool;
+    index: u32;
+    shift: u32;
+    // The index is a short integer, which the access extends.
+    isShort: bool;
+    isSigned: bool;
+    offset: i64;
+}
+
+export enum FloatChange { Root, Absolute, Floor, Ceiling, Truncate, Round }
+
 // Writes the instructions of a processor.
 export interface Machine {
     function roles(self: &Self): Roles;
@@ -189,4 +226,59 @@ export interface Machine {
     function textLater(self: &mut Self, to: u32): usize;
     // Fill in the distance from the start of the instruction to a text.
     function fillText(self: &mut Self, position: usize, target: usize): void;
+
+    // For the optimizer. Nothing is known about the upper half of registers
+    // unless an operation is long.
+
+    function bank(self: &Self): Bank;
+    // One number for all those that stand for the same register.
+    function canonical(self: &Self, register: u32): u32;
+    // What an operation can have on its right side.
+    function takesConstant(self: &Self, operation: Operation, value: u64, isLong: bool): bool;
+    function takesShift(self: &Self, operation: Operation, count: u32): bool;
+    // Whether an access to some bytes can add an index itself.
+    function takesIndex(self: &Self, size: usize, shift: u32, isShort: bool, offset: u64): bool;
+    function hasMultiplyAdd(self: &Self): bool;
+    // Registers that an operation changes besides its result. The first ones
+    // also have to differ from its operands, and the last ones from the result.
+    function changes(self: &Self, work: Work): Changes;
+    function setConstant(self: &mut Self, to: u32, value: u64, isLong: bool): void;
+    function calculate(self: &mut Self, operation: Operation, to: u32, left: u32, right: Second, isLong: bool): void;
+    function calculateChecked(self: &mut Self, operation: Operation, to: u32, left: u32, right: Second, size: usize, isSigned: bool): Condition;
+    // other + left * right, or other - left * right
+    function multiplyAdd(self: &mut Self, to: u32, left: u32, right: u32, other: u32, isSubtraction: bool, isLong: bool): void;
+    function multiplyUpper(self: &mut Self, to: u32, left: u32, right: u32, isSigned: bool): void;
+    function divideBy(self: &mut Self, to: u32, left: u32, right: u32, isSigned: bool, isLong: bool, isRemainder: bool): void;
+    function compareWith(self: &mut Self, left: u32, right: Second, isLong: bool): void;
+    function extendTo(self: &mut Self, to: u32, from: u32, size: usize, isSigned: bool, isLong: bool): void;
+    function choose(self: &mut Self, to: u32, condition: Condition, yes: u32, no: u32, isFloat: bool, isLong: bool): void;
+    function jumpIfNothing(self: &mut Self, register: u32, isLong: bool, label: u32): void;
+    function jumpIfSomething(self: &mut Self, register: u32, isLong: bool, label: u32): void;
+    function loadIndexed(self: &mut Self, to: u32, from: Indexed, size: usize, isSigned: bool, isFloat: bool): void;
+    function storeIndexed(self: &mut Self, from: u32, to: Indexed, size: usize, isFloat: bool): void;
+    function countBitsOf(self: &mut Self, what: BitCount, to: u32, from: u32, size: usize): void;
+    function changeFloat(self: &mut Self, change: FloatChange, to: u32, from: u32, isSingle: bool): void;
+    function setFloat(self: &mut Self, to: u32, bits: u64, isSingle: bool): void;
+    function integerToFloat(self: &mut Self, to: u32, from: u32, isSigned: bool, isLong: bool, toSingle: bool): void;
+    function floatToBits(self: &mut Self, to: u32, from: u32, isSingle: bool): void;
+    // Start a function whose frame has a known size. Returns where a large one
+    // calls the function of `probe`.
+    function enterFrame(self: &mut Self, size: usize): usize | null;
+    // Fill the space before a function.
+    function alignCode(self: &mut Self): void;
+    // Return from a function that has no frame.
+    function leaveDirectly(self: &mut Self): void;
+    // Make the stack ready for a call in a function without a frame.
+    function alignStack(self: &mut Self): void;
 }
+
+// Work that needs certain registers.
+export enum Work { None, Shift, Divide, MultiplyUpper, MultiplyCheckedLong, CountOnes, LargeCopy, LargeClear, Atomic, UnsignedToFloat }
+
+export struct Changes {
+    early: u64;
+    during: u64;
+    late: u64;
+}
+
+export const NO_CHANGES: Changes = Changes { early: 0, during: 0, late: 0 };
