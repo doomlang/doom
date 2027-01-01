@@ -322,7 +322,7 @@ extend Compiler {
 
     function mismatch(self: &mut Compiler, node: u32, found: u32, want: u32): Value {
         // Types with a mistake inside were already reported.
-        if (!self.types.hasError(found) && !self.types.hasError(want)) {
+        if (!self.types.hasError(found) && !self.types.hasError(want) && !self.orderMismatch(node, found, want)) {
             const hint = self.conversionHint(node, found, want);
             self.errorAt(node, `expected ${self.describe(want)}, found ${self.describe(found)}${hint.0}`);
             if (hint.1 != "") {

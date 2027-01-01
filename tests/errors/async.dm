@@ -1,7 +1,7 @@
 import { run, yieldNow } from "std/async";
 
 function plain(): void {
-    await yieldNow(); //! 'await' is only allowed in async functions
+    await yieldNow(); //! 'await' is only allowed in async functions, write 'async function'
 }
 
 async function wrong(): i32 {

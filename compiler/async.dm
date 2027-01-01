@@ -211,7 +211,7 @@ extend Compiler {
             return nothing(ERROR);
         }
         if (self.frame.context == 0) {
-            self.errorAt(node, "'await' is only allowed in async functions");
+            self.errorAt(node, self.frame.isClosure ? "'await' is only allowed in async functions, write 'async' before the parameters of this closure" : "'await' is only allowed in async functions, write 'async function'");
             return nothing(ERROR);
         }
         if (self.frame.deferDepth > 0) {

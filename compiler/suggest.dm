@@ -2,8 +2,10 @@
 import { Kind, Node, PRIVATE } from "./ast.dm";
 import { editDistance } from "./distance.dm";
 import { Compiler, EntityKind, Env } from "./compiler.dm";
+import { Tok } from "./lexer.dm";
+import { isWord } from "./names.dm";
 import { AS_STR, GET, RESULT } from "./symbols.dm";
-import { ERROR, STR, TypeKind } from "./types.dm";
+import { ERROR, I32, STR, TypeKind } from "./types.dm";
 
 // Names that other languages use for members of the standard library.
 const FAMILIAR = [
@@ -342,6 +344,42 @@ extend Compiler {
         if (!closed.isEmpty()) { return self.unknown(self.memberStart(node), `${message}, ${closed}`, &word, ""); }
         const near = self.familiar(type, &word);
         self.unknown(self.memberStart(node), &message, &word, &near);
+    }
+
+    // How to get the number out of a holder that operators do not look into,
+    // such as a `Cell`.
+    function insideHint(self: &mut Compiler, type: u32): String {
+        let calls = String.new();
+        let inner = type;
+        for (const _ of 0..3) {
+            inner = self.types.stripReferences(self.lentBy(inner, GET));
+            if (inner == ERROR) { break; }
+            calls.push(".get()");
+            if (self.types.isInteger(inner) || self.types.isFloat(inner)) { return `, take its value with '${calls}'`; }
+        }
+        return String.new();
+    }
+
+    // Functions that order things return a number below, at, or above zero.
+    // Report a closure that subtracts other numbers or asks a question instead.
+    function orderMismatch(self: &mut Compiler, node: u32, found: u32, want: u32): bool {
+        const n = self.ast.get(node);
+        if (want != I32 || !self.frame.isClosure || n.kind != Kind.Binary) { return false; }
+        const isQuestion = n.c == Tok.Less as u32 || n.c == Tok.Greater as u32;
+        if (!isQuestion && n.c != Tok.Minus as u32 || self.isLiteral(n.a) || self.isLiteral(n.b)) { return false; }
+        const (first, second) = n.c == Tok.Greater as u32 ? (n.b, n.a) : (n.a, n.b);
+        const part = (id: u32): str => {
+            const at = self.ast.get(id);
+            return self.sources.textOf(at.start, at.end);
+        };
+        const (left, right) = (part(first), part(second));
+        const (own, other) = (left.stripPrefix("*") ?? left, right.stripPrefix("*") ?? right);
+        const isPlain = [own, other].iterate().every((text) => text.bytes().iterate().every((byte) => isWord(*byte) || *byte == '.'));
+        if (!isPlain) { return false; }
+        const text = `${own}.compare(${right.startsWith("*") ? "" : "&"}${other})`;
+        self.errorAt(node, `expected i32, found ${self.describe(found)}, order values with '${text}'`);
+        self.sources.suggest(n.start, n.start, n.end, text);
+        return true;
     }
 
     // What a method without arguments of a type returns, or ERROR.

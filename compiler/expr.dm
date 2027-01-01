@@ -674,7 +674,7 @@ extend Compiler {
                     return nothing(ERROR);
                 }
                 if (contract != null) {
-                    self.errorAt(node, `operator '${symbol}' needs ${self.describe(target)} to implement ${self.text(contract!)}`);
+                    self.errorAt(node, `operator '${symbol}' needs ${self.describe(target)} to implement ${self.text(contract!)}${self.insideHint(target)}`);
                     return nothing(ERROR);
                 }
                 const isAdded = self.ast.get(node).kind == Kind.Assign && left.type != STR;

@@ -14,6 +14,7 @@ async function wrong(): void {
     const _b = await take(async (value) => { await yieldNow(); return value + count; }); //! this function must own 'count', write 'move' before its parameters
     const _c = async (): i32 => { await yieldNow(); }; //! this function can end without returning i32
     const _d = async () => { await 5; }; //! 'await' needs a Future, found i32
+    const _e = () => { await yieldNow(); }; //! 'await' is only allowed in async functions, write 'async' before the parameters
 }
 
 function main(): void {}

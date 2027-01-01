@@ -52,6 +52,9 @@ listed as `std`.
 - Variants need no name of their enum where it is known: `return Err(Missing(name));`,
   `tokens.push(Number(1))`, and `color == Red`. Patterns could already do that.
 - `getMut`, `firstMut`, and `lastMut` of lists give a reference that can change an item.
+- Closures that order values by subtracting or with `<` get told to use `compare`, and
+  `doom fix` writes it. Messages also say how to get a number out of a `Cell`, and where
+  `async` is missing.
 - Messages name the method that allows a change, such as `lastMut` for `last`, and the
   declaration that is missing when a type cannot be printed or compared. `doom fix` adds it.
 - `?` puts an error into your own enum of errors. In a function that returns
