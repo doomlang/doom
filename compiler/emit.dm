@@ -608,7 +608,11 @@ extend Emitter {
             Call | CallPointer => { self.call(id, value); },
             TrapIf => {
                 const label = self.failure(value);
-                if (self.plan.isFolded[value.a]) {
+                const test = self.graph.values[value.a];
+                if (self.plan.isFolded[value.a] && self.isZeroTest(test)) {
+                    const (register, isLong) = (self.register(test.a), test.size == 8);
+                    if (test.kind == Condition.NotEqual as u8) { self.out.asm.jumpIfSomething(register, isLong, label); } else { self.out.asm.jumpIfNothing(register, isLong, label); }
+                } else if (self.plan.isFolded[value.a]) {
                     const condition = self.test(value.a);
                     self.out.asm.jumpIf(condition, label);
                 } else {
@@ -741,10 +745,23 @@ extend Emitter {
         return false;
     }
 
+    // Whether a comparison only asks if something is zero.
+    private function isZeroTest(self: &Emitter, value: Value): bool {
+        if (value.op != Do.Compare || value.kind != Condition.Equal as u8 && value.kind != Condition.NotEqual as u8 || !self.plan.isFolded[value.b]) { return false; }
+        const right = self.graph.values[value.b];
+        return right.op == Do.Constant && right.number == 0;
+    }
+
     private function isNext(self: &Emitter, block: u32): bool { return self.next != 0 && block == self.next; }
 
     private function jumpIf(self: &mut Emitter, test: u32, block: u32, isTrue: bool): void {
         const label = self.labels[block];
+        const value = self.graph.values[test];
+        if (self.plan.isFolded[test] && self.isZeroTest(value)) {
+            const (register, isLong) = (self.register(value.a), value.size == 8);
+            if (isTrue == (value.kind == Condition.NotEqual as u8)) { self.out.asm.jumpIfSomething(register, isLong, label); } else { self.out.asm.jumpIfNothing(register, isLong, label); }
+            return;
+        }
         if (self.plan.isFolded[test]) {
             const condition = self.test(test);
             self.out.asm.jumpIf(isTrue ? condition : opposite(condition), label);
