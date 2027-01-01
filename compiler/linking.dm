@@ -55,10 +55,15 @@ function linkObjectFiles(options: &Options, program: &ObjectFile, files: []Strin
     return write(output, &bytes);
 }
 
-// What a base for programs on Windows lists: the runtime, and the functions of
-// the C library that operators need.
+// Functions of the C library that operators and the standard library need.
+const C_FUNCTIONS: []str = [
+    "acos", "asin", "atan", "atan2", "cbrt", "ceil", "cos", "exp", "fabs", "floor", "fmod", "fmodf", "hypot", "log", "log10", "log2",
+    "memmove", "pow", "round", "sin", "sqrt", "tan", "trunc",
+];
+
+// What a base for programs on Windows lists.
 function baseNames(files: []String): Result<Vector<String>, String> {
-    let names = Vector<String>.from(["fmod".toString(), "fmodf".toString()]);
+    let names: Vector<String> = C_FUNCTIONS.iterate().map((name) => name.toString()).collect();
     for (const file of files) { for (const name of runtimeNames(&readObject(file)?).intoIterator()) { names.push(name); } }
     names.sort();
     return Ok(names);
