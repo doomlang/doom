@@ -265,3 +265,54 @@ function countDown(given: u64): str {
 test "indexes that are always inside" {
     assert(countDown(4) == "e" && countDown(6) == "b" && countDown(24) == "e" && countDown(95) == "e" && countDown(777) == "b" && countDown(1000) == "b");
 }
+
+// Calls at the end become loops, and the arguments change places.
+function divisor(a: u64, b: u64): u64 { return b == 0 ? a : divisor(b, a % b); }
+
+function turn(rest: u32, a: i32, b: i32, c: i32): (i32, i32, i32) {
+    if (rest == 0) { return (a, b, c); }
+    return turn(rest - 1, b, c, a);
+}
+
+// Every round has text that somebody has to free.
+function digits(rest: u32, text: String): String {
+    if (rest == 0) { return text; }
+    const next = `${rest % 10}${text}`;
+    return digits(rest / 10, next);
+}
+
+// The address of a variable must not be that of the round before.
+function furthest(rest: u32, before: &i32): i32 {
+    const own = *before + 1;
+    if (rest == 0) { return own; }
+    return furthest(rest - 1, &own);
+}
+
+test "functions that end with a call of themselves" {
+    assert(divisor(1071, 462) == 21 && divisor(0, 5) == 5 && divisor(0xFFFFFFFFFFFFFFFF, 0xFFFFFFFF) == 0xFFFFFFFF);
+    assert(turn(0, 1, 2, 3) == (1, 2, 3) && turn(1, 1, 2, 3) == (2, 3, 1) && turn(1001, 1, 2, 3) == (3, 1, 2));
+    assert(digits(4096, String.new()) == "4096");
+    assert(furthest(40, &1) == 42);
+}
+
+// An optional number of up to four bytes travels as one value.
+function firstAbove(items: []u32, limit: u32): u32 | null {
+    for (const item of items) { if (*item > limit) { return *item; } }
+    return null;
+}
+
+function kinds(text: str): (usize, usize, u32) {
+    let (small, large, last) = (0 as usize, 0 as usize, 0 as u32);
+    for (const c of text.chars()) {
+        if (c >= 'a' && c <= 'z') { small += 1; } else if (c as u32 > 0x7F) { large += 1; }
+        last = c as u32;
+    }
+    return (small, large, last);
+}
+
+test "optional values in one register" {
+    const items: [u32; 4] = [0, 7, 0xFFFFFFFF, 1];
+    assert(firstAbove(&items, 0) == 7 && firstAbove(&items, 7) == 0xFFFFFFFF && firstAbove(&items, 0xFFFFFFFF) == null);
+    assert(firstAbove(&[], 0) == null && (firstAbove(&items, 0xFFFFFFFF) ?? 5) == 5);
+    assert(kinds("") == (0, 0, 0) && kinds("aZb") == (2, 0, 98) && kinds("zß€😀") == (1, 3, 0x1F600));
+}
