@@ -28,18 +28,24 @@ Debug builds still go straight from MIR to instructions.
    comparison does not call it through a pointer.
 3. `inline` puts small functions in the place of their calls, beginning with those that call
    nobody else.
-4. `select` turns short branches into choices, `loops` moves work out of loops, `unroll`
+4. `joins` asks once where two comparisons lead to the same place, such as `c >= 'a' && c <= 'z'`.
+   `select` turns short branches into choices, `loops` moves work out of loops, `unroll`
    replaces short loops by their rounds, and `stores` removes writes that nobody reads.
+   `counters` lets a loop count in the width of its index, `indices` gives one to loops over
+   iterators, and `reload` keeps what a loop read behind a reference in a register.
 5. `ranges` compares once before a loop instead of in every round. If all checks will pass, a copy
    of the loop without them runs. If not, the original runs and stops at the same element with the
    same message as always.
-6. `vectorize` lets simple loops work on 16 bytes at a time. Whether two lists overlap is tested
-   when the program runs.
+6. `vectorize` lets simple loops work on 16 bytes at a time. They may compare, choose, count, and
+   look for the smallest or largest number, and a sum may be wider than the numbers in it. If an
+   addition does not fit, the original loop repeats these rounds and stops where it always did.
+   Whether two lists overlap is tested when the program runs.
 7. `divide` turns divisions by constants into products.
 8. `merge` writes small constants that are next to each other at once.
 9. `early` finds returns before the first call. They need no frame, which helps most functions
    that call themselves.
 10. `registers` finds a register for every value, and the writers for `arm64` and `x64` do the rest.
+    Blocks that rarely run, such as those before a panic, go to the end of the function.
 
 **Async functions keep little.** A debug build has all variables of an async function on the heap,
 because its stack is gone while it waits. `waiting` finds those that are needed afterwards. Only
@@ -78,17 +84,17 @@ On an Apple M5. The programs are in `bench/`, and the times are those of the pro
 
 | | Clang, `-O2` | Ourselves |
 |---|---|---|
-| async | 130 ms | 50 ms |
-| calls | 91 ms | 89 ms |
-| fannkuch | 118 ms | 127 ms |
-| mandelbrot | 88 ms | 94 ms |
-| matrix | 57 ms | 57 ms |
-| nbody | 54 ms | 83 ms |
-| sieve | 83 ms | 95 ms |
-| sorting | 55 ms | 65 ms |
+| async | 116 ms | 48 ms |
+| calls | 89 ms | 90 ms |
+| fannkuch | 116 ms | 125 ms |
+| mandelbrot | 88 ms | 95 ms |
+| matrix | 56 ms | 57 ms |
+| nbody | 53 ms | 83 ms |
+| sieve | 84 ms | 63 ms |
+| sorting | 53 ms | 65 ms |
 | trees | 41 ms | 47 ms |
-| vectors | 22 ms | 23 ms |
-| words | 61 ms | 67 ms |
+| vectors | 22 ms | 24 ms |
+| words | 56 ms | 68 ms |
 | the compiler checks itself | 0.31 s | 0.35 s |
 | code for the compiler | 5.5 to 7 s | 0.6 s |
 | size of that code | 2.8 MB | 3.2 MB |
@@ -106,4 +112,5 @@ builds the compiler with the optimizer and runs all tests of the language with t
 
 Functions that call C functions with a variable number of arguments are not optimized. Inside of loops, values that do
 not fit into registers cost more than they should, and independent statements are never combined
-into vectors. Clang needs 70 ms instead of 54 for `nbody` without that.
+into vectors. Clang needs 70 ms instead of 53 for `nbody` without that. Loops that
+stop early, such as a search, and sums of `i32` in an `i32` do not use vectors yet.
