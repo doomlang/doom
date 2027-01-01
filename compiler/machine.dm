@@ -291,9 +291,14 @@ export interface Machine {
     // Put a number into every place of a vector.
     function spread(self: &mut Self, to: u32, from: u32, size: usize, isFloat: bool): void;
     // Add all numbers of a vector, if `hasLanes` says so for 4 or 8 bytes.
+    // The bits of one vector where the mask has some, and of the other elsewhere.
+    function chooseLanes(self: &mut Self, to: u32, mask: u32, yes: u32, no: u32): void;
     // Whether there are lanes with all bits, if the others have none.
     function anyLane(self: &mut Self, to: u32, from: u32): void;
     function canShiftLanes(self: &Self, size: usize, isSigned: bool): bool;
+    // Add neighbors to numbers with twice the size, until they have enough bytes.
+    function sumPairs(self: &mut Self, to: u32, from: u32, size: usize, wanted: usize, isSigned: bool): void;
+    function canSumPairs(self: &Self, size: usize, isSigned: bool): bool;
     function sumLanes(self: &mut Self, to: u32, from: u32, size: usize): void;
     // Make the stack ready for a call in a function without a frame.
     function alignStack(self: &mut Self): void;
@@ -304,7 +309,8 @@ export enum LaneWork implements Equal { Add, Subtract, Multiply, And, Or, Xor, F
     // The lower halves of numbers with 8 bytes, to a product with 8 bytes
     MultiplyWide,
     // All bits of a number are set if it is true.
-    Equal, Less, LessUnsigned, FloatEqual, FloatLess, FloatAtMost }
+    Equal, Less, LessUnsigned, FloatEqual, FloatLess, FloatAtMost,
+    Minimum, Maximum, MinimumUnsigned, MaximumUnsigned }
 
 // Work that needs certain registers.
 export enum Work { None, Shift, Divide, MultiplyUpper, MultiplyCheckedLong, CountOnes, LargeCopy, LargeClear, Atomic, UnsignedToFloat }

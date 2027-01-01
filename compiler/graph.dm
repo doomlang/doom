@@ -47,6 +47,7 @@ export enum Do implements Equal {
     ShiftLanes,    // every number of a by b, to the left if kind is 0
     Spread,        // a in every place
     SumLanes,      // all numbers of a
+    SumPairs,      // numbers that are next to each other, until they have kind bytes
     AnyLane,       // whether any bit of a is set, for numbers with all bits or none
     // Calls. Lists alternate between locations and values
     Call,          // the symbol with key number
@@ -302,7 +303,7 @@ export function isPure(op: Do): bool {
         Add | Subtract | Multiply | MultiplyHigh | And | Or | Xor | ShiftLeft | ShiftRight | ShiftRightUnsigned | Divide | Remainder => true,
         Extend | Narrow | Compare | Choose | CountBits => true,
         FloatAdd | FloatSubtract | FloatMultiply | FloatDivide | FloatNegate | Root | Absolute | Floor | Ceiling | Truncate | Round => true,
-        CompareFloats | Convert | FromInteger | ToInteger | FromBits | ToBits | Lanes | ShiftLanes | Spread | SumLanes | AnyLane => true,
+        CompareFloats | Convert | FromInteger | ToInteger | FromBits | ToBits | Lanes | ShiftLanes | Spread | SumLanes | SumPairs | AnyLane => true,
         _ => false,
     };
 }

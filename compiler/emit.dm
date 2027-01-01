@@ -47,7 +47,8 @@ function laneWorkFrom(kind: u8): LaneWork {
     return match (kind) {
         0 => LaneWork.Add, 1 => LaneWork.Subtract, 2 => LaneWork.Multiply, 3 => LaneWork.And, 4 => LaneWork.Or, 5 => LaneWork.Xor, 6 => LaneWork.FloatAdd,
         7 => LaneWork.FloatSubtract, 8 => LaneWork.FloatMultiply, 9 => LaneWork.FloatDivide, 10 => LaneWork.MultiplyWide, 11 => LaneWork.Equal,
-        12 => LaneWork.Less, 13 => LaneWork.LessUnsigned, 14 => LaneWork.FloatEqual, 15 => LaneWork.FloatLess, _ => LaneWork.FloatAtMost,
+        12 => LaneWork.Less, 13 => LaneWork.LessUnsigned, 14 => LaneWork.FloatEqual, 15 => LaneWork.FloatLess, 16 => LaneWork.FloatAtMost,
+        17 => LaneWork.Minimum, 18 => LaneWork.Maximum, 19 => LaneWork.MinimumUnsigned, _ => LaneWork.MaximumUnsigned,
     };
 }
 
@@ -621,6 +622,10 @@ extend Emitter {
                 const condition = self.compare(value);
                 self.out.asm.set(to, condition);
             },
+            Choose if (value.type == Type.Vector) => {
+                const (to, mask, yes, no) = (self.target(id), self.register(value.a), self.register(value.b), self.register(value.c));
+                self.out.asm.chooseLanes(to, mask, yes, no);
+            },
             Choose => {
                 const (to, yes, no) = (self.target(id), self.register(value.b), self.register(value.c));
                 const condition = self.test(value.a);
@@ -641,6 +646,7 @@ extend Emitter {
             },
             Spread => { const (to, from) = (self.target(id), self.register(value.a)); self.out.asm.spread(to, from, value.size as usize, isFloat(self.graph.values[value.a].type)); },
             AnyLane => { const (to, from) = (self.target(id), self.register(value.a)); self.out.asm.anyLane(to, from); },
+            SumPairs => { const (to, from) = (self.target(id), self.register(value.a)); self.out.asm.sumPairs(to, from, value.size as usize, value.kind as usize, value.isSigned); },
             SumLanes => { const (to, from) = (self.target(id), self.register(value.a)); self.out.asm.sumLanes(to, from, value.size as usize); },
             FloatAdd | FloatSubtract | FloatMultiply | FloatDivide => {
                 const (to, left, right) = (self.target(id), self.register(value.a), self.register(value.b));

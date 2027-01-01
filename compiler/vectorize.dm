@@ -22,12 +22,29 @@ const SMALL: usize = 10;
 const MOST_TESTS: usize = 6;
 // How far to look for what the upper bytes of a number are.
 const FAR: u32 = 4;
+const ALL: u64 = 0xFFFFFFFFFFFFFFFF;
 
 struct Access {
     id: u32;
     address: u32;
     offset: u64;
     isStore: bool;
+}
+
+// A number that grows by something in every round.
+struct Total {
+    // The value at the start of a round, and that at its end
+    choice: u32;
+    sum: u32;
+    // What to add, or 0 for a fixed number if a condition holds
+    addend: u32;
+    condition: u32;
+    // The condition has to be wrong instead.
+    isOpposite: bool;
+    step: u64;
+    // The sum has 8 bytes, and what it adds has fewer.
+    isWide: bool;
+    isSigned: bool;
 }
 
 struct Vectorizer {
@@ -39,8 +56,9 @@ struct Vectorizer {
     // Bytes of every number
     size: u8;
     accesses: Vector<Access>;
-    // Choices that add up numbers, and the sums.
-    sums: Vector<(u32, u32)>;
+    // Every `Phi` with its value for the next round, and how they grow.
+    phis: Vector<(u32, u32)>;
+    sums: Vector<Total>;
     // Values that become vectors, in any order.
     values: Vector<u32>;
     // Values that are true or false, as masks.
@@ -94,7 +112,7 @@ function rewrite(graph: &mut Graph, asm: &dyn Machine, block: u32): bool {
     if (counter.op != Do.Phi || counter.block != block) { return false; }
     const index = step.a;
     let work = Vectorizer {
-        graph: graph, asm: asm, block: block, counter: index, next: next, size: 0, accesses: Vector.new(), sums: Vector.new(), values: Vector.new(), masks: Vector.new(), checked: Vector.new(),
+        graph: graph, asm: asm, block: block, counter: index, next: next, size: 0, accesses: Vector.new(), phis: Vector.new(), sums: Vector.new(), values: Vector.new(), masks: Vector.new(), checked: Vector.new(),
         before: 0, loop: 0, made: Map.new(), madeMasks: Map.new(), spreads: Map.new(), failures: Vector.new(),
     };
     if (!work.collect() || !work.understand()) { return false; }
@@ -143,7 +161,7 @@ extend Vectorizer {
                 Phi => {
                     if (*id == self.counter) { continue; }
                     const way = self.graph.blocks[self.block].from.iterate().findIndex((from) => *from == self.block) ?? return false;
-                    self.sums.push((*id, self.graph.lists[value.list][way]));
+                    self.phis.push((*id, self.graph.lists[value.list][way]));
                 },
                 AddChecked | SubtractChecked => { self.checked.push(*id); },
                 Copy | Clear | MultiplyChecked | Call | CallPointer | Result | TrapIf | TrapIndex | Trap | Atomic | Fence => { return false; },
@@ -160,16 +178,99 @@ extend Vectorizer {
             const value = self.graph.values[access.id];
             if (access.isStore && !self.isData(value.b)) { return false; }
         }
-        for (const (choice, sum) of self.sums.clone().intoIterator()) {
-            const (given, value) = (self.graph.values[choice], self.graph.values[sum]);
-            // Floats would give another result in another order.
-            const isPlain = value.op == Do.Add && given.type == value.type && (given.type == Type.Long && self.size == 8 || given.type == Type.Short && self.size == 4);
-            if (!isPlain || (value.a == choice) == (value.b == choice) || !self.isOnlyUse(choice, sum) || self.usesInside(sum) > 1) { return false; }
-            if (!self.isData(value.a == choice ? value.b : value.a)) { return false; }
+        for (const (choice, sum) of self.phis.clone().intoIterator()) {
+            const total = self.totalOf(choice, sum) ?? return false;
+            self.sums.push(total);
         }
+        // Totals have a test of their own.
+        self.checked = self.checked.iterate().filter((id) => !self.sums.iterate().some((total) => total.sum == **id)).map((id) => *id).collect();
         for (const id of self.checked.clone().intoIterator()) { if (!self.isData(id)) { return false; } }
         const isUseful = !self.sums.isEmpty() || self.accesses.iterate().some((access) => access.isStore);
         return isUseful && self.values.length + self.masks.length <= MOST_VALUES;
+    }
+
+    // How a number grows. Floats would give another result in another order.
+    private function totalOf(self: &mut Vectorizer, choice: u32, sum: u32): Total | null {
+        const (given, value) = (self.graph.values[choice], self.graph.values[sum]);
+        if (given.type != value.type || given.type != Type.Long && (given.type != Type.Short || self.size != 4)) { return null; }
+        const isWide = given.type == Type.Long && self.size < 8;
+        let total = Total { choice, sum, addend: 0, condition: 0, isOpposite: false, step: 0, isWide, isSigned: false };
+        if (value.op == Do.Choose) {
+            // `isTrue ? total + 1 : total`
+            total.isOpposite = value.b == choice;
+            const more = total.isOpposite ? value.b == value.c ? 0 as u32 : value.c : value.b;
+            const inner = self.graph.values[more];
+            const number = self.graph.values[inner.b];
+            const isStep = inner.op == Do.Add && inner.a == choice && number.op == Do.Constant && number.number < 128 && (total.isOpposite || value.c == choice);
+            if (!isStep || self.usesInside(choice) != 2 || self.usesInside(more) != 1 || self.usesInside(sum) > 1 || !self.isMask(value.a)) { return null; }
+            (total.condition, total.step) = (value.a, number.number);
+            return Some(total);
+        }
+        if (value.op != Do.Add && (value.op != Do.AddChecked || !isWide)) { return null; }
+        if ((value.a == choice) == (value.b == choice) || !self.isOnlyUse(choice, sum) || self.usesInside(sum) > 1) { return null; }
+        total.addend = value.a == choice ? value.b : value.a;
+        if (!isWide) { return self.isData(total.addend) ? Some(total) : null; }
+        const addend = self.graph.values[total.addend];
+        if (addend.op != Do.Extend || addend.size > 4 || addend.size < self.size) { return null; }
+        const inner = self.graph.values[addend.a];
+        if (inner.type != Type.Short || !self.isData(addend.a)) { return null; }
+        // The bytes that the addition sees say whether there is a sign.
+        total.isSigned = addend.isSigned;
+        if (addend.size > self.size) {
+            const filling = self.fillingOf(addend.a, FAR);
+            if (filling == Filling.Unknown || filling == Filling.Sign && !addend.isSigned) { return null; }
+            total.isSigned = filling == Filling.Sign;
+        }
+        total.addend = addend.a;
+        // See `fitsAll`.
+        if (value.op == Do.AddChecked && total.isSigned && !value.isSigned) { return null; }
+        return Some(total);
+    }
+
+    // Whether a checked sum of a few numbers with up to four bytes has to fit
+    // into eight bytes: it starts far from both ends, and there are not many.
+    private function fitsAll(self: &mut Vectorizer, total: &Total, given: u32, room: u32): u32 {
+        const before = self.before;
+        const most = self.number(before, 1 << 30);
+        const isShort = self.compare(before, Condition.Below, room, most);
+        const half = self.number(before, 1 << 63);
+        const isSigned = self.graph.values[total.sum].isSigned;
+        const quarter = self.number(before, 1 << 62);
+        const start = isSigned ? self.add(before, Do.Add, given, quarter) : given;
+        const isNear = self.compare(before, Condition.Below, start, half);
+        return self.graph.append(before, Value { ...NOTHING, op: Do.And, type: Type.Short, a: isShort, b: isNear });
+    }
+
+    // What a round adds to a total, as a vector.
+    private function addendOf(self: &mut Vectorizer, total: &Total, part: u32): u32 {
+        let out: u32 = 0;
+        if (total.condition == 0) { out = self.vectorOf(total.addend, part); } else {
+            let mask = self.maskOf(total.condition, part);
+            if (total.isOpposite) {
+                const all = self.spread(ALL);
+                mask = self.lanes(LaneWork.Xor, mask, all);
+            }
+            const step = self.spread(total.step);
+            out = self.lanes(LaneWork.And, mask, step);
+        }
+        if (!total.isWide) { return out; }
+        const isShifted = total.isSigned && !self.asm.canSumPairs(self.size as usize, true);
+        if (isShifted) {
+            // Without a sign, every number is this much larger.
+            const sign = self.spread(1 as u64 << (self.size as u64 * 8 - 1));
+            out = self.lanes(LaneWork.Xor, out, sign);
+        }
+        out = self.graph.append(self.loop, Value { ...NOTHING, op: Do.SumPairs, type: Type.Vector, kind: 8, size: self.size, isSigned: total.isSigned && !isShifted, a: out });
+        if (isShifted) {
+            const extra = self.graph.append(self.before, Value { ...NOTHING, op: Do.Constant, type: Type.Long, number: (0 as u64).wrappingSub(8 / self.size as u64 << (self.size as u64 * 8 - 1)) });
+            const all = self.graph.append(self.before, Value { ...NOTHING, op: Do.Spread, type: Type.Vector, size: 8, a: extra });
+            out = self.addTotals(total, self.loop, out, all);
+        }
+        return out;
+    }
+
+    private function addTotals(self: &mut Vectorizer, total: &Total, block: u32, a: u32, b: u32): u32 {
+        return self.graph.append(block, Value { ...NOTHING, op: Do.Lanes, type: Type.Vector, kind: LaneWork.Add as u8, size: total.isWide ? 8 : self.size, a: a, b: b });
     }
 
     private function usesInside(self: &Vectorizer, id: u32): usize {
@@ -367,6 +468,11 @@ extend Vectorizer {
         const counts = self.number(before, count);
         const room = self.add(before, Do.Subtract, end, first);
         tests.push(self.compare(before, Condition.Below, counts, room));
+        for (const total of self.sums.clone().iterate()) {
+            if (self.graph.values[total.sum].op != Do.AddChecked) { continue; }
+            const given = self.graph.lists[self.graph.values[total.choice].list][entry];
+            tests.push(self.fitsAll(total, given, room));
+        }
         let all = self.compare(before, Condition.Below, first, end);
         for (const test of &tests) { all = self.graph.append(before, Value { ...NOTHING, op: Do.And, type: Type.Short, a: all, b: *test }); }
         // At least one round is left for the original.
@@ -377,7 +483,8 @@ extend Vectorizer {
         const index = self.graph.append(loop, Value { ...NOTHING, op: Do.Phi, type: Type.Long });
         let indices = Map<u32, u32>.new();
         indices.set(self.counter, index);
-        for (const (choice, _) of self.sums.clone().intoIterator()) {
+        for (const total of self.sums.clone().iterate()) {
+            const choice = total.choice;
             const empty = self.spread(0);
             for (const part of 0..parts) {
                 const list = self.graph.addList([empty, 0].toVector());
@@ -405,11 +512,10 @@ extend Vectorizer {
         for (const id of &code) {
             const op = self.graph.values[*id].op;
             if (op == Do.Store || op == Do.Load && self.checked.isEmpty()) { self.move(*id, parts, last, &mut indices); }
-            const choice = self.sums.iterate().find((item) => item.1 == *id).map((item) => item.0) ?? continue;
-            const value = self.graph.values[*id];
+            const total = self.sums.iterate().find((item) => item.sum == *id).map((item) => item.clone()) ?? continue;
             for (const part of 0..parts) {
-                const (total, more) = (*self.made.get(&(choice, part))!, self.vectorOf(value.a == choice ? value.b : value.a, part));
-                const sum = self.lanes(LaneWork.Add, total, more);
+                const (old, more) = (*self.made.get(&(total.choice, part))!, self.addendOf(&total, part));
+                const sum = self.addTotals(&total, self.loop, old, more);
                 self.made.set((*id, part), sum);
             }
         }
@@ -422,7 +528,8 @@ extend Vectorizer {
         self.graph.branch(last, goesOn, loop, after);
         self.graph.blocks[after].from.push(last);
         self.graph.blocks[loop].from = [before, last].toVector();
-        for (const (choice, sum) of self.sums.clone().intoIterator()) {
+        for (const total of self.sums.clone().iterate()) {
+            const (choice, sum) = (total.choice, total.sum);
             for (const part of 0..parts) {
                 const list = self.graph.values[*self.made.get(&(choice, part))!].list;
                 self.graph.lists[list][1] = *self.made.get(&(sum, part))!;
@@ -437,14 +544,15 @@ extend Vectorizer {
     // Add up the parts, and let the original go on with them.
     private function leave(self: &mut Vectorizer, from: u32, index: u32, isDone: bool, parts: u32, entry: usize): void {
         let totals = Vector.of([(self.counter, index)]);
-        for (const (choice, sum) of self.sums.clone().intoIterator()) {
+        for (const item of self.sums.clone().iterate()) {
+            const choice = item.choice;
             let total: u32 = 0;
             for (const part of 0..parts) {
-                const last = *self.made.get(&(isDone ? sum : choice, part))!;
-                total = total == 0 ? last : self.graph.append(from, Value { ...NOTHING, op: Do.Lanes, type: Type.Vector, kind: LaneWork.Add as u8, size: self.size, a: total, b: last });
+                const last = *self.made.get(&(isDone ? item.sum : choice, part))!;
+                total = total == 0 ? last : self.addTotals(item, from, total, last);
             }
             const type = self.graph.values[choice].type;
-            const added = self.graph.append(from, Value { ...NOTHING, op: Do.SumLanes, type: type, size: self.size, a: total });
+            const added = self.graph.append(from, Value { ...NOTHING, op: Do.SumLanes, type: type, size: item.isWide ? 8 : self.size, a: total });
             const given = self.graph.lists[self.graph.values[choice].list][entry];
             totals.push((choice, self.graph.append(from, Value { ...NOTHING, op: Do.Add, type: type, a: added, b: given })));
         }
@@ -520,14 +628,7 @@ extend Vectorizer {
         } else if (value.op == Do.Extend) {
             out = self.vectorOf(value.a, part);
         } else if (value.op == Do.Choose) {
-            const mask = self.maskOf(value.a, part);
-            const (yes, no) = (self.vectorOf(value.b, part), self.vectorOf(value.c, part));
-            // Bits of the second one where the mask has none
-            if (self.isZero(value.c)) { out = self.lanes(LaneWork.And, yes, mask); } else {
-                const change = self.lanes(LaneWork.Xor, yes, no);
-                const kept = self.lanes(LaneWork.And, change, mask);
-                out = self.lanes(LaneWork.Xor, kept, no);
-            }
+            out = self.chosen(value, part);
         } else if (value.op == Do.ShiftLeft && self.masks.contains(&value.a)) {
             const (mask, bit) = (self.maskOf(value.a, part), self.spread(1 as u64 << self.graph.values[value.b].number));
             out = self.lanes(LaneWork.And, mask, bit);
@@ -546,6 +647,37 @@ extend Vectorizer {
         }
         self.made.set((id, own), out);
         return out;
+    }
+
+    private function chosen(self: &mut Vectorizer, value: Value, part: u32): u32 {
+        const test = self.graph.values[value.a];
+        const how = test.op == Do.Compare || test.op == Do.CompareFloats ? self.comparisonOf(test) : null;
+        // Nobody has to turn a mask around when both sides can change places.
+        const isOpposite = how.isSome() && how!.isOpposite;
+        const (yes, no) = isOpposite ? (value.c, value.b) : (value.b, value.c);
+        if (how.isSome()) {
+            const (small, large) = how!.isSwapped ? (test.b, test.a) : (test.a, test.b);
+            const isUnsigned = how!.work == LaneWork.LessUnsigned;
+            const least = isUnsigned ? LaneWork.MinimumUnsigned : LaneWork.Minimum;
+            const most = isUnsigned ? LaneWork.MaximumUnsigned : LaneWork.Maximum;
+            if (isUnsigned || how!.work == LaneWork.Less) {
+                const work = small == yes && large == no ? least : most;
+                if ((small == yes && large == no || small == no && large == yes) && self.asm.hasLanes(work, self.size as usize)) {
+                    const (left, right) = (self.vectorOf(yes, part), self.vectorOf(no, part));
+                    return self.lanes(work, left, right);
+                }
+            }
+        }
+        const mask = isOpposite ? self.compared(test, how!, part) : self.maskOf(value.a, part);
+        const first = self.vectorOf(yes, part);
+        if (self.isZero(no)) { return self.lanes(LaneWork.And, first, mask); }
+        const second = self.vectorOf(no, part);
+        return self.graph.append(self.loop, Value { ...NOTHING, op: Do.Choose, type: Type.Vector, a: mask, b: first, c: second });
+    }
+
+    private function compared(self: &mut Vectorizer, value: Value, how: Comparison, part: u32): u32 {
+        const (left, right) = (self.vectorOf(value.a, part), self.vectorOf(value.b, part));
+        return self.lanes(how.work, how.isSwapped ? right : left, how.isSwapped ? left : right);
     }
 
     private function isZero(self: &Vectorizer, id: u32): bool { return self.graph.values[id].op == Do.Constant && self.graph.values[id].number == 0; }
@@ -581,14 +713,13 @@ extend Vectorizer {
             const (left, right) = (self.maskOf(value.a, part), self.maskOf(value.b, part));
             out = self.lanes(value.op == Do.And ? LaneWork.And : LaneWork.Or, left, right);
         } else if (value.op == Do.Xor) {
-            const (mask, all) = (self.maskOf(value.a, part), self.spread(0xFFFFFFFFFFFFFFFF));
+            const (mask, all) = (self.maskOf(value.a, part), self.spread(ALL));
             out = self.lanes(LaneWork.Xor, mask, all);
         } else {
             const how = self.comparisonOf(value)!;
-            const (left, right) = (self.vectorOf(value.a, part), self.vectorOf(value.b, part));
-            out = self.lanes(how.work, how.isSwapped ? right : left, how.isSwapped ? left : right);
+            out = self.compared(value, how, part);
             if (how.isOpposite) {
-                const all = self.spread(0xFFFFFFFFFFFFFFFF);
+                const all = self.spread(ALL);
                 out = self.lanes(LaneWork.Xor, out, all);
             }
         }

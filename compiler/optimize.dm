@@ -15,6 +15,7 @@ import { Lent } from "./share.dm";
 import { splitRanges } from "./ranges.dm";
 import { select } from "./select.dm";
 import { replaceDivisions } from "./divide.dm";
+import { freeCounters } from "./counters.dm";
 import { mergeStores } from "./merge.dm";
 import { loopBack } from "./recursion.dm";
 import { removeStores } from "./stores.dm";
@@ -180,6 +181,7 @@ function improve(graph: &mut Graph, own: u64, library: &Library, compiler: &Comp
         }
         compact(graph);
     }
+    if (freeCounters(graph)) { tidy(graph, compiler); }
     if (select(graph)) {
         clean(graph);
         for (const _ of 0..3) { if (!tidy(graph, compiler)) { break; } }

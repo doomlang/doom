@@ -136,15 +136,22 @@ class Loops:
             ])
 
         add = f"sum += {value(1)};" if kind[0] == "f" else f"sum = sum.wrappingAdd({value(1)});"
+        # A sum with more bytes than the numbers of the list
+        wide = f"total += {value(1)} as {'f64' if kind[0] == 'f' else 'i64' if kind[0] == 'i' else 'u64'};" if kind not in ("f64", "u64") else add
+        condition = f"{value(1)} {pick.choice(['<', '>=', '=='])} {value(0)}"
+        counts = pick.choice([f"if ({condition}) {{ count += {pick.choice([1, 1, 3])}; }}", f"if ({condition}) {{}} else {{ count += 1; }}"])
+        add = pick.choice([add, wide, counts, counts])
         body = [pick.choice([f"a[{pick.choice(places)}] = {value(pick.randint(0, 2))};", f"a[{pick.choice(places)}] = {value(2)};", add]) for _ in range(pick.randint(1, 3))]
         return "\n".join([f"    for (const i of {pick.choice(['0', '0', '1', 'k'])} as usize..n) {{", *("        " + line for line in body), "    }"])
 
     def text(self):
         kind, other, n = self.kind, self.other, self.number
+        wide = "f64" if kind[0] == "f" else "i64" if kind[0] == "i" else "u64"
         zero = "0.0" if kind[0] == "f" else "0"
         loops = "\n".join(self.plain() if self.pick.random() < 0.5 else self.loop([], 1) for _ in range(self.pick.randint(1, 2)))
-        out = [f"function f{n}(a: []mut {kind}, b: []{other}, x: {kind}, n: usize, k: usize): ({kind}, usize) {{",
-               f"    let sum: {kind} = {zero};", "    let count: usize = 0;", loops, "    return (sum, count);", "}", ""]
+        out = [f"function f{n}(a: []mut {kind}, b: []{other}, x: {kind}, n: usize, k: usize): ({kind}, usize, {wide}) {{",
+               f"    let sum: {kind} = {zero};", "    let count: usize = 0;", f"    let total: {wide} = 0{'.0' if kind[0] == 'f' else ''};", loops,
+               f"    return (sum, count, total);", "}", ""]
         for case in range(4):
             pick = self.pick
             size = pick.choice([0, 1, 2, 3, 5, 8, 16, 17, 33, 33, 66, 100])

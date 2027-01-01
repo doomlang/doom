@@ -895,7 +895,11 @@ export struct Arm64 implements Machine {
         return true;
     }
 
-    function hasLanes(self: &Arm64, work: LaneWork, size: usize): bool { return work == LaneWork.Multiply ? size < 8 : work != LaneWork.MultiplyWide; }
+    function hasLanes(self: &Arm64, work: LaneWork, size: usize): bool { return match (work) {
+        Multiply | Minimum | Maximum | MinimumUnsigned | MaximumUnsigned => size < 8,
+        MultiplyWide => false,
+        _ => true,
+    }; }
 
     function calculateLanes(self: &mut Arm64, work: LaneWork, to: u32, left: u32, right: u32, size: usize): void {
         const unit = size.trailingZeros() as u32;
@@ -919,6 +923,10 @@ export struct Arm64 implements Machine {
             FloatEqual => isDouble ? 0x4E60E400 : 0x4E20E400,
             FloatLess => isDouble ? 0x6EE0E400 : 0x6EA0E400,
             FloatAtMost => isDouble ? 0x6E60E400 : 0x6E20E400,
+            Minimum => 0x4E206C00 | unit << 22,
+            Maximum => 0x4E206400 | unit << 22,
+            MinimumUnsigned => 0x6E206C00 | unit << 22,
+            MaximumUnsigned => 0x6E206400 | unit << 22,
         };
         // These instructions only know "greater".
         const isSwapped = [LaneWork.Less, LaneWork.LessUnsigned, LaneWork.FloatLess, LaneWork.FloatAtMost].contains(&work);
@@ -940,6 +948,14 @@ export struct Arm64 implements Machine {
         self.emit((isFloat ? 0x4E000400 as u32 : 0x4E000C00) | size as u32 << 16 | from << 5 | to);
     }
 
+    function chooseLanes(self: &mut Arm64, to: u32, mask: u32, yes: u32, no: u32): void {
+        // Three instructions do this, for each register that the result can take.
+        if (to == no) { self.emit(0x6EA01C00 | mask << 16 | yes << 5 | to); return; }
+        if (to == yes) { self.emit(0x6EE01C00 | mask << 16 | no << 5 | to); return; }
+        if (to != mask) { self.emit(0x4EA01C00 | mask << 16 | mask << 5 | to); }
+        self.emit(0x6E601C00 | no << 16 | yes << 5 | to);
+    }
+
     function anyLane(self: &mut Arm64, to: u32, from: u32): void {
         // The largest of four numbers
         self.emit(0x6EB0A800 | from << 5 | 16);
@@ -947,6 +963,17 @@ export struct Arm64 implements Machine {
     }
 
     function canShiftLanes(self: &Arm64, _: usize, _: bool): bool { return true; }
+
+    function sumPairs(self: &mut Arm64, to: u32, from: u32, size: usize, wanted: usize, isSigned: bool): void {
+        let (own, source) = (size, from);
+        while (own < wanted) {
+            self.emit((isSigned ? 0x4E202800 as u32 : 0x6E202800) | own.trailingZeros() as u32 << 22 | source << 5 | to);
+            source = to;
+            own *= 2;
+        }
+    }
+
+    function canSumPairs(self: &Arm64, _: usize, _: bool): bool { return true; }
 
     function sumLanes(self: &mut Arm64, to: u32, from: u32, size: usize): void {
         // The first one adds four numbers, and the other one two.

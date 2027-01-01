@@ -1187,7 +1187,7 @@ export struct X64 implements Machine {
     function leavePlain(self: &mut X64): void { self.leave(); }
 
     function hasLanes(self: &X64, work: LaneWork, size: usize): bool {
-        return match (work) { Multiply => size == 2, Equal | Less => size < 8, LessUnsigned => false, _ => true };
+        return match (work) { Multiply => size == 2, Equal | Less => size < 8, LessUnsigned => false, Minimum | Maximum => size == 2, MinimumUnsigned | MaximumUnsigned => size == 1, _ => true };
     }
 
     function calculateLanes(self: &mut X64, given: LaneWork, to: u32, first: u32, second: u32, size: usize): void {
@@ -1217,6 +1217,10 @@ export struct X64 implements Machine {
             Equal => match (size) { 1 => 0x660F74, 2 => 0x660F75, _ => 0x660F76 },
             Less | LessUnsigned => match (size) { 1 => 0x660F64, 2 => 0x660F65, _ => 0x660F66 },
             FloatEqual | FloatLess | FloatAtMost => prefix | 0x0FC2,
+            Minimum => 0x660FEA,
+            Maximum => 0x660FEE,
+            MinimumUnsigned => 0x660FDA,
+            MaximumUnsigned => 0x660FDE,
         };
         self.pair(code, target, other, false);
         match (work) { FloatEqual => { self.byte(0); }, FloatLess => { self.byte(1); }, FloatAtMost => { self.byte(2); }, _ => {} }
@@ -1247,12 +1251,54 @@ export struct X64 implements Machine {
         self.reorder(target, target, 0);
     }
 
+    function chooseLanes(self: &mut X64, to: u32, mask: u32, yes: u32, no: u32): void {
+        const (target, rest) = (self.float(to), self.float(16));
+        self.moveVector(rest, self.float(mask));
+        self.pair(0x660FDF, rest, self.float(no), false);
+        if (to == mask) { self.pair(0x660FDB, target, self.float(yes), false); } else {
+            self.moveVector(target, self.float(yes));
+            self.pair(0x660FDB, target, self.float(mask), false);
+        }
+        self.pair(0x660FEB, target, rest, false);
+    }
+
     function anyLane(self: &mut X64, to: u32, from: u32): void {
         // The highest bit of every byte
         self.pair(0x660FD7, self.real(to), self.float(from), false);
     }
 
     function canShiftLanes(self: &X64, size: usize, isSigned: bool): bool { return size > 1 && (size < 8 || !isSigned); }
+
+    function sumPairs(self: &mut X64, to: u32, from: u32, size: usize, wanted: usize, isSigned: bool): void {
+        const (target, part) = (self.float(to), self.float(16));
+        if (size == 1 && wanted == 8 && !isSigned) {
+            // The differences to zero, already added up
+            self.pair(0x660FEF, part, part, false);
+            self.moveVector(target, self.float(from));
+            self.pair(0x660FF6, target, part, false);
+            return;
+        }
+        self.moveVector(target, self.float(from));
+        let own = size;
+        while (own < wanted) {
+            // Each half of a number becomes one with its size.
+            self.moveVector(part, target);
+            self.shiftLanesBy(part, own, false, isSigned);
+            self.shiftLanesBy(target, own, true, false);
+            self.shiftLanesBy(target, own, false, isSigned);
+            self.pair(match (own) { 1 => 0x660FFD as u32, 2 => 0x660FFE, _ => 0x660FD4 }, target, part, false);
+            own *= 2;
+        }
+    }
+
+    // Shift numbers with two halves of some bytes by one of them.
+    private function shiftLanesBy(self: &mut X64, register: u32, half: usize, isLeft: bool, isSigned: bool): void {
+        const code: u32 = match (half) { 1 => 0x660F71, 2 => 0x660F72, _ => 0x660F73 };
+        self.pair(code, isLeft ? 6 : isSigned ? 4 : 2, register, false);
+        self.byte(half as u32 * 8);
+    }
+
+    function canSumPairs(self: &X64, size: usize, isSigned: bool): bool { return size < 4 || !isSigned; }
 
     function sumLanes(self: &mut X64, to: u32, from: u32, size: usize): void {
         const (part, source) = (self.float(16), self.float(from));
