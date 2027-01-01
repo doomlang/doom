@@ -1,6 +1,6 @@
 // Other programs, and the arguments and environment of this one.
 import { IoError, System, checkStatus, system } from "./os.dm";
-import { readSome, writeAll } from "./io.dm";
+import { readSome, Reader, writeAll, Writer } from "./io.dm";
 import { fromC } from "./c.dm";
 import { replace } from "./memory.dm";
 import { Arc, Atomic, Mutex } from "./sync.dm";
@@ -265,7 +265,7 @@ function readAll(file: i64, out: &Collected): void {
 }
 
 // A running program. Destruction closes its pipes and does not stop it.
-export struct Child {
+export struct Child implements Reader, Writer {
     readonly process: i64;
     private streams: [i64; 3];
     // The result after the end. The system can give the number of the process

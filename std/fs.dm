@@ -1,7 +1,7 @@
 // Files and directories. Paths are UTF-8 text, and every failure is an IoError.
 import { encode } from "./hex.dm";
 import { IoError, System, checkStatus, system } from "./os.dm";
-import { readSome, writeAll } from "./io.dm";
+import { readSome, Reader, writeAll, Writer } from "./io.dm";
 import { join } from "./path.dm";
 import { environment } from "./process.dm";
 import { secureBytes } from "./random.dm";
@@ -42,7 +42,7 @@ const PRIVATE: u32 = 64;
 export enum SeekFrom { Start, Current, End }
 
 // An open file that closes on destruction.
-export struct File {
+export struct File implements Reader, Writer {
     readonly handle: i64;
 
     private function openWith(path: str, mode: u32): Result<File, IoError> {
@@ -83,17 +83,8 @@ export struct File {
         return readSome(self.handle, limit, out);
     }
 
-    function readToEnd(self: &mut File, out: &mut Vector<u8>): Result<void, IoError> {
-        while (self.read(16384, out)? > 0) {}
-        return Ok();
-    }
-
     function write(self: &mut File, bytes: []u8): Result<void, IoError> {
         return writeAll(self.handle, bytes);
-    }
-
-    function writeText(self: &mut File, text: str): Result<void, IoError> {
-        return writeAll(self.handle, text.bytes());
     }
 
     // Move the position and return its offset from the start.

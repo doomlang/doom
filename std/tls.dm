@@ -3,6 +3,7 @@
 // The library of the system encrypts and checks certificates: Secure
 // Transport on macOS, Schannel on Windows, and OpenSSL on Linux, which must
 // be installed there. Other systems report `Unsupported`.
+import { Reader, Writer } from "./io.dm";
 import { AsyncStream } from "./async.dm";
 import { decode as base64Decode } from "./base64.dm";
 import { readText } from "./fs.dm";
@@ -198,7 +199,7 @@ function waited<T>(result: Result<T, IoError>): Result<T, IoError> {
 }
 
 // A connection that closes on destruction.
-export struct TlsStream {
+export struct TlsStream implements Reader, Writer {
     // It says goodbye through the stream, so it is destroyed first.
     private session: Session;
     private stream: TcpStream;

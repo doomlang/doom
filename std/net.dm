@@ -1,5 +1,6 @@
 // Connections over TCP and between programs on one computer, and datagrams.
 // Names resolve to IPv4 and IPv6 addresses.
+import { Reader, Writer } from "./io.dm";
 import { IoError, checkStatus } from "./os.dm";
 import { Duration } from "./time.dm";
 
@@ -26,7 +27,7 @@ function wholeMilliseconds(limit: Duration): i64 {
 }
 
 // A connection that closes on destruction.
-export struct TcpStream {
+export struct TcpStream implements Reader, Writer {
     readonly handle: i64;
 
     function connect(host: str, port: u16): Result<TcpStream, IoError> {
@@ -54,11 +55,6 @@ export struct TcpStream {
         return Ok(done);
     }
 
-    function readToEnd(self: &mut TcpStream, out: &mut Vector<u8>): Result<void, IoError> {
-        while (self.read(16384, out)? > 0) {}
-        return Ok();
-    }
-
     // Write every byte.
     function write(self: &mut TcpStream, bytes: []u8): Result<void, IoError> {
         let rest = bytes;
@@ -67,10 +63,6 @@ export struct TcpStream {
             rest = rest[count..];
         }
         return Ok();
-    }
-
-    function writeText(self: &mut TcpStream, text: str): Result<void, IoError> {
-        return self.write(text.bytes());
     }
 
     // Tell the peer that no more data follows.
