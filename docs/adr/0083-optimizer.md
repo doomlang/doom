@@ -67,7 +67,7 @@ On an Apple M5. The programs are in `bench/`, and the times are those of the pro
 
 | | Clang, `-O2` | Ourselves |
 |---|---|---|
-| async | 116 ms | 48 ms |
+| async | 130 ms | 48 ms |
 | calls | 91 ms | 111 ms |
 | fannkuch | 99 ms | 125 ms |
 | mandelbrot | 88 ms | 93 ms |
@@ -76,6 +76,7 @@ On an Apple M5. The programs are in `bench/`, and the times are those of the pro
 | sieve | 83 ms | 98 ms |
 | sorting | 55 ms | 69 ms |
 | trees | 41 ms | 50 ms |
+| vectors | 22 ms | 23 ms |
 | words | 61 ms | 80 ms |
 | the compiler checks itself | 0.44 to 0.5 s | 0.52 s |
 | code for the compiler | 5.5 to 7 s | 0.7 s |
@@ -85,13 +86,13 @@ On an Apple M5. The programs are in `bench/`, and the times are those of the pro
 
 `tools/backends.py`, `tools/calls.py`, and `tools/loops.py` write random programs and compare them
 with what comes out of C, including where they stop. `loops.py` is for steps 5 and 6: lists that
-overlap, sizes around those of vectors, and indexes that are wrong in the last round. `waits.py` is for async functions, with values that tell when they are destroyed, and work that
+overlap, sizes around those of vectors, and indexes that are wrong in the last round. `vectors.py` is for the types of
+`std/simd`. `waits.py` is for async functions, with values that tell when they are destroyed, and work that
 is canceled halfway. CI also
 builds the compiler with the optimizer and runs all tests of the language with the result.
 
 ## What is missing
 
-Calls of C functions with a variable number of arguments and the vector types of `std/simd` are
-not optimized. Inside of loops, values that do
+Functions that call C functions with a variable number of arguments are not optimized. Inside of loops, values that do
 not fit into registers cost more than they should, and independent statements are never combined
 into vectors, which is most of what `nbody` lacks.

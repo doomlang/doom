@@ -161,9 +161,7 @@ most programs a bit faster and smaller. If you would rather not wait for it:
 doom build --release --backend native main.dm
 ```
 
-Measure your own program with both if its speed matters to you. Functions that use the vector
-types of `std/simd` are not optimized by DOOM yet, so programs that spend their time there
-want Clang.
+Measure your own program with both if its speed matters to you.
 
 ### Without a C compiler
 
