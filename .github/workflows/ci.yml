@@ -39,6 +39,17 @@ jobs:
         run: |
           python3 tools/backends.py 1 60
           python3 tools/calls.py 1 60
+      - name: Test programs of the own optimizer
+        if: ${{ !cancelled() }}
+        run: |
+          build/doom test tests/std tests/language --release --backend native
+          DOOM_TEST_FLAGS=--release python3 tools/backends.py 2 60
+          DOOM_TEST_FLAGS=--release python3 tools/calls.py 2 60
+      - name: Build the compiler with its own optimizer
+        if: ${{ !cancelled() }}
+        run: |
+          build/doom build --release --backend native compiler/main.dm -o build/optimized
+          DOOM_HOME=$PWD build/optimized test tests/std tests/language
 
   gcc:
     runs-on: ubuntu-24.04
@@ -147,6 +158,12 @@ jobs:
         run: |
           python tools/backends.py 1 60
           python tools/calls.py 1 60
+      - name: Test programs of the own optimizer
+        if: ${{ !cancelled() }}
+        run: |
+          build/doom test tests/std tests/language --release --backend native
+          DOOM_TEST_FLAGS=--release python tools/backends.py 2 60
+          DOOM_TEST_FLAGS=--release python tools/calls.py 2 60
       - run: build/doom test tests/tools
         if: ${{ !cancelled() }}
 
@@ -165,6 +182,12 @@ jobs:
         run: |
           python tools/backends.py 1 60
           python tools/calls.py 1 60
+      - name: Test programs of the own optimizer
+        if: ${{ !cancelled() }}
+        run: |
+          build/doom test tests/std tests/language --release --backend native
+          DOOM_TEST_FLAGS=--release python tools/backends.py 2 60
+          DOOM_TEST_FLAGS=--release python tools/calls.py 2 60
 
   installers:
     runs-on: windows-2022
