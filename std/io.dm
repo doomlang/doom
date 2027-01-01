@@ -1,6 +1,7 @@
 // Standard input and output, and buffers for files and sockets.
 import { Display, Iterator } from "./core/interfaces.dm";
 import { maxValue } from "./core/intrinsics.dm";
+import { LineBuffer } from "./core/lines.dm";
 import { String } from "./string.dm";
 import { Vector } from "./vector.dm";
 import { IoError, checkStatus } from "./os.dm";
@@ -113,12 +114,10 @@ export interface Writer {
 // a `Result`.
 export struct BufferedReader<R extends Reader> {
     private source: R;
-    private buffer: Vector<u8>;
-    private start: usize;
+    private buffer: LineBuffer;
     private ended: bool;
     // Whether the source could not be read, which ends a loop over the lines.
     private failed: bool;
-    private limit: usize;
 
     function new(source: R): BufferedReader<R> {
         return BufferedReader.withLimit(source, maxValue<usize>());
@@ -127,7 +126,7 @@ export struct BufferedReader<R extends Reader> {
     // A longer line is an `InvalidData` error. Use this for senders that you do not
     // trust, who could fill the memory with a line that never ends.
     function withLimit(source: R, limit: usize): BufferedReader<R> {
-        return BufferedReader { source: source, buffer: Vector.new(), start: 0, ended: false, failed: false, limit: limit };
+        return BufferedReader { source: source, buffer: LineBuffer.new(limit), ended: false, failed: false };
     }
 
     // What it reads from, for example to answer on the same connection. Bytes that
@@ -139,65 +138,43 @@ export struct BufferedReader<R extends Reader> {
     // Read another piece, and return false at the end.
     private function fill(self: &mut BufferedReader<R>): Result<bool, IoError> {
         if (self.ended) { return Ok(false); }
-        self.buffer.removeRange(0, self.start);
-        self.start = 0;
+        self.buffer.compact();
         self.failed = true;
-        self.ended = self.source.read(65536, &mut self.buffer)? == 0;
+        self.ended = self.source.read(65536, &mut self.buffer.bytes)? == 0;
         self.failed = false;
         return Ok(!self.ended);
     }
 
     // The next line without its ending, or null at the end.
     function readLine(self: &mut BufferedReader<R>): Result<String | null, IoError> {
-        const newline: u8 = '\n';
-        let known: usize = 0;
         while (true) {
-            const rest = &self.buffer[self.start..];
-            const found = rest[known..].indexOf(&newline);
-            known = found == null ? rest.length : known + found!;
-            if (known > self.limit) {
-                self.failed = true;
-                return Err(IoError.InvalidData);
-            }
-            if (found != null) { break; }
-            if (!self.fill()?) {
-                if (known == 0) { return Ok(null); }
-                break;
-            }
+            const line = self.buffer.takeLine(self.ended)?;
+            if (line != null || !self.fill()? && self.buffer.rest().isEmpty()) { return Ok(line); }
         }
-        let line = &self.buffer[self.start..self.start + known];
-        if (line.endsWith("\r".bytes())) { line = line[..line.length - 1]; }
-        const text = String.fromUtf8(line);
-        self.start = (self.start + known + 1).min(self.buffer.length);
-        return text == null ? Err(IoError.InvalidData) : Ok(text);
     }
 
     // Exactly `count` bytes, or null at the end. An end in the middle of them is an
     // `InvalidData` error.
     function readExactly(self: &mut BufferedReader<R>, count: usize): Result<Vector<u8> | null, IoError> {
-        while (self.buffer.length - self.start < count) {
+        while (true) {
+            const bytes = self.buffer.takeExactly(count);
+            if (bytes != null) { return Ok(bytes); }
             if (self.fill()?) { continue; }
-            return self.buffer.length == self.start ? Ok(null) : Err(IoError.InvalidData);
+            return self.buffer.rest().isEmpty() ? Ok(null) : Err(IoError.InvalidData);
         }
-        const bytes = Vector.from(&self.buffer[self.start..self.start + count]);
-        self.start += count;
-        return Ok(bytes);
     }
 }
 
 extend<R extends Reader> BufferedReader<R> implements Reader {
     function read(self: &mut BufferedReader<R>, limit: usize, out: &mut Vector<u8>): Result<usize, IoError> {
-        if (self.start == self.buffer.length) { return self.source.read(limit, out); }
-        const count = limit.min(self.buffer.length - self.start);
-        out.append(&self.buffer[self.start..self.start + count]);
-        self.start += count;
-        return Ok(count);
+        if (self.buffer.rest().isEmpty()) { return self.source.read(limit, out); }
+        return Ok(self.buffer.takeSome(limit, out));
     }
 }
 
 extend<R extends Reader> BufferedReader<R> implements Iterator<Result<String, IoError>> {
     function next(self: &mut BufferedReader<R>): Result<String, IoError> | null {
-        if (self.failed) { return null; }
+        if (self.failed || self.buffer.isTooLong) { return null; }
         return match (self.readLine()) {
             Ok(null) => null,
             Ok(Some(line)) => Ok(line),
