@@ -268,6 +268,10 @@ export interface Machine {
     function alignCode(self: &mut Self): void;
     // Return from a function that has no frame.
     function leaveDirectly(self: &mut Self): void;
+    // Load or store two registers of the same kind that are next to each other
+    // in memory. Returns false without doing anything if it takes two
+    // instructions anyway.
+    function movePair(self: &mut Self, first: u32, second: u32, place: Address, isLoad: bool): bool;
     // Make the stack ready for a call in a function without a frame.
     function alignStack(self: &mut Self): void;
 }

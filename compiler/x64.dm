@@ -1174,6 +1174,8 @@ export struct X64 implements Machine {
 
     function leaveDirectly(self: &mut X64): void { self.byte(0xC3); }
 
+    function movePair(self: &mut X64, first: u32, second: u32, place: Address, isLoad: bool): bool { return false; }
+
     function alignStack(self: &mut X64): void { self.withConstant(5, RSP as u32, self.abi == Abi.Windows ? 40 : 8, true); }
 }
 

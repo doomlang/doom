@@ -53,6 +53,8 @@ struct Emitter {
     callee: u32;
     isWindows: bool;
     labels: Vector<u32>;
+    // Where a jump to each block ends up.
+    targets: Vector<u32>;
     // The block that follows in the code.
     next: u32;
     number: u32;
@@ -86,7 +88,7 @@ export function emit(ready: Ready, key: u64, out: Writer, isWindows: bool): Writ
     const (roles, bank) = (out.asm.get().roles(), out.asm.get().bank());
     let work = Emitter {
         graph: ready.graph, out: out, plan: ready.plan, homes: ready.homes, roles: roles, spare: bank.spare, callee: bank.callee, isWindows: isWindows,
-        labels: Vector.new(), next: 0, number: 0, nextLoad: 0, failures: Vector.new(), known: Map.new(), slots: Vector.new(), words: 0, saved: Vector.new(),
+        labels: Vector.new(), targets: Vector.new(), next: 0, number: 0, nextLoad: 0, failures: Vector.new(), known: Map.new(), slots: Vector.new(), words: 0, saved: Vector.new(),
         hasFrame: false, leave: 0,
     };
     for (const register of 0..64 as u32) {
@@ -113,9 +115,13 @@ extend Emitter {
         }
         self.receive();
         let isLeft = false;
-        for (const n of 0..self.plan.order.length) {
-            const block = self.plan.order[n];
-            self.next = n + 1 < self.plan.order.length ? self.plan.order[n + 1] : 0;
+        for (const n of 0..self.graph.blocks.length as u32) { const target = self.destination(n); self.targets.push(target); }
+        // Nobody stops at blocks without code.
+        let order = Vector<u32>.new();
+        for (const block of &self.plan.order) { if (order.isEmpty() || self.targets[*block] == *block) { order.push(*block); } }
+        for (const n of 0..order.length) {
+            const block = order[n];
+            self.next = n + 1 < order.length ? order[n + 1] : 0;
             self.out.asm.place(self.labels[block]);
             for (const k of 0..self.graph.blocks[block].code.length) {
                 const id = self.graph.blocks[block].code[k];
@@ -176,7 +182,13 @@ extend Emitter {
 
     private function saveRegisters(self: &mut Emitter, isLoad: bool): void {
         const size = self.savedSize();
-        for (const i of 0..self.saved.length) {
+        let first: usize = 0;
+        while (first + 1 < self.saved.length) {
+            const place = Address { base: FRAME, offset: 0 - ((first + 2) * size) as i64 };
+            if (!self.out.asm.movePair(self.saved[first + 1], self.saved[first], place, isLoad)) { break; }
+            first += 2;
+        }
+        for (const i of first..self.saved.length) {
             const place = Address { base: FRAME, offset: 0 - ((i + 1) * size) as i64 };
             const register = self.saved[i];
             if (register >= FLOATS) {
@@ -663,11 +675,11 @@ extend Emitter {
             Jump => {
                 const moves = self.movesTo(block);
                 self.moveAll(moves);
-                const next = self.destination(first);
+                const next = self.targets[first];
                 if (!self.isNext(next)) { self.out.asm.jump(self.labels[next]); }
             },
             Branch => {
-                const (yes, no) = (self.destination(first), self.destination(second));
+                const (yes, no) = (self.targets[first], self.targets[second]);
                 if (self.isNext(no)) {
                     self.jumpIf(test, yes, true);
                 } else {
@@ -691,11 +703,7 @@ extend Emitter {
         return false;
     }
 
-    // Whether the code of a block follows, possibly behind empty ones.
-    private function isNext(self: &mut Emitter, block: u32): bool {
-        const next = self.next;
-        return next != 0 && (block == next || self.destination(next) == block);
-    }
+    private function isNext(self: &Emitter, block: u32): bool { return self.next != 0 && block == self.next; }
 
     private function jumpIf(self: &mut Emitter, test: u32, block: u32, isTrue: bool): void {
         const label = self.labels[block];

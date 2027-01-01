@@ -828,6 +828,14 @@ export struct Arm64 implements Machine {
 
     function leaveDirectly(self: &mut Arm64): void { self.emit(RETURN); }
 
+    function movePair(self: &mut Arm64, first: u32, second: u32, place: Address, isLoad: bool): bool {
+        const isFloat = first >= 32;
+        if (isFloat != (second >= 32) || place.offset % 8 != 0 || place.offset < -512 || place.offset > 504) { return false; }
+        const word = (isFloat ? 0x6D000000 as u32 : 0xA9000000) | (isLoad ? 0x400000 : 0);
+        self.emit(word | (place.offset / 8 & 127) as u32 << 15 | (second & 31) << 10 | place.base << 5 | first & 31);
+        return true;
+    }
+
     function alignStack(self: &mut Arm64): void {}
 }
 
