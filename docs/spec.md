@@ -604,7 +604,8 @@ type.
 `function largest<T extends Ordered>(items: []T)` accepts every type that
 implements `Ordered`. Several bounds are joined with `&`. Generic code is
 compiled for each type it is used with. Type arguments are inferred or
-written: `parseJson<Point>(text)`.
+written: `parseJson<Point>(text)`. Numbers without a type take the type that the result
+needs, so `larger` returns a `u64` in `const size: u64 = larger(1, 2)`.
 
 Generic code of a program is also checked if nothing calls it. The compiler then
 reports what is wrong for every type, such as an unknown name or a missing field of a

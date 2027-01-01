@@ -70,6 +70,8 @@ listed as `std`.
   width, and the decimal places.
 - `let (sum, count) = (0, 0);`, `let totals = [0; 4];`, and `const size = isBig ? 10 : 20;`
   also get the types of their numbers from later lines.
+- `const size: u64 = larger(1, 2);` and `total = items.iterate().reduce(0, (sum, item) => sum + *item);`
+  need no `as u64` for the numbers. The type of the result decides.
 - `names.iterate().join(", ")` joins the items of an iterator without a list.
 - `Request.asText` gives the body of a request as text.
 - `list[isLong ? 1 : 2..]` and `list[..isLong ? 4 : 5]` need no parentheses.
