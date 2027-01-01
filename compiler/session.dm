@@ -201,7 +201,7 @@ export struct Session {
         const object = compiler.writeMachineCode(targetPlatform(&self.options), main, entry, isDescribed(&self.options), self.options.release);
         match (object) {
             Ok(bytes) => { return Translation.Machine(bytes); },
-            Err(what) => { if (self.options.timings) { printProblem(`using C because of ${what}`); } },
+            Err(what) => { if (self.options.timings || self.options.backend == "native") { printProblem(`using C because of ${what}`); } },
         }
         const split = self.shouldSplit(debug);
         return compiler.writeC(main, entry, debug, split).map((units) => Translation.Units(units));
