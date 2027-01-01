@@ -6,7 +6,7 @@
 // needs them, and decides the order of the blocks.
 import { divideStart } from "./early.dm";
 import { lift } from "./flow.dm";
-import { Do, End, Graph, hasFirst, isCall, isFixed, Loops, NOWHERE, Paths, Type, Value } from "./graph.dm";
+import { conditionFrom, Do, End, Graph, hasFirst, isCall, isFixed, Loops, NOWHERE, Paths, Type, Value } from "./graph.dm";
 import { Machine, Operation } from "./machine.dm";
 import { replace } from "std/memory";
 
@@ -47,7 +47,8 @@ export function prepare(graph: &mut Graph, asm: &dyn Machine): Plan {
     work.placeConstants(&paths, &loops);
     let depths = Vector.filled(0 as u32, work.graph.blocks.length);
     for (const n of 0..work.graph.blocks.length as u32) { depths[n] = loops.depth(n); }
-    const order = arrange(work.graph, &paths, &loops);
+    const isRare = findRare(work.graph, &paths);
+    const order = arrange(work.graph, &paths, &loops, &isRare);
     return Plan { order: order, isFolded: work.isFolded, depths: depths, entrance: start.entrance, isEarly: start.isEarly };
 }
 
@@ -338,9 +339,9 @@ extend Preparer {
     }
 }
 
-// Put the blocks in an order that keeps loops together, and those that end in
-// a failure away from the others.
-function arrange(graph: &Graph, paths: &Paths, loops: &Loops): Vector<u32> {
+// Put the blocks in an order that keeps loops together, and those that hardly
+// ever run or end in a failure behind the others.
+function arrange(graph: &Graph, paths: &Paths, loops: &Loops, isRare: &Vector<bool>): Vector<u32> {
     let isCold = Vector.filled(false, graph.blocks.length);
     for (let n = paths.order.length; n > 1; n -= 1) {
         const id = paths.order[n - 1];
@@ -354,11 +355,49 @@ function arrange(graph: &Graph, paths: &Paths, loops: &Loops): Vector<u32> {
     }
     let out = Vector<u32>.new();
     let isDone = Vector.filled(false, graph.blocks.length);
-    let (hot, cold) = (Vector<u32>.new(), Vector<u32>.new());
-    for (const id of &paths.order) { if (isCold[*id]) { cold.push(*id); } else { hot.push(*id); } }
+    let (hot, rare, cold) = (Vector<u32>.new(), Vector<u32>.new(), Vector<u32>.new());
+    for (const id of &paths.order) { if (isCold[*id]) { cold.push(*id); } else if (isRare[*id]) { rare.push(*id); } else { hot.push(*id); } }
     addRegion(&hot, NOWHERE, loops, &mut isDone, &mut out);
+    addRegion(&rare, NOWHERE, loops, &mut isDone, &mut out);
     out.append(&cold);
     return out;
+}
+
+// Blocks that run much less often than those around them, as far as the
+// conditions tell. Numbers are rarely negative, and text is rarely more than
+// ASCII.
+function findRare(graph: &Graph, paths: &Paths): Vector<bool> {
+    let out = Vector.filled(false, graph.blocks.length);
+    for (const n of 1..paths.order.length) {
+        const id = paths.order[n];
+        let isRare = true;
+        for (const before of &graph.blocks[id].from) {
+            // Ways back from the end of a loop say nothing.
+            if (!paths.isReached(*before) || paths.index[*before] as usize >= n) { continue; }
+            if (out[*before]) { continue; }
+            const block = &graph.blocks[*before];
+            const isUnlikely = block.end == End.Branch && block.yes != block.no && match (expected(graph, block.test)) { Some(isYes) => (isYes ? block.no : block.yes) == id, None => false };
+            if (!isUnlikely) { isRare = false; break; }
+        }
+        out[id] = isRare;
+    }
+    return out;
+}
+
+// What a condition nearly always is, or null if nobody can tell.
+function expected(graph: &Graph, test: u32): bool | null {
+    const value = graph.values[test];
+    if (value.op != Do.Compare || graph.values[value.b].op != Do.Constant) { return null; }
+    const number = graph.values[value.b].number;
+    return match (conditionFrom(value.kind)) {
+        Less => number == 0 ? false : null,
+        GreaterEqual => number == 0 ? true : null,
+        AboveEqual => number == 0x80 ? false : null,
+        Below => number == 0x80 ? true : null,
+        Above => number == 0x7F ? false : null,
+        BelowEqual => number == 0x7F ? true : null,
+        _ => null,
+    };
 }
 
 function addRegion(blocks: &Vector<u32>, own: u32, loops: &Loops, isDone: &mut Vector<bool>, out: &mut Vector<u32>): void {
