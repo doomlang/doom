@@ -34,7 +34,7 @@ const FOREIGN = [
     ("Array", "'Vector<T>', or a slice '[]T' for a parameter"), ("Promise", "'async function' with the type of the value"),
     ("Option", "'T | null'"), ("Optional", "'T | null'"), ("Error", "an enum or 'String' as error of 'Result<T, E>'"),
     ("console", "'println(...)'"), ("undefined", "'null'"), ("nil", "'null'"), ("None", "'null'"), ("nullptr", "'null'"), ("this", "'self'"),
-    ("True", "'true'"), ("False", "'false'"), ("printf", "'println(...)' with a template"), ("Math", "methods of numbers such as 'x.sqrt()'"),
+    ("True", "'true'"), ("False", "'false'"), ("printf", "'println(...)' with a template"), ("Math", "methods of numbers such as 'x.sqrt()', and 'PI' of std/math"),
     ("boolean", "'bool'"), ("int", "'i32'"), ("uint", "'u32'"), ("long", "'i64'"), ("float", "'f32'"), ("double", "'f64'"), ("byte", "'u8'"),
     ("char", "'u8' for a byte or 'u32' for a character, '${value:c}' shows it in a template"), ("Vec", "'Vector'"), ("HashMap", "'Map'"), ("Dict", "'Map'"), ("Record", "'Map'"),
     ("HashSet", "'Set'"), ("BTreeMap", "'SortedMap'"), ("BigInteger", "'BigInt'"), ("RegExp", "'Regex'"), ("setTimeout", "'sleep' of std/time or std/async"),
@@ -199,6 +199,19 @@ extend Compiler {
     // method that lends it for changes. The value can come from a variable.
     function readOnly(self: &mut Compiler, node: u32, variable: u32, message: String): void {
         let source = node;
+        const declared = self.ast.get(variable);
+        if (declared.kind == Kind.Param && declared.b != 0) {
+            // `self: &Self`, `list: []T`, and `place: *const T` have a form that can change.
+            const type = self.sourceText(declared.b).toString();
+            const head = ["&", "[]", "*const "].iterate().find((head) => type.startsWith(*head) && !type[head.length..].startsWith("mut "));
+            if (head != null) {
+                const changed = `${head.stripSuffix("const ") ?? *head}mut `;
+                self.errorAt(node, `${message}, declare '${self.text(declared.a)}: ${changed}${type[head.length..]}'`);
+                const start = self.ast.get(declared.b).start;
+                self.sources.suggest(self.ast.get(node).start, start, start + head.length as u32, changed);
+                return;
+            }
+        }
         if (variable != 0) {
             let items: u32 = 0;
             for (const n of &self.ast.nodes) {

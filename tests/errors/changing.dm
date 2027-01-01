@@ -25,3 +25,9 @@ function show(): void {
 }
 
 function main(): void {}
+
+function fill(list: &Vector<i32>, rest: []i32, place: *const i32): void {
+    list.push(1); //! cannot change data behind &Vector<i32>, declare 'list: &mut Vector<i32>'
+    rest[0] = 1; //! cannot change data behind []i32, declare 'rest: []mut i32'
+    unsafe { *place = 1; } //! cannot change data behind *const i32, declare 'place: *mut i32'
+}

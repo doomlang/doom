@@ -34,3 +34,17 @@ function parts(): void {
     for (const [i, word] of ["a"].iterate().enumerate()) { println(`${i}${word}`); } //! this pattern does not match (usize, &str), the parts of a tuple stand in parentheses
     for (const (i, word) of ["a"].entries()) { println(`${i}${word}`); } //! [str; 1] has no method 'entries', write 'iterate().enumerate()'
 }
+
+interface Joined { function join(self: &Self): i32; }
+struct Pair implements Joined<i32> { x: i32; } //! 'Joined' expects 0 type arguments, found 1
+
+function total(values: []i32): i32 {
+    return 1 + values.iterate().max() ?? 0; //! '+' comes before '??', use parentheses: '+ (values.iterate().max() ?? 0)'
+}
+
+struct User { name: str; }
+
+function greet(user: User | null, names: Vector<str>): void {
+    println(user?.name); //! write 'value.map((it) => it.name)' to go on with what is there
+    names.push("a"); //! cannot change 'names' because it is not declared with 'let', begin with 'let names = names;' to change your own
+}

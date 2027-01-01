@@ -335,7 +335,10 @@ extend Compiler {
         if (local.name == EMPTY) {
             self.errorAt(node, "cannot change a value bound by a pattern");
         } else {
-            self.errorAt(node, `cannot change '${self.text(local.name)}' because it is not declared with 'let'`);
+            const name = self.text(local.name);
+            const isParameter = self.ast.get(local.node).kind == Kind.Param;
+            const hint = isParameter ? `, begin with 'let ${name} = ${name};' to change your own` : "";
+            self.errorAt(node, `cannot change '${name}' because it is not declared with 'let'${hint}`);
             self.suggestLet(node, local.node);
         }
         return false;

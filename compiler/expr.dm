@@ -876,14 +876,15 @@ extend Compiler {
         return self.placeValue(dest);
     }
 
-    // Report `a < b ?? c`, where the fallback is meant for the right side only.
+    // Report `a < b ?? c` and `a + b ?? c`, where the fallback is meant for the right side only.
     private function comparesFirst(self: &mut Compiler, node: u32, left: Node): bool {
-        const operator = [Tok.EqualEqual, Tok.BangEqual, Tok.Less, Tok.LessEqual, Tok.Greater, Tok.GreaterEqual].iterate().find((one) => *one as u32 == left.c) ?? return false;
+        if (left.c == Tok.QuestionQuestion as u32) { return false; }
         const (whole, right) = (self.ast.get(node), self.ast.get(left.b));
         const isOpen = self.sources.textOf(right.end, whole.end).trimStart().startsWith("??");
         if (!isOpen) { return false; }
         const fixed = `(${self.sources.textOf(right.start, whole.end)})`;
-        self.errorAt(node, `'${operator.text()}' comes before '??', use parentheses: '${operator.text()} ${fixed}'`);
+        const operator = self.sources.textOf(self.ast.get(left.a).end, right.start).trim();
+        self.errorAt(node, `'${operator}' comes before '??', use parentheses: '${operator} ${fixed}'`);
         self.sources.suggest(whole.start, right.start, whole.end, fixed);
         return true;
     }
@@ -2012,7 +2013,10 @@ extend Compiler {
         const matches = optional ? self.isOption(result) : self.isDeclared(result, RESULT);
         if (!matches) {
             const kind = optional ? "an optional value" : "a Result";
-            if (result != ERROR) { self.errorAt(node, `operator '?' requires a function that returns ${kind}`); }
+            // `user?.name` skips the rest in TypeScript, but leaves the function here.
+            const isChain = optional && self.sources.textFrom(self.ast.get(node).end).startsWith(".");
+            const hint = isChain ? ", write 'value.map((it) => it.name)' to go on with what is there" : "";
+            if (result != ERROR) { self.errorAt(node, `operator '?' requires a function that returns ${kind}${hint}`); }
             return nothing(ERROR);
         }
         const place = self.materialize(value, item);

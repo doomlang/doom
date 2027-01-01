@@ -3,7 +3,7 @@ import { EXTERN_C, INTRINSIC, Kind, Node, UNION } from "./ast.dm";
 import { assemble, ObjectFile } from "./assemble.dm";
 import { emitC } from "./cgen.dm";
 import { requestConstants, writeKernels } from "./kernel.dm";
-import { Compiler, Env, Frame, Instance, InstanceKind, Method } from "./compiler.dm";
+import { Compiler, Env, Frame, Instance, InstanceKind, Method, plural } from "./compiler.dm";
 import * as interpreter from "./comptime.dm";
 import * as async_ from "./async.dm";
 import * as contents from "./contents.dm";
@@ -390,6 +390,10 @@ extend Compiler {
                 continue;
             }
             const declaration = self.ast.get(entity!);
+            if (self.ast.count(name.c) != self.ast.count(declaration.b)) {
+                self.errorAt(id, `'${self.text(declaration.a)}' expects ${plural(self.ast.count(declaration.b), "type argument")}, found ${self.ast.count(name.c)}`);
+                continue;
+            }
             let own = self.bindParams(declaration.b, &items);
             own.add(SELF_TYPE, type);
             for (const m of 0..self.ast.count(declaration.c)) {

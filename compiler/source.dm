@@ -73,6 +73,12 @@ export struct Sources {
         return file.text[(start - file.base) as usize..(end - file.base) as usize];
     }
 
+    // The rest of a file after a position inside of it.
+    function textFrom(self: &Sources, start: u32): str {
+        const file = &self.files[self.locate(start - 1).file];
+        return file.text[(start - file.base) as usize..];
+    }
+
     // Register a file and return its index.
     function add(self: &mut Sources, path: String, label: String, text: String): usize {
         const lines = lineStarts(&text);
