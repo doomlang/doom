@@ -149,3 +149,12 @@ test "a holder whose type comes later" {
     list.push(2);
     assertEqual(list.length, 2 as usize);
 }
+
+test "holders print, compare, and hash what they hold" {
+    const shared = Rc.new(`x`);
+    assertEqual(`${shared} ${Arc.new(5)} ${Box.new([1, 2])}`, "x 5 [1, 2]");
+    assert(shared == Rc.new(`x`) && Arc.new(2) < Arc.new(3) && Box.new(3) > Box.new(1));
+    let places = Map<Rc<String>, i32>.new();
+    places.set(shared.share(), 4);
+    assertEqual(*places.get(&shared)!, 4);
+}

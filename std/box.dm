@@ -55,6 +55,18 @@ extend<T extends Equal> Box<T> implements Equal {
     }
 }
 
+extend<T extends Ordered> Box<T> implements Ordered {
+    function compare(self: &Box<T>, other: &Box<T>): i32 {
+        return self.get().compare(other.get());
+    }
+}
+
+extend<T extends Hashable> Box<T> implements Hashable {
+    function hash(self: &Box<T>, seed: u64): u64 {
+        return self.get().hash(seed);
+    }
+}
+
 struct Shared<T> {
     owners: usize;
     // Weak references, plus one while any owner exists.
@@ -111,6 +123,30 @@ export struct Rc<T> implements Holder<T> {
             dropInPlace(&mut (*self.place).value);
             releaseObserver(self.place);
         }
+    }
+}
+
+extend<T extends Display> Rc<T> implements Display {
+    function format(self: &Rc<T>, out: &mut String): void {
+        self.get().format(out);
+    }
+}
+
+extend<T extends Equal> Rc<T> implements Equal {
+    function equals(self: &Rc<T>, other: &Rc<T>): bool {
+        return self.get().equals(other.get());
+    }
+}
+
+extend<T extends Ordered> Rc<T> implements Ordered {
+    function compare(self: &Rc<T>, other: &Rc<T>): i32 {
+        return self.get().compare(other.get());
+    }
+}
+
+extend<T extends Hashable> Rc<T> implements Hashable {
+    function hash(self: &Rc<T>, seed: u64): u64 {
+        return self.get().hash(seed);
     }
 }
 

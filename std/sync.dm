@@ -107,6 +107,30 @@ export struct Arc<T> implements Holder<T> {
     }
 }
 
+extend<T extends Display> Arc<T> implements Display {
+    function format(self: &Arc<T>, out: &mut String): void {
+        self.get().format(out);
+    }
+}
+
+extend<T extends Equal> Arc<T> implements Equal {
+    function equals(self: &Arc<T>, other: &Arc<T>): bool {
+        return self.get().equals(other.get());
+    }
+}
+
+extend<T extends Ordered> Arc<T> implements Ordered {
+    function compare(self: &Arc<T>, other: &Arc<T>): i32 {
+        return self.get().compare(other.get());
+    }
+}
+
+extend<T extends Hashable> Arc<T> implements Hashable {
+    function hash(self: &Arc<T>, seed: u64): u64 {
+        return self.get().hash(seed);
+    }
+}
+
 unsafe extend<T extends ThreadSafe> Arc<T> implements ThreadSafe {}
 
 struct Guarded<T> {
