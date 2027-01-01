@@ -2,7 +2,7 @@
 import { canonicalPath } from "std/fs";
 import { Command } from "std/process";
 import { Duration } from "std/time";
-import { Processor, processor, System, system } from "std/os";
+import { System, system } from "std/os";
 import { programName, supported, Workspace } from "./workspace.dm";
 
 const PROGRAM: str = `
@@ -57,8 +57,6 @@ function session(space: &Workspace, commands: []str): String {
 }
 
 function hasDebugger(): bool {
-    // Programs for Macs with an Intel processor are described through C.
-    if (system() == System.MacOs && processor() != Processor.Arm64) { return false; }
     return supported() && system() != System.Windows && isInstalled(system() == System.MacOs ? "lldb" : "gdb");
 }
 
