@@ -24,6 +24,8 @@ listed as `std`.
   as fast as with Clang or up to 1.2 times slower, depending on what they do. Async
   functions are often faster. So are loops that count, add up, or look for the largest
   number, because they use vectors and still stop when a sum does not fit.
+  `b[0] | b[1] << 8` and longer numbers from bytes are read at once, `rotateLeft` takes one
+  instruction, and a scan that stops at the end of a text needs no further checks.
 - You no longer need a C compiler to run, test, and build programs. Only C code and other
   targets still need one. `doom doctor` says what works without it.
 - `doom build` writes machine code too on Linux and macOS. A debug build of the

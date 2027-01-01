@@ -41,7 +41,9 @@ Debug builds still go straight from MIR to instructions.
    look for the smallest or largest number, and a sum may be wider than the numbers in it. If an
    addition does not fit, the original loop repeats these rounds and stops where it always did.
    Whether two lists overlap is tested when the program runs.
-7. `divide` turns divisions by constants into products.
+7. `divide` turns divisions by constants into products. `gather` reads bytes that form one number
+   at once, in either order. `bits` finds the shifts that turn a number around, which is most of
+   what hashes and ciphers do.
 8. `merge` writes small constants that are next to each other at once.
 9. `early` finds returns before the first call. They need no frame, which helps most functions
    that call themselves.
