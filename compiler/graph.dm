@@ -33,6 +33,7 @@ export enum Do implements Equal {
     Narrow,        // the lower half of a
     Compare,       // whether condition kind holds between size bytes of a and b
     Choose,        // a is not zero ? b : c
+    Increment,     // b, and one more if a is not zero
     CountBits,     // kind is a BitCount
     SwapBytes,     // the lower size bytes of a in the other order
     RotateRight,   // a by number bits
@@ -304,7 +305,7 @@ export function isPure(op: Do): bool {
     return match (op) {
         Constant | Float | Slot | Address | Text | Written => true,
         Add | Subtract | Multiply | MultiplyHigh | And | Or | Xor | ShiftLeft | ShiftRight | ShiftRightUnsigned | Divide | Remainder => true,
-        Extend | Narrow | Compare | Choose | CountBits | SwapBytes | RotateRight | TakeBits => true,
+        Extend | Narrow | Compare | Choose | Increment | CountBits | SwapBytes | RotateRight | TakeBits => true,
         FloatAdd | FloatSubtract | FloatMultiply | FloatDivide | FloatNegate | Root | Absolute | Floor | Ceiling | Truncate | Round => true,
         CompareFloats | Convert | FromInteger | ToInteger | FromBits | ToBits | Lanes | ShiftLanes | Spread | SumLanes | SumPairs | AnyLane => true,
         _ => false,

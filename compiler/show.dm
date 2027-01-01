@@ -5,7 +5,7 @@ const NAMES: []str = [
     "Nothing", "Constant", "Float", "Parameter", "Slot", "Address", "Text", "Written",
     "Load", "Store", "Copy", "Clear", "Add", "Subtract", "Multiply", "MultiplyHigh",
     "And", "Or", "Xor", "ShiftLeft", "ShiftRight", "ShiftRightUnsigned", "Divide", "Remainder",
-    "AddChecked", "SubtractChecked", "MultiplyChecked", "Extend", "Narrow", "Compare", "Choose", "CountBits", "SwapBytes", "RotateRight", "TakeBits",
+    "AddChecked", "SubtractChecked", "MultiplyChecked", "Extend", "Narrow", "Compare", "Choose", "Increment", "CountBits", "SwapBytes", "RotateRight", "TakeBits",
     "FloatAdd", "FloatSubtract", "FloatMultiply", "FloatDivide", "FloatNegate", "Root", "Absolute", "Floor",
     "Ceiling", "Truncate", "Round", "CompareFloats", "Convert", "FromInteger", "ToInteger", "FromBits",
     "ToBits", "Lanes", "ShiftLanes", "Spread", "SumLanes", "SumPairs", "AnyLane", "Call", "CallPointer", "Result", "TrapIf", "TrapIndex", "Trap", "Atomic",

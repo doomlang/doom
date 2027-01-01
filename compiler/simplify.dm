@@ -557,7 +557,7 @@ extend Simplifier {
             Choose => self.foldChoose(id, value),
             Phi => self.foldPhi(id, value),
             FloatAdd | FloatSubtract | FloatMultiply | FloatDivide | FloatNegate | Convert | FromInteger | FromBits | ToBits => self.foldFloat(id, value),
-            CountBits | SwapBytes | RotateRight | TakeBits => 0,
+            Increment | CountBits | SwapBytes | RotateRight | TakeBits => 0,
             TrapIf => {
                 const test = self.tested(value.a);
                 if (self.isConstant(test, 0)) { self.graph.values[id].op = Do.Nothing; } else { self.graph.values[id].a = test; }

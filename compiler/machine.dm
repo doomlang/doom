@@ -261,6 +261,9 @@ export interface Machine {
     function countBitsOf(self: &mut Self, what: BitCount, to: u32, from: u32, size: usize): void;
     // Turn the order of the lower bytes around, and fill the others with zeros.
     function swapBytes(self: &mut Self, to: u32, from: u32, size: usize): void;
+    // to = from + 1 if the condition holds, and to = from otherwise, for processors
+    // with `takesBits`.
+    function increment(self: &mut Self, to: u32, from: u32, condition: Condition, isLong: bool): void;
     function rotateRight(self: &mut Self, to: u32, from: u32, count: u32, isLong: bool): void;
     // Whether there is an instruction that takes bits out of a number.
     function takesBits(self: &Self): bool;

@@ -847,6 +847,10 @@ export struct Arm64 implements Machine {
         if (size == 2) { self.emit(0x53107C00 | to << 5 | to); }
     }
 
+    function increment(self: &mut Arm64, to: u32, from: u32, condition: Condition, isLong: bool): void {
+        self.emit(0x1A800400 | (isLong ? 1 << 31 : 0) | from << 16 | codeOf(opposite(condition)) << 12 | from << 5 | to);
+    }
+
     function rotateRight(self: &mut Arm64, to: u32, from: u32, count: u32, isLong: bool): void {
         self.emit((isLong ? 0x93C00000 as u32 : 0x13800000) | from << 16 | count << 10 | from << 5 | to);
     }

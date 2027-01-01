@@ -484,7 +484,7 @@ extend Emitter {
     // Whether an instruction keeps the result of the comparison before it.
     private function keepsFlags(self: &Emitter, op: Do): bool {
         return !self.roles.isX64 && match (op) {
-            Load | Store | Add | Subtract | And | Or | Xor | ShiftLeft | ShiftRight | ShiftRightUnsigned | Multiply | Extend | Narrow | Compare | Choose | TrapIf => true,
+            Load | Store | Add | Subtract | And | Or | Xor | ShiftLeft | ShiftRight | ShiftRightUnsigned | Multiply | Extend | Narrow | Compare | Choose | Increment | RotateRight | TakeBits | TrapIf => true,
             _ => false,
         };
     }
@@ -638,6 +638,11 @@ extend Emitter {
                 self.out.asm.countBitsOf(what, to, from, value.size as usize);
             },
             SwapBytes => { const (to, from) = (self.target(id), self.register(value.a)); self.out.asm.swapBytes(to, from, value.size as usize); },
+            Increment => {
+                const (to, from) = (self.target(id), self.register(value.b));
+                const condition = self.test(value.a);
+                self.out.asm.increment(to, from, condition, isLong);
+            },
             RotateRight => { const (to, from) = (self.target(id), self.register(value.a)); self.out.asm.rotateRight(to, from, value.number as u32, isLong); },
             TakeBits => { const (to, from) = (self.target(id), self.register(value.a)); self.out.asm.takeBits(to, from, value.kind as u32, value.number as u32, value.size == 8); },
             Lanes => {

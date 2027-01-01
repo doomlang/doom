@@ -1141,6 +1141,8 @@ export struct X64 implements Machine {
         self.byte(16);
     }
 
+    function increment(self: &mut X64, to: u32, from: u32, condition: Condition, isLong: bool): void {}
+
     function rotateRight(self: &mut X64, to: u32, from: u32, count: u32, isLong: bool): void {
         self.move(to, from);
         self.pair(0xC1, 1, self.real(to), isLong);

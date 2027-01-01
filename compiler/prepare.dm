@@ -111,7 +111,7 @@ extend Preparer {
             let code = Vector<u32>.new();
             for (const id of replace(&mut self.graph.blocks[*block].code, Vector.new()).intoIterator()) {
                 const value = self.graph.values[id];
-                if ((value.op == Do.TrapIf || value.op == Do.Choose) && self.shouldSink(value.a, *block, &uses)) {
+                if ((value.op == Do.TrapIf || value.op == Do.Choose || value.op == Do.Increment) && self.shouldSink(value.a, *block, &uses)) {
                     const own = self.copyTest(value.a, *block);
                     code.push(own);
                     self.graph.values[id].a = own;
@@ -148,7 +148,7 @@ extend Preparer {
         for (const block of &paths.order) {
             for (const id of &self.graph.blocks[*block].code) {
                 const value = self.graph.values[*id];
-                if ((value.op == Do.TrapIf || value.op == Do.Choose) && isTest(self.graph.values[value.a].op) && uses[value.a] == 1) { self.isFolded[value.a] = true; }
+                if ((value.op == Do.TrapIf || value.op == Do.Choose || value.op == Do.Increment) && isTest(self.graph.values[value.a].op) && uses[value.a] == 1) { self.isFolded[value.a] = true; }
             }
             const test = self.graph.blocks[*block].test;
             if (self.graph.blocks[*block].end == End.Branch && isTest(self.graph.values[test].op) && uses[test] == 1) { self.isFolded[test] = true; }
@@ -376,8 +376,8 @@ function arrange(graph: &Graph, paths: &Paths, loops: &Loops, isRare: &Vector<bo
     let isDone = Vector.filled(false, graph.blocks.length);
     let (hot, rare, cold) = (Vector<u32>.new(), Vector<u32>.new(), Vector<u32>.new());
     for (const id of &paths.order) { if (isCold[*id]) { cold.push(*id); } else if (isRare[*id]) { rare.push(*id); } else { hot.push(*id); } }
-    addRegion(&hot, NOWHERE, loops, &mut isDone, &mut out);
-    addRegion(&rare, NOWHERE, loops, &mut isDone, &mut out);
+    addRegion(&hot, NOWHERE, graph, loops, &mut isDone, &mut out);
+    addRegion(&rare, NOWHERE, graph, loops, &mut isDone, &mut out);
     out.append(&cold);
     return out;
 }
@@ -419,7 +419,7 @@ function expected(graph: &Graph, test: u32): bool | null {
     };
 }
 
-function addRegion(blocks: &Vector<u32>, own: u32, loops: &Loops, isDone: &mut Vector<bool>, out: &mut Vector<u32>): void {
+function addRegion(blocks: &Vector<u32>, own: u32, graph: &Graph, loops: &Loops, isDone: &mut Vector<bool>, out: &mut Vector<u32>): void {
     for (const id of blocks) {
         if (isDone[*id]) { continue; }
         if (loops.of[*id] == own) {
@@ -431,6 +431,22 @@ function addRegion(blocks: &Vector<u32>, own: u32, loops: &Loops, isDone: &mut V
         let inner = loops.of[*id];
         while (loops.list[inner].parent != own) { inner = loops.list[inner].parent; }
         const members = blocks.iterate().filter((block) => loops.contains(inner, **block)).map((block) => *block).collect();
-        addRegion(&members, inner, loops, isDone, out);
+        const start = out.length;
+        addRegion(&members, inner, graph, loops, isDone, out);
+        // A block that only leads back to the start comes before it, so that
+        // no round needs a second jump.
+        const last = lastWay(graph, out, start) ?? continue;
+        const moved = out.removeAt(last);
+        out.insert(start, moved);
     }
+}
+
+// The last block of a loop that leads back from a branch to the start.
+function lastWay(graph: &Graph, order: &Vector<u32>, start: usize): usize | null {
+    const header = order[start];
+    for (let n = order.length; n > start + 1; n -= 1) {
+        const block = &graph.blocks[order[n - 1]];
+        if (block.end == End.Jump && block.yes == header && block.from.length == 1 && graph.blocks[block.from[0]].end == End.Branch) { return n - 1; }
+    }
+    return null;
 }

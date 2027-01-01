@@ -2,8 +2,8 @@
 //
 // Hashes and ciphers turn numbers around, and take a few bits out of them. The
 // language has no operators for that, so it arrives here as shifts.
-import { Do, Graph, NOTHING, Type, Value } from "./graph.dm";
-import { Machine } from "./machine.dm";
+import { conditionFrom, Do, Graph, NOTHING, Type, Value } from "./graph.dm";
+import { Machine, opposite } from "./machine.dm";
 
 struct Bits {
     graph: &mut Graph;
@@ -37,7 +37,7 @@ extend Bits {
     private function change(self: &mut Bits, id: u32): bool {
         const value = self.graph.values[id];
         if (value.type != Type.Short && value.type != Type.Long) { return false; }
-        const own = self.rotated(value) ?? self.narrowed(value) ?? self.taken(value) ?? self.chosen(value) ?? return false;
+        const own = self.rotated(value) ?? self.narrowed(value) ?? self.taken(value) ?? self.chosen(value) ?? self.increased(value) ?? return false;
         self.graph.values[id] = Value { ...own, block: self.block };
         return true;
     }
@@ -45,6 +45,8 @@ extend Bits {
     private function add(self: &mut Bits, value: Value): u32 {
         const id = self.graph.create(Value { ...value, block: self.block });
         self.code.push(id);
+        // Whoever asked for it uses it once.
+        self.uses.push(1);
         return id;
     }
 
@@ -129,6 +131,34 @@ extend Bits {
             }
         }
         return null;
+    }
+
+    // `n + (a < b)` and `a < b ? n + 1 : n`
+    private function increased(self: &mut Bits, value: Value): Value | null {
+        if (!self.hasFields) { return null; }
+        if (value.op == Do.Add) {
+            for (const (own, other) of [(value.b, value.a), (value.a, value.b)]) {
+                const inner = self.graph.values[*own];
+                const isWider = (inner.op == Do.Extend && !inner.isSigned || inner.op == Do.Narrow) && self.uses[*own] == 1;
+                const test = isWider ? inner.a : *own;
+                if (self.graph.values[test].op != Do.Compare || self.numberOf(*other) != null) { continue; }
+                return Some(Value { ...NOTHING, op: Do.Increment, type: value.type, a: test, b: *other });
+            }
+            return null;
+        }
+        if (value.op != Do.Choose) { return null; }
+        const test = self.graph.values[value.a];
+        if (test.op != Do.Compare) { return null; }
+        if (self.isNext(value.b, value.c)) { return Some(Value { ...NOTHING, op: Do.Increment, type: value.type, a: value.a, b: value.c }); }
+        if (!self.isNext(value.c, value.b)) { return null; }
+        const inverse = self.add(Value { ...test, kind: opposite(conditionFrom(test.kind)) as u8 });
+        return Some(Value { ...NOTHING, op: Do.Increment, type: value.type, a: inverse, b: value.b });
+    }
+
+    // Whether a value is one more than another, and only needed for a choice.
+    private function isNext(self: &Bits, id: u32, other: u32): bool {
+        const value = self.graph.values[id];
+        return value.op == Do.Add && value.a == other && self.uses[id] == 1 && self.numberOf(value.b) == Some(1);
     }
 
     // Whether the first value has all bits of the second one turned around.
