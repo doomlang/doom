@@ -165,7 +165,9 @@ export struct Session {
             // Extensions in other files of the program are visible to this one.
             compiler.companion = programAround(&self.options.input) ?? String.new();
         }
-        const ok = compiler.load(&self.options.input) && compiler.translate(Entry.Library, false, false) != null;
+        const isLoaded = compiler.load(&self.options.input);
+        if (isLoaded) { compiler.analyze(Entry.Library); }
+        const ok = isLoaded && compiler.sources.errors == 0;
         const passed = self.report(&mut compiler) && ok;
         const isClean = compiler.sources.diagnostics.isEmpty();
         clear();
