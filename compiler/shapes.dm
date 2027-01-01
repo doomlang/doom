@@ -1,7 +1,7 @@
 // Facts about types that later phases ask for all the time. They are computed
 // before threads start, which can then read them without locks.
 import { Compiler, Method } from "./compiler.dm";
-import { ERROR, NULL, OWNED, SHAREABLE, TypeKind } from "./types.dm";
+import { ERROR, NULL, TypeKind } from "./types.dm";
 
 // A variant of an enum, or the only case of another type.
 struct Case {
@@ -127,7 +127,7 @@ extend Compiler {
             const isForeign = method != null && !self.modules[method!.module].path.startsWith(self.standard.asStr());
             const isReference = kind == TypeKind.Reference || kind == TypeKind.Slice;
             // Functions for other threads cannot capture borrows.
-            const captures = kind == TypeKind.Function && self.types.get(id).data != (OWNED | SHAREABLE);
+            const captures = kind == TypeKind.Function && !self.types.isDetached(id);
             self.shapes.traits.push(Traits {
                 drops: method != null || isOwned,
                 borrows: isReference || kind == TypeKind.Str || kind == TypeKind.Dyn || captures,

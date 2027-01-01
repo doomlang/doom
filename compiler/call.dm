@@ -1,14 +1,14 @@
 // Lowering of calls, closures, and dynamic dispatch.
 import { ASYNC, EXTERN_C, INTRINSIC, KERNEL, Kind, Node, PRIVATE, UNSAFE, VARIADIC } from "./ast.dm";
 import {
-    Binding, Compiler, Entity, EntityKind, Env, Frame, Instance, InstanceKind, Method, MethodTable, NO_METHOD, Unsolved, plural,
+    Capture, Binding, Compiler, Entity, EntityKind, Env, Frame, Instance, InstanceKind, Method, MethodTable, NO_METHOD, Unsolved, plural,
 } from "./compiler.dm";
 import { Value, nothing } from "./lower.dm";
 import { Diagnostic } from "./source.dm";
 import { Tok } from "./lexer.dm";
 import { Op, OperandKind, Projection } from "./mir.dm";
 import { AS_MUT_SLICE, AS_SLICE, CLONE, DISPLAY, EMPTY, FIELD, FORMAT, GET, GET_MUT, HOLDER, OK, RESULT, SELF, SELF_TYPE } from "./symbols.dm";
-import { ANY, BOOL, ERROR, I64, NEVER, OWNED, SHAREABLE, STR, TypeKind, U8, USIZE, VOID } from "./types.dm";
+import { ANY, BOOL, ERROR, I64, NEVER, ONCE, OWNED, SHAREABLE, STR, TypeKind, U8, USIZE, VOID } from "./types.dm";
 import { bitCast } from "std/core/intrinsics";
 import { replace } from "std/memory";
 
@@ -434,11 +434,17 @@ extend Compiler {
             self.errorAt(node, `this function expects ${plural(params.length as u32, "argument")}, found ${items.length}`);
             return nothing(ERROR);
         }
-        // Calling an owned function borrows it.
-        const target = self.types.isOwnedFunction(value.type) ? self.borrowFunction(value, node) : value;
+        // Calling an owned function borrows it, unless it only runs once.
+        let called = value;
+        if (self.types.isOnce(value.type)) {
+            called = self.placeValue(self.local(EMPTY, value.type, false, node));
+            self.initialize(called.place, self.use(value, node), node);
+            self.schedule(called.place);
+        }
+        const target = self.types.isOwnedFunction(value.type) ? self.borrowFunction(called, node) : value;
         const operand = self.hold(target, items.length > 0, node);
         const list = self.arguments(items, &params);
-        return self.finishCall(Op.CallValue, node, operand, list, 0, result);
+        return self.finishCall(Op.CallValue, node, operand, list, self.types.isOnce(value.type) ? 1 : 0, result);
     }
 
     // Evaluate the arguments that have no value, and return the others.
@@ -1321,17 +1327,19 @@ extend Compiler {
         const env = self.frame.env.clone();
         const (diagnostics, errors) = (self.sources.diagnostics.length, self.sources.errors);
         const trial = self.frame.trial;
-        self.begin(Frame.new(module, env.clone(), result));
-        self.frame.isClosure = true;
-        self.frame.trial = trial;
-        self.frame.inferResult = result == ANY;
-        for (const i of 0..count) { self.parameter(self.ast.item(n.a, i), params[i as usize]); }
-        if (self.ast.get(n.c).kind == Kind.Block) {
-            self.functionBodyOf(n.c, node);
-        } else {
-            self.returnExpression(n.c, result);
+        const isOnce = (flags & ONCE) != 0;
+        const (facts, before) = (self.facts.length, self.instances.length);
+        let frame = self.closureBody(node, n, &params, result, isOnce, []);
+        // The closure ends with its only call, so a result must not refer to it. This
+        // is checked like for any other local variable.
+        const mustTake = frame.takes || isOnce && !frame.captures.isEmpty() && frame.body.result != ANY && self.holdsBorrow(frame.body.result);
+        if (mustTake && !trial && frame.laterResult == ANY && self.sources.errors == errors) {
+            // Now it is known which variables to move into the body.
+            self.facts.truncate(facts);
+            self.dropClosures(before, self.instances.length);
+            const taken = frame.captures.clone();
+            frame = self.closureBody(node, n, &params, result, false, &taken);
         }
-        const frame = self.finish();
         if (frame.laterResult != ANY) {
             self.sources.diagnostics.truncate(diagnostics);
             self.sources.errors = errors;
@@ -1379,7 +1387,7 @@ extend Compiler {
                 }
             }
         }
-        const type = self.types.add(TypeKind.Function, (owned ? OWNED : 0) | flags & SHAREABLE, &params);
+        const type = self.types.add(TypeKind.Function, (owned ? OWNED : 0) | flags & (SHAREABLE | ONCE), &params);
         if (owned) {
             let values = Vector<u32>.new();
             for (const capture of &captures) { values.push(self.use(self.placeValue(capture.place), node)); }
@@ -1404,6 +1412,34 @@ extend Compiler {
         }
         const borrowed = self.frame.body.addList(&references);
         return self.compute(Op.MakeClosure, 0, type, instance, environment, borrowed, node);
+    }
+
+    // Lower the body of a closure. It starts by moving the variables in `taken` out
+    // of the closure.
+    private function closureBody(self: &mut Compiler, node: u32, n: Node, params: []u32, result: u32, isOnce: bool, taken: []Capture): Frame {
+        const trial = self.frame.trial;
+        self.begin(Frame.new(self.frame.module, self.frame.env.clone(), result));
+        self.frame.isClosure = true;
+        self.frame.isOnce = isOnce;
+        self.frame.trial = trial;
+        self.frame.inferResult = result == ANY;
+        for (const i of 0..params.length) { self.parameter(self.ast.item(n.a, i as u32), params[i]); }
+        for (const item of taken) {
+            const captured = self.frame.capture(item.place, item.type, item.name);
+            const local = self.local(item.name, item.type, item.changed, node);
+            const kind = self.isCopyable(item.type) ? OperandKind.Copy : OperandKind.Move;
+            self.initialize(local, self.frame.body.addOperand(kind, item.type, captured as u64), node);
+            self.schedule(local);
+            // Parameters with the same name come first.
+            self.frame.bindings.insert(0, Binding { name: item.name, place: local, type: item.type, narrowed: false, node });
+        }
+        self.frame.body.taken = taken.length as u32;
+        if (self.ast.get(n.c).kind == Kind.Block) {
+            self.functionBodyOf(n.c, node);
+        } else {
+            self.returnExpression(n.c, result);
+        }
+        return self.finish();
     }
 
     // Lower a function that consists of one expression.

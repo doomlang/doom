@@ -34,6 +34,9 @@ export const OWNED = 1 as u32;
 // Other threads can call the function.
 export const SHAREABLE = 2 as u32;
 
+// The function can be called only once. It is also OWNED.
+export const ONCE = 4 as u32;
+
 // Requests no particular type from an expression.
 export const ANY = 0 as u32;
 
@@ -147,6 +150,17 @@ export struct Types {
     function isOwnedFunction(self: &Types, id: u32): bool {
         const ty = self.list[id as usize];
         return ty.kind == TypeKind.Function && (ty.data & OWNED) != 0;
+    }
+
+    // Whether a function can run on another thread after this one went on.
+    function isDetached(self: &Types, id: u32): bool {
+        const ty = self.list[id as usize];
+        return ty.kind == TypeKind.Function && (ty.data & (OWNED | SHAREABLE)) == (OWNED | SHAREABLE);
+    }
+
+    function isOnce(self: &Types, id: u32): bool {
+        const ty = self.list[id as usize];
+        return ty.kind == TypeKind.Function && (ty.data & ONCE) != 0;
     }
 
     function isInteger(self: &Types, id: u32): bool {

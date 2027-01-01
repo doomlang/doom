@@ -1,8 +1,8 @@
 import { replace } from "std/memory";
 import { Failure, Tok, Token, isContextual, lex } from "./lexer.dm";
 import { Sources } from "./source.dm";
-import { EMPTY, FUTURE, IS, MOVE, SELF, Symbols, THREAD_SAFE, UNDERSCORE, VOID_NAME } from "./symbols.dm";
-import { OWNED, SHAREABLE } from "./types.dm";
+import { EMPTY, FUTURE, IS, MOVE, ONCE_NAME, SELF, Symbols, THREAD_SAFE, UNDERSCORE, VOID_NAME } from "./symbols.dm";
+import { ONCE, OWNED, SHAREABLE } from "./types.dm";
 import {
     ASYNC, Ast, CALLER, COMPTIME, EXPORTED, EXTERN_C, INTRINSIC, KERNEL, Kind, MUTABLE, Node, PRIVATE, READONLY, UNION,
     UNSAFE, VARIADIC, ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, FILL_ZERO,
@@ -818,7 +818,9 @@ struct Parser {
             return Ok(self.add(Kind.TypeDyn, start, inner, 0, 0, 0));
         }
         let foreign: u32 = 0;
-        const owned = self.atMove();
+        // `once` is only special before parentheses that start a function.
+        const isOnce = self.kind() == Tok.Ident && self.tokens[self.at].symbol == ONCE_NAME && self.ahead(1) == Tok.LeftParen;
+        const owned = isOnce || self.atMove();
         if (owned) { self.at += 1; }
         if (self.take(Tok.Extern)) {
             const abi = self.expect(Tok.Str)?;
@@ -839,7 +841,7 @@ struct Parser {
             if (foreign == 1 || self.kind() == Tok.Arrow && !beforeArrow) {
                 self.expect(Tok.Arrow)?;
                 const result = self.type()?;
-                return Ok(self.add(Kind.TypeFunction, start, self.ast.addList(&items), result, foreign, owned ? OWNED : 0));
+                return Ok(self.add(Kind.TypeFunction, start, self.ast.addList(&items), result, foreign, (owned ? OWNED : 0) | (isOnce ? ONCE : 0)));
             }
             if (items.length == 1) { return Ok(items[0]); }
             return Ok(self.add(Kind.TypeTuple, start, self.ast.addList(&items), 0, 0, 0));

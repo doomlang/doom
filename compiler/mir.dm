@@ -13,7 +13,7 @@ export enum Op {
     Slice,        // dest = a[b..c]
     Tag,          // dest = discriminant of place a
     Call,         // dest = instance a (list b)
-    CallValue,    // dest = operand a (list b)
+    CallValue,    // dest = operand a (list b), c is 1 if the function ends with the call
     CallMethod,   // dest = slot c of dynamic operand a (list b)
     Intrinsic,    // dest = symbol a (list b), type arguments in list c
                   // With kind 1, the result keeps what the value borrows
@@ -112,6 +112,8 @@ export struct Body implements Clone {
     result: u32;
     // The body of an async function, whose locals outlive a call.
     resumable: bool;
+    // How many captures a closure that runs once moves into its locals.
+    taken: u32;
 
     function new(result: u32): Body {
         let body = Body {
@@ -125,6 +127,7 @@ export struct Body implements Clone {
             parameters: 0,
             result: result,
             resumable: false,
+            taken: 0,
         };
         body.places.push(Place { local: 0, first: 0, count: 0, type: 0, isGlobal: false });
         body.operands.push(Operand { kind: OperandKind.None, type: 0, value: 0 });

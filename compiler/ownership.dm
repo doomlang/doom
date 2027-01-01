@@ -12,7 +12,7 @@ import { Body, Instruction, Op, OperandKind, Projection, Step } from "./mir.dm";
 import { Lent, threadsFor } from "./share.dm";
 import { Severity } from "./source.dm";
 import { EMPTY, SELF } from "./symbols.dm";
-import { OWNED, SHAREABLE, TypeKind, VOID } from "./types.dm";
+import { TypeKind, VOID } from "./types.dm";
 import { pointerAdd } from "std/core/intrinsics";
 import { replace } from "std/memory";
 import { Atomic, Mutex } from "std/sync";
@@ -1031,6 +1031,11 @@ extend Checker {
                 // the others. Closures never keep their arguments.
                 let all = Vector<u32>.new();
                 for (const value of &values) { merge(&mut all, &value.all()); }
+                if (i.c == 1) {
+                    // The result cannot refer to a function that runs once itself.
+                    all = values[0].inner.clone();
+                    for (const value of &values[1..]) { merge(&mut all, &value.all()); }
+                }
                 for (const n of 0..values.length) {
                     const type = body.operand(self.operandList[first as usize + n]).type;
                     if (self.compiler.types.kind(type) != TypeKind.Reference || !self.compiler.types.isMutable(type)) { continue; }
@@ -1083,7 +1088,7 @@ extend Checker {
             },
         }
         if (i.op == Op.MakeClosure) { self.applyCaptures(body, i, &values); }
-        if (i.op == Op.MakeClosure && self.compiler.types.get(body.place(i.dest).type).data == (OWNED | SHAREABLE)) {
+        if (i.op == Op.MakeClosure && self.compiler.types.isDetached(body.place(i.dest).type)) {
             // Another thread can run the function after this one returns.
             self.outliveAll(&held.all());
         }

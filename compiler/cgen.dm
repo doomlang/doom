@@ -520,6 +520,8 @@ struct Emitter {
             if (local.needsDrop) { self.line(`bool v${i} = 0;`); }
         }
         for (const i of 0..self.moved.length) { self.line(`bool m${i} = 0;`); }
+        // The closure no longer destroys what the body takes.
+        if (body.taken > 0) { self.line(`((void**)env)[${body.taken}] = 0;`); }
         for (const instruction of &body.code) {
             self.mark(instruction.node);
             self.instruction(body, *instruction);
@@ -820,6 +822,7 @@ struct Emitter {
     private function ownedClosure(self: &mut Emitter, body: &Body, i: Instruction, dest: str, name: str): void {
         const count = body.count(i.c);
         const resumable = self.isResumable(i.a);
+        const isOnce = match (&self.compiler.instances[i.a].body) { Some(body) => body.taken > 0, None => false };
         if (count == 0 && !resumable) {
             self.line(`${dest} = (doom_closure){(void*)${name}, 0};`);
             return;
@@ -832,9 +835,9 @@ struct Emitter {
             if (self.compiler.shapes.needsDrop(type)) { drops.push(` ${self.destructor(type)}(&p->p${n});`); }
         }
         const block = `E${i.a}`;
-        self.declare(Symbol.Block, i.a, `typedef struct { doom_block head; void *slots[${count.max(1)}]; ${fields}${resumable ? `R${i.a} frame; ` : String.new()}} ${block};\n${self.scope}void x${i.a}(void *env);\n`);
+        self.declare(Symbol.Block, i.a, `typedef struct { doom_block head; void *slots[${count.max(1) + (isOnce ? 1 : 0)}]; ${fields}${resumable ? `R${i.a} frame; ` : String.new()}} ${block};\n${self.scope}void x${i.a}(void *env);\n`);
         // The first call moves the captures into the frame.
-        const release = resumable ? ` if (p->frame.s0) y${i.a}(&p->frame); else {${drops} }` : drops;
+        const release = resumable ? ` if (p->frame.s0) y${i.a}(&p->frame); else {${drops} }` : isOnce ? ` if (p->slots[${count}]) {${drops} }` : drops;
         self.release(Symbol.Block, i.a, `${self.scope}void x${i.a}(void *env) { ${block} *p = env;${release} doom_rt_release(p, sizeof *p, _Alignof(${block})); }\n`);
         self.line(`{ ${block} *block = doom_rt_allocate(sizeof(${block}), _Alignof(${block}));`);
         self.line(`if (!block) doom_rt_trap("out of memory", ${self.location(i.node)});`);
@@ -843,6 +846,7 @@ struct Emitter {
         for (const n of 0..count) {
             self.line(`block->p${n} = ${self.operand(body, body.item(i.c, n))}; block->slots[${n}] = &block->p${n};`);
         }
+        if (isOnce) { self.line(`block->slots[${count}] = block;`); }
         self.line(`${dest} = (doom_closure){(void*)${name}, block->slots}; }`);
         self.releasedList(body, i.c);
     }

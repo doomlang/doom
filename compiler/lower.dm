@@ -5,7 +5,7 @@ import { Binding, Cleanup, CleanupKind, Compiler } from "./compiler.dm";
 import { Body, Instruction, Local, Op, OperandKind, Place, Projection } from "./mir.dm";
 import { AS_MUT_SLICE, AS_SLICE, AS_STR, CLONE, EMPTY, RESULT, STRING } from "./symbols.dm";
 import { CERTAIN } from "./source.dm";
-import { ANY, BOOL, ERROR, NEVER, NULL, OWNED, SHAREABLE, STR, TypeKind, U8, USIZE, VOID } from "./types.dm";
+import { ANY, BOOL, ERROR, NEVER, NULL, ONCE, OWNED, SHAREABLE, STR, TypeKind, U8, USIZE, VOID } from "./types.dm";
 
 // The result of lowering an expression. A place can be read later, while an
 // operand is a constant. Both are 0 for void and diverging expressions.
@@ -181,6 +181,10 @@ extend Compiler {
         let owner = self.frame.body.locals[place.local as usize].type;
         for (const i of 0..place.count) {
             const step = self.frame.body.step(place, i);
+            if (step.kind == Projection.Capture && self.frame.isOnce) {
+                self.frame.takes = true;
+                continue;
+            }
             if (step.kind == Projection.Capture) {
                 self.errorAt(node, `cannot move captured ${type} out of its scope, a closure can run more than once${clones ? ", copy it with 'clone()'" : ""}`);
                 if (clones) { self.suggestClone(node); }
@@ -426,7 +430,12 @@ extend Compiler {
             const whole = self.types.stripReferences(from);
             const given = self.types.get(whole);
             const extra = given.kind == TypeKind.Function ? target.data & ~given.data : 1;
-            const same = extra == 0 && self.types.argumentList(whole) == self.types.argumentList(want);
+            // A function that runs once cannot become one that runs again.
+            const fits = (extra & ~ONCE) == 0 && (given.data & ~target.data & ONCE) == 0;
+            // Its result could refer to what the function owns, which then ends.
+            const ends = (target.data & ~given.data & ONCE) != 0 && (given.data & OWNED) != 0;
+            const isSafe = !ends || !self.holdsBorrow(self.types.argument(want, self.types.get(want).count - 1));
+            const same = fits && isSafe && self.types.argumentList(whole) == self.types.argumentList(want);
             const gives = (given.data & OWNED) != 0 && (target.data & OWNED) == 0;
             if (same && gives && (target.data & SHAREABLE) == 0) {
                 return self.borrowFunction(self.follow(value, node), node);

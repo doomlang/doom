@@ -978,6 +978,10 @@ export struct Frame {
     live: bool;
     unsafeDepth: u32;
     isClosure: bool;
+    // The closure runs once, so it can give away what it captured, and whether
+    // it does.
+    isOnce: bool;
+    takes: bool;
     // Place of the context that async functions pass to the futures they await.
     context: u32;
     // The result type is still being inferred from a closure body.
@@ -1020,6 +1024,8 @@ export struct Frame {
             live: true,
             unsafeDepth: 0,
             isClosure: false,
+            isOnce: false,
+            takes: false,
             context: 0,
             inferResult: false,
             laterResult: ANY,

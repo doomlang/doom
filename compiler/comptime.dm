@@ -569,6 +569,8 @@ extend Compiler {
         live.resize(code.get().body.locals.length, false);
         let call = Call { code: code.share(), base: base, environment: environment, live: live, moved: Vector.new() };
         const body = &code.get().body;
+        // The closure no longer destroys what the body takes.
+        if (body.taken > 0) { self.machine.closures.set(environment, Vector.new()); }
         let next: usize = 0;
         while (true) {
             const i = body.code[next];

@@ -46,12 +46,12 @@ extend Compiler {
             const place = self.frame.body.place(capture.place);
             // The parameters of a closure belong to this call.
             const isParameter = isBody && !place.isGlobal && place.count == 0;
-            if (isBody && !isParameter && capture.changed) {
+            if (isBody && !isParameter && capture.changed && !self.frame.isOnce) {
                 self.errorAt(node, `calls of this function can overlap, so they cannot change '${self.text(capture.name)}', put it in a 'Cell' or 'Mutex'`);
                 return nothing(ERROR);
             }
             let hold = isParameter || isOwned ? Hold.Value : Hold.Loan;
-            if (isBody && isOwned && !isParameter && !self.isCopyable(capture.type)) {
+            if (isBody && isOwned && !isParameter && !self.frame.isOnce && !self.isCopyable(capture.type)) {
                 // The function can be called again, so it keeps what it owns.
                 hold = Hold.Share;
                 const share = self.findMethod(capture.type, self.symbols.add("share"));
@@ -74,6 +74,8 @@ extend Compiler {
         const trial = self.frame.trial;
         self.begin(Frame.new(self.frame.module, self.frame.env.clone(), known));
         self.frame.isClosure = true;
+        // What the future can give away shows when it is lowered for good.
+        self.frame.isOnce = true;
         self.frame.trial = trial;
         self.frame.inferResult = known == ANY;
         self.frame.context = self.local(EMPTY, self.contextType(node), false, node);

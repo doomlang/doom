@@ -5,7 +5,7 @@ import { Compiler, Entity, EntityKind, Env, Method, plural } from "./compiler.dm
 import { ADD, CLONE_INTERFACE, COPY, DROP, FLOAT, INTEGER, NEGATE, OPTION, SCALE, SELF_TYPE, SIMD, SIMD_TYPE, THREAD_SAFE, UNDERSCORE } from "./symbols.dm";
 import { Tok } from "./lexer.dm";
 import { DOUBTFUL } from "./source.dm";
-import { ANY, ERROR, I32, NEVER, NULL, OWNED, PRIMITIVES, SHAREABLE, Type, TypeKind, U32, VOID } from "./types.dm";
+import { ANY, ERROR, I32, NEVER, NULL, ONCE, OWNED, PRIMITIVES, SHAREABLE, Type, TypeKind, U32, VOID } from "./types.dm";
 
 export struct FieldInfo {
     index: u32;
@@ -369,7 +369,7 @@ extend Compiler {
                 if (ty.kind == TypeKind.ForeignFunction) { out.push("extern \"C\" "); }
                 const shareable = !isTuple && (ty.data & SHAREABLE) != 0;
                 if (shareable) { out.push("("); }
-                if (!isTuple && (ty.data & OWNED) != 0) { out.push("move "); }
+                if (!isTuple && (ty.data & OWNED) != 0) { out.push((ty.data & ONCE) != 0 ? "once " : "move "); }
                 out.push("(");
                 for (const i of 0..(isTuple ? ty.count : ty.count - 1)) {
                     if (i > 0) { out.push(", "); }
@@ -555,7 +555,7 @@ extend Compiler {
         const answer = match (self.types.kind(id)) {
             Reference | Slice | Str | Dyn => true,
             // Functions for other threads cannot capture borrows.
-            Function => self.types.get(id).data != (OWNED | SHAREABLE),
+            Function => !self.types.isDetached(id),
             Array | Tuple | Struct | Enum => {
                 // Containers hide their elements behind raw pointers.
                 let any = false;
