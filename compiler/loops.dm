@@ -42,7 +42,7 @@ function hoistFrom(graph: &mut Graph, paths: &Paths, loops: &mut Loops, own: u32
             if (value.op == Do.Phi || value.op == Do.Nothing) { continue; }
             graph.inputs(*id, &mut inputs);
             const isSame = inputs.iterate().every((input) => isMoved[*input] || !isInside(graph.values[*input].block));
-            const canMove = isSame && (isPure(value.op) && canRunAnywhere(&*graph, value) || value.op == Do.Load && isCertain && !isWritten(&*graph, value, &written, isShared)
+            const canMove = isSame && (isPure(value.op) && canRunAnywhere(&*graph, value) || value.op == Do.Load && (isCertain || isInSlot(&*graph, value)) && !isWritten(&*graph, value, &written, isShared)
                 || isCheck(value.op) && isCertain);
             if (canMove) {
                 isMoved[*id] = true;
@@ -67,6 +67,14 @@ function hoistFrom(graph: &mut Graph, paths: &Paths, loops: &mut Loops, own: u32
     for (const block of &blocks) { graph.blocks[*block].code.retain((id) => !isMoved[*id]); }
     graph.blocks[before].code.append(&moved);
     return true;
+}
+
+// Reading a variable of this function is always possible.
+function isInSlot(graph: &Graph, load: Value): bool {
+    const base = graph.values[load.a];
+    if (base.op != Do.Slot || load.b != 0) { return false; }
+    const (size, first) = (graph.slots[base.a].size as u64, base.number.wrappingAdd(load.number));
+    return first < size && load.size as u64 <= size - first;
 }
 
 function isCheck(op: Do): bool {
