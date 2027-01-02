@@ -1273,6 +1273,21 @@ export struct X64 implements Machine {
         self.reorder(target, target, 0);
     }
 
+    function joinLanes(self: &mut X64, to: u32, first: u32, second: u32, size: usize): void {
+        const target = self.float(to);
+        let other = self.float(second);
+        if (to == second && to != first) {
+            other = self.float(16);
+            self.moveVector(other, target);
+        }
+        self.moveVector(target, self.float(first));
+        self.pair(size == 8 ? 0x660F14 : 0x0F14, target, other, false);
+    }
+
+    function takeLane(self: &mut X64, to: u32, from: u32, place: u32, size: usize): void {
+        if (place == 0) { self.moveFloat(to, from); } else { self.reorder(self.float(to), self.float(from), size == 8 ? 0xEE : 0x55); }
+    }
+
     function chooseLanes(self: &mut X64, to: u32, mask: u32, yes: u32, no: u32): void {
         const (target, rest) = (self.float(to), self.float(16));
         self.moveVector(rest, self.float(mask));
@@ -1325,6 +1340,12 @@ export struct X64 implements Machine {
 
     function sumLanes(self: &mut X64, to: u32, from: u32, size: usize, work: LaneWork): void {
         const (part, source) = (self.float(16), self.float(from));
+        if (work == LaneWork.FloatAdd) {
+            self.reorder(part, source, size == 8 ? 0xEE : 0x55);
+            self.moveFloat(to, from);
+            self.pair(size == 8 ? 0xF20F58 : 0xF30F58, self.float(to), part, false);
+            return;
+        }
         if (work != LaneWork.Add) { return self.chooseFrom(to, from, size, work); }
         self.reorder(part, source, 0x4E);
         self.pair(size == 8 ? 0x660FD4 : 0x660FFE, part, source, false);

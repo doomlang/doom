@@ -27,6 +27,7 @@ import { dropOrderChecks } from "./orders.dm";
 import { keepLoads } from "./reload.dm";
 import { removeStores } from "./stores.dm";
 import { tidy } from "./simplify.dm";
+import { joinPairs } from "./pairs.dm";
 import { splitPairs } from "./split.dm";
 import { specialize } from "./specialize.dm";
 import { Translator } from "./translate.dm";
@@ -237,6 +238,10 @@ export function complete(graph: &mut Graph, compiler: &Compiler, asm: &dyn Machi
         compact(graph);
     }
     if (vectorize(graph, asm)) {
+        sweep(graph);
+        compact(graph);
+    }
+    if (joinPairs(graph)) {
         sweep(graph);
         compact(graph);
     }

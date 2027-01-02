@@ -971,6 +971,15 @@ export struct Arm64 implements Machine {
         self.emit((isFloat ? 0x4E000400 as u32 : 0x4E000C00) | size as u32 << 16 | from << 5 | to);
     }
 
+    function joinLanes(self: &mut Arm64, to: u32, first: u32, second: u32, size: usize): void {
+        self.emit((size == 8 ? 0x4EC03800 as u32 : 0x4E803800) | second << 16 | first << 5 | to);
+    }
+
+    function takeLane(self: &mut Arm64, to: u32, from: u32, place: u32, size: usize): void {
+        if (place == 0) { self.moveFloat(to, from); return; }
+        self.emit((size == 8 ? 0x5E180400 as u32 : 0x5E0C0400) | from << 5 | to);
+    }
+
     function chooseLanes(self: &mut Arm64, to: u32, mask: u32, yes: u32, no: u32): void {
         // Three instructions do this, for each register that the result can take.
         if (to == no) { self.emit(0x6EA01C00 | mask << 16 | yes << 5 | to); return; }
@@ -999,6 +1008,7 @@ export struct Arm64 implements Machine {
     function canSumPairs(self: &Arm64, _: usize, _: bool): bool { return true; }
 
     function sumLanes(self: &mut Arm64, to: u32, from: u32, size: usize, work: LaneWork): void {
+        if (work == LaneWork.FloatAdd) { self.emit((size == 8 ? 0x7E70D800 as u32 : 0x7E30D800) | from << 5 | to); return; }
         if (work != LaneWork.Add) {
             const code: u32 = match (work) { Minimum => 0x4E31A800, Maximum => 0x4E30A800, MinimumUnsigned => 0x6E31A800, _ => 0x6E30A800 };
             self.emit(code | size.trailingZeros() as u32 << 22 | from << 5 | 16);

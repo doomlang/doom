@@ -301,7 +301,9 @@ export interface Machine {
     function shiftLanes(self: &mut Self, to: u32, from: u32, count: u32, size: usize, isLeft: bool, isSigned: bool): void;
     // Put a number into every place of a vector.
     function spread(self: &mut Self, to: u32, from: u32, size: usize, isFloat: bool): void;
-    // Add all numbers of a vector, if `hasLanes` says so for 4 or 8 bytes.
+    // A vector of floats that starts with two of them, and one of these two.
+    function joinLanes(self: &mut Self, to: u32, first: u32, second: u32, size: usize): void;
+    function takeLane(self: &mut Self, to: u32, from: u32, place: u32, size: usize): void;
     // The bits of one vector where the mask has some, and of the other elsewhere.
     function chooseLanes(self: &mut Self, to: u32, mask: u32, yes: u32, no: u32): void;
     // Whether there are lanes with all bits, if the others have none.
@@ -313,6 +315,7 @@ export interface Machine {
     // Whether `sumLanes` only finds the smallest or largest number of two halves
     // that have theirs at the start.
     function needsHalves(self: &Self): bool;
+    // Add all numbers of a vector with 4 or 8 bytes, or the first two floats.
     function sumLanes(self: &mut Self, to: u32, from: u32, size: usize, work: LaneWork): void;
     // Make the stack ready for a call in a function without a frame.
     function alignStack(self: &mut Self): void;

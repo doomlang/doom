@@ -654,6 +654,8 @@ extend Emitter {
                 self.out.asm.shiftLanes(to, from, count, value.size as usize, value.kind == 0, value.isSigned);
             },
             Spread => { const (to, from) = (self.target(id), self.register(value.a)); self.out.asm.spread(to, from, value.size as usize, isFloat(self.graph.values[value.a].type)); },
+            JoinLanes => { const (to, first, second) = (self.target(id), self.register(value.a), self.register(value.b)); self.out.asm.joinLanes(to, first, second, value.size as usize); },
+            TakeLane => { const (to, from) = (self.target(id), self.register(value.a)); self.out.asm.takeLane(to, from, value.kind as u32, value.size as usize); },
             AnyLane => { const (to, from) = (self.target(id), self.register(value.a)); self.out.asm.anyLane(to, from); },
             SumPairs => { const (to, from) = (self.target(id), self.register(value.a)); self.out.asm.sumPairs(to, from, value.size as usize, value.kind as usize, value.isSigned); },
             SumLanes => { const (to, from) = (self.target(id), self.register(value.a)); self.out.asm.sumLanes(to, from, value.size as usize, laneWorkFrom(value.kind)); },
