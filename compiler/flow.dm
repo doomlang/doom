@@ -64,6 +64,10 @@ export function disconnect(graph: &mut Graph, from: u32, to: u32): void {
 function hasPhi(graph: &Graph, block: u32): bool { return graph.blocks[block].code.iterate().some((id) => graph.values[*id].op == Do.Phi); }
 
 // Follow decided branches, remove blocks that nobody reaches, and join those
+// Whether no program gets to a block, such as the one for a case that a `match`
+// over an enum does not have. A failure would say something before it stops.
+function isNever(graph: &Graph, block: u32): bool { return graph.blocks[block].end == End.Stop && graph.blocks[block].code.iterate().every((id) => graph.values[*id].op == Do.Phi); }
+
 // with one way between them. Returns whether anything changed.
 export function clean(graph: &mut Graph): bool {
     let isChanged = false;
@@ -88,6 +92,10 @@ export function clean(graph: &mut Graph): bool {
             disconnect(graph, id, isYes ? no : yes);
             graph.jump(id, isYes ? yes : no);
         } else if (yes == no && !hasPhi(graph, yes)) {
+        } else if (yes != no && (isNever(graph, yes) || isNever(graph, no))) {
+            const isYes = isNever(graph, no);
+            disconnect(graph, id, isYes ? no : yes);
+            graph.jump(id, isYes ? yes : no);
             disconnect(graph, id, yes);
             graph.jump(id, yes);
         } else {
