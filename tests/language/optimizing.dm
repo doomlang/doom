@@ -492,3 +492,35 @@ test "a filter and a sum in one loop" {
 }
 
 test "a filter and a sum that does not fit" panics "integer overflow" { println(smallSum([200, 90, 255, 90, 101, 76])); }
+
+// What `indexOf` finds, one place after the other.
+function plainIndex(text: str, wanted: str): usize | null {
+    for (const at of 0..text.length + 1) {
+        if (at + wanted.length <= text.length && (0..wanted.length).every((n) => text[at + n] == wanted[n])) { return at; }
+    }
+    return null;
+}
+
+test "searches in texts of every short length" {
+    let state: u32 = 7;
+    for (const length of 0..45 as usize) {
+        for (const size of 0..12 as usize) {
+            for (const _ of 0..6) {
+                let text = String.new();
+                while (text.length < length) { state = state.wrappingMul(1664525).wrappingAdd(1013904223); text.push(["a", "b", "a"][(state >> 16) as usize % 3]); }
+                const start = (state >> 8) as usize % (length + 1);
+                const part = &text[start..(start + size).min(length)];
+                assert(text.indexOf(part) == plainIndex(&text, part));
+                assert(text.indexOf("c") == null && text.indexOf("bbbb") == plainIndex(&text, "bbbb") && text.indexOf("ab") == plainIndex(&text, "ab"));
+            }
+        }
+    }
+}
+
+test "what split leaves between separators" {
+    const parts = ", a,, b, \u{e9}, ".split(", ").collect();
+    assert(parts == ["", "a,", "b", "\u{e9}", ""] && "x".split(", ").count() == 1 && "".split(",").count() == 1);
+    assert("\u{e9}\u{e9}".split("\u{e9}").count() == 3);
+}
+
+test "a position that splits a character" panics "UTF-8" { println("a\u{e9}"[..("a\u{e9}".indexOf("\u{e9}") ?? 0) + 1]); }
