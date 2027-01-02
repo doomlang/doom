@@ -121,7 +121,7 @@ Some tools write random programs for about a minute and report what goes wrong:
 - `tools/loops.py` is for loops over lists, `tools/waits.py` for async functions and
   closures, and `tools/vectors.py` for `std/simd`.
 - `tools/scans.py` compares release builds with debug builds, for indexes that move
-  through a list.
+  through a list. `tools/fields.py` does the same for work with fields of structs.
 
 Set `DOOM_TEST_FLAGS=--release` to test the optimizer with those that compare with C.
 

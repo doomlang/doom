@@ -524,3 +524,38 @@ test "what split leaves between separators" {
 }
 
 test "a position that splits a character" panics "UTF-8" { println("a\u{e9}"[..("a\u{e9}".indexOf("\u{e9}") ?? 0) + 1]); }
+
+struct Ball { x: f64; y: f64; z: f64; speed: (f32, f32); }
+
+function push(a: &mut Ball, b: &Ball, k: f64): f64 {
+    const (x, y, z) = (a.x - b.x, a.y - b.y, a.z - b.z);
+    const force = k / (x * x + y * y + z * z);
+    a.x += x * force;
+    a.y += y * force;
+    a.z += z * force;
+    a.speed.0 = a.speed.0 * 0.5 + b.speed.0;
+    a.speed.1 = a.speed.1 * 0.5 + b.speed.1;
+    return force;
+}
+
+// The second number depends on what happened to the first one if `i` is `j`.
+function chase(balls: []mut Ball, i: usize, j: usize): void {
+    balls[i].x = balls[j].x * 2.0;
+    balls[i].y = balls[j].x * 3.0;
+    const x = balls[j].x + 1.0;
+    balls[i].y += 1.0;
+    const y = balls[j].y + 1.0;
+    balls[i].x = x;
+    balls[i].y = y;
+}
+
+test "two fields at once" {
+    let a = Ball { x: 3.0, y: 2.0, z: 1.0, speed: (1.0, 2.0) };
+    const b = Ball { x: 1.0, y: 1.0, z: -1.0, speed: (0.5, -4.0) };
+    assert(push(&mut a, &b, 18.0) == 2.0 && a.x == 7.0 && a.y == 4.0 && a.z == 5.0 && a.speed == (1.0, -3.0));
+    let balls = [Ball { ...b }, Ball { ...b, x: 10.0, y: 20.0 }];
+    chase(&mut balls, 0, 1);
+    assert(balls[0].x == 11.0 && balls[0].y == 21.0);
+    chase(&mut balls, 1, 1);
+    assert(balls[1].x == 21.0 && balls[1].y == 62.0);
+}
