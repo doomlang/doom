@@ -4,6 +4,7 @@
 // is known already, finds equal values, follows values through memory, and
 // remembers what the branches and checks before a place say. Checks that
 // cannot fail disappear this way.
+import { answerAt, Question } from "./answers.dm";
 import { clean, lift, sweep } from "./flow.dm";
 import { promote } from "./promote.dm";
 import { Compiler, NO_METHOD } from "./compiler.dm";
@@ -57,11 +58,11 @@ struct Simplifier {
     // Constants, which go to the start of the function.
     constants: Vector<u32>;
     isChanged: bool;
-}
     // What memory holds at the end of each block
     states: Vector<Vector<Known>>;
     // Whether several ways lead here, and nothing has written to memory since.
     isFresh: bool;
+}
 
 // Take variables out of memory and fold what is known.
 export function tidy(graph: &mut Graph, compiler: &Compiler): bool {
@@ -80,8 +81,8 @@ export function simplify(graph: &mut Graph, paths: &Paths, compiler: &Compiler):
     let work = Simplifier {
         graph: graph, paths: paths, compiler: compiler, map: Vector.new(), equal: Map.new(), answers: Map.new(), facts: Map.new(), isShared: isShared,
         memory: Vector.new(), block: 0, code: Vector.new(), constants: Vector.new(), isChanged: false,
-    };
         states: Vector.new(), isFresh: false,
+    };
     work.run(&loops);
     return work.isChanged;
 }
@@ -930,6 +931,24 @@ extend Simplifier {
     }
 
     private function foldNarrow(self: &mut Simplifier, id: u32, value: Value): u32 {
+        const choice = self.graph.values[value.a];
+        if (choice.op == Do.Phi && choice.block == self.block) {
+            // Choose between the halves if they are there already.
+            let items = Vector<u32>.new();
+            for (const n of 0..self.graph.lists[choice.list].length) {
+                const item = self.graph.values[renamed(&self.map, self.graph.lists[choice.list][n])];
+                const isHalf = item.op == Do.Extend && item.size == 4 && self.graph.values[item.a].type == Type.Short;
+                if (!isHalf && item.op != Do.Constant) { break; }
+                const own = isHalf ? item.a : self.constant(Type.Short, item.number);
+                items.push(own);
+            }
+            if (items.length == self.graph.lists[choice.list].length) {
+                const list = self.graph.addList(items);
+                const own = self.graph.create(Value { ...NOTHING, op: Do.Phi, type: Type.Short, list: list, block: self.block });
+                self.code.insert(0, own);
+                return own;
+            }
+        }
         const inner = self.graph.values[value.a];
         match (inner.op) {
             Constant => { return self.constant(Type.Short, inner.number); },
@@ -1036,6 +1055,10 @@ extend Simplifier {
                     if (self.answer(other) == true) { return self.constant(Type.Short, condition == Condition.Equal ? 0 : 1); }
                 }
             }
+        }
+        if (right != null) {
+            const answer = answerAt(&*self.graph, self.paths, &self.map, self.block, Question { condition: condition, size: value.size, a: value.a, b: value.b });
+            if (answer != null) { return self.constant(Type.Short, answer! ? 1 : 0); }
         }
         return 0;
     }
@@ -1238,29 +1261,6 @@ extend Simplifier {
             if (item.base != key || item.offset != offset || item.size != value.size) { continue; }
             return self.reused(id, value, item.value);
         }
-        return 0;
-    }
-
-    // Use a value that memory holds in place of loading it.
-    private function reused(self: &mut Simplifier, id: u32, value: Value, known: u32): u32 {
-        const from = self.graph.values[known].type;
-        if (isFloat(from) != isFloat(value.type)) {
-            if (bytesOf(from) != bytesOf(value.type) || value.size as u64 != bytesOf(from)) { return 0; }
-            self.graph.values[id] = Value { ...NOTHING, op: isFloat(value.type) ? Do.FromBits : Do.ToBits, type: value.type, a: known, block: value.block };
-            return 0;
-        }
-        if (isFloat(from)) { return from == value.type ? known : 0; }
-        if (value.size == 8) { return from == Type.Long ? known : 0; }
-        if (value.size == 4 && value.type == Type.Short) {
-            if (from == Type.Short) { return known; }
-            self.graph.values[id] = Value { ...NOTHING, op: Do.Narrow, type: Type.Short, a: known, block: value.block };
-            return 0;
-        }
-        self.graph.values[id] = Value { ...NOTHING, op: Do.Extend, type: value.type, size: value.size, isSigned: value.isSigned, a: known, block: value.block };
-        return 0;
-    }
-
-    private function isPrivate(self: &Simplifier, base: u64): bool { return (base & SLOT) != 0 && !self.isShared[(base & 0xFFFFFFFF) as u32]; }
         if (self.isFresh && value.b == 0) {
             const choice = self.choiceOf(key, offset, value);
             if (choice != 0) {
@@ -1268,9 +1268,9 @@ extend Simplifier {
                 return self.reused(id, value, choice);
             }
         }
+        return 0;
+    }
 
-    // Forget what a write to memory may change.
-    private function forget(self: &mut Simplifier, base: u64, offset: u64, size: u64): void {
     // A choice between what memory holds on each way to this block. The address
     // may depend on the way, as it does after a search that can end in several
     // places.
@@ -1320,6 +1320,29 @@ extend Simplifier {
         return self.paths.dominates(self.graph.values[*known].block, from) ? *known : 0;
     }
 
+    // Use a value that memory holds in place of loading it.
+    private function reused(self: &mut Simplifier, id: u32, value: Value, known: u32): u32 {
+        const from = self.graph.values[known].type;
+        if (isFloat(from) != isFloat(value.type)) {
+            if (bytesOf(from) != bytesOf(value.type) || value.size as u64 != bytesOf(from)) { return 0; }
+            self.graph.values[id] = Value { ...NOTHING, op: isFloat(value.type) ? Do.FromBits : Do.ToBits, type: value.type, a: known, block: value.block };
+            return 0;
+        }
+        if (isFloat(from)) { return from == value.type ? known : 0; }
+        if (value.size == 8) { return from == Type.Long ? known : 0; }
+        if (value.size == 4 && value.type == Type.Short) {
+            if (from == Type.Short) { return known; }
+            self.graph.values[id] = Value { ...NOTHING, op: Do.Narrow, type: Type.Short, a: known, block: value.block };
+            return 0;
+        }
+        self.graph.values[id] = Value { ...NOTHING, op: Do.Extend, type: value.type, size: value.size, isSigned: value.isSigned, a: known, block: value.block };
+        return 0;
+    }
+
+    private function isPrivate(self: &Simplifier, base: u64): bool { return (base & SLOT) != 0 && !self.isShared[(base & 0xFFFFFFFF) as u32]; }
+
+    // Forget what a write to memory may change.
+    private function forget(self: &mut Simplifier, base: u64, offset: u64, size: u64): void {
         let kept = Vector<Known>.withCapacity(self.memory.length);
         for (const item of &self.memory) {
             const isApart = item.base == base ? item.offset + item.size as u64 <= offset || offset + size <= item.offset
@@ -1347,6 +1370,7 @@ extend Simplifier {
 
     private function access(self: &mut Simplifier, id: u32): void {
         const value = self.graph.values[id];
+        if (value.op != Do.Load) { self.isFresh = false; }
         if (isComparison(value)) {
             self.note(Known { base: COMPARED, offset: 0, size: 0, isSigned: false, value: id });
             return;
@@ -1370,7 +1394,6 @@ extend Simplifier {
                 const (from, first) = self.baseOf(value.b);
                 let copied = Vector<Known>.new();
                 for (const item of &self.memory) {
-        if (value.op != Do.Load) { self.isFresh = false; }
                     if (item.base != from || item.offset < first || item.offset + item.size as u64 > first + value.number) { continue; }
                     copied.push(Known { ...*item, base: base, offset: item.offset - first + start });
                 }

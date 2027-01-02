@@ -5,7 +5,7 @@
 // steps look at one function at a time, so they run on all processor cores.
 import { Kind } from "./ast.dm";
 import { Compiler, InstanceKind } from "./compiler.dm";
-import { clean, compact, rotate, sweep, thread } from "./flow.dm";
+import { clean, compact, joinChoices, rotate, sweep, thread } from "./flow.dm";
 import { Do, Graph, Paths } from "./graph.dm";
 import { combineBits } from "./bits.dm";
 import { collapseLoops } from "./collapse.dm";
@@ -183,7 +183,8 @@ function improve(graph: &mut Graph, own: u64, library: &Library, compiler: &Comp
                 tidy(graph, compiler);
                 clean(graph);
             }
-            if (!thread(graph)) { break; }
+            const isJoined = joinChoices(graph);
+            if (!thread(graph) && !isJoined) { break; }
             clean(graph);
             tidy(graph, compiler);
         }

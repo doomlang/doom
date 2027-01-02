@@ -1,7 +1,8 @@
 // Changes the blocks of a graph: removes what nobody reaches or needs, joins
 // blocks that follow each other, and copies short blocks to those before them
 // when that decides a branch or shortens a loop.
-import { canVanish, Do, End, Graph, hasFirst, Loops, isFixed, NOTHING, Paths, sizeOfType, Type, Value } from "./graph.dm";
+import { answerBetween, Question } from "./answers.dm";
+import { canVanish, conditionFrom, Do, End, Graph, hasFirst, Loops, isFixed, NOTHING, Paths, sizeOfType, Type, Value } from "./graph.dm";
 import { entrance } from "./loops.dm";
 import { sharedSlots } from "./simplify.dm";
 import { replace } from "std/memory";
@@ -63,11 +64,11 @@ export function disconnect(graph: &mut Graph, from: u32, to: u32): void {
 
 function hasPhi(graph: &Graph, block: u32): bool { return graph.blocks[block].code.iterate().some((id) => graph.values[*id].op == Do.Phi); }
 
-// Follow decided branches, remove blocks that nobody reaches, and join those
 // Whether no program gets to a block, such as the one for a case that a `match`
 // over an enum does not have. A failure would say something before it stops.
 function isNever(graph: &Graph, block: u32): bool { return graph.blocks[block].end == End.Stop && graph.blocks[block].code.iterate().every((id) => graph.values[*id].op == Do.Phi); }
 
+// Follow decided branches, remove blocks that nobody reaches, and join those
 // with one way between them. Returns whether anything changed.
 export function clean(graph: &mut Graph): bool {
     let isChanged = false;
@@ -91,11 +92,11 @@ export function clean(graph: &mut Graph): bool {
             const isYes = graph.values[test].number != 0;
             disconnect(graph, id, isYes ? no : yes);
             graph.jump(id, isYes ? yes : no);
-        } else if (yes == no && !hasPhi(graph, yes)) {
         } else if (yes != no && (isNever(graph, yes) || isNever(graph, no))) {
             const isYes = isNever(graph, no);
             disconnect(graph, id, isYes ? no : yes);
             graph.jump(id, isYes ? yes : no);
+        } else if (yes == no && !hasPhi(graph, yes)) {
             disconnect(graph, id, yes);
             graph.jump(id, yes);
         } else {
@@ -186,6 +187,49 @@ function skipEmpty(graph: &mut Graph): bool {
         }
         leave(graph, id);
         graph.blocks[id].end = End.None;
+        graph.blocks[id].from.clear();
+        isChanged = true;
+    }
+    return isChanged;
+}
+
+// Lead past blocks that only choose between values for the next block, which
+// chooses again. Then it is clear there where each value comes from.
+export function joinChoices(graph: &mut Graph): bool {
+    const paths = Paths.new(graph);
+    const uses = graph.uses();
+    let isChanged = false;
+    for (const id of 1..paths.index.length as u32) {
+        if (!paths.isReached(id) || graph.blocks[id].end != End.Jump || graph.blocks[id].code.isEmpty()) { continue; }
+        const next = graph.blocks[id].yes;
+        const (befores, others) = (graph.blocks[id].from.clone(), &graph.blocks[next].from);
+        if (next == id || paths.dominates(next, id) || befores.iterate().some((before) => {
+            return paths.dominates(id, *before) || others.contains(before) || graph.blocks[*before].end == End.Branch && graph.blocks[*before].yes == graph.blocks[*before].no;
+        })) { continue; }
+        const at = others.iterate().findIndex((from) => *from == id) ?? continue;
+        // Nobody else may need what it chooses.
+        const isPassed = graph.blocks[id].code.iterate().every((own) => {
+            const count = graph.blocks[next].code.iterate().filter((other) => graph.values[**other].op == Do.Phi && graph.lists[graph.values[**other].list][at] == *own).count();
+            return graph.values[*own].op == Do.Phi && count as u32 == uses[*own];
+        });
+        if (!isPassed) { continue; }
+        for (const n of 0..befores.length) {
+            const before = befores[n];
+            graph.blocks[next].from.push(before);
+            for (const k of 0..graph.blocks[next].code.length) {
+                const value = graph.values[graph.blocks[next].code[k]];
+                if (value.op != Do.Phi) { continue; }
+                const given = graph.values[graph.lists[value.list][at]];
+                const own = given.op == Do.Phi && given.block == id ? graph.lists[given.list][n] : graph.lists[value.list][at];
+                graph.lists[value.list].push(own);
+            }
+            const block = &mut graph.blocks[before];
+            if (block.yes == id) { block.yes = next; }
+            if (block.no == id && block.end == End.Branch) { block.no = next; }
+        }
+        leave(graph, id);
+        graph.blocks[id].end = End.None;
+        graph.blocks[id].code.clear();
         graph.blocks[id].from.clear();
         isChanged = true;
     }
@@ -439,17 +483,31 @@ function lengthOf(graph: &Graph, block: u32): usize {
 }
 
 // Whether a branch is decided when it is reached from a certain block.
-function isDecided(graph: &Graph, block: u32, way: usize, id: u32, depth: u32): bool {
+function isDecided(graph: &Graph, paths: &Paths, block: u32, way: usize, id: u32, depth: u32): bool {
     const value = graph.values[id];
     if (value.op == Do.Constant) { return true; }
     if (value.block != block) { return false; }
     if (value.op == Do.Phi) { return graph.values[graph.lists[value.list][way]].op == Do.Constant; }
     if (depth == 0) { return false; }
     return match (value.op) {
-        Compare | And | Or | Xor => isDecided(graph, block, way, value.a, depth - 1) && isDecided(graph, block, way, value.b, depth - 1),
-        Extend | Narrow => isDecided(graph, block, way, value.a, depth - 1),
+        Compare | And | Or | Xor => {
+            isDecided(graph, paths, block, way, value.a, depth - 1) && isDecided(graph, paths, block, way, value.b, depth - 1)
+                || value.op == Do.Compare && isAnswered(graph, paths, block, way, value)
+        },
+        Extend | Narrow => isDecided(graph, paths, block, way, value.a, depth - 1),
         _ => false,
     };
+}
+
+// Whether a branch on the way to a block made the same comparison.
+function isAnswered(graph: &Graph, paths: &Paths, block: u32, way: usize, test: Value): bool {
+    const onWay = (id: u32): u32 => {
+        const value = graph.values[id];
+        return value.block != block || isFixed(value.op) ? id : value.op == Do.Phi ? graph.lists[value.list][way] : 0;
+    };
+    const (a, b) = (onWay(test.a), onWay(test.b));
+    if (a == 0 || b == 0) { return false; }
+    return answerBetween(graph, paths, &Vector.new(), graph.blocks[block].from[way], block, Question { condition: conditionFrom(test.kind), size: test.size, a, b }) != null;
 }
 
 // Copy blocks whose branch depends on where they are reached from. Returns
@@ -468,7 +526,7 @@ export function thread(graph: &mut Graph): bool {
         for (const n of 0..block.from.length) {
             const from = block.from[n];
             const isTwice = graph.blocks[from].end == End.Branch && graph.blocks[from].yes == graph.blocks[from].no;
-            if (!isTwice && isDecided(&*graph, id, n, block.test, 3)) { befores.push(from); }
+            if (!isTwice && isDecided(&*graph, &paths, id, n, block.test, 3)) { befores.push(from); }
         }
         if (befores.isEmpty()) { continue; }
         // The last one keeps the original.
