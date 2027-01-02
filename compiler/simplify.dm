@@ -7,7 +7,7 @@
 import { clean, lift, sweep } from "./flow.dm";
 import { promote } from "./promote.dm";
 import { Compiler, NO_METHOD } from "./compiler.dm";
-import { conditionFrom, Do, End, Graph, isCall, isFixed, isPure, Loops, NOTHING, NOWHERE, Paths, renamed, Type, Value } from "./graph.dm";
+import { conditionFrom, Do, End, Graph, hasFirst, isCall, isFixed, isPure, Loops, NOTHING, NOWHERE, Paths, renamed, Type, Value } from "./graph.dm";
 import { Condition, opposite } from "./machine.dm";
 import { Helper } from "./native.dm";
 import { Symbol, symbolKey } from "./units.dm";
@@ -158,7 +158,7 @@ extend Simplifier {
             const code = replace(&mut self.graph.blocks[block].code, Vector.new());
             self.code.clear();
             for (const id of &code) { self.visit(*id); }
-            const test = renamed(&self.map, self.graph.blocks[block].test);
+            const test = self.settled(renamed(&self.map, self.graph.blocks[block].test));
             self.graph.blocks[block].test = test == 0 ? 0 : self.tested(test);
             self.graph.blocks[block].code = self.code.clone();
             states[block] = replace(&mut self.memory, Vector.new());
@@ -181,7 +181,15 @@ extend Simplifier {
                 if (value.op != Do.Phi) { continue; }
                 for (const n of 0..self.graph.blocks[block].from.length) {
                     const from = self.graph.blocks[block].from[n];
-                    const item = renamed(&self.map, self.graph.lists[value.list][n]);
+                    let item = renamed(&self.map, self.graph.lists[value.list][n]);
+                    if (self.paths.isReached(from) && self.graph.values[item].op == Do.Choose) {
+                        const other = self.settledBetween(item, from, block);
+                        if (other != item) {
+                            item = other;
+                            self.graph.lists[value.list][n] = item;
+                            self.isChanged = true;
+                        }
+                    }
                     if (!self.paths.isReached(from) || self.graph.values[item].op == Do.Constant || value.type != Type.Short && value.type != Type.Long) { continue; }
                     const before = &self.graph.blocks[from];
                     let truth: bool | null = null;
@@ -196,6 +204,24 @@ extend Simplifier {
                 }
             }
         }
+    }
+
+    // The same as `settled` on the way from one block to another.
+    private function settledBetween(self: &mut Simplifier, id: u32, from: u32, to: u32): u32 {
+        self.block = from;
+        const item = self.settled(id);
+        const (value, before) = (self.graph.values[item], &self.graph.blocks[from]);
+        if (value.op != Do.Choose || before.end != End.Branch || before.yes == before.no) { return item; }
+        const (own, test) = (self.graph.values[value.a], self.graph.values[before.test]);
+        let isSame = value.a == before.test;
+        if (!isSame) {
+            if (own.op != Do.Compare || test.op != Do.Compare) { return item; }
+            const (first, isFirst) = Simplifier.answerKey(conditionFrom(own.kind), own.size, own.a, own.b);
+            const (second, isSecond) = Simplifier.answerKey(conditionFrom(test.kind), test.size, test.a, test.b);
+            if (first != second) { return item; }
+            isSame = isFirst == isSecond;
+        }
+        return renamed(&self.map, (before.yes == to) == isSame ? value.b : value.c);
     }
 
     private function writesOf(self: &Simplifier, blocks: &Vector<u32>): Writes {
@@ -276,6 +302,7 @@ extend Simplifier {
 
     private function visit(self: &mut Simplifier, id: u32): void {
         self.graph.renameInputs(id, &self.map);
+        self.settleInputs(id);
         // Each step can allow another one.
         let steps = 0;
         while (steps < 8) {
@@ -312,6 +339,34 @@ extend Simplifier {
         }
         self.code.push(id);
         self.remember(id);
+    }
+
+    // Where the test of a choice is decided, nobody needs the choice.
+    private function settled(self: &Simplifier, id: u32): u32 {
+        let out = id;
+        while (self.graph.values[out].op == Do.Choose) {
+            const value = self.graph.values[out];
+            const truth = self.truthOf(value.a) ?? break;
+            out = renamed(&self.map, truth ? value.b : value.c);
+        }
+        return out;
+    }
+
+    private function settleInputs(self: &mut Simplifier, id: u32): void {
+        const value = self.graph.values[id];
+        if (value.op == Do.Phi) { return; }
+        const a = hasFirst(value.op) ? self.settled(value.a) : value.a;
+        const (b, c) = (self.settled(value.b), self.settled(value.c));
+        if (a != value.a || b != value.b || c != value.c) {
+            self.graph.values[id] = Value { ...value, a: a, b: b, c: c };
+            self.isChanged = true;
+        }
+        if (value.list == 0) { return; }
+        for (let n: usize = 1; n < self.graph.lists[value.list].length; n += 2) {
+            const item = self.graph.lists[value.list][n];
+            const other = self.settled(item);
+            if (other != item) { self.graph.lists[value.list][n] = other; self.isChanged = true; }
+        }
     }
 
     // What holds after a value.
@@ -370,6 +425,17 @@ extend Simplifier {
         const actual = truth ? condition : opposite(condition);
         const (key, isNegated) = Simplifier.answerKey(actual, size, a, b);
         self.answers.getOrSet(key, Vector.new()).push((block, !isNegated));
+        if (actual == Condition.Below || actual == Condition.Less) {
+            const (other, _) = Simplifier.answerKey(actual, size, b, a);
+            self.answers.getOrSet(other, Vector.new()).push((block, false));
+        }
+        // What `n + 1` does not exceed is larger than `n`.
+        if (size == 8 && (actual == Condition.Below || actual == Condition.BelowEqual) && self.isLargerSum(a)) {
+            self.assumeCompared(Condition.Below, size, self.graph.values[a].a, b, true, block);
+        }
+        if (size == 8 && (actual == Condition.Above || actual == Condition.AboveEqual) && self.isLargerSum(b)) {
+            self.assumeCompared(Condition.Below, size, self.graph.values[b].a, a, true, block);
+        }
         const (first, second) = (self.graph.values[a].type, self.graph.values[b].type);
         if (bytesOf(first) != size as u64 || bytesOf(second) != size as u64) { return; }
         match (actual) {
@@ -392,6 +458,13 @@ extend Simplifier {
         }
     }
 
+    // Whether a number without a sign is the sum of another one and at least one.
+    private function isLargerSum(self: &Simplifier, id: u32): bool {
+        const value = self.graph.values[id];
+        const isExact = value.op == Do.AddChecked && !value.isSigned || value.op == Do.Add && value.kind == EXACT;
+        return isExact && value.type == Type.Long && (self.constantOf(value.b) ?? 0) > 0;
+    }
+
     // The branch before a block says something if no other way leads there.
     private function learn(self: &mut Simplifier, block: u32): void {
         if (self.graph.blocks[block].from.length != 1) { return; }
@@ -405,6 +478,16 @@ extend Simplifier {
         const list = self.answers.get(&key) ?? return null;
         for (const (block, truth) of list) { if (self.paths.dominates(*block, self.block)) { return *truth; } }
         return null;
+    }
+
+    // The answer of a test, or of a comparison between the same numbers.
+    private function truthOf(self: &Simplifier, test: u32): bool | null {
+        const known = self.answer((ALWAYS, test as u64));
+        const value = self.graph.values[test];
+        if (known != null || value.op != Do.Compare) { return known; }
+        const (key, isNegated) = Simplifier.answerKey(conditionFrom(value.kind), value.size, value.a, value.b);
+        const answer = self.answer(key) ?? return null;
+        return answer != isNegated;
     }
 
     // What a branch or check tests, without what has no influence.
