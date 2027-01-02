@@ -28,13 +28,16 @@ Debug builds still go straight from MIR to instructions.
    comparison does not call it through a pointer.
 3. `inline` puts small functions in the place of their calls, beginning with those that call
    nobody else.
-4. `joins` asks once where two comparisons lead to the same place, such as `c >= 'a' && c <= 'z'`.
-   `select` turns short branches into choices, and adds zero where a branch skips a sum, `loops` moves work out of loops, `unroll` replaces
-   short loops by their rounds, and `stores` removes writes that nobody reads. `orders` removes
+4. `answers` looks back at the branches before a comparison. A search that found something has
+   asked already whether there is anything, and its caller asks again.
+   `joins` asks once where two comparisons lead to the same place, such as `c >= 'a' && c <= 'z'`.
+   `select` turns short branches into choices, and adds zero where a branch skips a sum.
+   `loops` moves work out of loops, `unroll` replaces short loops by their rounds, and `stores` removes writes that nobody reads. `orders` removes
    checks that follow from how an index moves: a scan that stops at the end of a text cannot be
    outside of it. `collapse` makes one loop out of a search inside of a loop, which is what
-   `list.iterate().filter(test).sum()` is. `counters` lets a loop count in the width of its index, `indices` gives one to
-   loops over iterators, and `reload` keeps what a loop read behind a reference in a register.
+   `list.iterate().filter(test).sum()` is. `counters` lets a loop count in the width of its
+   index, `indices` gives one to loops over iterators, and `reload` keeps what a loop read behind
+   a reference in a register.
 5. `ranges` compares once before a loop instead of in every round. If all checks will pass, a copy
    of the loop without them runs. If not, the original runs and stops at the same element with the
    same message as always.
@@ -99,7 +102,7 @@ On an Apple M5. The programs are in `bench/`, and the times are those of the pro
 | sorting | 53 ms | 55 ms |
 | trees | 41 ms | 47 ms |
 | vectors | 22 ms | 23 ms |
-| words | 56 ms | 65 ms |
+| words | 54 ms | 61 ms |
 | the compiler checks itself | 0.31 s | 0.35 s |
 | code for the compiler | 5.5 to 7 s | 0.6 s |
 | size of that code | 2.8 MB | 3.2 MB |
@@ -109,7 +112,8 @@ On an Apple M5. The programs are in `bench/`, and the times are those of the pro
 `tools/backends.py`, `tools/calls.py`, and `tools/loops.py` write random programs and compare them
 with what comes out of C, including where they stop. `loops.py` is for steps 5 and 6: lists that
 overlap, sizes around those of vectors, and indexes that are wrong in the last round. `scans.py` is
-for `orders` and `fields.py` for `pairs`, and both compare with debug builds. `vectors.py` is for the types of `std/simd`.
+for `orders` and `fields.py` for `pairs`, and both compare with debug builds. `vectors.py` is for
+the types of `std/simd`.
 `waits.py` is for async functions, with values that tell when they are destroyed, and work that is
 canceled halfway. CI also builds the compiler with the optimizer and runs all tests of the language
 with the result.
