@@ -125,8 +125,36 @@ static inline doom_str doom_rt_str_range(doom_str value, uintptr_t start, uintpt
     return (doom_str){value.ptr + start, end - start};
 }
 
+// Whether some bytes are equal. Most are few, and a call would take longer.
+static inline bool doom_rt_same(const uint8_t *left, const uint8_t *right, uintptr_t count) {
+    if (count > 16) return __builtin_memcmp(left, right, count) == 0;
+    // The last part may overlap the first one.
+    if (count >= 8) {
+        uint64_t a, b, c, d;
+        __builtin_memcpy(&a, left, 8);
+        __builtin_memcpy(&b, right, 8);
+        __builtin_memcpy(&c, left + count - 8, 8);
+        __builtin_memcpy(&d, right + count - 8, 8);
+        return !((a ^ b) | (c ^ d));
+    }
+    if (count >= 4) {
+        uint32_t a, b, c, d;
+        __builtin_memcpy(&a, left, 4);
+        __builtin_memcpy(&b, right, 4);
+        __builtin_memcpy(&c, left + count - 4, 4);
+        __builtin_memcpy(&d, right + count - 4, 4);
+        return !((a ^ b) | (c ^ d));
+    }
+    return count == 0 || (left[0] == right[0] && left[count / 2] == right[count / 2] && left[count - 1] == right[count - 1]);
+}
+
 static inline bool doom_rt_str_equal(doom_str left, doom_str right) {
-    return left.len == right.len && (left.len == 0 || __builtin_memcmp(left.ptr, right.ptr, left.len) == 0);
+    if (left.len != right.len) return false;
+#if defined(__GNUC__)
+    // C compilers have something better for texts that they know.
+    if (!__builtin_constant_p(left.len) && !__builtin_constant_p(right.len)) return doom_rt_same(left.ptr, right.ptr, left.len);
+#endif
+    return left.len == 0 || __builtin_memcmp(left.ptr, right.ptr, left.len) == 0;
 }
 
 // Offset of the first occurrence of some bytes, or the length without one.
