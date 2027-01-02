@@ -1409,21 +1409,6 @@ int64_t doom_rt_time(bool monotonic) {
 // compiler puts the function from doom_rt.h in place of the call, and knows
 // what the program looks for.
 
-// Whether some bytes are equal. Most are few, and a call would take longer.
-static bool doom_rt_same(const uint8_t *left, const uint8_t *right, uintptr_t count) {
-    if (count >= 8) return __builtin_memcmp(left, right, count) == 0;
-    if (count >= 4) {
-        uint32_t a, b, c, d;
-        __builtin_memcpy(&a, left, 4);
-        __builtin_memcpy(&b, right, 4);
-        // The last part may overlap the first one.
-        __builtin_memcpy(&c, left + count - 4, 4);
-        __builtin_memcpy(&d, right + count - 4, 4);
-        return a == b && c == d;
-    }
-    return count == 0 || (left[0] == right[0] && left[count / 2] == right[count / 2] && left[count - 1] == right[count - 1]);
-}
-
 #if defined(__GNUC__) && defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 #define DOOM_FINDS_BLOCKS 1
 typedef uint8_t bytes16 __attribute__((vector_size(16)));

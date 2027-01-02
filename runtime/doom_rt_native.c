@@ -17,7 +17,7 @@ DOOM_COLD void doom_rtn_panic(const uint8_t *message, uintptr_t length, const ch
 }
 
 bool doom_rtn_text_equal(const uint8_t *left, uintptr_t left_length, const uint8_t *right, uintptr_t right_length) {
-    return doom_rt_str_equal((doom_str){left, left_length}, (doom_str){right, right_length});
+    return left_length == right_length && doom_rt_same(left, right, left_length);
 }
 
 int32_t doom_rtn_text_compare(const uint8_t *left, uintptr_t left_length, const uint8_t *right, uintptr_t right_length) {
