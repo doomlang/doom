@@ -1428,6 +1428,29 @@ static bool doom_rt_same(const uint8_t *left, const uint8_t *right, uintptr_t co
 #define DOOM_FINDS_BLOCKS 1
 typedef uint8_t bytes16 __attribute__((vector_size(16)));
 typedef uint64_t words2 __attribute__((vector_size(16)));
+
+// One to eight bytes as a number, without reading others.
+static inline uint64_t doom_rt_few(const uint8_t *text, uintptr_t count) {
+    if (count >= 8) {
+        uint64_t all;
+        __builtin_memcpy(&all, text, 8);
+        return all;
+    }
+    if (count >= 4) {
+        // Both parts have the same bytes where they overlap.
+        uint32_t first, last;
+        __builtin_memcpy(&first, text, 4);
+        __builtin_memcpy(&last, text + count - 4, 4);
+        return first | (uint64_t)last << (count - 4) * 8;
+    }
+    return text[0] | (uint64_t)text[count / 2] << count / 2 * 8 | (uint64_t)text[count - 1] << (count - 1) * 8;
+}
+
+// The highest bit of each of the first `count` bytes that are zero.
+static inline uint64_t doom_rt_zeros(uint64_t bytes, uintptr_t count) {
+    const uint64_t low = UINT64_C(0x7F7F7F7F7F7F7F7F);
+    return ~(((bytes & low) + low) | bytes | low) & ~UINT64_C(0) >> (8 - count) * 8;
+}
 #endif
 
 // Offset of the first byte with a value, or the length without one.
@@ -1442,15 +1465,22 @@ static uintptr_t doom_rt_find_byte(const uint8_t *text, uintptr_t length, uint8_
         if (same[0]) return at + (uintptr_t)__builtin_ctzll(same[0]) / 8;
         if (same[1]) return at + 8 + (uintptr_t)__builtin_ctzll(same[1]) / 8;
     }
-#endif
+    while (at < length) {
+        uintptr_t count = length - at < 8 ? length - at : 8;
+        uint64_t same = doom_rt_zeros(doom_rt_few(text + at, count) ^ wanted * UINT64_C(0x0101010101010101), count);
+        if (same) return at + (uintptr_t)__builtin_ctzll(same) / 8;
+        at += count;
+    }
+#else
     for (; at < length; at++) {
         if (text[at] == wanted) return at;
     }
+#endif
     return length;
 }
 
 // Offset of the first occurrence of some bytes, or the length without one.
-// Sixteen places are compared at once by their first and last wanted byte.
+// Many places are compared at once by their first and last wanted byte.
 uintptr_t doom_rt_find(const uint8_t *text, uintptr_t length, const uint8_t *wanted, uintptr_t count) {
     if (count == 0) return 0;
     if (count > length) return length;
@@ -1458,25 +1488,36 @@ uintptr_t doom_rt_find(const uint8_t *text, uintptr_t length, const uint8_t *wan
     uintptr_t at = 0, end = length - count + 1;
     uint8_t head = wanted[0], tail = wanted[count - 1];
 #if defined(DOOM_FINDS_BLOCKS)
-    bytes16 heads = (bytes16){0} + head, tails = (bytes16){0} + tail;
-    for (; end - at >= 16; at += 16) {
-        bytes16 left, right;
-        __builtin_memcpy(&left, text + at, 16);
-        __builtin_memcpy(&right, text + at + count - 1, 16);
-        words2 same = (words2)((left == heads) & (right == tails));
-        for (uintptr_t half = 0; half < 2; half++) {
-            for (uint64_t bits = same[half]; bits;) {
-                unsigned first = (unsigned)__builtin_ctzll(bits) / 8;
-                uintptr_t place = at + half * 8 + first;
-                if (doom_rt_same(text + place + 1, wanted + 1, count - 2)) return place;
-                bits &= ~((uint64_t)0xFF << (first * 8));
+    if (end >= 16) {
+        bytes16 heads = (bytes16){0} + head, tails = (bytes16){0} + tail;
+        for (; end - at >= 16; at += 16) {
+            bytes16 left, right;
+            __builtin_memcpy(&left, text + at, 16);
+            __builtin_memcpy(&right, text + at + count - 1, 16);
+            words2 same = (words2)((left == heads) & (right == tails));
+            for (uintptr_t half = 0; half < 2; half++) {
+                for (uint64_t bits = same[half] & UINT64_C(0x8080808080808080); bits; bits &= bits - 1) {
+                    uintptr_t place = at + half * 8 + (uintptr_t)__builtin_ctzll(bits) / 8;
+                    if (doom_rt_same(text + place + 1, wanted + 1, count - 2)) return place;
+                }
             }
         }
     }
-#endif
+    uint64_t heads = head * UINT64_C(0x0101010101010101), tails = tail * UINT64_C(0x0101010101010101);
+    while (at < end) {
+        uintptr_t places = end - at < 8 ? end - at : 8;
+        uint64_t left = doom_rt_few(text + at, places), right = doom_rt_few(text + at + count - 1, places);
+        for (uint64_t same = doom_rt_zeros((left ^ heads) | (right ^ tails), places); same; same &= same - 1) {
+            uintptr_t place = at + (uintptr_t)__builtin_ctzll(same) / 8;
+            if (doom_rt_same(text + place + 1, wanted + 1, count - 2)) return place;
+        }
+        at += places;
+    }
+#else
     for (; at < end; at++) {
         if (text[at] == head && text[at + count - 1] == tail && doom_rt_same(text + at + 1, wanted + 1, count - 2)) return at;
     }
+#endif
     return length;
 }
 #else
