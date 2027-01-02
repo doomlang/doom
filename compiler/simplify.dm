@@ -58,6 +58,10 @@ struct Simplifier {
     constants: Vector<u32>;
     isChanged: bool;
 }
+    // What memory holds at the end of each block
+    states: Vector<Vector<Known>>;
+    // Whether several ways lead here, and nothing has written to memory since.
+    isFresh: bool;
 
 // Take variables out of memory and fold what is known.
 export function tidy(graph: &mut Graph, compiler: &Compiler): bool {
@@ -77,6 +81,7 @@ export function simplify(graph: &mut Graph, paths: &Paths, compiler: &Compiler):
         graph: graph, paths: paths, compiler: compiler, map: Vector.new(), equal: Map.new(), answers: Map.new(), facts: Map.new(), isShared: isShared,
         memory: Vector.new(), block: 0, code: Vector.new(), constants: Vector.new(), isChanged: false,
     };
+        states: Vector.new(), isFresh: false,
     work.run(&loops);
     return work.isChanged;
 }
@@ -148,12 +153,13 @@ extend Simplifier {
         self.map = Vector.filled(0 as u32, self.graph.values.length);
         let writes = Vector<Writes>.new();
         for (const n of 0..loops.list.length) { const own = self.writesOf(&loops.list[n].blocks); writes.push(own); }
-        let states = Vector<Vector<Known>>.new();
-        for (const _ of 0..self.graph.blocks.length) { states.push(Vector.new()); }
+        for (const _ of 0..self.graph.blocks.length) { self.states.push(Vector.new()); }
         for (const place of 0..self.paths.order.length) {
             const block = self.paths.order[place];
             self.block = block;
-            self.memory = self.enter(block, place, &states, loops, &writes);
+            self.memory = self.enter(block, place, loops, &writes);
+            const from = &self.graph.blocks[block].from;
+            self.isFresh = from.length > 1 && from.iterate().every((before) => self.paths.isReached(*before) && (self.paths.index[*before] as usize) < place);
             self.learn(block);
             const code = replace(&mut self.graph.blocks[block].code, Vector.new());
             self.code.clear();
@@ -161,7 +167,7 @@ extend Simplifier {
             const test = self.settled(renamed(&self.map, self.graph.blocks[block].test));
             self.graph.blocks[block].test = test == 0 ? 0 : self.tested(test);
             self.graph.blocks[block].code = self.code.clone();
-            states[block] = replace(&mut self.memory, Vector.new());
+            self.states[block] = replace(&mut self.memory, Vector.new());
         }
         self.decideWays();
         const map = replace(&mut self.map, Vector.new());
@@ -245,7 +251,7 @@ extend Simplifier {
 
     // What memory holds at the start of a block.
     private function enter(
-        self: &Simplifier, block: u32, place: usize, states: &Vector<Vector<Known>>, loops: &Loops, writes: &Vector<Writes>,
+        self: &Simplifier, block: u32, place: usize, loops: &Loops, writes: &Vector<Writes>,
     ): Vector<Known> {
         let befores = Vector<u32>.new();
         let isLoop = false;
@@ -257,9 +263,9 @@ extend Simplifier {
             isLoop = true;
         }
         if (befores.isEmpty()) { return Vector.new(); }
-        let out = states[befores[0]].clone();
+        let out = self.states[befores[0]].clone();
         for (const n of 1..befores.length) {
-            const other = &states[befores[n]];
+            const other = &self.states[befores[n]];
             out.retain((item) => other.iterate().some((known) => known.base == item.base && known.offset == item.offset && known.size == item.size && known.value == item.value));
         }
         if (isLoop) {
@@ -1255,9 +1261,65 @@ extend Simplifier {
     }
 
     private function isPrivate(self: &Simplifier, base: u64): bool { return (base & SLOT) != 0 && !self.isShared[(base & 0xFFFFFFFF) as u32]; }
+        if (self.isFresh && value.b == 0) {
+            const choice = self.choiceOf(key, offset, value);
+            if (choice != 0) {
+                self.note(Known { base: key, offset: offset, size: value.size, isSigned: false, value: choice });
+                return self.reused(id, value, choice);
+            }
+        }
 
     // Forget what a write to memory may change.
     private function forget(self: &mut Simplifier, base: u64, offset: u64, size: u64): void {
+    // A choice between what memory holds on each way to this block. The address
+    // may depend on the way, as it does after a search that can end in several
+    // places.
+    private function choiceOf(self: &mut Simplifier, key: u64, offset: u64, value: Value): u32 {
+        const length = self.graph.blocks[self.block].from.length;
+        let items = Vector<u32>.new();
+        let type = Type.None;
+        for (const n of 0..length) {
+            const from = self.graph.blocks[self.block].from[n];
+            let (base, place) = (key, offset);
+            if ((key & SLOT) == 0) {
+                const other = self.onWay(key as u32, n, from, 3);
+                if (other == 0) { return 0; }
+                const address = self.graph.values[other];
+                const (start, more) = self.baseOf(other);
+                base = start;
+                place = offset.wrappingAdd(more);
+                if (address.op == Do.Add && self.constantOf(address.b) is Some(distance) && distance < 1 << 20) {
+                    base = address.a as u64;
+                    place = offset + distance;
+                }
+            }
+            const found = self.states[from].iterate().find((item) => item.base == base && item.offset == place && item.size == value.size) ?? return 0;
+            const own = self.graph.values[found.value].type;
+            if (type != Type.None && own != type || value.size == 8 && own != value.type) { return 0; }
+            type = own;
+            items.push(found.value);
+        }
+        if (items.iterate().every((item) => *item == items[0])) { return items[0]; }
+        const list = self.graph.addList(items);
+        const id = self.graph.create(Value { ...NOTHING, op: Do.Phi, type: type, list: list, block: self.block });
+        self.code.insert(0, id);
+        return id;
+    }
+
+    // What a value of this block was at the end of a block before it.
+    private function onWay(self: &Simplifier, id: u32, way: usize, from: u32, depth: u32): u32 {
+        const value = self.graph.values[id];
+        if (value.block != self.block || isFixed(value.op)) { return id; }
+        if (value.op == Do.Phi) { return renamed(&self.map, self.graph.lists[value.list][way]); }
+        if (depth == 0 || !isPure(value.op) || value.list != 0) { return 0; }
+        const a = self.onWay(value.a, way, from, depth - 1);
+        const b = value.b == 0 ? 0 : self.onWay(value.b, way, from, depth - 1);
+        const c = value.c == 0 ? 0 : self.onWay(value.c, way, from, depth - 1);
+        if (a == 0 || b == 0 && value.b != 0 || c == 0 && value.c != 0) { return 0; }
+        const known = self.equal.get(&keyOf(&Value { ...value, a: a, b: b, c: c })) ?? return 0;
+        return self.paths.dominates(self.graph.values[*known].block, from) ? *known : 0;
+    }
+
         let kept = Vector<Known>.withCapacity(self.memory.length);
         for (const item of &self.memory) {
             const isApart = item.base == base ? item.offset + item.size as u64 <= offset || offset + size <= item.offset
@@ -1308,6 +1370,7 @@ extend Simplifier {
                 const (from, first) = self.baseOf(value.b);
                 let copied = Vector<Known>.new();
                 for (const item of &self.memory) {
+        if (value.op != Do.Load) { self.isFresh = false; }
                     if (item.base != from || item.offset < first || item.offset + item.size as u64 > first + value.number) { continue; }
                     copied.push(Known { ...*item, base: base, offset: item.offset - first + start });
                 }
