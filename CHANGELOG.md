@@ -23,7 +23,8 @@ listed as `std`.
   The compiler itself takes 0.6 seconds that way, and about 6 with Clang. Most programs are
   as fast as with Clang or up to 1.2 times slower, depending on what they do. Async
   functions are often faster. So are loops that count, add up, or look for the largest
-  number, because they use vectors and still stop when a sum does not fit.
+  number, because they use vectors and still stop when a sum does not fit. `x` and `y` of a
+  point go through the same steps together.
   `b[0] | b[1] << 8` and longer numbers from bytes are read at once, `rotateLeft` takes one
   instruction, and a scan that stops at the end of a text needs no further checks.
 - You no longer need a C compiler to run, test, and build programs. Only C code and other

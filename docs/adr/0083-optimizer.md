@@ -41,7 +41,8 @@ Debug builds still go straight from MIR to instructions.
 6. `vectorize` lets simple loops work on 16 bytes at a time. They may compare, choose, count, and
    look for the smallest or largest number, and a sum may be wider than the numbers in it. If an
    addition does not fit, the original loop repeats these rounds and stops where it always did.
-   Whether two lists overlap is tested when the program runs.
+   Whether two lists overlap is tested when the program runs. `pairs` does the same outside of
+   loops, for two floats that are next to each other in a struct and go through the same steps.
 7. `divide` turns divisions by constants into products. `gather` reads bytes that form one number
    at once, in either order. `bits` finds the shifts that turn a number around, which is most of
    what hashes and ciphers do, and adds the answer of a comparison to a counter.
@@ -93,7 +94,7 @@ On an Apple M5. The programs are in `bench/`, and the times are those of the pro
 | fannkuch | 116 ms | 127 ms |
 | mandelbrot | 88 ms | 92 ms |
 | matrix | 56 ms | 57 ms |
-| nbody | 53 ms | 82 ms |
+| nbody | 54 ms | 70 ms |
 | sieve | 84 ms | 60 ms |
 | sorting | 53 ms | 55 ms |
 | trees | 41 ms | 47 ms |
@@ -108,7 +109,7 @@ On an Apple M5. The programs are in `bench/`, and the times are those of the pro
 `tools/backends.py`, `tools/calls.py`, and `tools/loops.py` write random programs and compare them
 with what comes out of C, including where they stop. `loops.py` is for steps 5 and 6: lists that
 overlap, sizes around those of vectors, and indexes that are wrong in the last round. `scans.py` is
-for `orders`, and compares with debug builds. `vectors.py` is for the types of `std/simd`.
+for `orders` and `fields.py` for `pairs`, and both compare with debug builds. `vectors.py` is for the types of `std/simd`.
 `waits.py` is for async functions, with values that tell when they are destroyed, and work that is
 canceled halfway. CI also builds the compiler with the optimizer and runs all tests of the language
 with the result.
@@ -117,5 +118,5 @@ with the result.
 
 Functions that call C functions with a variable number of arguments are not optimized. Inside of
 loops, values that do not fit into registers cost more than they should, and independent statements
-are never combined into vectors. Clang needs 70 ms instead of 53 for `nbody` without that. Loops
+are only combined into vectors if they compute with floats, and only two at a time. Loops
 that stop early, such as a search, and sums of `i32` in an `i32` do not use vectors yet.
