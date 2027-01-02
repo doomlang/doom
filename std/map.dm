@@ -45,23 +45,24 @@ export struct Map<K, V> implements Clone {
         return self.length == 0;
     }
 
-    // Slot holding a key, or the empty slot where its probe sequence ends.
-    private function locate<Q>(self: &Map<K, V>, hash: u64, key: &Q): usize {
+    // Slot of a key and the index of its entry, or the empty slot where its
+    // probe sequence ends.
+    private function locate<Q>(self: &Map<K, V>, hash: u64, key: &Q): (usize, u32) {
         const mask = self.slots.length - 1;
         let slot = (hash & (mask as u64)) as usize;
         while (true) {
             const index = self.slots[slot];
-            if (index == EMPTY) { return slot; }
+            if (index == EMPTY) { return (slot, EMPTY); }
             const entry = &self.entries[index as usize];
             match (entry) {
                 Some(found) => {
-                    if (found.hash == hash && found.key == *key) { return slot; }
+                    if (found.hash == hash && found.key == *key) { return (slot, index); }
                 },
                 None => {},
             }
             slot = (slot + 1) & mask;
         }
-        return 0;
+        return (0, EMPTY);
     }
 
     private function scan<Q>(self: &Map<K, V>, key: &Q): u32 {
@@ -77,7 +78,7 @@ export struct Map<K, V> implements Clone {
     private function find<Q>(self: &Map<K, V>, key: &Q): u32 {
         if (self.slots.length == 0) { return self.scan(key); }
         if (self.length == 0) { return EMPTY; }
-        return self.slots[self.locate(key.hash(self.seed), key)];
+        return self.locate(key.hash(self.seed), key).1;
     }
 
     // Drop the places of removed entries.
@@ -158,8 +159,7 @@ export struct Map<K, V> implements Clone {
             self.rebuild(count);
         }
         const hash = key.hash(self.seed);
-        const slot = self.locate(hash, &key);
-        const index = self.slots[slot];
+        const (slot, index) = self.locate(hash, &key);
         if (index != EMPTY) { return (index as usize, Some(value)); }
         self.slots[slot] = self.entries.length as u32;
         self.entries.push(Some(Entry<K, V> { hash, key, value }));
