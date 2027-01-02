@@ -603,3 +603,12 @@ test "what each way to a place knows" {
 }
 
 test "a search at the end of a list" panics "index 3 is out of bounds for length 3" { println(valueAfter([5, 7, 9], 9)); }
+
+test "texts that differ in one place" {
+    for (const length of 0..40 as usize) {
+        const text = (0..length).map((n) => "abcdefg"[n % 7..n % 7 + 1]).collect().join("");
+        const same = `${text}`;
+        assert(text == same && !(text == `${text}x`) && !(`x${text}` == `y${text}`));
+        for (const at of 0..length) { assert(text != `${text[..at]}-${text[at + 1..]}`); }
+    }
+}
