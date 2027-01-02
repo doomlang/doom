@@ -559,3 +559,47 @@ test "two fields at once" {
     chase(&mut balls, 1, 1);
     assert(balls[1].x == 21.0 && balls[1].y == 62.0);
 }
+
+struct Cell { value: i32; next: i32; }
+
+const NONE: u32 = 0xFFFFFFFF;
+
+function position(items: []i32, wanted: i32): u32 {
+    for (const i of 0..items.length) { if (items[i] == wanted) { return i as u32; } }
+    return NONE;
+}
+
+// Asks again what the search knew already.
+function valueAfter(items: []i32, wanted: i32): i32 {
+    const at = position(items, wanted);
+    if (at == NONE) { return -1; }
+    return items[at as usize + 1];
+}
+
+// What `cell.value` is depends on the way, and `other` may be the same cell.
+function settle(cell: &mut Cell, other: &mut Cell, test: i32): i32 {
+    if (test > 0) { cell.value = test; } else if (test == 0) { cell.value = cell.next; } else { other.value = 9; }
+    const first = cell.value;
+    other.value = first + 1;
+    return first * 100 + cell.value;
+}
+
+// Which cell it is depends on the way too.
+function chosen(cells: []mut Cell, n: usize, m: usize, isFirst: bool): i32 {
+    const sum = isFirst ? cells[n].value : cells[m].value * 2;
+    const at = isFirst ? n : m;
+    return sum * 1000 + cells[at].value;
+}
+
+test "what each way to a place knows" {
+    const items = [5, 7, 9];
+    assert(valueAfter(&items, 5) == 7 && valueAfter(&items, 7) == 9 && valueAfter(&items, 8) == -1 && valueAfter(&items[..0], 8) == -1);
+    let (a, b) = (Cell { value: 1, next: 4 }, Cell { value: 2, next: 6 });
+    assert(settle(&mut a, &mut b, 3) == 303 && b.value == 4);
+    assert(settle(&mut a, &mut b, 0) == 404 && b.value == 5);
+    assert(settle(&mut a, &mut b, -1) == 404 && b.value == 5);
+    let cells = [Cell { value: 3, next: 0 }, Cell { value: 4, next: 0 }];
+    assert(chosen(&mut cells, 0, 1, true) == 3003 && chosen(&mut cells, 0, 1, false) == 8004);
+}
+
+test "a search at the end of a list" panics "index 3 is out of bounds for length 3" { println(valueAfter([5, 7, 9], 9)); }
